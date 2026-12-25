@@ -2,6 +2,8 @@
 
 The Athom / IoTorero AR01V3 in the closet already runs this ESPHome extension. **No flash is needed** to learn a button or use this client. The Windows simulator does not transmit IR. The client below talks directly to the controller over the encrypted ESPHome native API on TCP 6053. Home Assistant can stay connected independently. The Tapo plugs remain in Home Assistant.
 
+**Change for existing scripts.** `ir.py replay BOOT ID` now reads and previews the capture. Append `--transmit` to request one physical transmission. The native ESPHome `ir_replay` action remains immediate. This change applies only to the Python client.
+
 ## Learn one button
 
 Start with a short press of **Info** on the Denon or Panasonic remote, aimed at the AR01V3 in the closet. Verify the blaster can see the equipment's front IR windows with the doors closed. The first test should be reversible and have an obvious on-screen result.
@@ -15,7 +17,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe ir.py latest
 ```
 
-The client prompts for the node's ESPHome **API encryption key** or takes `ESPHOME_IR_KEY` from the process environment. Use the existing key. Never paste it into chat, the code or a command line. The default host is `iotorero-ir-rf.local`. Put `--host <reserved-IP>` before the action if multicast DNS is unreliable.
+The client prompts for the node's ESPHome **API encryption key** or takes `ESPHOME_IR_KEY` from the process environment. Use the existing key. Never paste it into chat, the code or a command line. The default node is `iotorero-ir-rf`. Use `--expected-name studio-ir` for a different ESPHome node. This also changes the default host to `studio-ir.local`. Put `--host <reserved-IP>` before the action to connect by address. The client still checks the configured node name. Use the ESPHome `name` field, which may differ from the friendly name.
 
 Check the newest entry's age, waveform and ID. Aim the same key twice and compare the captures. The receiver can see noise and the blaster's own output. Use the `boot` value and `id` from the same history response. Replace the example numbers below.
 
@@ -35,6 +37,23 @@ Check the newest entry's age, waveform and ID. Aim the same key twice and compar
 ```
 
 A submitted transmission does not establish that the target received it. Verify the INFO overlay or another independent observation. The CLI does not feed the live scene engine.
+
+## Preview or replay a capture from RAM
+
+Use the boot number and capture ID from the same history response. These examples use a second node called `studio-ir`. Omit the name option for the closet installation.
+
+```powershell
+.\.venv\Scripts\python.exe ir.py --expected-name studio-ir history
+.\.venv\Scripts\python.exe ir.py --expected-name studio-ir replay 81 32
+```
+
+Unlike the offline named preview, RAM preview reads the node over the LAN. It checks all timing pages, the boot number, ID and carrier, then reports the timing count after removing the idle gap. It sends no IR. Only after checking the preview, use the following command for a **physical replay**.
+
+```powershell
+.\.venv\Scripts\python.exe ir.py --expected-name studio-ir replay 81 32 --transmit
+```
+
+The client re-reads the frame and requires exactly one IR transmitter. It calls the device's replay action once so the node can reject a reboot or eviction at the last moment. If that fails, take a new reading. The client never retries with a cached waveform. A `submitted` result identifies the capture. Verify the effect separately.
 
 ## How to use the closet node
 
@@ -64,12 +83,34 @@ The original local Git project had one commit, `7327782c14061ba8ec06378053875870
 | `ir_latest` | None | Latest frame's first page |
 | `ir_get` | `capture_id`, `offset` | Up to 96 signed durations per page. Follow `next_offset` to −1. The CLI does this automatically. |
 | `ir_since` | `after_id` | Up to eight newer summaries. Continue from the last ID while `more` is true. |
-| `ir_replay` | `boot_id`, `capture_id`, `carrier_hz` | Immediately emits one RAM capture. The original `ir.py replay BOOT ID` is live even without `--transmit`. |
+| `ir_replay` | `boot_id`, `capture_id`, `carrier_hz` | Direct calls emit immediately. The Python CLI requires `replay BOOT ID --transmit`. |
 | `ir_clear` | `boot_id` | Clears RAM captures immediately, preserving the sequence counter. |
 
 The ring holds up to 128 frames or 7,168 timing values and evicts whole frames. It never writes flash. Keep boot ID and cursor together. Restart `since` at zero after a boot change. Compare `oldest` with the saved cursor to detect missed frames. NEC decoding is best-effort and other protocols can be stored raw. Similar frames are flagged rather than discarded.
 
 The existing configuration retains ESPHome's [default API watchdog](https://esphome.io/components/api/). Without any authenticated API client for 15 minutes the node can reboot and lose unsaved history. Wi-Fi has its own timeout. Direct use with HA offline is possible while the LAN works. If unattended capture with no HA connection becomes important, test a persistent client or review that timeout before changing firmware.
+
+### Reuse the history package
+
+Keep `iotorero_history/history.yaml` and `history.h` together under the folder containing your main ESPHome YAML. Add the following package and merge the `on_raw` handler into your existing receiver. Give your IR transmitter the ID `ir_tx` because the device action references it. Point one `ir_rf_proxy` infrared transmitter at that same ID. Use pins appropriate to your hardware. The full parent YAML in this module is specific to the AR01V3.
+
+```yaml
+packages:
+  history: !include iotorero_history/history.yaml
+
+# Merge into the receiver block that already specifies the input pin.
+remote_receiver:
+  on_raw:
+    - lambda: if (puck_ir::history) puck_ir::history->push(x, millis());
+```
+
+For a standalone check, install the pinned Python requirements in `.venv` as above. Run these commands from the module folder with CMake 3.24+ and a C++17 compiler.
+
+```powershell
+cmake -S . -B build
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
 
 ### Restore or validate
 
@@ -82,4 +123,4 @@ esphome config iotorero-ir-rf.yaml
 esphome compile --only-generate iotorero-ir-rf.yaml
 ```
 
-The root `.\run.ps1 -Test` includes the C++ ring test and, when Python 3.11+ is available, the client tests. Run `.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v` from this module to include the pinned API library's entity types. These tests use fake frames and fake network calls.
+The root `.\run.ps1 -Test` includes the C++ ring test and the client tests when Python 3.11+ is available. CMake prefers the module's `.venv` when present during configuration. Run `.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v` from this module to include the pinned API library's entity types. These tests use fake frames and fake network calls.

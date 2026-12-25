@@ -7,3 +7,4 @@ esphome/secrets.yaml
 esphome/secrets.yml
 esphome/*.local.yaml
 *.bin
+/build/

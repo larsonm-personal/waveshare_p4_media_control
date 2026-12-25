@@ -1,0 +1,36 @@
+{
+  "version": 2,
+  "display": { "dark_after_seconds": 60, "deep_sleep_after_minutes": 240 },
+  "subwoofers": { "on_delay_ms": 3000, "off_lead_ms": 3000 },
+  "scene_worker": { "max_attempts": 3, "timeout_ms": 4000 },
+  "demo": {
+    "initial_scene": "shield",
+    "targets": {
+      "off":    { "receiver": "off", "tv": "off", "sound": false, "playback": "none" },
+      "disc": {
+        "receiver": "on", "tv": "on", "input": "Blu-ray", "sound": true, "playback": "disc",
+        "audio": { "mode": "auto", "loudness": "on", "compression": "medium", "dynamic-volume": "off" }
+      },
+      "shield": {
+        "receiver": "on", "tv": "on", "input": "Media Player", "sound": true, "playback": "shield",
+        "audio": { "mode": "auto", "compression": "off", "dynamic-volume": "off" }
+      },
+      "roku": {
+        "receiver": "on", "tv": "on", "input": "CBL/SAT", "sound": true, "playback": "roku",
+        "audio": { "mode": "auto", "compression": "low", "dynamic-eq": "on", "dynamic-volume": "light" }
+      },
+      "phone": {
+        "receiver": "on", "tv": "off", "input": "Bluetooth", "sound": true, "playback": "phone",
+        "audio": { "mode": "stereo", "dynamic-volume": "off" }
+      }
+    }
+  },
+  "denon": { "host": "", "model": "AVR-X3900H" },
+  "home_assistant": {
+    "origin": "https://homeassistant.example.test:8123",
+    "denon": "media_player.example_denon",
+    "lg": "media_player.example_lg",
+    "player": "",
+    "subwoofers": []
+  }
+}

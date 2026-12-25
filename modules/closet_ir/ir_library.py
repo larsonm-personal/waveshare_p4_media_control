@@ -36,16 +36,21 @@ def load(path=DEFAULT_PATH):
     return data["commands"]
 
 
-def save(name, boot_id, capture_id, frame, carrier_hz, path=DEFAULT_PATH):
-    if not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", name):
-        raise ValueError("Use a name such as panasonic.info")
+def checked_capture(frame, boot_id, capture_id, carrier_hz):
+    """A capture ID is meaningful only within the boot that produced it."""
     if "error" in frame:
         raise ValueError(frame["error"])
     if frame["boot"] != boot_id or frame["id"] != capture_id:
         raise ValueError("Boot or capture ID changed. Check history again.")
     if frame["length"] != len(frame["timings_us"]):
         raise ValueError("Incomplete capture")
-    signal = checked_signal({"carrier_hz": carrier_hz, "timings_us": frame["timings_us"]})
+    return checked_signal({"carrier_hz": carrier_hz, "timings_us": frame["timings_us"]})
+
+
+def save(name, boot_id, capture_id, frame, carrier_hz, path=DEFAULT_PATH):
+    if not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", name):
+        raise ValueError("Use a name such as panasonic.info")
+    signal = checked_capture(frame, boot_id, capture_id, carrier_hz)
     commands = load(path)
     if name in commands:
         raise ValueError(f"{name} already exists. Pick a new name or review the library.")

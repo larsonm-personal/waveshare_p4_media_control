@@ -1,0 +1,9 @@
+build/
+/out/
+/.vs/
+/config.local.json
+/.env
+.venv/
+__pycache__/
+*.local.json
+*.local.json.tmp

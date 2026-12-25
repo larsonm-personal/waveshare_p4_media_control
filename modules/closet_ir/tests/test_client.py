@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -72,13 +73,76 @@ class LibraryTests(unittest.IsolatedAsyncioTestCase):
             await ir.run(["send", "panasonic.info", "--transmit"], self.path)
             node.transmit.assert_called_once_with({"timings_us": [9000, -4500, 560], "carrier_hz": 38000})
 
+    async def test_replay_requires_explicit_transmission(self):
+        args = ["replay", "81", "32"]
+        with patch.dict(os.environ, {"ESPHOME_IR_KEY": "fake"}), patch("ir.Puck") as constructor:
+            node = constructor.return_value.__aenter__.return_value
+            node.frame = AsyncMock(return_value=capture())
+            node.call = AsyncMock()
+            node.require_transmitter = Mock()
+            preview = await ir.run(args)
+            self.assertEqual(preview, {"boot_id": 81, "capture_id": 32, "carrier_hz": 38000,
+                                       "timing_count": 3, "status": "preview only"})
+            node.call.assert_not_called()
+            node.transmit.assert_not_called()
+            for change in ({"boot": 82}, {"id": 99}, {"error": "not_found"}, {"length": 3}):
+                node.frame.return_value = {**capture(), **change}
+                with self.assertRaises(ValueError):
+                    await ir.run([*args, "--transmit"])
+            node.call.assert_not_called()
+            node.frame.return_value = capture()
+            # Eviction after the read is reported by the device. Never retry or send raw.
+            node.call.return_value = {"error": "not_found"}
+            result = await ir.run([*args, "--transmit"])
+            self.assertEqual(result, {"error": "not_found"})
+            node.call.assert_awaited_once_with("replay", boot_id=81, capture_id=32, carrier_hz=38000)
+            node.transmit.assert_not_called()
+
+    @unittest.skipUnless(InfraredInfo, "Install requirements.txt for ESPHome model checks")
+    async def test_second_node_and_wrong_identity(self):
+        from aioesphomeapi import BadNameAPIError
+        args = ["--expected-name", "studio-ir", "replay", "81", "32", "--transmit"]
+        tx = InfraredInfo(key=72, device_id=1, capabilities=InfraredCapability.TRANSMITTER)
+        services = [SimpleNamespace(name=name) for name in ("ir_get", "ir_replay")]
+
+        def reply(data):
+            return SimpleNamespace(success=True, response_data=json.dumps(data))
+
+        with patch.dict(os.environ, {"ESPHOME_IR_KEY": "fake"}), patch("aioesphomeapi.APIClient") as api:
+            client = api.return_value
+            client.connect = AsyncMock()
+            client.disconnect = AsyncMock()
+            client.list_entities_services = AsyncMock(return_value=([tx], services))
+            client.execute_service = AsyncMock(side_effect=[reply(capture()), reply({"submitted": 32})])
+            self.assertEqual(await ir.run(args), {"submitted": 32})
+            api.assert_called_once_with("studio-ir.local", 6053, noise_psk="fake", expected_name="studio-ir")
+            self.assertEqual([call.args[0].name for call in client.execute_service.await_args_list],
+                             ["ir_get", "ir_replay"])
+
+            client.execute_service.reset_mock()
+            client.execute_service.side_effect = [reply(capture())]
+            client.list_entities_services.return_value = ([tx, tx], services)
+            with self.assertRaisesRegex(RuntimeError, "exactly one"):
+                await ir.run(args)
+            client.execute_service.assert_awaited_once_with(
+                services[0], {"capture_id": 32, "offset": 0}, return_response=True)
+
+            client.execute_service.reset_mock()
+            client.connect.side_effect = BadNameAPIError("Name mismatch", "other-node")
+            with self.assertRaisesRegex(RuntimeError, "Unexpected ESPHome node"):
+                await ir.run(["--host", "test.invalid", *args])
+            api.assert_called_with("test.invalid", 6053, noise_psk="fake", expected_name="studio-ir")
+            client.execute_service.assert_not_called()
+            client.infrared_rf_transmit_raw_timings.assert_not_called()
+
     async def test_page_integrity(self):
         node = ir.Puck.__new__(ir.Puck)
         start = {**capture(), "next_offset": 2, "timings_us": [9000, -4500]}
         end = {**capture(), "timings_us": [560, -65500]}
         node.call = AsyncMock(side_effect=[start.copy(), end])
         self.assertEqual((await node.frame())["timings_us"], capture()["timings_us"])
-        for change in ({"boot": 82}, {"id": 33}, {"timings_us": []}, {"error": "not_found"}):
+        for change in ({"boot": 82}, {"id": 33}, {"timings_us": []}, {"timings_us": "bad"},
+                       {"next_offset": 2}, {"error": "not_found"}):
             node.call = AsyncMock(side_effect=[{**start, "timings_us": [9000, -4500]}, {**end, **change}])
             with self.assertRaises(RuntimeError):
                 await node.frame()
