@@ -152,7 +152,7 @@ cmake --build build/core-only --config Release
 ctest --test-dir build/core-only -C Release --output-on-failure
 ```
 
-For just the offline rehearsal and portable tests, the only downloaded dependency is nlohmann/json. Python 3 enables the command-line tests.
+For just the two offline console tools and portable tests, the only downloaded dependency is nlohmann/json. Python 3 enables the command-line tests.
 
 ```powershell
 cmake -S . -B build/plan-only -DPUCK_PLAN_ONLY=ON
@@ -185,7 +185,7 @@ The first installation downloads Python packages and their dependencies from you
 | Android TV | `androidtvremote2==0.3.3` |
 | Cast status | `PyChromecast==14.1.1` |
 
-On a fresh build, CMake fetches the three C++ archives listed above from GitHub. After setup, repeat `.\run.ps1 -TestAll` in the same checkout. It checks the Python interpreters selected by CTest, verifies the client versions and requires the ESPHome infrared model types. This catches a missing or incompatible client before the two transmitter tests can be skipped. The full Windows suite has 14 targets. The tests use mock devices and loopback servers. They require neither `config.local.json` nor pairing data.
+On a fresh build, CMake fetches the three C++ archives listed above from GitHub. After setup, repeat `.\run.ps1 -TestAll` in the same checkout. It checks the Python interpreters selected by CTest, verifies the client versions and requires the ESPHome infrared model types. This catches a missing or incompatible client before the two transmitter tests can be skipped. The full Windows suite has 15 targets. The tests use mock devices and loopback servers. They require neither `config.local.json` nor pairing data.
 
 For individual IR results, open `modules\closet_ir` and run `.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v`.
 
@@ -209,6 +209,36 @@ A version 2 target with `"receiver": "on"` can include an optional `audio` objec
 Use the [Denon settings table](modules/denon/README.md) for the allowed strings. Keep `input` at the top level of each target. The simulator recognizes factory input names and codes such as `MPLAY`, along with custom mock names. Omit any setting you want left alone. Volume and mute stay under manual control.
 
 The worker checks power, routing and the subwoofer switches first. It then checks each requested setting against the reported value, starting with sound mode. It skips unavailable settings and shows the first one on the dial and side panel. To see this, try `"compression": "high"` in the Phone audio object. The simulated Bluetooth source has no compression setting. The example presets only affect the simulator.
+
+### Preview and recover simulator settings
+
+Use `.\build\Release\puck_config.exe` from the repo root. In the extracted Windows folder, use `.\puck_config.exe`. The tool and the dial use the same scene parser. It works in the current directory and never contacts equipment.
+
+Make a private copy named `candidate.local.json` from your current configuration or `config.example.json`. Edit a timing or scene preference in that copy. These commands only check, rehearse and preview it.
+
+```powershell
+.\puck_config.exe check candidate.local.json
+.\puck_plan.exe --config candidate.local.json off shield off
+.\puck_config.exe apply candidate.local.json
+```
+
+**Apply uses a complete set of simulator settings.** It replaces display timing, subwoofer delays, worker limits, the starting scene and the five scene targets. Omitting an input or audio preference clears that preference. The destination is always `config.local.json`. Without a local file the comparison starts with `config.example.json`. The tool preserves existing Denon and Home Assistant connection settings and ignores those sections in the candidate.
+
+| Command | Effect |
+| --- | --- |
+| `.\puck_config.exe apply candidate.local.json --save` | Save the previous valid scenes in `config.previous.local.json`, then replace the local file. Restart the simulator. |
+| `.\puck_config.exe restore` | Preview recovery using the current connection settings. |
+| `.\puck_config.exe restore --save` | Restore the previous scenes and keep the recovery copy. |
+| `.\puck_config.exe export` | Print a version 2 JSON file containing only simulator settings. Custom input names become numbered aliases. |
+
+To upgrade version 1 in place, preview `.\puck_config.exe apply config.local.json` and repeat with `--save`. A connection-only local file can receive scenes without losing its connection details. In that case there are no previous scenes to back up.
+
+A save stages the replacement in the same directory and renames it into place. Use one editor at a time. Recovery can repair invalid scene values in a readable JSON object. If the file has broken JSON syntax, fix that first so the tool can preserve unrelated settings. Keep local files private, including the recovery copy with its original route names. To share a rehearsal, export to a new file and run it through the planner.
+
+```powershell
+.\puck_config.exe export | Set-Content -Encoding utf8 -LiteralPath shared-scenes.json
+.\puck_plan.exe --config shared-scenes.json shield roku off
+```
 
 ## Observe Home Assistant
 

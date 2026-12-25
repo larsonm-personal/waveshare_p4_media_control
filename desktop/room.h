@@ -1,40 +1,12 @@
 #pragma once
 #include "dashboard.h"
 #include "mock_equipment.h"
-#include <array>
-#include <optional>
-#include <vector>
-#include <nlohmann/json_fwd.hpp>
+#include "scene_config.h"
 
 namespace sim {
 using puck::Key;
-using puck::Millis;
 using puck::Power;
-using puck::Scene;
 using puck::Screen;
-using puck::Settings;
-using Json = nlohmann::json;
-
-struct AudioTarget {
-    std::string label;
-    denon::Command value;
-};
-struct SceneTarget {
-    av::Target equipment;
-    Scene playback;
-    std::vector<AudioTarget> audio{};
-};
-struct Config {
-    Settings policy;
-    av::Timing timing;
-    Scene initial;
-    std::array<SceneTarget, 5> targets;
-    const SceneTarget& forScene(Scene scene) const {
-        return targets[static_cast<size_t>(scene)];
-    }
-};
-Config parseConfig(const Json& doc);
-std::optional<Scene> sceneFromKey(const std::string& key);
 std::string deviceName(const av::Command& command);
 
 class Room {

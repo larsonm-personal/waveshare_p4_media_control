@@ -43,7 +43,7 @@ These findings describe the starting point. The Denon work subsequently extracte
 | The initial `ir.py` fixed the expected name to one node. Named `send` previewed by default, while legacy `replay` transmitted immediately. | The two CLI paths needed a common explicit transmission flag and configurable node identity. | IR-01 |
 | At review, Git tracked the 12 closet IR files in `7117dd1`. The Windows sources, tests and survey were present only in the working tree. | A fresh checkout could not reproduce the desktop app. | BASE-01 |
 
-At the initial review the Windows release build passed `.\run.ps1 -Test` with four CTest targets. The seven client tests also passed in the IR module's own environment. These cover synthetic data, loopback HTTP, rendering and the capture ring. The display tests now check labels, elapsed time, enabled controls and hit regions. They also sample the center pixel and write LVGL images for visual review. The full Windows check `.\run.ps1 -TestAll` passes fourteen CTest targets with the four client environments installed. The portable build passes three. Actual plug timing, HDMI-CEC effects, receiver control and P4 operation remain unverified.
+At the initial review the Windows release build passed `.\run.ps1 -Test` with four CTest targets. The seven client tests also passed in the IR module's own environment. These cover synthetic data, loopback HTTP, rendering and the capture ring. The display tests now check labels, elapsed time, enabled controls and hit regions. They also sample the center pixel and write LVGL images for visual review. The full Windows check `.\run.ps1 -TestAll` passes fifteen CTest targets with the four client environments installed. The portable build passes three. Actual plug timing, HDMI-CEC effects, receiver control and P4 operation remain unverified.
 
 ## Module boundaries
 
@@ -299,8 +299,13 @@ Keep one application with a few small libraries. The application decides what th
   - Start with an existing paired control surface for D-pad, Back, Select, Next and short text. Show the destination before sending. Consider a wired USB HID output only after checking native-port availability and the cable to the target.
   - **Verify** changing the scene cancels unsent text. Keep text out of logs and saved settings. The physical remote remains usable without the phone.
 
-- [ ] **ADMIN-01 — Use one validated configuration for edits and recovery** · Offline · Needs SCENE-01
-  - Use the same parser for forms and JSON. Cover targets, routes, bounds, timings, bindings, enabled features and administration settings. Preview changes, replace atomically and retain a known-good copy. Keep secrets and bonds in private storage.
+- [x] **ADMIN-00 — Preview and recover simulator settings offline** · Offline · Needs SCENE-05
+  - `puck_config` checks a complete simulator file and previews changes to scene targets, audio preferences, display timing, plug delays and worker limits. `apply` and `restore` write only with `--save`. A save stages a replacement beside the destination and keeps the previous valid scene settings in an ignored file. Connection details stay local.
+  - **Verified** with temporary files and the compiled planner. A version 1 file migrates to version 2. An invalid interval and a blocked temporary write leave the active file intact. A second identical apply preserves the backup. Recovery keeps later observer changes, and a connection-only file can accept its first set of scenes. An exported scene file hides custom route names and still runs in `puck_plan`.
+  - **Limits**. Use one writer at a time. The active document must remain readable JSON to preserve unrelated fields. The recovery copy retains private input labels. Use `export` for sharing.
+
+- [ ] **ADMIN-01 — Use one validated configuration for edits and recovery** · Offline · Needs ADMIN-00
+  - Reuse the scene parser and recovery behavior from ADMIN-00. As each feature arrives, extend the editable fields to cover confirmed volume bounds, button bindings, feature switches and administration settings. Use the same validation for forms and JSON. Keep pairing material and credentials outside exports. Keep the two existing HA plug assignments under the HA observer’s own validation.
   - **Verify** version migration, invalid timing, duplicate assignments, interrupted save and redacted export. A restore preserves unrelated settings and never silently enables writes.
 
 - [ ] **ADMIN-02 — Enable local administration temporarily** · Board · Needs ADMIN-01, BOARD-03

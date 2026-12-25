@@ -15,7 +15,7 @@ function Confirm-ClientTests([string]$CTest) {
         android_tv = 'android_tv'
         cast_status = 'cast_status'
     }
-    foreach ($name in @('scene_preview', 'denon_http', 'local_ha') + @($clients.Keys)) {
+    foreach ($name in @('scene_settings', 'scene_preview', 'denon_http', 'local_ha') + @($clients.Keys)) {
         $test = $tests | Where-Object { $_.name -eq $name }
         if (-not $test) {
             throw "Missing test $name. See the full test setup in README.md and reconfigure."

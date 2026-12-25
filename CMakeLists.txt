@@ -4,7 +4,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 option(PUCK_CORE_ONLY "Build portable logic and tests without the desktop dependencies" OFF)
-option(PUCK_PLAN_ONLY "Build the offline rehearsal tool and portable tests with JSON only" OFF)
+option(PUCK_PLAN_ONLY "Build the offline console tools and portable tests with JSON only" OFF)
 enable_testing()
 set(VOLUME_BUILD_TESTS ON)
 add_subdirectory(modules/ui_volume)
@@ -53,13 +53,21 @@ endif()
 find_package(Python3 COMPONENTS Interpreter QUIET)
 add_subdirectory(modules/denon)
 
-# Only the in-memory room is shared by the console and the dial.
-add_library(simulated_room desktop/room.cpp desktop/config.cpp desktop/mock_equipment.cpp)
-target_include_directories(simulated_room PUBLIC desktop)
-target_link_libraries(simulated_room PUBLIC puck_core nlohmann_json::nlohmann_json denon av_sequence)
+add_library(scene_config desktop/config.cpp)
+target_include_directories(scene_config PUBLIC desktop)
+target_link_libraries(scene_config PUBLIC puck_core nlohmann_json::nlohmann_json denon av_sequence)
+add_executable(puck_config desktop/config_tool.cpp)
+target_link_libraries(puck_config PRIVATE scene_config)
+
+# The console and dial share a room with no live transports.
+add_library(simulated_room desktop/room.cpp desktop/mock_equipment.cpp)
+target_link_libraries(simulated_room PUBLIC scene_config)
 add_executable(puck_plan desktop/plan.cpp)
 target_link_libraries(puck_plan PRIVATE simulated_room)
 if(Python3_Interpreter_FOUND)
+    add_test(NAME scene_settings COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/settings.py" "$<TARGET_FILE:puck_config>"
+        "$<TARGET_FILE:puck_plan>" "${CMAKE_CURRENT_SOURCE_DIR}/config.example.json")
     add_test(NAME scene_preview COMMAND "${Python3_EXECUTABLE}" -B
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/plan.py" "$<TARGET_FILE:puck_plan>"
         "${CMAKE_CURRENT_SOURCE_DIR}/config.example.json")

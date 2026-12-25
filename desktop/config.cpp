@@ -1,4 +1,5 @@
-#include "room.h"
+#include "scene_config.h"
+#include <map>
 #include <algorithm>
 #include <stdexcept>
 #include <utility>
@@ -117,5 +118,59 @@ Config parseConfig(const Json& doc) {
     for (size_t i = 0; i < keys.size(); ++i)
         c.targets[i] = parseTarget(demo, i, version == 1);
     return c;
+}
+
+// Build version 2 from the same validated values the simulator uses. Allowlist
+// fields here so future account or device settings cannot leak into exports.
+Json sceneSettings(const Json& doc) {
+    const auto cfg = parseConfig(doc);
+    Json settings{
+        {"version", 2},
+        {"display", {{"dark_after_seconds", cfg.policy.darkAfter / 1000},
+                     {"deep_sleep_after_minutes", cfg.policy.sleepAfter / 60000}}},
+        {"subwoofers", {{"on_delay_ms", cfg.timing.onDelay}, {"off_lead_ms", cfg.timing.offLead}}},
+        {"scene_worker", {{"timeout_ms", cfg.timing.timeout}, {"max_attempts", cfg.timing.maxAttempts}}},
+        {"demo", {{"initial_scene", keys[static_cast<size_t>(cfg.initial)]}}}
+    };
+    auto text = [](av::Goal goal) {
+        return goal == av::Goal::on ? "on" : goal == av::Goal::off ? "off" : "leave";
+    };
+    for (size_t i = 0; i < keys.size(); ++i) {
+        const auto& target = cfg.targets[i];
+        const auto& room = target.equipment;
+        auto& item = settings["demo"]["targets"][keys[i]];
+        item = {{"receiver", text(room.receiver)}, {"tv", text(room.tv)}, {"sound", room.sound},
+                {"playback", target.playback == Scene::off ? "none" : keys[static_cast<size_t>(target.playback)]}};
+        if (!room.input.empty()) item["input"] = room.input;
+        // parseConfig accepts only named audio options and known string values.
+        if (!target.audio.empty()) item["audio"] = doc.at("demo").at("targets").at(keys[i]).at("audio");
+    }
+    return settings;
+}
+
+Json shareableSettings(const Json& doc) {
+    auto settings = sceneSettings(doc);
+    std::map<std::string, std::string> aliases;
+    for (auto& item : settings["demo"]["targets"]) {
+        if (!item.contains("input")) continue;
+        auto& input = item["input"].get_ref<std::string&>();
+        if (denon::inputFromName(input)) continue;
+        auto& alias = aliases[input];
+        if (alias.empty()) alias = "Custom input " + std::to_string(aliases.size());
+        input = alias;
+    }
+    return settings;
+}
+
+Json replaceScenes(Json local, const Json& settings) {
+    // Clear optional fields first so an omitted input or audio preference
+    // does not inherit an old value. Keep unrelated settings in the local file.
+    Json clear;
+    if (local.contains("version") && local["version"] == 1) clear["demo"]["inputs"] = nullptr;
+    for (const auto& key : keys)
+        clear["demo"]["targets"][key] = {{"input", nullptr}, {"audio", nullptr}};
+    local.merge_patch(clear);
+    local.merge_patch(sceneSettings(settings));
+    return local;
 }
 } // namespace sim
