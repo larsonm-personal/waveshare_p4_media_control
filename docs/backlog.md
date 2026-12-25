@@ -2,7 +2,7 @@
 
 **First live milestone** — Turn the Windows dial down one step and see the Denon front panel and the puck agree. The TV, players, Home Assistant and IR node can all be disconnected for that test. The receiver must already be on. Leave power sequencing for a separate trial.
 
-This is a checklist for one room. Start with [how to choose the next task](#how-to-choose-the-next-task). See the [review findings](#review-findings) and [module boundaries](#module-boundaries). Use **BASE-01** to preserve a reproducible starting point. The unified Denon module, scene sequencer and duplicate switch checks are ready. Try the offline fault controls on the dial or run `puck_plan.exe --plug-b lost shield off` in the extracted Windows folder. Continue **AVR-02** with the receiver already on. Keep **AVR-04** for a deliberate live trial. Keep live dial writes disabled until the zone, units and a comfortable ceiling are confirmed.
+This is a checklist for one room. Start with [how to choose the next task](#how-to-choose-the-next-task). See the [review findings](#review-findings) and [module boundaries](#module-boundaries). The verified starting point is recorded under **BASE-01**. The unified Denon module, scene sequencer and duplicate switch checks are ready. Try the offline fault controls on the dial or run `puck_plan.exe --plug-b lost shield off` in the extracted Windows folder. Continue **AVR-02** with the receiver already on. Keep **AVR-04** for a deliberate live trial. Keep live dial writes disabled until the zone, units and a comfortable ceiling are confirmed.
 
 | Order | Work | Finish line |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ These findings describe the starting point. The Denon work subsequently extracte
 | The initial `ir.py` fixed the expected name to one node. Named `send` previewed by default, while legacy `replay` transmitted immediately. | The two CLI paths needed a common explicit transmission flag and configurable node identity. | IR-01 |
 | At review, Git tracked the 12 closet IR files in `7117dd1`. The Windows sources, tests and survey were present only in the working tree. | A fresh checkout could not reproduce the desktop app. | BASE-01 |
 
-At the initial review the Windows release build passed `.\run.ps1 -Test` with four CTest targets. The seven client tests also passed in the IR module's own environment. These cover synthetic data, loopback HTTP, rendering and the capture ring. The display tests now check labels, elapsed time, enabled controls and hit regions. They also sample the center pixel and write LVGL images for visual review. The full build passes fourteen CTest targets with the optional LG, Android TV and Cast environments installed. The portable build passes three. Actual plug timing, HDMI-CEC effects, receiver control and P4 operation remain unverified.
+At the initial review the Windows release build passed `.\run.ps1 -Test` with four CTest targets. The seven client tests also passed in the IR module's own environment. These cover synthetic data, loopback HTTP, rendering and the capture ring. The display tests now check labels, elapsed time, enabled controls and hit regions. They also sample the center pixel and write LVGL images for visual review. The full Windows check `.\run.ps1 -TestAll` passes fourteen CTest targets with the four client environments installed. The portable build passes three. Actual plug timing, HDMI-CEC effects, receiver control and P4 operation remain unverified.
 
 ## Module boundaries
 
@@ -81,9 +81,12 @@ Keep one application with a few small libraries. The application decides what th
 
   - **Completed**. The simulator accounts for elapsed time before changing playback state. The regression passes with and without intermediate ticks.
 
-- [ ] **BASE-01 — Make the current checkout reproducible** · Offline
+- [x] **BASE-01 — Make the current checkout reproducible** · Offline
   - Review the untracked root build files, sources, sample config, tests, docs and ignore rules. Save the intended baseline in Git. Exclude build products, local configuration, virtual environments, secrets and learned commands. Record the dependency pins and clean-build commands.
   - **Verify** from a fresh local checkout with only documented prerequisites and a fresh build directory. Check all registered CTest targets and run the IR tests with the pinned dependency so the transmitter-selection test cannot silently skip. Record any first-build downloads.
+  - **Verified from a local clone of `da943d5`**. The 105 tracked files include the simulator, tests, standalone modules, example configuration and build instructions. The working tree stayed clean after the build. Private connection settings, pairing data, local IR libraries, populated ESPHome secrets, build directories and Python environments stay outside Git.
+  - **Reproduce** with the full test setup in `README.md`. A fresh Windows build fetched the pinned LVGL, nlohmann/json and TinyXML-2 archives. Four separate Python 3.12 environments installed the client requirements. The direct packages are pinned. Transitive versions can change. Visual Studio 2022 reported C5287 enum warnings in LVGL 9.5.0.
+  - **Results**. The dependency-free build passed all three tests. `.\run.ps1 -TestAll` passed all 14 targets. A separate verbose run passed all nine IR tests, including node identity and transmitter selection, with no skips. The full check rejected a missing library, a mismatched version and a missing Android TV test registration.
 
 - [x] **CORE-01 — Separate the reusable code from the Windows dashboard** · Offline
   - Keep `src/puck.*` pure. Move the desktop `Dashboard` out of `room.h`. Keep `Face` as view data. Put the shared observation types next to their first consumers. Move demo JSON and sample tracks out of the observation path. Remove header-wide namespace imports that mask ownership.
