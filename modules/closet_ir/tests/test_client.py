@@ -1,0 +1,102 @@
+"""Offline tests for the saved IR catalog. These never open a network connection."""
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+import ir
+import ir_library
+
+try:
+    from aioesphomeapi.model import InfraredCapability, InfraredInfo, RadioFrequencyInfo
+except ImportError:
+    InfraredInfo = None
+
+
+def capture():
+    return {"boot": 81, "id": 32, "length": 4, "next_offset": -1,
+            "timings_us": [9000, -4500, 560, -65500]}
+
+
+class LibraryTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "commands.local.json"
+
+    def save(self):
+        ir_library.save("denon.info", 81, 32, capture(), 38000, self.path)
+
+    def test_identifiers_and_length(self):
+        for boot_id, capture_id, size in [(80, 32, 4), (81, 33, 4), (81, 32, 5)]:
+            with self.assertRaises(ValueError):
+                ir_library.save("denon.info", boot_id, capture_id,
+                                {**capture(), "length": size}, 38000, self.path)
+        self.assertFalse(self.path.exists())
+
+    def test_invalid_or_unsafe_frames(self):
+        for waveform in [[], [1, -1], [-1, 2, -3], [1, 1, 1], [1, 0, 1],
+                         [1, -1, True], [9000, -4500, 100001], [99999, -99999] * 7]:
+            with self.assertRaises(ValueError):
+                ir_library.checked_signal({"timings_us": waveform, "carrier_hz": 38000})
+        with self.assertRaises(ValueError):
+            ir_library.checked_signal({"timings_us": [1, -2, 1], "carrier_hz": 80000})
+
+    def test_no_accidental_replace_or_credential_fields(self):
+        self.save()
+        with self.assertRaises(ValueError):
+            self.save()
+        library = json.loads(self.path.read_text(encoding='utf-8'))
+        self.assertEqual(library["commands"]["denon.info"],
+                         {"timings_us": [9000, -4500, 560], "carrier_hz": 38000})
+
+    async def test_preview_never_connects(self):
+        self.save()
+        with patch("ir.Puck", side_effect=AssertionError("unexpected network call")), \
+             patch("getpass.getpass", side_effect=AssertionError("unexpected key prompt")):
+            self.assertEqual(await ir.run(["list"], self.path), ["denon.info"])
+            preview = await ir.run(["send", "denon.info"], self.path)
+            self.assertEqual(preview["status"], "preview only")
+            with self.assertRaises(ValueError):
+                await ir.run(["send", "missing.button", "--transmit"], self.path)
+
+    async def test_save_and_one_explicit_send(self):
+        with patch.dict(os.environ, {"ESPHOME_IR_KEY": "fake"}), patch("ir.Puck") as constructor:
+            node = constructor.return_value.__aenter__.return_value
+            node.frame = AsyncMock(return_value=capture())
+            node.transmit = Mock()
+            await ir.run(["save", "panasonic.info", "81", "32"], self.path)
+            node.transmit.assert_not_called()
+            await ir.run(["send", "panasonic.info", "--transmit"], self.path)
+            node.transmit.assert_called_once_with({"timings_us": [9000, -4500, 560], "carrier_hz": 38000})
+
+    async def test_page_integrity(self):
+        node = ir.Puck.__new__(ir.Puck)
+        start = {**capture(), "next_offset": 2, "timings_us": [9000, -4500]}
+        end = {**capture(), "timings_us": [560, -65500]}
+        node.call = AsyncMock(side_effect=[start.copy(), end])
+        self.assertEqual((await node.frame())["timings_us"], capture()["timings_us"])
+        for change in ({"boot": 82}, {"id": 33}, {"timings_us": []}, {"error": "not_found"}):
+            node.call = AsyncMock(side_effect=[{**start, "timings_us": [9000, -4500]}, {**end, **change}])
+            with self.assertRaises(RuntimeError):
+                await node.frame()
+
+    @unittest.skipUnless(InfraredInfo, "Install requirements.txt for ESPHome model checks")
+    def test_native_proxy_selects_only_ir_transmitter(self):
+        node = ir.Puck.__new__(ir.Puck)
+        node.client = Mock()
+        ir_tx = InfraredInfo(key=72, device_id=1, capabilities=InfraredCapability.TRANSMITTER)
+        node.entities = [RadioFrequencyInfo(key=73, capabilities=1),
+                         InfraredInfo(key=71, capabilities=InfraredCapability.RECEIVER)]
+        signal = {"timings_us": [9000, -4500, 560], "carrier_hz": 38000}
+        with self.assertRaises(RuntimeError):
+            node.transmit(signal)
+        node.entities.append(ir_tx)
+        node.transmit(signal)
+        node.entities.append(ir_tx)
+        with self.assertRaises(RuntimeError):
+            node.transmit(signal)
+        node.client.infrared_rf_transmit_raw_timings.assert_called_once_with(
+            key=72, device_id=1, carrier_frequency=38000, timings=signal["timings_us"], repeat_count=1)

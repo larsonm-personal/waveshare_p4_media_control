@@ -1,0 +1,77 @@
+esphome:
+  includes:
+    - iotorero_history/history.h
+  on_boot:
+    priority: 700
+    then:
+      - lambda: puck_ir::init(esphome::random_uint32());
+
+api:
+  actions:
+    - action: ir_latest
+      supports_response: only
+      then:
+        - api.respond:
+            data: !lambda |-
+              puck_ir::read_frame(root, puck_ir::history ? puck_ir::history->last : 0, 0);
+    - action: ir_get
+      variables:
+        capture_id: int
+        offset: int
+      supports_response: only
+      then:
+        - api.respond:
+            data: !lambda |-
+              puck_ir::read_frame(root, capture_id, offset);
+    - action: ir_history
+      variables:
+        limit: int
+      supports_response: only
+      then:
+        - api.respond:
+            data: !lambda |-
+              puck_ir::list(root, 0, limit, true);
+    - action: ir_since
+      variables:
+        after_id: int
+      supports_response: only
+      then:
+        - api.respond:
+            data: !lambda |-
+              puck_ir::list(root, after_id, 8, false);
+    - action: ir_clear
+      variables:
+        boot_id: int
+      supports_response: only
+      then:
+        - api.respond:
+            data: !lambda |-
+              auto *h = puck_ir::history;
+              if (h && boot_id == int(h->boot)) h->clear();
+              else root["error"] = "boot_mismatch";
+              puck_ir::status(root);
+    - action: ir_replay
+      variables:
+        boot_id: int
+        capture_id: int
+        carrier_hz: int
+      supports_response: only
+      then:
+        - api.respond:
+            data: !lambda |-
+              if (!puck_ir::status(root)) return;
+              auto *h = puck_ir::history;
+              if (boot_id != int(h->boot)) { root["error"]="boot_mismatch"; return; }
+              auto *p = h->get(capture_id);
+              if (!p) { root["error"]="not_found"; return; }
+              if (carrier_hz < 20000 || carrier_hz > 60000) { root["error"]="invalid_carrier"; return; }
+              auto call = id(ir_tx).transmit();
+              auto *out = call.get_data();
+              out->set_carrier_frequency(carrier_hz);
+              for (int i=0; i<p->length; ++i) {
+                int32_t t = h->sample(*p,i);
+                if (t>0) out->mark(t);
+                else if (t<0 && i+1<p->length) out->space(-t);
+              }
+              call.perform();
+              root["submitted"]=capture_id;

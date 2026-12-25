@@ -1,0 +1,9 @@
+__pycache__/
+.venv/
+*.local.json
+*.local.json.tmp
+esphome/.esphome/
+esphome/secrets.yaml
+esphome/secrets.yml
+esphome/*.local.yaml
+*.bin
