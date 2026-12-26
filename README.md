@@ -4,21 +4,15 @@ Run a 466 × 466 LVGL control surface on Windows while the ESP32-P4 board is in 
 
 [Prioritized backlog and review findings](docs/backlog.md) · [Design and device survey](docs/design.md)
 
-<img src="docs/playing.png" width="48%" alt="Simulated Shield playback"> <img src="docs/scenes.png" width="48%" alt="Simulated scene picker">
-
 ## Try a source change
 
 Start the simulator and select **Scenes** → **Roku**. The mock Denon takes about 750 ms to change from **Media Player** to **CBL/SAT**. The dial names the requested player and shows the current input. Play and skip stay dim until the new input is confirmed. Early taps and keystrokes are discarded. Volume and mute still work while the receiver is on.
-
-![The dial waiting for the receiver to confirm the Roku input](docs/source-pending.png)
 
 As soon as the receiver confirms the input, the player clock starts. You can pause or skip while the worker finishes audio and plug settings. Try cycling **Plug B** to **lost** during playback. Its warning appears alongside the remaining time, and the other controls stay usable. If the receiver reading expires, the level, player details and time disappear. Tap the center to pick another scene.
 
 ## Try scene audio settings
 
 Launch `puck.exe` with the example configuration. Click the center of the dial and choose **Roku**. Watch the Denon input change to **CBL/SAT**. The simulator waits for that change, then applies **Low** compression and **Light** Dynamic Volume. Choose **Shield** to turn both off. Volume and mute carry over. Choosing a different scene cancels any pending adjustments.
-
-![Roku with the simulated receiver reporting its audio settings](docs/scene-audio.png)
 
 ## Rehearse a sequence without equipment
 
@@ -47,15 +41,11 @@ Launch `puck.exe` without flags. The lower-left button in the side panel cycles 
 3. Click the plug button twice to return to **Plug B normal**. Click **Retry scene**. The three-second countdown starts when the last plug reports off. Both must still report off in new reads at the deadline.
 4. Choose **Shield** during the countdown to cancel shutdown. To see an automatic retry, start shutdown with **Plug B stuck** and switch to **Plug B normal** after the first command. The next attempt finishes shutdown.
 
-![Missing second plug during shutdown](docs/scene-hold.png)
-
 The [standalone sequencer](modules/sequencer/README.md) compares the chosen scene with current readings on each timer tick. It stops once they match, so the physical remote can take over. The Windows simulation models independent TV power. Real HDMI-CEC behavior, outlet assignments and timing still need verification. Only the simulated room uses this sequencer.
 
 ## Try the Denon controls offline
 
 Run `.\build\Release\puck.exe --denon-demo` or `.\run.ps1 -DenonDemo` from the repo. In the unpacked Windows bundle use `.\puck.exe --denon-demo`. This mode needs no configuration, Home Assistant, network or hardware. It starts a simulated main zone at −45 dB with a **demo-only** ceiling of −30 dB. The separate `--denon` mode remains read-only.
-
-![Simulated Denon controls](docs/denon-demo.png)
 
 Click **Input**, **Sound mode**, **Compression** or **Dynamic Vol** to cycle the simulated receiver through its choices. The four rows show the last reported settings. The counter in the heading tracks requests. Switching inputs clears queued volume changes. This simulation lets you explore settings that may be unavailable together on real equipment.
 
@@ -266,7 +256,5 @@ The observer uses Windows certificate validation, rejects redirects, and permits
 - A timeout, lost connection, invalid response or temporary server error clears just that reading. The [observer module](modules/ha_observer/README.md) waits two seconds before the second attempt and four before the third. A successful read resets the count.
 - After three consecutive failures, click **Retry reads** or press **R** to restart only the stalled reads. Healthy entities continue updating. The aggregate plug count stays unknown if any configured switch is missing or stale.
 - A missing or mismatched entity ID stops requests for that entity. A rejected token, redirect or certificate error stops the session. Correct the connection settings and restart the observer for those cases. The retry button cannot override them.
-
-![The media player timed out while the Denon and LG readings are still fresh](docs/observer-retry.png)
 
 The observer reports normalized volume as a percentage, the receiver sound mode if supplied, TV source, optional player state and title, and plug count. It has no write path. The HA observer omits playback progress, input codec and HDMI diagnostics. The separate direct reader can show reported signal data. Real scene execution and hardware drivers are future work. The built-in font has limited coverage. Missing characters display as `?`. Long labels stay on one line and end in three dots.

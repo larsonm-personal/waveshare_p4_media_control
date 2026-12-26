@@ -1,6 +1,7 @@
 build/
 /out/
 /.vs/
+/docs/screenshots/
 /config.local.json
 /.env
 .venv/
