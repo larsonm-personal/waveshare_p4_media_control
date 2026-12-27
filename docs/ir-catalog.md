@@ -28,6 +28,29 @@ Leave the Shield on the Android TV / Bluetooth path. A remote that emits IR towa
 - **Denon frame length.** DNK-04-01 has 196 labels and 195 distinct frames. All 196 use 46 Pronto pairs, leaving 44 data pairs after a leader and trailer. The [Denon-K reference](https://hifi-remote.com/wiki/index.php/Denon-K) describes 48 data bits. Across the chosen Denon profiles 741 labels show **Check 44-bit frame**. This is a reason to compare with a capture. The importer leaves those pulses unchanged. Compare two short INFO captures and a second key against the database. Inspect leader, number of data pairs, repeats and the remote mode. If they disagree, use the learned frame and keep the discrepancy recorded.
 - **A misleading LG label.** In NEC-04, `power_on` has exactly the same waveform as `POWER TOGGLE`. Uppercase `POWER ON` and `POWER OFF` have distinct waveforms. Preserve exact spelling and compare actual effects from both initial states. Exclude the ambiguous alias from automatic use. Other aliases can be harmless, such as two names for a menu key.
 
+### Compare handset keys
+
+For REMOTE-06 through REMOTE-08 and IR-07, these are **catalog labels only** from the pinned snapshot. The [four-press report](../modules/closet_ir/README.md#compare-with-specific-catalog-keys) checks exact timing counts, warnings and aliases. Keep each receiver zone and handset mode separate.
+
+| Handset area | What the catalog can help test | Gap to check on the handset |
+| --- | --- | --- |
+| RC-1262 overlays | DNK-04-01 lists `INFO / OSD`, `RETURN / BACK`, `OPTION` and `GUI MENU / SETUP`. | Its directional labels specify NET/USB or iPod. Compare the general arrows and Enter in DNK-04-05 and DNK-04-07 separately. DNK-02-03 lists Page Up and Down. |
+| Receiver inputs and playback | DNK-04-01 lists BD, Game, Bluetooth and a shared VCR/DVR/Media Player label. DNK-04-07 lists Phono, Tuner, CD and USB. | Check the factory source ID. A NET/USB skip label says nothing about phone transport. Keep input, mute and level on the guarded receiver path. |
+| Modes, zones and presets | DNK-04-01 has Pure Direct, individual surround modes and five Quick Select labels. RC1120 has three Quick labels. | Neither inventory establishes the RC-1262's four sound-button cycles or preset levels. Keep Quick Select guarded, the side light local and Zone 2 out of main-zone trials. |
+| Panasonic disc menus | In PAN-B0-00, `TOP MENU/DIRECT NAV` shares a frame with `TITLE`. `MENU` shares a different frame with `MENU/PLAY LIST`. | No explicit Home or Pop-up label here. Test the UB420's separate keys and the UB450's combined key only on the matching model. `SUBTITLE OFF/ON` shares a frame with `ON/OFF`. |
+| LG navigation | In NEC-04, `ENTER` and `OK` share a frame. `RETURN` and `EXIT` also share a frame. `CC`, `CAPTION` and `CLOSED CAPTIONS` are one signal. | Check Back against Exit on the actual app. Wheel movement, the heart shortcut and long presses need separate observations. See [subtitle checks](button-actions.md#subtitle-controls). |
+
+The first mark and space give a quick way to distinguish a length discrepancy from an entirely different family. These examples all specify 38,029 Hz. Timings below exclude the last idle space.
+
+| Profile and label | Timing count | First mark / space (us) |
+| --- | ---: | ---: |
+| DNK-04-01, INFO / OSD or SLEEP | 91 | 3445 / 1736 |
+| DENON_RC1120_2, BTN SLEEP | 99 | 3445 / 1604 |
+| RC-896, RCVR STATUS | 31 | 263 / 763 |
+| Denon_RC-1075, Display | 31 | 316 / 736 |
+
+Even the two Sleep entries disagree on frame length. Preserve the difference until a physical capture explains it. Use reversible keys for the first trial.
+
 ## Guided identification with Beamhound
 
 Try `.\build\Release\puck.exe --ir-picker-demo` or `.\puck.exe --ir-picker-demo` in the Windows download. Choose **Start with Power > Sample Power > Sample Vol + > TV > Aster > Panel 100**. The fictional set has thirteen profiles, including a second name for Panel 100. Try **No such button**, **Skip question** or **Back**. The next question changes with the evidence. **Choose by brand** works without a handset.
@@ -61,6 +84,27 @@ cmake --build build --config Release --target ir_picker_data
 | OpenInfrared, four room shortcuts | 47 | 24 | 21 | 3 |
 
 The Flipper index includes 20 Denon, 52 LG, 48 Panasonic and one Roku profile across categories. The room conversion includes three Denon, nine LG, eight Panasonic and four Roku profiles with a recognized Power label. All three indexed Denon room profiles have no decoded buttons. A raw Power match is only a lead. Use the [two-button comparison](#match-two-learned-buttons) for a second opinion, especially on Denon. The original OpenInfrared finder still covers profiles with no Power button. These counts measure index coverage only.
+
+### Compare guided and four-press results
+
+For IR-14, the [standalone picker test](../modules/ir_picker/tests/picker_test.cpp) can answer the real picker from one generated handset. It takes the first matching label for each question. If a key is missing or the picker suggests a transmission, it opens the candidate list. It sends nothing. After building the room index above and `ir_picker_tests`, run from the checkout root on Windows.
+
+```powershell
+$picker = ".\build\modules\ir_picker\Release\ir_picker_tests.exe"
+& $picker --questions build/ir/picker Audio_and_Video_Receivers/Denon/DNK-04-01.ir
+& $picker --questions build/ir/picker DVD_Players/Panasonic/PAN-B0-00.ir
+& $picker --questions build/ir/picker TVs/LG/NEC-04.ir
+```
+
+All 24 indexed room profiles kept their original handset or decoded code set on the shortlist. A raw-only profile had to keep its own entry. The other 23 lacked indexed Power. For comparison, the four-press search used all 47 converted profiles with two synthetic presses per key, offset by -7 and +7 us. Both tests used the same catalog snapshot. The first answer below is always the simulated Power signal.
+
+| Example | Guided answers and results | Four-press result |
+| --- | --- | --- |
+| DNK-04-01 | 1 answer, Power On. DNK-04-01 and DNK-07-06 stayed separate as raw Power matches. | Power On and Info left DNK-04-01. Its frame warning still applies. |
+| PAN-B0-00 | 2 answers, Power toggle and Play. EUR511515A.DVD, PAN-B0-00 and Panasonic EUR511224.DVD remained. | Power toggle and Play left PAN-B0-00. |
+| NEC-04 | 3 answers, Power toggle, Info and Return. NEC-04 remained. | Power toggle and Info tied NEC-04 with LG_32LF650V. Swapping Info for Return kept that tie. |
+
+These are catalog comparisons. A physical run still needs independent presses, a second reversible key and a check of the actual handset labels. Keep the raw Denon cases unresolved until the length check passes.
 
 ### Filter by listed buttons
 

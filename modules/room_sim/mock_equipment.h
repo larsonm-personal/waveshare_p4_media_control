@@ -60,6 +60,7 @@ public:
         std::map<std::string, bool> outlets;
         std::string testId;
         PlugTest test{};
+        av::TvSource tvSource{};
     };
     Snapshot snapshot(const SceneSet& room) const;
     explicit MockEquipment(const SceneSet& room, TvLink tvLink = TvLink::independent,
@@ -109,6 +110,7 @@ private:
     void chooseInput(const std::string& input);
     void applyAudio();
     av::Power tv;
+    av::TvSource tvSource;
     std::vector<av::Power> outlets;
     denon::Reading avr{};
     double floorDb;

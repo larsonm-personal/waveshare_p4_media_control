@@ -13,6 +13,8 @@ ui::Page ui::pageFor(const Face& face) {
             wake.center = Key::wake;
         return {nullptr, wake};
     }
+    if (face.overlay)
+        return {[](const Paint& p, const Face& f, const TapMap&) { f.overlay->draw(p); }, {}};
     if (face.view == View::network && face.network)
         return networkPage(face);
     if (face.choiceList())
@@ -22,6 +24,8 @@ ui::Page ui::pageFor(const Face& face) {
             return settingsPage(face);
         return face.view == View::playback ? playbackPage() : observerPage(face);
     }
+    if (face.view == View::favorites)
+        return favoritesPage(face);
     if (face.view == View::scenes)
         return scenesPage(face);
     if (face.view == View::settings)
@@ -48,6 +52,7 @@ FaceView::FaceView(lv_obj_t* parent, int x, int y, OnPress callback)
     lv_obj_add_event_cb(widget, handle, LV_EVENT_PRESSED, this);
     lv_obj_add_event_cb(widget, handle, LV_EVENT_PRESSING, this);
     lv_obj_add_event_cb(widget, handle, LV_EVENT_RELEASED, this);
+    lv_obj_add_event_cb(widget, handle, LV_EVENT_PRESS_LOST, this);
     lv_obj_add_event_cb(widget, handle, LV_EVENT_DRAW_MAIN, this);
 }
 
@@ -67,6 +72,11 @@ bool sameItem(const Face& before, const Face& after, Key key) {
 } // namespace
 
 void FaceView::show(const Face& face) {
+    sync(face);
+    redraw();
+}
+
+void FaceView::sync(const Face& face) {
     // A timed menu can close while the finger is down. Never activate the
     // row that replaced it just because it has the same screen coordinates.
     if (listContact && (current.view != face.view || current.menu.source != face.menu.source ||
@@ -74,19 +84,40 @@ void FaceView::show(const Face& face) {
                         current.choices.title != face.choices.title || current.restore != face.restore ||
                         current.listRevision != face.listRevision || !sameItem(current, face, pending)))
         listContact = false;
-    if (!listContact || current.list.position() != face.list.position())
+    // An equipment slot can keep its key while its target changes.
+    if (homeContact && (current.homeScene != face.homeScene || face.view != View::home || face.overlay ||
+                        face.screen != Screen::awake))
+        homeContact = false;
+    if (!homeContact && (!listContact || current.list.position() != face.list.position()))
         pending = Key::none;
     current = face;
     page = ui::pageFor(current);
     if (page.taps.layout != ui::TapMap::Layout::list)
         listContact = false;
-    lv_obj_invalidate(widget);
+}
+
+void FaceView::redraw() {
+    if (current.overlay)
+        current.overlay->invalidate(widget);
+    else
+        lv_obj_invalidate(widget);
 }
 
 void FaceView::pointer(lv_event_code_t code, int x, int y) {
+    if (current.overlay) {
+        current.overlay->pointer(code, x, y);
+        redraw();
+        return;
+    }
     const Key key = page.taps.at(x, y);
     if (code == LV_EVENT_PRESSED) {
         listContact = page.taps.layout == ui::TapMap::Layout::list && ui::insideDial(x, y);
+        homeContact = current.homeScene && current.view == View::home && current.screen == Screen::awake &&
+                      !listContact;
+        if (homeContact) {
+            pending = key;
+            return;
+        }
         if (!listContact) {
             if (key != Key::none)
                 onPress(key);
@@ -97,6 +128,14 @@ void FaceView::pointer(lv_event_code_t code, int x, int y) {
         dragRemainder = 0;
         anchorY = y;
         pending = key;
+        return;
+    }
+    if (homeContact) {
+        if (code == LV_EVENT_RELEASED) {
+            homeContact = false;
+            if (key == pending && key != Key::none)
+                onPress(key);
+        }
         return;
     }
     if (!listContact)
@@ -138,6 +177,11 @@ void FaceView::pointer(lv_event_code_t code, int x, int y) {
 bool FaceView::gesture(int x, int y, int endX, int endY) {
     if (contact || !ui::insideDial(x, y))
         return false;
+    if (current.overlay) {
+        pointer(LV_EVENT_PRESSED, x, y);
+        pointer(LV_EVENT_RELEASED, endX, endY);
+        return true;
+    }
     const bool drag = std::abs(x - endX) > 10 || std::abs(y - endY) > 10;
     if (drag && page.taps.layout != ui::TapMap::Layout::list)
         return false;
@@ -179,12 +223,17 @@ void FaceView::handle(lv_event_t* event) {
     case LV_EVENT_PRESSED:
     case LV_EVENT_PRESSING:
     case LV_EVENT_RELEASED: {
-        view.contact = lv_event_get_code(event) != LV_EVENT_RELEASED;
+        // The release callback is still part of this physical touch.
+        view.contact = true;
         lv_point_t point;
         lv_indev_get_point(lv_event_get_indev(event), &point);
         view.pointer(lv_event_get_code(event), point.x - area.x1, point.y - area.y1);
+        view.contact = lv_event_get_code(event) != LV_EVENT_RELEASED;
         break;
     }
+    case LV_EVENT_PRESS_LOST:
+        view.cancelTouch();
+        break;
     case LV_EVENT_DRAW_MAIN: {
         const Paint p{lv_event_get_layer(event), area.x1 + ui::radius, area.y1 + ui::radius,
                       view.current.settings.theme};

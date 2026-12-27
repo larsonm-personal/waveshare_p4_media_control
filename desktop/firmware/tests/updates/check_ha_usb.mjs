@@ -56,22 +56,24 @@ function mount(expected, blank = empty) {
     assert.deepEqual(values(template), blank);
     return template;
 }
-function copy(files) {
-    sendFile(chip, Buffer.from(JSON.stringify(files)), "normal", "docs");
+function copy(files, fault) {
+    sendFile(chip, Buffer.from(JSON.stringify(files)), fault, "docs");
     see(/OTA state copied/);
+    if (fault === "readonly") assert.ok(board.serial.includes("OTA host read-only " + secret));
     if (files[secret]) assert.ok(drive().includes(files[secret]));
 }
-function eject(files, pattern = /OTA state wheelReview/) {
+function eject(files, { pattern = /OTA state wheelReview/, fault } = {}) {
     const before = nvs();
-    copy(files);
+    copy(files, fault);
     command("eject");
     see(pattern);
     wait(160);
     clean();
+    assert.doesNotMatch(board.serial, /OTA offer|OTA state installing/);
     assert.ok(nvs().equals(before), "An unapproved edit changed NVS");
 }
 function reject(files, reason) {
-    eject(files, reason);
+    eject(files, { pattern: reason });
     tap(233, 337);
 }
 function approve() {
@@ -80,8 +82,17 @@ function approve() {
 }
 
 try {
+    // Leave firmware files on the drive. Even an account edit with no changed
+    // values must end this handoff without offering an old update.
     mount(empty);
-    copy(pair);
+    sendFile(chip, Buffer.from("interrupted update"), "extra");
+    see(/OTA state copied/);
+    restart();
+    const blankAccount = mount(empty);
+    // A setup layout must never replace the account document during review.
+    eject({ [live]: "// No account change\n" + blankAccount }, { pattern: /OTA state menu/ });
+    mount(empty);
+    copy(pair, "readonly");
     restart(); // Never import an interrupted copy.
     for (const sample of tokenCases) {
         mount(empty);
@@ -98,7 +109,7 @@ try {
     mount(empty);
     reject({ ...pair, "room.jsonc": "{}" }, /OTA error Save settings separately/);
     mount(empty);
-    eject(pair);
+    eject(pair, { fault: "readonly" });
     tap(145, 347);
     mount(empty);
     eject(pair);

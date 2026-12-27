@@ -9,7 +9,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from desktop.remotes.artwork import check_image
+from desktop.remotes.artwork import check_image, prepare_artwork
 from desktop.remotes.catalog import PROFILES, load, preview
 from desktop.remotes.trace import trace
 
@@ -42,6 +42,33 @@ class Database(unittest.TestCase):
                     "key-" + b["id"]: " ".join(f"{x},{y}" for x, y in b["polygon"]) for b in p["buttons"]
                 }
                 self.assertEqual(painted, regions)
+
+    def test_app_buttons_and_their_captions_leave_together(self):
+        lg = {"netflix", "prime", "disney", "lg_channels"}
+        shortcuts = {
+            "lg-ai-mr26ga-us": lg | {"news", "youtube"},
+            "lg-mr23gn-us": lg | {"sling", "alexa"},
+            "panasonic-n2qayb001206": {"netflix"},
+            "shield-2019": {"netflix"},
+        }
+        for profile in load(CHECKER, PROFILES):
+            name = profile["id"]
+            with self.subTest(profile=name):
+                svg = (PROFILES / name / "face.svg").read_bytes()
+                hidden = shortcuts.get(name, set())
+                original = {key["id"]: key for key in profile["buttons"]}
+                layout, data = prepare_artwork(profile, svg, hide_app_buttons=True)
+                self.assertEqual({key["id"] for key in layout["buttons"]}, original.keys() - hidden)
+                art = check_image(layout["image"], data)
+                self.assertEqual(
+                    {node.get("id") for node in art.findall(".//{*}polygon")},
+                    {"key-" + key for key in original.keys() - hidden},
+                )
+                labels = {"".join(node.itertext()).casefold() for node in art.findall(".//{*}text")}
+                for key in hidden:
+                    self.assertNotIn(original[key]["label"].casefold(), labels)
+                self.assertEqual(data == svg, not hidden)
+                self.assertEqual(prepare_artwork(profile, svg, hide_app_buttons=False), (profile, svg))
 
     def test_embedded_rasters_and_linked_resources_are_not_vector_art(self):
         for element in (

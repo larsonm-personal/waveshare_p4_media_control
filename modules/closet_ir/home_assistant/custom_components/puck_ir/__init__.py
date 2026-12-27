@@ -2,6 +2,8 @@
 
 from homeassistant.auth.permissions.const import POLICY_CONTROL
 from homeassistant.components import infrared
+from homeassistant.const import STATE_UNAVAILABLE, __version__
+from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import HomeAssistantError
 
 DOMAIN = "puck_ir"
@@ -20,6 +22,27 @@ async def async_setup(hass, config):
     """Only the local operator can install waveforms and assign them to emitters."""
     packs = config[DOMAIN]
 
+    async def can_control(call, entity):
+        user = await hass.auth.async_get_user(call.context.user_id)
+        return user is not None and user.permissions.check_entity(entity, POLICY_CONTROL)
+
+    async def list_commands(call):
+        """List names for one authorized emitter without constructing or sending a frame."""
+        entity = call.data.get("entity_id")
+        if not isinstance(entity, str) or call.context.user_id is None or not await can_control(call, entity):
+            return {"error": "denied"}
+        if entity not in infrared.async_get_emitters(hass):
+            return {"error": "not_emitter"}
+        if entity not in packs:
+            return {"error": "no_pack"}
+        state = hass.states.get(entity)
+        return {
+            "entity_id": entity,
+            "ha_version": __version__,
+            "unavailable": state is None or state.state == STATE_UNAVAILABLE,
+            "devices": {device: sorted(keys) for device, keys in packs[entity].items()},
+        }
+
     async def send(call):
         data = call.data
         try:
@@ -27,11 +50,12 @@ async def async_setup(hass, config):
             signal = packs[entity][data["device"]][data["command"]]
         except (KeyError, TypeError):
             raise HomeAssistantError("No such key on this IR emitter") from None
-        if call.context.user_id is not None:
-            user = await hass.auth.async_get_user(call.context.user_id)
-            if user is None or not user.permissions.check_entity(entity, POLICY_CONTROL):
-                raise HomeAssistantError("IR control denied")
+        if call.context.user_id is not None and not await can_control(call, entity):
+            raise HomeAssistantError("IR control denied")
         await infrared.async_send_command(hass, entity, Frame(signal), call.context)
 
+    hass.services.async_register(
+        DOMAIN, "list_commands", list_commands, supports_response=SupportsResponse.ONLY
+    )
     hass.services.async_register(DOMAIN, "send_command", send)
     return True

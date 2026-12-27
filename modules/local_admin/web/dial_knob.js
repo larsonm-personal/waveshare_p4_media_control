@@ -15,8 +15,7 @@ function dialKnob(dial, onStep, onGrab) {
         const steps = Math.round(degrees / 6) - before;
         if (steps) onStep(steps, "turn");
     }
-    function angle(event) {
-        const rect = dial.getBoundingClientRect();
+    function angle(event, rect) {
         const x = event.clientX - rect.left - rect.width / 2;
         const y = event.clientY - rect.top - rect.height / 2;
         // Re-anchor after a shortcut through the hub. The angle there is ambiguous.
@@ -29,23 +28,29 @@ function dialKnob(dial, onStep, onGrab) {
     rim.onpointerdown = (event) => {
         if (drag || !event.isPrimary || event.button !== 0) return;
         rim.setPointerCapture(event.pointerId);
-        drag = { id: event.pointerId, previous: angle(event) };
+        const rect = dial.getBoundingClientRect();
+        drag = { id: event.pointerId, rect, previous: angle(event, rect) };
         rim.classList.add("turning");
         onGrab();
     };
-    function move(event) {
-        const current = angle(event),
+    function deltaAngle(event) {
+        const current = angle(event, drag.rect),
             previous = drag.previous;
         drag.previous = current;
-        if (previous === null || current === null) return;
+        if (previous === null || current === null) return 0;
         // Add the shortest signed arc, including across the -pi / +pi seam.
         const delta = current - previous;
-        rotate((Math.atan2(Math.sin(delta), Math.cos(delta)) * 180) / Math.PI);
+        return Math.atan2(Math.sin(delta), Math.cos(delta));
+    }
+    function move(event) {
+        // Preserve full turns but update the CSS and input queue once per event.
+        let radians = 0;
+        for (const sample of event.getCoalescedEvents?.() || []) radians += deltaAngle(sample);
+        radians += deltaAngle(event);
+        if (radians) rotate((radians * 180) / Math.PI);
     }
     rim.onpointermove = (event) => {
-        if (drag?.id !== event.pointerId) return;
-        for (const sample of event.getCoalescedEvents?.() || []) move(sample);
-        move(event);
+        if (drag?.id === event.pointerId) move(event);
     };
     rim.onpointerup = (event) => {
         if (drag?.id !== event.pointerId) return;

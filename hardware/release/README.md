@@ -28,6 +28,12 @@ The test also erases the first sector of each virtual app. After the bootloader 
 
 The temporary keys and test packages are discarded. The unsigned intermediate in `hardware/build-release` is unsuitable for installation. Ignore the generic flash command printed by IDF.
 
+## Check an existing board build offline
+
+From the repository root in the IDF environment, run `python -B -m unittest discover -s hardware/release/tests`. These tests use the existing `hardware/build-release` artifacts without rebuilding, flashing or running a simulator. They check the [serial package](tests/test_bundle.py) with disposable keys and the [USB drive budget](../../docs/firmware-updates.md#usb-drive-mode) with a full 4 MiB file.
+
+For FW-04, the [packager](build.py) checks ESP-IDF's component inputs before signing. It rejects sources from `tests/board` and the four embedded test files in [board.cmake](../../tests/board/board.cmake), including the SDK example certificates and key. The [regression tests](tests/test_board_inputs.py) also check the unsigned app for the public test network name, password hash and loopback message. These checks cover known fixtures. Listener behavior still needs verification on a physical board.
+
 ## Build with your own key
 
 The application uses [ESP-IDF signed updates without hardware Secure Boot](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32p4/security/secure-boot-v2.html#signed-app-verification-without-hardware-secure-boot). The first signed application establishes which public key the next update must match. Physical access to flash is a separate trust boundary. This profile leaves hardware Secure Boot and flash encryption disabled and does not provision eFuses.
@@ -66,7 +72,13 @@ The verifier checks image structure, the [embedded descriptors](https://docs.esp
 
 ## Inspect the serial package
 
-Extract the ZIP into an empty folder. Check its `SHA256SUMS` for copy errors and verify `media_puck.bin` independently using the trusted public key. The signature covers the application only. Keep the whole ZIP in trusted storage.
+Use the activated ESP-IDF environment and your trusted public key to inspect a saved serial ZIP before extracting it. The [package reader](bundle.py) checks the file inventory, sizes, `SHA256SUMS`, bootloader image, partition table, fresh slot selection data, exact recovery instructions and application signature. It lists the four write ranges without opening a serial port or writing files. The signature covers the application only. Keep the whole ZIP in trusted storage.
+
+```powershell
+python -B -m hardware.release.bundle .\recovery-serial.zip --public-key $public
+```
+
+Compare the reported application identity and whole-file hash with the matching standalone release. This build expects all seven [partition entries](../partitions.csv), including the 256 KiB remote store. A six-entry table requires a new board build. Extract a checked package into an empty directory only when needed.
 
 | Offset | File | Purpose |
 | --- | --- | --- |
@@ -75,6 +87,12 @@ Extract the ZIP into an empty folder. Check its `SHA256SUMS` for copy errors and
 | `0x1d000` | `ota_data_initial.bin` | Reset slot selection |
 | `0x20000` | `media_puck.bin` | Signed application in the first slot |
 
-The extracted `flash_args` uses paths relative to that folder. It deliberately omits NVS and the update volume. A merged image would fill gaps with erased bytes and could wipe saved settings. The serial package resets boot selection and writes the first slot, so reserve it for initial setup or recovery.
+The extracted `flash_args` uses paths relative to that folder. It deliberately omits NVS, PHY data, the second application slot, the update volume and the remote store. A merged image would fill gaps with erased bytes and could wipe saved settings. The serial package resets boot selection and writes the first slot, so reserve it for initial setup or recovery.
+
+### Check an existing board build offline
+
+For BOARD-01 and FW-03, use `python -B -m unittest hardware.release.tests.test_bundle` after building the board profile. These [tests](tests/test_bundle.py) reuse the unsigned files in `hardware/build-release`, sign a temporary copy with a disposable key and check the package and its four ranges. They need no emulator, board or personal signing key. The temporary merged binary is for checking offsets only.
+
+The offline rehearsal used ESP-IDF 6.1, Waveshare boards 0.3.9, ESP Board Manager 0.7.5, esp-extconn 0.3.3, LVGL 9.5.0, esp_lvgl_adapter 0.7.3, espp/usb_device 1.6.0 and esp_tinyusb 3.0.1. Both image headers targeted ESP32-P4 v3.1 through v3.99 with 32 MB flash. The bootloader occupied 22,416 of 24,576 bytes. The signed application occupied 2,822,144 of 4,194,304 bytes. No physical boot or USB behavior is established by these checks.
 
 Before flashing anything, verify the actual board revision, 32 MB flash, backup and serial download path in [BOARD-01](../../docs/backlog.md#physical-puck). Physical recovery, the USB orientations and a real upload still need board checks in [FW-03 to FW-05](../../docs/backlog.md#firmware-updates).

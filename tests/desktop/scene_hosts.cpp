@@ -22,9 +22,9 @@ static bool noOutputSince(const std::vector<std::string>& log, std::size_t count
 static void compressionButtons() {
     using denon::Compression;
     auto wheel = factoryDial();
-    wheel.setEquipmentButton(0, {equipment_button::ChooseCompression{}, ""});
-    wheel.setEquipmentButton(1, {Compression::medium, ""});
-    wheel.setEquipmentButton(3, {Compression::off, "Movie"});
+    wheel.setHomeButton(0, equipment_button::Button{equipment_button::ChooseCompression{}, ""});
+    wheel.setHomeButton(1, equipment_button::Button{Compression::medium, ""});
+    wheel.setHomeButton(3, equipment_button::Button{Compression::off, "Movie"});
     std::vector<std::string> lines;
     DemoDial dial(puck::OutputLog([&](const auto& line) { lines.push_back(line); }), 0,
                   MockPlayer::Clock::fixed, nullptr, wheel);
@@ -196,6 +196,26 @@ static void savingDisplay() {
     CHECK(!flash.record && !reboot.face.settings.elapsed && !reboot.worker.pending());
 }
 
+static void sceneHome() {
+    auto config = factoryDial();
+    config.byScene["shield"].center = Key::pauseOnly;
+    config.byScene["roku"].ring[1] = Key::none;
+    DemoDial dial({}, 0, MockPlayer::Clock::fixed, nullptr, std::move(config));
+    const auto& face = dial.face;
+    CHECK(face.homeScene == "shield" && face.pages.home.center == Key::pauseOnly);
+    CHECK(roomEvent(dial, "n", 1));
+    dial.tick(1);
+    CHECK(face.homeScene == "" && face.pages.home.center == Key::play);
+    CHECK(roomEvent(dial, "i", 2));
+    CHECK(roomEvent(dial, "n", 3));
+    dial.tick(128);
+    CHECK(face.homeScene == "roku" && face.pages.home.ring[1] == Key::none);
+    dial.press(Key::scenes, 140);
+    dial.press(Key::scene2, 141);
+    dial.tick(142);
+    CHECK(face.homeScene == "" && face.pages.home.ring[1] == Key::next);
+}
+
 static void roomFeedback() {
     DemoDial dial;
     Room windows(parseConfig(factorySettings()));
@@ -268,6 +288,7 @@ int main() try {
     compressionButtons();
     runningClock();
     savingDisplay();
+    sceneHome();
     roomFeedback();
     tvLinkDuringReconnect();
     std::vector<std::string> windows, firmware;

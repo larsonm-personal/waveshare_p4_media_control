@@ -1,47 +1,63 @@
 #include "puck.h"
 #include <algorithm>
 #include <cstdlib>
-#include <initializer_list>
+#include <vector>
 
 namespace puck {
 namespace {
-Millis nextTimer(Millis current, std::initializer_list<Millis> choices, Millis min, Millis max) {
-    const auto valid = [=](Millis value) { return value >= min && value <= max; };
-    auto next = std::find_if(choices.begin(), choices.end(),
-                             [&](Millis value) { return valid(value) && value > current; });
-    if (next == choices.end())
-        next = std::find_if(choices.begin(), choices.end(), valid);
-    return next == choices.end() ? current : *next;
+// Include the value at the start of this edit without changing the page.
+// Only the next higher choice and the first valid wrap target are needed.
+bool cycleTimer(Millis& current, Millis& start, const std::vector<int>& choices, Millis unit, Millis minimum,
+                Millis maximum) {
+    if (!start)
+        start = current;
+    Millis first = 0, next = 0;
+    const auto consider = [&](Millis value) {
+        if (value < minimum || value > maximum)
+            return;
+        if (!first || value < first)
+            first = value;
+        if (value > current && (!next || value < next))
+            next = value;
+    };
+    consider(start);
+    for (int value : choices)
+        consider(value * unit);
+    const auto selected = next ? next : first;
+    if (!selected || selected == current)
+        return false;
+    current = selected;
+    return true;
 }
-} // namespace
 
-void Settings::cycle(Key option) {
-    constexpr Millis second = 1000, minute = 60 * second, hour = 60 * minute;
+bool cycleSetting(Face& face, Key option) {
+    auto& settings = face.settings;
+    const auto& menu = face.pages.content().settings;
     switch (option) {
     case Key::screenTimeout:
-        darkAfter =
-            nextTimer(darkAfter, {15 * second, 30 * second, minute, 2 * minute, 5 * minute}, 0, sleepAfter);
-        break;
+        return cycleTimer(settings.darkAfter, face.timerStarts.screen, menu.screenSeconds, 1000, 0,
+                          settings.sleepAfter);
     case Key::sleepTimeout:
-        sleepAfter = nextTimer(sleepAfter, {15 * minute, 30 * minute, hour, 2 * hour, 4 * hour, 8 * hour},
-                               darkAfter, 24 * hour);
-        break;
+        return cycleTimer(settings.sleepAfter, face.timerStarts.sleep, menu.sleepMinutes, 60000,
+                          settings.darkAfter, 24 * 3600000);
     case Key::timeDisplay:
-        elapsed = !elapsed;
+        settings.elapsed = !settings.elapsed;
         break;
     case Key::volumeTicks:
-        volumeRing = !volumeRing;
+        settings.volumeRing = !settings.volumeRing;
         break;
     case Key::audioInfo:
-        showAudio = !showAudio;
+        settings.showAudio = !settings.showAudio;
         break;
     case Key::videoInfo:
-        showVideo = !showVideo;
+        settings.showVideo = !settings.showVideo;
         break;
     default:
-        break;
+        return false;
     }
+    return true;
 }
+} // namespace
 
 void ListWindow::scrollPixels(int pixels) {
     const int top = std::clamp(position() + pixels, 0, limit());
@@ -124,11 +140,14 @@ void Face::openPage(View next) {
         history.clear();
     if (next == view)
         return;
+    if (next == View::settings)
+        timerStarts = {};
     // Revisiting a page closes the loop instead of stacking duplicate entries.
     const auto previous = std::find(history.begin(), history.end(), next);
     if (previous != history.end())
         history.erase(previous, history.end());
-    else if (next != View::home && (view == View::scenes || view == View::settings || view == View::keypad))
+    else if (next != View::home && (view == View::favorites || view == View::scenes ||
+                                    view == View::settings || view == View::keypad))
         history.push_back(view);
     view = next;
 }
@@ -143,6 +162,9 @@ bool Face::displayKey(Key key) {
         break;
     case Key::settings:
         openPage(View::settings);
+        break;
+    case Key::favorites:
+        openPage(View::favorites);
         break;
     case Key::networkInfo:
         if (view != View::settings || !network)
@@ -164,20 +186,12 @@ bool Face::displayKey(Key key) {
             return false;
         list.scroll(key == Key::scrollUp ? -1 : 1);
         break;
-    case Key::screenTimeout:
-    case Key::sleepTimeout:
-    case Key::timeDisplay:
-    case Key::volumeTicks:
-    case Key::audioInfo:
-    case Key::videoInfo:
-        if (view != View::settings)
+    default:
+        if (view != View::settings || !cycleSetting(*this, key))
             return false;
-        settings.cycle(key);
         if (displaySave != DisplaySave::hidden)
             displaySave = DisplaySave::ready;
         break;
-    default:
-        return false;
     }
     return true;
 }

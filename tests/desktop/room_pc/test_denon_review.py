@@ -39,6 +39,17 @@ class DenonReviewTests(RoomTest):
         self.assertNotIn("muted", events[10]["denon"])
         self.assertEqual(events[-1]["denon"], {"on": False})
 
+    def test_heos_review_keeps_only_timed_playback_fields(self):
+        event = {"at_ms": 250, "state": "PLAYING", "source_id": 7, "position_ms": 0}
+        row = {"at_ms": 120, "read_ms": 20, "zone": {"on": True, "input": "BT"}}
+        row["heos"] = [{**event, "artist": "private", "title": "private", "player_id": 42}]
+        [reading] = denon_review.decode(json.dumps(row).encode())
+        self.assertEqual(reading["heos"], [event])
+        self.assertNotIn("heos", reading["denon"])
+        row["heos"] = [{"state": "PLAYING"}]
+        with self.assertRaises(SettingsError):
+            denon_review.decode(json.dumps(row).encode())
+
     def test_late_and_invalid_observations(self):
         path = self.path / "late.local.jsonl"
         late = {"at_ms": 6500, "read_ms": 6100, "zone": {"on": True, "input": "BD"}}

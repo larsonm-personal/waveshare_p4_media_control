@@ -154,7 +154,10 @@ void start(lv_display_t* display, sim::DemoDial& dial, trial::WheelStore& storag
     webmin::display.snapshot = &snapshot;
     webmin::display.live = &face;
     webmin::display.receiver = &dial.devices.receiver();
-    webmin::display.vectors = puck::dialVectors(snapshot);
+    const auto now = static_cast<puck::Millis>(esp_timer_get_time() / 1000);
+    const auto state = sim::buttonState(dial.worker, dial.devices.receiver(), now);
+    const puck::HomePreview preview{dial.defaults, state, dial.worker.goals, now, false};
+    webmin::display.vectors = puck::dialVectors(snapshot, preview, &dial.defaults);
     const auto& theme = face.settings.theme;
     // This local overlay is outside the shared face and its tap map.
     stopSharing = lv_button_create(lv_display_get_screen_active(display));

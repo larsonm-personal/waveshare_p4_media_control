@@ -19,6 +19,18 @@ constexpr Option compression[] = {
     {"Off", "OFF"}, {"Low", "LOW"}, {"Medium", "MID"}, {"High", "HI"}, {"Auto", "AUTO"}};
 constexpr Option leveling[] = {{"Off", "OFF"}, {"Light", "LIT"}, {"Medium", "MED"}, {"Heavy", "HEV"}};
 
+// Setup has discrete commands. Never infer a toggle from the last key pressed.
+constexpr Option menuKeys[] = {{"up", "CUP"},
+                               {"down", "CDN"},
+                               {"left", "CLT"},
+                               {"right", "CRT"},
+                               {"select", "ENT"},
+                               {"back", "RTN"},
+                               {"option", "OPT"},
+                               {"info", "INF"},
+                               {"setup_open", "MEN%20ON"},
+                               {"setup_close", "MEN%20OFF"}};
+
 template <class Enum, size_t N> Option option(const Option (&list)[N], Enum value) {
     const auto index = static_cast<size_t>(value);
     return index < N ? list[index] : Option{"", ""};
@@ -86,6 +98,10 @@ std::optional<Input> inputFromName(std::string_view source) {
     return {};
 }
 
+std::optional<Command> parseMenuKey(std::string_view key) {
+    return selection<MenuKey>(menuKeys, key);
+}
+
 std::optional<Command> parseSetting(std::string_view key, std::string_view value) {
     if (key == "input") {
         if (auto input = inputFromName(value))
@@ -116,6 +132,8 @@ std::optional<std::string> commandPath(const Command& command) {
     if (auto m = std::get_if<SetMute>(&command))
         return m->muted ? "/goform/formiPhoneAppMute.xml?1+MuteOn"
                         : "/goform/formiPhoneAppMute.xml?1+MuteOff";
+    if (auto key = std::get_if<MenuKey>(&command))
+        return direct("MN", option(menuKeys, *key).code);
     if (auto i = std::get_if<Input>(&command))
         return direct("SI", option(inputs, *i).code);
     if (auto m = std::get_if<SoundMode>(&command))

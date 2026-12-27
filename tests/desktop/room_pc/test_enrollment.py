@@ -19,12 +19,19 @@ from desktop.room_pc.errors import Problem
 from desktop.room_pc.paths import READER
 from desktop.room_pc.storage.credentials import seal
 from desktop.room_pc.storage.profile import Profile
-from modules import android_tv
+from modules import android_tv, lg_webos
 from modules.android_tv.tests.peer import AndroidTVPeer
 
 TV = "192.168.1.3"
 SHIELD = "192.168.1.4"
 HA = {"origin": "https://192.168.1.5:8123", "token": "fixture"}
+
+
+async def subscribed_tv(host, key, observe):
+    reading = lg_webos.Reading(model=key, power="Active", on=True)
+    session = SimpleNamespace(host=host, connected=True, snapshot=lambda: reading)
+    observe({"on": True, "model": key}, session)
+    await asyncio.Future()
 
 
 class PairingApi(RoomTest):
@@ -58,10 +65,7 @@ class EnrollmentTests(PairingApi):
         self.profile.set("tv", saved)
         self.profile.set("denon", {"host": "192.168.1.10", "model": "AVR"})
         waiting, retrying, late, approve = (asyncio.Event() for _ in range(4))
-
-        async def read_tv(host, key, observe):
-            observe({"on": True, "model": key}, host)
-            await asyncio.Future()
+        self.addCleanup(late.set)  # Release the simulated late reply even if an assertion fails.
 
         async def pair_tv(host):
             if host == "192.168.1.6":
@@ -78,7 +82,7 @@ class EnrollmentTests(PairingApi):
 
         watch = self.room.monitor
         with (
-            patch.object(devices, "read_tv", read_tv),
+            patch.object(devices, "read_tv", subscribed_tv),
             patch.object(devices, "pair_tv", pair_tv),
             patch.object(devices, "receiver", return_value={"on": False}) as receiver,
         ):
@@ -104,7 +108,7 @@ class EnrollmentTests(PairingApi):
                 self.assertEqual(Profile(self.path).data["tv"], saved)
                 self.assertIs(watch.tasks["tv"], original)
                 self.assertFalse(original.done())
-                self.assertEqual(self.room.devices.tv, TV)
+                self.assertEqual(self.room.devices.tv.host, TV)
                 self.assertEqual(self.room.devices.readings()["tv"]["model"], "saved")
 
                 approve.set()
@@ -112,7 +116,7 @@ class EnrollmentTests(PairingApi):
                 await asyncio.sleep(0)
                 self.assertTrue(original.cancelled())
                 self.assertEqual(receiver.await_count, 2)
-                self.assertEqual(self.room.devices.tv, "192.168.1.7")
+                self.assertEqual(self.room.devices.tv.host, "192.168.1.7")
                 self.assertEqual(Profile(self.path).data["tv"]["model"], "replacement")
 
     async def test_local_cancel_interrupts_wait_and_does_not_revoke_webmin(self):
@@ -198,13 +202,9 @@ class EnrollmentTests(PairingApi):
                 raise Problem("Unreachable")
             return await denon.receiver(hosts[host], expected)
 
-        async def tv(host, _key, observe):
-            observe({"on": True}, host)
-            await asyncio.Future()
-
         with (
             patch.object(devices, "receiver", read),
-            patch.object(devices, "read_tv", tv),
+            patch.object(devices, "read_tv", subscribed_tv),
             patch.object(discovery, "scan", return_value=(rows, [])),
         ):
             watch = self.room.monitor

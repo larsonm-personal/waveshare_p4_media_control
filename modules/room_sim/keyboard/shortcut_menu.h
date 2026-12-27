@@ -6,13 +6,20 @@
 #include <map>
 
 namespace sim {
+// These are display choices, never executable commands.
+struct HandsetChoice {
+    std::string id, label, assignment;
+};
+using HandsetMenu = std::map<std::string, std::vector<HandsetChoice>>;
+
 // One editor for touch, the wheel and Webmin. A draft has no equipment
 // callback. Its only side effect is a confirmed settings write.
 class ShortcutMenu {
 public:
+    using LoadKeys = std::function<HandsetMenu()>;
     using Save = std::function<bool(const page_config::Shortcuts&)>;
     void configure(puck::Face& face, const SceneSet& room, const page_config::Shortcuts& shortcuts, Save save,
-                   bool canListen = true);
+                   bool canListen = true, LoadKeys loadKeys = {});
     bool press(puck::Face& face, puck::Key key, puck::Millis now);
     bool capture(puck::Face& face, page_config::Trigger trigger);
     void control(puck::Face& face, bool down, puck::Millis now);
@@ -43,6 +50,10 @@ private:
         std::vector<page_config::HomeButton> items;
     };
     std::vector<Category> actions;
+    LoadKeys loadHandsets;
+    HandsetMenu handsets;
+    const HandsetChoice* choice(const page_config::HandsetPress& ref) const;
+    void addHandsets(const puck::Face& face);
     std::array<std::string, 4> sceneLabels;
     std::map<std::string, std::string> switchNames, sceneNames;
     std::string describe(const page_config::HomeButton& binding) const;

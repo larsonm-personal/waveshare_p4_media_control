@@ -10,6 +10,24 @@ namespace {
 using Json = nlohmann::json;
 using puck::ui::Readout;
 
+void readTimeouts(Json& page, const char* name, std::vector<int>& choices, int maximum) {
+    if (!page.contains(name))
+        return;
+    const auto& values = page.at(name);
+    const std::string path = std::string("pages.settings.") + name;
+    if (!values.is_array() || values.empty())
+        throw std::runtime_error("Expected a nonempty list at " + path);
+    choices.clear();
+    for (const auto& value : values) {
+        const int previous = choices.empty() ? 0 : choices.back();
+        if (!value.is_number_integer() || value <= previous || value > maximum)
+            throw std::runtime_error("Use increasing whole numbers from 1 to " + std::to_string(maximum) +
+                                     " at " + path + "[" + std::to_string(choices.size()) + "]");
+        choices.push_back(value.get<int>());
+    }
+    page.erase(name);
+}
+
 void readBox(const Json& value, Readout& slot, const std::string& path) {
     if (value == false) {
         slot.width = 0;
@@ -97,6 +115,13 @@ template <class Content> void visit(Json& doc, Content& layout) {
     f.field("play", h.play);
     f.field("pause", h.pause);
 
+    f.open("favorites");
+    auto& favorites = layout.favorites;
+    f.field("heading", favorites.heading);
+    f.field("notice", favorites.notice);
+    f.field("title", favorites.title);
+    f.field("back", favorites.back);
+
     f.open("playback");
     auto& p = layout.playback;
     f.field("observer", p.observer);
@@ -130,6 +155,40 @@ template <class Content> void visit(Json& doc, Content& layout) {
     f.field("zone", layout.step.zone);
     f.field("status", layout.step.status);
 
+    f.open("handset");
+    f.field("back", layout.handset.back);
+    f.field("title", layout.handset.title);
+    f.open("handsets");
+    f.field("back", layout.handsets.back);
+    f.field("missing", layout.handsets.missing);
+
+    f.open("network");
+    auto& n = layout.network;
+    f.field("heading", n.heading);
+    f.field("wifi", n.wifi);
+    f.field("signal", n.signal);
+    f.field("checking", n.checking);
+    f.field("ssid", n.ssid);
+    f.field("ip", n.ip);
+    f.field("top_rule", n.top_rule);
+    f.field("off", n.off);
+    f.field("hint", n.hint);
+    f.field("instructions", n.instructions);
+    f.field("webmin", n.webmin);
+    f.field("login", n.login);
+    f.field("bottom_rule", n.bottom_rule);
+    f.field("build", n.build);
+    f.field("title", n.title);
+    f.field("wireless", n.wireless);
+    f.field("waiting", n.waiting);
+    f.field("disconnected", n.disconnected);
+    f.field("address", n.address);
+    f.field("no_address", n.no_address);
+    f.field("disabled", n.disabled);
+    f.field("open", n.open);
+    f.field("sign_in", n.sign_in);
+    f.field("back", n.back);
+
     f.open("settings");
     auto& s = layout.settings;
     f.field("screen", s.screen);
@@ -151,6 +210,25 @@ template <class Content> void visit(Json& doc, Content& layout) {
 
 void readContent(Json& doc, puck::PageContent& layout) {
     visit(doc, layout);
+    auto& picker = doc["handsets"];
+    if (picker.contains("roles")) {
+        const auto& roles = picker.at("roles");
+        if (!roles.is_object())
+            throw std::runtime_error("Expected an object at pages.handsets.roles");
+        for (const auto& [name, role] : roles.items()) {
+            const auto& names = puck::handsetRoles;
+            const auto it = std::find(names.begin(), names.end(), name);
+            const auto path = "pages.handsets.roles." + name;
+            if (it == names.end() || role.size() != 2 || !role.contains("label") || !role.contains("icon"))
+                throw std::runtime_error("Expected a handset label and icon at " + path);
+            const auto& icon = role.at("icon");
+            if (icon != "volume" && icon != "image" && icon != "video" && icon != "play")
+                throw std::runtime_error("Unknown icon at " + path + ".icon");
+            layout.handsets.roles[it - names.begin()] = {caption(role.at("label"), path + ".label"),
+                                                         icon.get<std::string>()};
+        }
+        picker.erase("roles");
+    }
     for (auto& [name, page] : doc.items()) {
         for (const char* group : {"captions", "readouts"}) {
             if (!page.contains(group))
@@ -160,12 +238,22 @@ void readContent(Json& doc, puck::PageContent& layout) {
             page.erase(group);
         }
     }
+    readViewer(doc["handset"], layout.handset);
     readList(doc["settings"], "pages.settings", layout.settings);
+    readTimeouts(doc["settings"], "screen_seconds", layout.settings.screenSeconds, 3600);
+    readTimeouts(doc["settings"], "sleep_minutes", layout.settings.sleepMinutes, 1440);
 }
 
 void writeContent(Json& doc, const puck::PageContent& content) {
     visit(doc, content);
+    for (size_t i = 0; i < puck::handsetRoles.size(); ++i) {
+        const auto& role = content.handsets.roles[i];
+        doc["handsets"]["roles"][puck::handsetRoles[i]] = {{"label", role.label}, {"icon", role.icon}};
+    }
+    doc["handset"]["regions"] = writeViewer(content.handset);
     doc["settings"]["list"] = writeList(content.settings);
+    doc["settings"]["screen_seconds"] = content.settings.screenSeconds;
+    doc["settings"]["sleep_minutes"] = content.settings.sleepMinutes;
     for (size_t i = 0; i < content.menus.size(); ++i)
         doc.at("menus").at(i)["list"] = writeList(content.menus[i]);
 }

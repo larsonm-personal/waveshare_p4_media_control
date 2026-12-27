@@ -14,11 +14,27 @@ using Json = nlohmann::json;
 
 void Dial::applyKey(Key key) {
     auto& result = pending;
+    if (key == Key::fullRemote || handsetSlot(key) < handsetKeys.size()) {
+        if (face.homeAction(key) != Key::none) {
+            panel.open(key);
+            face.overlay = &panel;
+        }
+        return;
+    }
     if (face.displayKey(key))
         return;
     auto sendToPlayer = [&](const char* command) {
         playerKey = key;
         result["action"] = {{"device", route.device}, {"key", command}, {"routed", true}};
+        if (checkTvInput)
+            result["action"]["check_tv_input"] = true;
+        if (const auto pad = irKeypads.find(route.player); pad != irKeypads.end()) {
+            const auto& link = pad->second.link;
+            auto& action = result["action"];
+            action["destination"] = link.at("destination");
+            action["group"] = link.at("device");
+            action["command"] = link.at("commands").at(command);
+        }
     };
     if (key >= Key::scene1 && key <= Key::scene4) {
         sceneKey = key;
@@ -30,28 +46,41 @@ void Dial::applyKey(Key key) {
     } else if (key == Key::louder || key == Key::quieter) {
         result["action"] = {{"device", "denon"}, {"key", "turn"}, {"steps", key == Key::louder ? 1 : -1}};
     } else if (const char* command = navigationCommand(key)) {
-        if (route && (face.view == View::home || face.view == View::keypad))
+        if (route && face.playerFilter.allows(key) && (face.onRing() || face.view == View::keypad))
             sendToPlayer(command);
-    } else if (face.controls.playback) {
-        static const std::pair<Key, const char*> keys[] = {{Key::play, "toggle"},
-                                                           {Key::playOnly, "play"},
-                                                           {Key::pauseOnly, "pause"},
-                                                           {Key::previous, "previous"},
-                                                           {Key::next, "next"}};
-        for (const auto& [button, name] : keys)
-            if (button == key)
-                sendToPlayer(name);
+    } else if (face.controls.playback && face.playerFilter.allows(key)) {
+        for (const auto& button : playbackButtons)
+            if (button.key == key)
+                sendToPlayer(button.command);
     }
 }
 
-Dial::Dial(lv_obj_t* screen)
-    : config(sim::parseWheel(sim::factorySettings())), widget(screen, 0, 0, [this](Key key) { press(key); }) {
+Dial::Dial(lv_obj_t* screen, LoadHandset load, LoadProfile read)
+    : config(sim::parseWheel(sim::factorySettings())), panel(std::move(load)), readProfile(std::move(read)),
+      widget(screen, 0, 0, [this](Key key) {
+          press(key);
+          if (widget.touching())
+              show();
+      }) {
     widget.onSettingsScroll([this](int pixels) {
         face.list.scrollPixels(pixels);
-        widget.show(face);
+        if (widget.touching())
+            show();
     });
     refresh(Json::object(), 0);
-    widget.show(face);
+    show();
+}
+
+void Dial::show() {
+    // These fitted drawing commands already go to Webmin. Identical pixels
+    // can still hide a different action or a replacement pairing result.
+    auto commands = liveVectors(face);
+    // A handset also tracks physical highlights between Webmin requests.
+    if (panel.viewing() || commands != lastCommands)
+        widget.show(face);
+    else
+        widget.sync(face);
+    lastCommands = std::move(commands);
 }
 
 void Dial::press(Key key) {
@@ -63,15 +92,17 @@ void Dial::press(Key key) {
         tapped = key;
     else
         applyKey(key);
-    widget.show(face);
 }
 
 void Dial::turn(int steps) {
+    if (panel.active()) {
+        panel.turn(steps);
+        return;
+    }
     if (face.view == View::network)
         return;
     if (face.scrolling()) {
         face.list.turnSettings(steps);
-        widget.show(face);
     } else if (steps) {
         pending["action"] = {{"device", "denon"}, {"key", "turn"}, {"steps", steps}};
     }
@@ -119,7 +150,7 @@ void Dial::accessory(const Json& data, bool pressed, Millis now, const OutputLog
     }
 }
 
-void Dial::equipment(const Json& data) {
+void Dial::equipment(const Json& data, std::optional<denon::Compression> compression) {
     const auto now = data.value("now", Millis{});
     const OutputLog log(
         [this](const std::string& line) {
@@ -134,6 +165,9 @@ void Dial::equipment(const Json& data) {
         const auto& receipt = data.at("player_result");
         if (receipt == "sent")
             log.media(now, route.player, playerKey, route.transport);
+        else if (receipt == "uncertain")
+            log.line(now, std::string(name(route.player)) +
+                              " IR uncertain. Check the screen before pressing again.");
         else
             log.line(now, "Player key skipped. " + receipt.get<std::string>());
         playerKey = Key::none;
@@ -151,12 +185,31 @@ void Dial::equipment(const Json& data) {
         if (shortcut.key != Key::none)
             applyKey(shortcut.key);
     }
+    const auto* named = shortcut.handset;
+    const auto slot = equipmentSlot(key);
+    if (face.view == View::favorites && slot < config.pages.buttons.size()) {
+        const auto binding = config.pages.favorites.find(slot);
+        if (binding != config.pages.favorites.end())
+            named = std::get_if<page_config::HandsetPress>(&binding->second);
+    } else if (slot < config.pages.buttons.size() && face.view == View::home) {
+        const auto* changes = config.pages.findHome(face.homeScene.value_or(""));
+        named = std::get_if<page_config::HandsetPress>(&config.pages.buttonAt(slot, changes));
+    }
+    if (named) {
+        compression = selectKey(data, named->role, profileFor(named->role), named->button);
+        key = Key::none;
+    }
+    const bool wasPending = scene.pending();
     if (sceneKey != Key::none) {
         goals.receiver.cancel(now, log, "Scene selected");
         goals.accessories.cancel(now, log, "Scene selected");
         scene.select(std::exchange(sceneKey, Key::none), config, now, log);
     }
     scene.update(data, reading, now, pending);
+    if (scene.pending() != wasPending)
+        updatePlayer();
+    if (face.homeScene && *face.homeScene != config.pages.layoutId(scene.homeScene(observedScene)))
+        bindHome();
     // A second goal must not compete for the same receiver or outlet.
     const sim::ButtonState state{scene.pending() ? nullptr : reading, config.switches, outlets,
                                  !scene.pending() && !outlets.switches.empty(), true};
@@ -179,7 +232,9 @@ void Dial::equipment(const Json& data) {
     }
     const auto request = buttons.press(face, key, shortcut.equipment, state, goals, now, log);
     const bool pressed = request == sim::Request::accessory;
-    const bool requested = request == sim::Request::compression;
+    const bool requested =
+        request == sim::Request::compression ||
+        (compression && reading && goals.receiver.request(*compression, *reading, now, log));
     if (request == sim::Request::lighting)
         pending["action"] = {
             {"device", "home_assistant"}, {"key", "activate_scene"}, {"target", goals.lights.pending()}};
@@ -195,8 +250,10 @@ void Dial::equipment(const Json& data) {
     accessory(data, pressed, now, log);
     // A frame refresh can settle a prior tap but never initiates a write.
     const bool send = !pending.contains("action") && (requested || data.value("retry", false));
-    if (const auto change = goals.receiver.poll(reading, now, log, send)) {
-        pending["action"] = {{"device", "denon"}, {"key", "compression"}, {"value", denon::name(*change)}};
+    const auto step = goals.receiver.poll(reading, now, log, send);
+    if (step.change) {
+        pending["action"] = {
+            {"device", "denon"}, {"key", "compression"}, {"value", denon::name(*step.change)}};
     } else if (goals.receiver.pending()) {
         const auto due = goals.receiver.nextCheck();
         pending["check_ms"] = due > now ? due - now : 0;
@@ -204,6 +261,8 @@ void Dial::equipment(const Json& data) {
     volume.handle(data, pending, reading, config.volumeCeilingDb, now, log);
     buttons.show(face, state, goals, now);
     scene.show(face, config, now, pending);
+    if (face.view == View::home && face.notice.empty())
+        face.notice = routeIssue;
     if (face.view == View::home && face.notice.empty() && reading && reading->zone.volumeDb) {
         if (!config.volumeCeilingDb)
             face.notice = "Set volume limit";
@@ -213,24 +272,46 @@ void Dial::equipment(const Json& data) {
     }
     if (keyboard.remaining(now))
         pending["notice_ms"] = keyboard.remaining(now);
-    if (face.view == View::home && goals.lights.noticeRemaining(now))
+    if (face.onRing() && goals.lights.noticeRemaining(now))
         pending["notice_ms"] = goals.lights.noticeRemaining(now);
-    if (face.view == View::home && !pending.contains("notice_ms") && goals.receiver.noticeRemaining(now))
+    if (face.onRing() && !pending.contains("notice_ms") && goals.receiver.noticeRemaining(now))
         pending["notice_ms"] = goals.receiver.noticeRemaining(now);
-    if (data.contains("handset") && !pending.contains("action"))
-        handsetFeedback(pending.value("feedback", "Check volume limit"), now, log);
-    if (data.contains("handset_result") && !handsetKey.empty())
-        handsetFeedback(data.at("handset_result").get<std::string>(), now, log);
+    if (pending.contains("handset_press") && !pending.contains("action"))
+        handsetFeedback(compression && step.satisfied ? "Already set"
+                                                      : pending.value("feedback", "Check volume limit"),
+                        now, log);
+    if (data.contains("handset_result") && !handsetKey.empty()) {
+        // A matching readback can confirm the level even after a lost HTTP reply.
+        const bool confirmed =
+            step.satisfied && data.contains("delivery") && data.at("delivery") != "unchanged";
+        handsetFeedback(confirmed ? "API confirmed" : data.at("handset_result").get<std::string>(), now, log);
+    }
+}
+
+static NetworkInfo networkInfo(const Json& wifi) {
+    return {wifi.value("ssid", ""), wifi.value("ip", ""), wifi.value("webmin", ""), wifi.value("hint", ""),
+            wifi.value("bars", -1)};
 }
 
 // The editor runs on a copy. Never feed a preview into the widget, tap queue or retry worker.
-Json Dial::editPages(const Json& wheel, const Json& request) const {
+Json Dial::editPages(const Json& wheel, const Json& request) {
     const auto* reading = receiver ? &*receiver : nullptr;
     if (!request.contains("draft")) {
-        return wheel_files::buttonEditor(wheel, config,
-                                         {request.at("denon").get<bool>(), request.at("shield").get<bool>(),
-                                          reading, face.controls.playback, face.controls.navigation, &outlets,
-                                          sampled, &goals.lights.linked});
+        auto editor = wheel_files::buttonEditor(
+            wheel.at("pages"), wheel.at("scenes"), config,
+            {request.at("denon").get<bool>(), request.at("shield").get<bool>(), reading,
+             face.controls.playback, face.controls.navigation, &outlets, sampled, &goals.lights.linked});
+        if (const auto pad = irKeypads.find(route.player); pad != irKeypads.end()) {
+            auto& target = editor["devices"]["player"];
+            target["name"] = std::string("Player / ") + name(route.player);
+            for (const auto& command : pad->second.link.at("commands").items())
+                target["keys"].push_back(command.key());
+        }
+        for (const auto& [role, keys] : handsetMenu())
+            for (const auto& key : keys)
+                editor["devices"]["handsets"][role].push_back(
+                    {{"button", key.id}, {"label", key.label}, {"assignment", key.assignment}});
+        return editor;
     }
     try {
         const auto checked =
@@ -240,69 +321,84 @@ Json Dial::editPages(const Json& wheel, const Json& request) const {
 
         const auto draft = sim::parseWheel(checked);
         auto copy = std::make_unique<Face>(face);
+        copy->overlay = nullptr;
         copy->closeChoices();
-        sim::IrPreview previewIr;
-        showPages(*copy, draft.pages, previewIr);
+        showPages(*copy, draft.pages);
+        if (request.contains("network"))
+            copy->network = networkInfo(request.at("network"));
         copy->notice.clear();
-        sim::Buttons preview;
-        preview.configure(draft.pages.equipmentSlots());
         sim::EquipmentActions previewGoals(draft.timing);
         previewGoals.lights.linked = goals.lights.linked;
-        preview.show(*copy, {reading, draft.switches, outlets, !outlets.switches.empty(), true}, previewGoals,
-                     sampled);
-        return Json::parse(dialVectors(*copy));
+        const sim::ButtonState state{reading, draft.switches, outlets, !outlets.switches.empty(), true};
+        const HomePreview preview{draft.pages, state, previewGoals, sampled, true};
+        auto frames = Json::parse(dialVectors(*copy, preview));
+        const auto remotesPreview = std::make_unique<RemotePanel>(*copy);
+        copy->overlay = remotesPreview.get();
+        frames["Handsets"].push_back(Json::parse(liveVectors(*copy)));
+        remotesPreview->previewControls();
+        frames["Viewer"].push_back(Json::parse(liveVectors(*copy)));
+        return frames;
     } catch (const std::exception&) {
         return nullptr;
     }
 }
 
-Json Dial::exchange(const Json& data, const image_remote::Profile* handset) {
+Json Dial::exchange(const Json& data) {
     if (data.contains("editor"))
         return {{"editor", editPages(data.at("wheel"), data.at("editor"))}};
     if (data.contains("wheel")) {
         config = sim::parseWheel(data.at("wheel"));
         remotes = data.at("wheel").value("remotes", Json::object());
+        loadIrKeypads(data.at("wheel"));
+        panel.configure(remotes, config.policy.remoteMinButtonPx, config.pages.bindings);
         handsetKey.clear();
         goals = sim::EquipmentActions(config.timing);
-        buttons.configure(config.pages.equipmentSlots());
+        buttons = {};
+        observedScene.clear();
+        routeIssue.clear();
         outlets = {};
         volume = {};
         scene = {};
         sceneKey = Key::none;
         receiver.reset();
         tapped = Key::none;
+        player = {};
         route = {};
+        checkTvInput = false;
         playerKey = Key::none;
         face = Face{};
         pending = Json::object();
     }
     if (data.contains("readings"))
         refresh(data.at("readings"), data.value("now", Millis{}));
+    face.handsets = panel.installed();
     if (data.contains("wheel")) {
-        keyboard.configure(face, config, config.pages.shortcuts, [this](const auto& shortcuts) {
-            pending["shortcuts"] = page_config::writeShortcuts(shortcuts);
-            return true; // The host validates the record, or reloads the last saved wheel.
-        });
+        keyboard.configure(
+            face, config, config.pages.shortcuts,
+            [this](const auto& shortcuts) {
+                pending["shortcuts"] = page_config::writeShortcuts(shortcuts);
+                return true; // The host validates the record, or reloads the last saved wheel.
+            },
+            true, [this] { return handsetMenu(); });
     }
-    if (data.contains("network")) {
-        const auto& wifi = data.at("network");
-        face.network = NetworkInfo{wifi.value("ssid", ""), wifi.value("ip", ""), wifi.value("webmin", ""),
-                                   wifi.value("hint", ""), wifi.value("bars", -1)};
-    }
+    if (data.contains("network"))
+        face.network = networkInfo(data.at("network"));
     if (data.contains("pairing"))
         pairing.update(face, data.at("pairing"));
     keyboard.tick(face, data.value("now", Millis{}));
     if (data.contains("guide"))
         keyboard.guide(face, data.at("guide").get<bool>());
     if (data.contains("page")) {
+        panel.close();
         keyboard.close(face);
         pairing.close(face, pending);
         face.closeChoices();
         const auto page = data.at("page").get<std::string>();
-        face.openPage(page == "settings" ? View::settings
-                      : page == "scenes" ? View::scenes
-                      : page == "keypad" ? View::keypad
-                                         : View::home);
+        face.openPage(page == "favorites"  ? View::favorites
+                      : page == "settings" ? View::settings
+                      : page == "scenes"   ? View::scenes
+                      : page == "keypad"   ? View::keypad
+                                           : View::home);
         face.list = {0, face.list.count};
         if (page == "pairing")
             pairing.open(face);
@@ -311,11 +407,18 @@ Json Dial::exchange(const Json& data, const image_remote::Profile* handset) {
             keyboard.press(face, Key::shortcuts, data.value("now", Millis{}));
         }
     }
+    if (panel.viewing() && data.contains("readings"))
+        panel.feedback("");
+    face.overlay = panel.active() ? &panel : nullptr;
     face.notice.clear();
     face.detail.clear();
     face.warning = false;
-    widget.show(face);
+    // Physical touch callbacks draw immediately between exchanges. Here the
+    // display is locked until we have the final state, including feedback.
+    if (widget.touching() || data.contains("gesture"))
+        widget.sync(face);
 
+    std::optional<denon::Compression> compression;
     if (data.contains("follow")) {
         config.pages.bindings.followPlayer = face.pages.followPlayer = data.at("follow").get<bool>();
     } else if (data.contains("usage")) {
@@ -323,7 +426,8 @@ Json Dial::exchange(const Json& data, const image_remote::Profile* handset) {
         if (key != Key::none)
             press(key);
     } else if (data.contains("handset")) {
-        selectKey(data, handset);
+        const auto role = data.at("handset").get<std::string>();
+        compression = selectKey(data, role, profileFor(role));
     } else if (data.contains("remote")) {
         const auto device = data.at("remote").get<std::string>();
         if (device != "shield" && device != "tv")
@@ -342,8 +446,12 @@ Json Dial::exchange(const Json& data, const image_remote::Profile* handset) {
             throw std::invalid_argument("gesture");
     }
 
-    equipment(data);
-    widget.show(face);
+    if (const auto tap = panel.takePress(data))
+        compression = selectKey(*tap, tap->at("handset").get<std::string>(), &panel.profile());
+    face.overlay = panel.active() ? &panel : nullptr;
+    equipment(data, compression);
+    panel.updateView(data);
+    show();
     auto result = std::exchange(pending, Json::object());
     const auto display = sim::displaySettings(face.settings);
     if (display != sim::displaySettings(config.policy)) {
@@ -351,10 +459,22 @@ Json Dial::exchange(const Json& data, const image_remote::Profile* handset) {
         config.policy = face.settings;
     }
     result["follow"] = face.pages.followPlayer;
-    result["navigation"] = route ? std::string(name(route.player)) + " / " + route.transport : "No player";
+    if (castReady())
+        result["cast_ready"] = true;
+    // The keyboard hint covers plain navigation, not chapter or playback buttons.
+    const auto pad = irKeypads.find(route.player);
+    const bool navigation = route && (pad == irKeypads.end() || pad->second.navigation);
+    result["navigation"] =
+        navigation ? std::string(name(route.player)) + " / " + route.transport : "No player";
+    if (navigation && pad != irKeypads.end()) {
+        for (const auto& button : playerButtons)
+            if (face.playerFilter.allows(button.key))
+                result["navigation_keys"].push_back(button.command);
+    }
     result["page"] = face.view == View::pairing     ? "pairing"
                      : face.view == View::shortcuts ? "shortcuts"
                      : face.view == View::choices   ? "choices"
+                     : face.view == View::favorites ? "favorites"
                      : face.view == View::network   ? "network"
                      : face.view == View::settings  ? "settings"
                      : face.view == View::scenes    ? "scenes"
@@ -364,7 +484,9 @@ Json Dial::exchange(const Json& data, const image_remote::Profile* handset) {
     result["row"] = double(face.list.position()) / ListWindow::rowHeight;
     if (face.choiceList())
         result["revision"] = face.listRevision;
-    result["commands"] = Json::parse(liveVectors(face));
+    if (panel.active())
+        panel.describe(result);
+    result["commands"] = Json::parse(lastCommands);
     return result;
 }
 } // namespace live_room

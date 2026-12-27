@@ -34,11 +34,13 @@ struct Navigation {
     explicit operator bool() const { return player != Scene::off; }
 };
 
-inline Navigation navigationFor(Scene selected, bool shieldReady, bool rokuIrReady) {
+inline Navigation navigationFor(Scene selected, bool shieldReady, bool selectedIrReady) {
     if (selected == Scene::shield && shieldReady)
         return {selected, "shield", "Android TV Remote"};
-    if (selected == Scene::roku && rokuIrReady)
+    if (selected == Scene::roku && selectedIrReady)
         return {selected, "roku", "IR"};
+    if (selected == Scene::disc && selectedIrReady)
+        return {selected, "disc", "IR"};
     return {};
 }
 } // namespace puck

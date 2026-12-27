@@ -118,6 +118,19 @@ void validatePolygons(const std::vector<Button>& buttons) {
     }
 }
 
+ButtonArea Profile::buttonArea() const {
+    ButtonArea area{image.width, image.height, 0, 0, image.width};
+    for (const auto& button : buttons) {
+        const Bounds box(button.polygon);
+        area.left = std::min(area.left, box.left);
+        area.right = std::max(area.right, box.right);
+        area.top = std::min(area.top, box.top);
+        area.bottom = std::max(area.bottom, box.bottom);
+        area.smallestSpan = std::min({area.smallestSpan, box.right - box.left, box.bottom - box.top});
+    }
+    return area;
+}
+
 const Button* Profile::hit(double x, double y) const {
     const auto match = std::find_if(buttons.begin(), buttons.end(),
                                     [=](const Button& b) { return inside(b.polygon, x, y); });

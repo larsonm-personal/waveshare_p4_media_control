@@ -2,14 +2,15 @@
 #include <equipment_json.h>
 #include <scene_config.h>
 #include <nlohmann/json.hpp>
+#include <utility>
 
 namespace wheel_files {
 using Json = nlohmann::json;
-Json buttonEditor(const Json& wheel, const switch_plan::Roles& roles, const ButtonDevices& devices) {
+Json buttonEditor(Json pages, const Json& sources, const switch_plan::Roles& roles,
+                  const ButtonDevices& devices) {
     Json result;
-    result["pages"] = wheel.at("pages");
+    result["pages"] = std::move(pages);
     result["defaults"] = sim::factorySettings().at("pages");
-    const auto& sources = wheel.at("scenes");
     result["choices"] = page_config::choices(sim::sceneIds(sources));
     for (const auto& scene : sources)
         result["labels"].push_back({{"id", scene.at("id")}, {"label", scene.at("label")}});

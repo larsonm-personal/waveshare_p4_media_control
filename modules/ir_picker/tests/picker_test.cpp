@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <iostream>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -62,6 +63,11 @@ void exercise() {
     pick(picker, "Sample Power");
     pick(picker, "Noise");
     check(picker.title() == "Press Vol +" && picker.back(), "Retry a bad capture");
+    pick(picker, "No such button");
+    check(picker.title() == "Device type" && picker.back(), "Missing key keeps candidates");
+    pick(picker, "Wrong remote");
+    check(picker.rows().front().title == "Press not matched" && picker.back(),
+          "A second handset cannot confirm a candidate");
     pick(picker, "Skip question");
     check(picker.title() == "Device type" && picker.back(), "Undo skip");
     pick(picker, "Sample Vol +");
@@ -153,6 +159,76 @@ void surveyButtons(const std::string& path) {
               << " narrowed by a button, " << pair << " narrowed further than either key alone\n";
 }
 
+// Answer the real picker's questions with one catalog handset. Keep raw-only candidates
+// separate, and never treat a missing catalog key as evidence against another remote.
+void questions(const std::filesystem::path& folder, const std::filesystem::path& profile) {
+    irpicker::Database db;
+    bh::BuildReport report;
+    auto& ix = db.index;
+    if (!bh::buildIndex(folder.string(), ix, report))
+        throw std::runtime_error(report.error);
+    const auto item = std::find_if(ix.remotes.begin(), ix.remotes.end(), [&](const auto& r) {
+        return std::filesystem::path(ix.str(r.path)) == profile;
+    });
+    check(item != ix.remotes.end(), "Choose an indexed .ir path relative to the catalog folder");
+    const auto brand = ix.str(item->brand);
+    const std::string group = bh::groupLabel(item->group);
+    // A decoded set can appear under a representative's name. Raw-only profiles
+    // share an empty code set, so only their own row counts.
+    const auto id = static_cast<uint32_t>(item - ix.remotes.begin());
+    std::set<uint32_t> expected{id};
+    if (ix.remoteSigsBegin(id) != ix.remoteSigsEnd(id)) {
+        for (uint32_t i = 0; i < ix.remotes.size(); ++i)
+            if (ix.remotes[i].codeset == item->codeset)
+                expected.insert(i);
+    }
+    db.demo = true; // Show only recordings classified as the button being requested.
+    const auto buttons = bh::loadIrFile((folder / profile).string());
+    for (const auto& button : buttons) {
+        const auto key = bh::classifyButton(button.name);
+        db.captures.push_back(
+            {button.name, bh::buttonTimings(button).timings, bh::isPowerClass(key) ? bh::Btn::Power : key});
+    }
+    std::reverse(db.captures.begin(), db.captures.end()); // Try the first listed label first.
+    Picker picker(std::move(db));
+    pick(picker, "Start with Power");
+    std::set<std::string> answered;
+    for (;;) {
+        const auto& rows = picker.rows();
+        check(picker.title() != "No match" && (rows.empty() || rows.front().title != "Press not matched"),
+              "Catalog press did not match");
+        const auto reply = std::find_if(rows.begin(), rows.end(), [&](const auto& row) {
+            return row.action == Picker::Action::capture ||
+                   (row.action == Picker::Action::option &&
+                    row.title == (picker.title() == "Device type" ? group : brand));
+        });
+        if (reply == rows.end()) {
+            check(!answered.empty(), "No Power recording");
+            const auto more = std::find_if(rows.begin(), rows.end(), [](const auto& row) {
+                return row.action == Picker::Action::shortlist;
+            });
+            if (more != rows.end()) {
+                std::cout << picker.title() << " -> See candidates\n";
+                check(picker.choose(more - rows.begin()), "Could not open the shortlist");
+            }
+            check(std::any_of(rows.begin(), rows.end(),
+                              [&](const auto& row) {
+                                  return row.action == Picker::Action::inspect && expected.count(row.id);
+                              }),
+                  "Shortlist lost the source handset or code set");
+            std::cout << answered.size() << (answered.size() == 1 ? " answer, " : " answers, ")
+                      << picker.rows().front().title << '\n';
+            for (const auto& row : picker.rows())
+                if (row.action == Picker::Action::inspect)
+                    std::cout << row.title << "  /  " << row.note << '\n';
+            return;
+        }
+        check(answered.insert(picker.title()).second, "Picker repeated a question");
+        std::cout << picker.title() << " -> " << reply->title << '\n';
+        check(picker.choose(reply - rows.begin()), "Could not select catalog answer");
+    }
+}
+
 // Optional local database rehearsal. Only signal timings from the database itself are used.
 void survey(const std::filesystem::path& folder) {
     bh::Index ix;
@@ -195,8 +271,11 @@ int main(int argc, char** argv) {
             survey(argv[1]);
         else if (argc == 3 && std::string(argv[1]) == "--buttons")
             surveyButtons(argv[2]);
+        else if (argc == 4 && std::string(argv[1]) == "--questions")
+            questions(argv[2], argv[3]);
         else if (argc != 1)
-            throw std::runtime_error("Usage: ir_picker_tests [FOLDER | --buttons INDEX.bin]");
+            throw std::runtime_error(
+                "Usage: ir_picker_tests [FOLDER | --buttons INDEX.bin | --questions FOLDER PROFILE.ir]");
         std::cout << "Picker checks passed\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

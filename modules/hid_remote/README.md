@@ -163,6 +163,59 @@ The adapter also waited for encryption after a restored subscription, ignored th
 
 The navigation test finds the two distinct GATT value handles from the registered service. With a phone, Shield and keyboard present, the keyboard's Right press reaches only Shield. Losing the keyboard releases Right on the same characteristic. Reusing the Shield connection handle starts with a neutral report and rejects the previous token.
 
+## Which host works with the board transport?
+
+HID-03 uses the [board build environment](../../hardware/README.md#build-without-connecting-a-device). The [link test](tests/extconn/main/check.c) keeps the actual Wi-Fi, external controller, HID host and HID device entry points in a P4 ELF. It never calls them. The [test project](tests/extconn/CMakeLists.txt) takes the SDIO settings from Waveshare's `knob_wireless` defaults and uses the already installed board component. It disables dependency downloads and keeps its configuration in the test build directory.
+
+| ESP-IDF 6.1 with esp-extconn 0.3.3 | Result |
+| --- | --- |
+| Bluedroid, BLE client and server | Linked both HID roles and Wi-Fi. The ELF contains `esp_ble_hidh_init`, `esp_ble_hidd_dev_init`, `esp_bluedroid_attach_hci_driver`, `esp_extconn_trans_bt_init` and `esp_extconn_trans_wifi_init`. |
+| NimBLE, BLE central and peripheral | The test entry points compile. The external controller's `src/trans_bt.c` requires `esp_bluedroid_hci.h` and registers Bluedroid callbacks. This configuration fails to compile the transport. |
+
+Start the physical single-player trial with Bluedroid. Keep the earlier NimBLE test for its routing checks. Its notification adapter depends on NimBLE handles. Enabling Bluetooth in the board image alone cannot connect that adapter to this transport.
+
+From the checkout root, after [preparing the board](../../hardware/README.md), use an activated ESP-IDF 6.1 environment with `WAVESHARE_KNOB_DIR` set. Build just the ELF. Do not flash this test.
+
+```powershell
+$test = "modules/hid_remote/tests/extconn"
+cmake -S $test -B build/hid-bluedroid -G Ninja -DPUCK_HID_STACK=bluedroid
+cmake --build build/hid-bluedroid --target hid_stack.elf --parallel 2
+riscv32-esp-elf-nm build/hid-bluedroid/hid_stack.elf | Select-String "esp_ble_hid|esp_bluedroid_attach|esp_extconn_trans"
+```
+
+To repeat the NimBLE comparison after changing the dependency, configure with `-DPUCK_HID_STACK=nimble` in a separate `build/hid-nimble` directory. Use the same ELF target.
+
+For HID-04, the SDK's `components/esp_hid/src/ble_hidd.c` stores one connection ID. Its disconnect handler clears the connected flag without comparing the departing ID. The sender uses that stored connection and the selected report's subscription. Check which events reach that service in both connection orders on the board. Verify peer identity and a neutral first report per subscription before routing any key. Keep dual-role output disabled until the surviving player and subscription are proven.
+
+### Compare the report maps on a PC
+
+For HID-01 and KBD-04, the Bluedroid host reads the ID from the Report Reference descriptor. Its `ESP_HIDH_INPUT_EVENT` carries `report_id`, `map_index`, `length` and the value bytes separately. Use the map for that trusted device and map index. Pass the ID separately to the decoder. The same report number can mean volume on one device and Play/Pause on another.
+
+The [map checks](tests/extconn/maps/maps.cpp) build the ESP-IDF common map parser on the PC with device logging disabled. They compare the unnumbered eight-byte keyboard, numbered 14-byte keyboard, clicker and puck descriptors. They also decode all three media presses, seven navigation presses and their releases using the pinned HID parser. Run with a native compiler and `IDF_PATH` set. The following commands reuse a local parser checkout.
+
+```powershell
+$parser = (Resolve-Path build/_deps/hid_report_parser-src).Path
+cmake -S modules/hid_remote/tests/extconn/maps -B build/hid-maps "-DFETCHCONTENT_SOURCE_DIR_HID_REPORT_PARSER=$parser"
+cmake --build build/hid-maps --config Release
+ctest --test-dir build/hid-maps -C Release --output-on-failure
+```
+
+To compare a trusted keyboard's layout later, pass the binary Report Map characteristic alone to `build/hid-maps/Release/hid_maps.exe`. Keep the file outside the checkout. Do not record keypresses, pairing codes or addresses. The tool lists input IDs, byte counts, usage groups and which decoders accepted the map. Acceptance cannot establish a trusted connection.
+
+For HID-02, compare the [keyboard mapping](../../src/ui/navigation.h), [outgoing reports](media_keys.h) and [Android TV short keys](../android_tv/tests/test_android_tv.py) against the launcher and a playback app separately. Consumer values are hexadecimal usages on page 0x0C. Each press on report 2 has a one-byte payload followed by zero.
+
+| Key | Keyboard usage | Consumer usage | Payload | Android TV |
+| --- | --- | --- | --- | --- |
+| Up | 52 | 42 | 01 | DPAD_UP |
+| Down | 51 | 43 | 02 | DPAD_DOWN |
+| Left | 50 | 44 | 04 | DPAD_LEFT |
+| Right | 4F | 45 | 08 | DPAD_RIGHT |
+| Enter | 28 | 41 | 10 | DPAD_CENTER |
+| Escape | 29 | 224 | 20 | BACK |
+| Home | 4A | 223 | 40 | HOME |
+
+In particular, check whether Home reaches the launcher or moves the cursor. Report decoding says nothing about app behavior, wake, pairing, the installed radio or its firmware.
+
 ### What needs hardware
 
 ESP-IDF 5.5.4's [host adapter](https://github.com/espressif/esp-idf/blob/v5.5.4/components/esp_hid/src/nimble_hidh.c#L872-L899) and [device adapter](https://github.com/espressif/esp-idf/blob/v5.5.4/components/esp_hid/src/nimble_hidd.c#L635-L722) both assign the sync callback. The host callback is empty in this build. The [device listener](https://github.com/espressif/esp-idf/blob/v5.5.4/components/esp_hid/src/nimble_hidd.c#L481-L535) tracks one handle. Use the explicit player adapter for dual-role notifications and keep connection state per peer. The test leaves SDK sources untouched.

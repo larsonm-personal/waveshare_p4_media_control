@@ -65,7 +65,9 @@ const jsonInclude = cache.match(/^PUCK_JSON_INCLUDE:PATH=(.+)$/m)?.[1];
 const notices = [
     `ESP-EMU ${pins.github.esp_emu.ref}, ESP-IDF ${pins.github.esp_idf.ref}, Waveshare knob_board and knob_wireless`,
     ...(hid || ota ? ["hid-report-parser", text(app, "hid-parser.LICENSE.txt")] : []),
-    ...(receiver || step ? ["TinyXML-2 11.0.0", text(app, "tinyxml2.LICENSE.txt")] : []),
+    ...(receiver || step || ota
+        ? [`TinyXML-2 ${pins.github.tinyxml2.ref}`, text(app, "tinyxml2.LICENSE.txt")]
+        : []),
     ...(ota
         ? [
               `https://github.com/esp-cpp/espp/tree/v${pins.idf["espp/ota"]}`,
@@ -128,6 +130,7 @@ const editorScripts = ota
           "dial_knob",
           "dial_svg",
           "display_editor",
+          "ring_picker",
           "pages_editor",
           "scenes_editor",
           "room_editor",
@@ -149,6 +152,21 @@ const keys =
                       : "Hold Ctrl to see shortcuts. Press a key, then Release all. To add a shortcut, open Settings and scroll to Shortcuts.",
               )
         : "";
+// Only the picker labels and room references belong to the host. The P4
+// reads the actual maps and drawings from its USB volume on eject.
+function handsetChoices() {
+    const profiles = new URL("../../modules/image_remote/profiles/", import.meta.url);
+    const choices = readdirSync(profiles, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => {
+            const file = new URL(entry.name + "/profile.jsonc", profiles);
+            const { device, id, name, revision } = JSON.parse(
+                readFileSync(file, "utf8").replace(/^\/\/.*$/gm, ""),
+            );
+            return { device, id, name, revision };
+        });
+    return Buffer.from(JSON.stringify(choices)).toString("base64");
+}
 const fields = {
     TITLE: demo.title,
     CONTROLS:
@@ -170,6 +188,9 @@ const fields = {
               Buffer.from(
                   local("../../modules/ha_enrollment/home_assistant_token_entry.template.json"),
               ).toString("base64") +
+              "</script>" +
+              '<script type="application/octet-stream" id="handset-choices">' +
+              handsetChoices() +
               "</script>" +
               '<script type="application/octet-stream" id="ha-example">' +
               Buffer.from(local("../../docs/examples/home_assistant.example.jsonc")).toString("base64") +
@@ -214,6 +235,7 @@ const fields = {
                   monitor("updates/lan.js"),
                   monitor("updates/room_network.js"),
                   monitor("updates/wifi_entry.js"),
+                  monitor("updates/handset_picker.js"),
                   monitor("updates/wheel_editor.js"),
               ].join("\n")
             : "",

@@ -1,0 +1,13 @@
+{
+  "left": { "action": "page.back" },
+  "right": { "action": "handset.zoom" },
+  "captions": { "back": "Back" },
+  "readouts": { "title": [0, -156, 88] },
+  "regions": {
+    "header_height": 108,
+    "left": { "center": [-96, -156], "size": [100, 48] },
+    "right": { "center": [96, -156], "size": [100, 48] },
+    "feedback": { "center": [0, 140], "size": [274, 44] },
+    "track": { "center": [214, 0], "size": [8, 156] }
+  }
+}

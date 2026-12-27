@@ -37,6 +37,154 @@ void rejectPages(const Files& files, const std::string& value, const std::string
     throw std::runtime_error("Accepted invalid page edit");
 }
 
+void handsetPicker(Json wheel) {
+    const auto files = render(wheel);
+    auto& pages = wheel["pages"];
+    auto& picker = pages["handsets"];
+    auto& home = pages["home"]["full_remote"];
+    require(home == Json{{"action", "page.open"}, {"page", "handsets"}});
+    const auto shield = picker["bottom_right"];
+    home = shield;
+    pages["shortcuts"] =
+        Json::parse(R"([{"key":"h","mods":["ctrl"],"bind":{"action":"handset.open","role":"tv"}}])");
+    picker["roles"]["shield"] = {{"label", "Streamer"}, {"icon", "video"}};
+    picker["captions"]["back"] = "Done";
+    picker["top_left"] = shield;
+    picker["bottom_left"] = picker["bottom_right"] = "none";
+    picker["regions"]["top_left"]["angle"] = {180, 0};
+    picker["regions"]["top_right"]["angle"] = {0, 180};
+    const auto checked = withSection(wheel, "pages", pages.dump());
+    require(checked == wheel && read(render(checked)) == checked);
+    const auto bindings = dial(checked).pages;
+    require(bindings.home.fullRemote == puck::Key::shieldHandset);
+    require(bindings.handsets.tiles[0] == puck::Key::shieldHandset);
+    require(bindings.content().handsets.back == "Done");
+
+    for (const auto& bad : {Json("none"), Json("mute"), shield}) {
+        auto invalid = pages;
+        invalid["handsets"]["center"] = bad;
+        rejectPages(files, invalid.dump(), "pages.handsets.center");
+    }
+    auto rejectPicker = [&](const char* field, const Json& value) {
+        auto invalid = pages;
+        invalid["handsets"][field] = value;
+        rejectPages(files, invalid.dump(), "pages.handsets");
+    };
+    rejectPicker("top_left", picker["top_right"]);
+    rejectPicker("top_left", {{"action", "handset.open"}, {"role", "unknown"}});
+    rejectPicker("top_left", {{"action", "handset.open"}, {"role", "tv"}, {"key", "home"}});
+    rejectPicker("roles", Json::parse(R"({"tv":{"label":"LG","icon":"unknown"}})"));
+    rejectPicker("regions", Json::parse(R"({"top_right":{"angle":[0,290]}})"));
+    home["role"] = "missing";
+    rejectPages(files, pages.dump(), "pages.home.full_remote.role");
+}
+
+void handsetBindings(Json wheel) {
+    const auto files = render(wheel);
+    auto& pages = wheel["pages"];
+    const Json heart{{"action", "handset.press"}, {"role", "tv"}, {"button", "heart"}};
+    pages["home"]["right"] = heart;
+    pages["shortcuts"] = Json::parse(R"([{"key":"h","mods":["ctrl"],"bind":"mute"}])");
+    pages["shortcuts"][0]["bind"] = heart;
+    const auto checked = withSection(wheel, "pages", pages.dump());
+    require(checked == wheel && read(render(checked)) == checked);
+    const auto saved = dial(checked);
+    require(saved.pages.home.ring[1] == puck::Key::equipmentRight);
+    require(std::get<page_config::HandsetPress>(saved.buttons[1]).button == "heart");
+    require(std::get<page_config::HandsetPress>(saved.shortcuts.front().bind).role == "tv");
+
+    auto invalid = pages;
+    invalid["home"]["center"] = heart;
+    rejectPages(files, invalid.dump(), "pages.home.center");
+    for (const auto& edit : Json::parse(R"([{"role":"lg"},{"button":""},{"button":"Home"},
+                                             {"button":1},{"button":"a/b"},{"x":3},{"button":null}])")) {
+        auto bad = heart;
+        bad.merge_patch(edit);
+        pages["home"]["right"] = bad;
+        rejectPages(files, pages.dump(), "pages.home.right");
+        pages["home"]["right"] = heart;
+        pages["shortcuts"][0]["bind"] = bad;
+        rejectPages(files, pages.dump(), "pages.shortcuts");
+        pages["shortcuts"][0]["bind"] = heart;
+    }
+}
+
+void handsetViewer(Json wheel) {
+    const auto files = render(wheel);
+    auto& pages = wheel["pages"];
+    auto& viewer = pages["handset"];
+    std::swap(viewer["left"], viewer["right"]);
+    viewer["captions"]["back"] = "Done";
+    viewer["regions"]["header_height"] = 120;
+    viewer["regions"]["track"] = {{"center", {-200, 0}}, {"size", {10, 180}}};
+    const auto checked = withSection(wheel, "pages", pages.dump());
+    require(checked == wheel && read(render(checked)) == checked);
+    const auto bindings = dial(checked).pages;
+    require(bindings.handset.left == puck::Key::handsetZoom && bindings.handset.right == puck::Key::pageBack);
+    const auto& layout = bindings.content().handset;
+    require(layout.back == "Done" && layout.headerHeight == 120 && layout.track.x == -200);
+
+    const auto valid = viewer;
+    for (const auto& patch : Json::parse(R"([
+        {"right":null}, {"right":"none"}, {"right":{"action":"handset.zoom"}},
+        {"left":{"action":"page.back"}}, {"left":{"action":"player.home"}},
+        {"regions":{"left":{"center":[90,-156]}}}, {"regions":{"header_height":90}},
+        {"regions":{"track":{"center":[0,0]}}}, {"regions":{"track":{"size":[8,300]}}},
+        {"regions":{"feedback":{"center":[0,-120]}}}, {"regions":{"feedback":{"center":[-80,0]}}},
+        {"readouts":{"title":[50,-156,90]}}, {"regions":{"unknown":0}}
+    ])")) {
+        viewer = valid;
+        viewer.merge_patch(patch);
+        rejectPages(files, pages.dump(), "pages.handset");
+    }
+}
+
+void sceneHomes(Json wheel) {
+    using puck::Key;
+    const auto original = render(wheel);
+    auto& pages = wheel["pages"];
+    auto& home = pages["home"];
+    auto& overrides = home["by_scene"];
+    overrides = Json::parse(R"({
+        "shield":{"full_remote":{"action":"handset.open","role":"shield"},"center":"pause"},
+        "roku":{"top":{"action":"scene.select","scene":"shield"},"right":"none"}
+    })");
+    for (Key expected : {Key::scene2, Key::scene3}) {
+        const auto checked = withSection(wheel, "pages", pages.dump());
+        require(checked == wheel && read(render(checked)) == wheel);
+        const auto model = dial(checked);
+        const auto& shield = model.byScene.at("shield");
+        require(shield.center == Key::pauseOnly && shield.fullRemote == Key::shieldHandset);
+        require(shield.ring.empty() && model.pages.home.fullRemote == Key::fullRemote);
+        const auto* roku = model.findHome("roku");
+        require(std::get<page_config::SceneLink>(model.buttonAt(0, roku)).key == expected);
+        require(std::get<Key>(model.buttonAt(1, roku)) == Key::none);
+        require(std::get<Key>(model.buttonAt(2, roku)) == Key::scenes);
+        std::reverse(wheel["scenes"].begin(), wheel["scenes"].end());
+    }
+    auto scenes = wheel.at("scenes");
+    scenes.erase(2);
+    reject(render(wheel), 1, scenes.dump(), "pages.home.by_scene.roku");
+
+    for (const auto& bad : Json::parse(R"([
+        null, {"gone":{}}, {"shield":[]}, {"shield":{"bottom":"none"}},
+        {"shield":{"regions":{}}}, {"shield":{"center":"mute"}},
+        {"shield":{"full_remote":"pause"}}, {"shield":{"right":{"action":"scene.select","scene":"gone"}}},
+        {"shield":{"left":{"device":"home_assistant","action":"switch","target":"sub_a","value":"off"}}}
+    ])")) {
+        overrides = bad;
+        rejectPages(original, pages.dump(), "pages.home.by_scene");
+    }
+    overrides = Json::parse(
+        R"({"shield":{"top":{"label":"Private","ir":{"carrier_hz":38000,"timings_us":[1,-2,3]}}}})");
+    rejectPages(original, pages.dump(), "private IR");
+    // Only the override activates the second overlapping wedge.
+    home["right"] = "none";
+    home["regions"]["right"] = home["regions"]["top"];
+    overrides = {{"shield", {{"right", "next"}}}};
+    rejectPages(original, pages.dump(), "pages.home.by_scene.shield.regions.right");
+}
+
 void homeRegions(Json wheel) {
     const auto files = render(wheel);
     auto& pages = wheel["pages"];
@@ -63,6 +211,32 @@ void homeRegions(Json wheel) {
     ])")) {
         regions = bad;
         rejectPages(files, pages.dump(), "pages.home.regions");
+    }
+}
+
+void timeoutChoices(Json wheel) {
+    const auto files = render(wheel);
+    auto& page = wheel["pages"]["settings"];
+    const auto original = page;
+    page["screen_seconds"] = {1, 90, 3600};
+    page["sleep_minutes"] = {1, 4, 1440};
+    require(withSection(wheel, "pages", wheel["pages"].dump()) == wheel);
+    require(read(render(wheel)) == wheel);
+    const auto model = dial(wheel);
+    require(model.pages.content().settings.screenSeconds[1] == 90);
+    require(model.pages.content().settings.sleepMinutes[1] == 4);
+    require(model.settings.darkAfter == 60000 && model.settings.sleepAfter == 14400000);
+    page.erase("screen_seconds");
+    page.erase("sleep_minutes");
+    require(read(render(wheel)).at("pages").at("settings") == original);
+    for (const char* field : {"screen_seconds", "sleep_minutes"}) {
+        for (const auto& bad : Json::parse(R"([[], 90, null, [0], [1.5], ["1"], [-1], [30,30], [2,1]])")) {
+            page[field] = bad;
+            rejectPages(files, wheel.at("pages").dump(), std::string("pages.settings.") + field);
+        }
+        page[field] = {std::string(field) == "screen_seconds" ? 3601 : 1441};
+        rejectPages(files, wheel.at("pages").dump(), std::string("pages.settings.") + field);
+        page = original;
     }
 }
 
@@ -163,8 +337,12 @@ void fixedPages(Json wheel) {
         pages["shortcuts"].push_back({{"mods", {"ctrl"}},
                                       {"key", std::string(1, c)},
                                       {"bind", {{"action", "scene.select"}, {"scene", "shield"}}}});
-    require(pages.dump(1).size() > maxFile);
-    require(withSection(wheel, "pages", pages.dump(1)) == wheel);
+    // Webmin compacts large drafts when indentation alone exceeds its request limit.
+    auto draft = pages.dump();
+    require(draft.size() > maxFile && draft.size() <= maxRecord);
+    draft.resize(maxRecord, ' ');
+    require(withSection(wheel, "pages", draft) == wheel);
+    rejectPages(files, draft + " ", "too large");
     require(read(render(wheel)) == wheel);
 }
 
@@ -266,6 +444,71 @@ void contentLayout(Json wheel) {
     rejectPages(files, R"({"settings":{"list":{"typo":0}}})", "pages.settings");
     require(withSection(wheel, "pages", pages.dump(1)) == wheel);
     rejectPages(files, std::string(maxRecord + 1, ' '), "too large");
+}
+
+void favoritesLayout(Json wheel) {
+    using namespace puck;
+    auto& pages = wheel["pages"];
+    const Json open = {{"action", "page.open"}, {"page", "favorites"}};
+    pages["home"]["right"] = open;
+    pages["shortcuts"] = Json::array({{{"mods", {"ctrl"}}, {"key", "f"}, {"bind", open}}});
+    auto& panel = pages["favorites"];
+    panel["captions"]["title"] = "Movie controls";
+    panel["top"] = {{"device", "denon"}, {"action", "compression"}, {"choose", true}};
+    panel["right"] = {{"action", "handset.press"}, {"role", "tv"}, {"button", "home"}};
+    panel["bottom"] = "none";
+    panel["left"] = {{"action", "scene.select"}, {"scene", "shield"}};
+    panel["regions"]["left"]["angle"] = {160, 315};
+    const auto files = render(wheel);
+    const auto checked = read(files);
+    require(checked == wheel && withSection(wheel, "pages", pages.dump()) == wheel);
+    const auto model = dial(checked);
+    require(model.pages.home.ring[1] == Key::favorites);
+    require(std::get<Key>(model.shortcuts.front().bind) == Key::favorites);
+    require(model.pages.content().favorites.title == "Movie controls");
+    require(model.pages.favorites.ring ==
+            ButtonSet{Key::equipmentTop, Key::equipmentRight, Key::none, Key::scene2});
+    require(model.pages.favorites.center == Key::pageBack);
+    require(model.pages.favorites.regions.sectors[3].start == 160);
+    require(std::get<page_config::HandsetPress>(model.favorites.at(1)).role == "tv");
+    for (const auto& bad : Json::parse(R"([
+        {"center":null}, {"center":"none"}, {"center":{"action":"player.back"}},
+        {"top":{"action":"page.open","page":"favorites"}}, {"right":{"action":"page.open","page":"missing"}},
+        {"top":{"device":"home_assistant","action":"activate_scene","target":"unknown"}},
+        {"left":{"device":"home_assistant","action":"switch","target":"sub_a","value":"on"}},
+        {"left":{"label":"Raw","ir":{"carrier_hz":38000,"timings_us":[500,-500,500]}}},
+        {"regions":{"top":{"angle":[315,90]}}}, {"regions":{"center":{"radius":60}}}
+    ])")) {
+        auto draft = pages;
+        draft["favorites"].merge_patch(bad);
+        rejectPages(files, draft.dump(), "pages.favorites");
+    }
+    rejectPages(files, R"({"home":{"right":{"action":"page.open","page":"missing"}}})", "pages.home");
+}
+
+void networkLayout(Json wheel) {
+    using namespace puck;
+    const auto files = render(wheel);
+    auto& page = wheel["pages"]["network"];
+    page["regions"]["back"] = {{"center", {48, 148}}, {"size", {144, 44}}};
+    page["readouts"]["signal"] = {65, -125, 26};
+    page["readouts"]["ip"] = false;
+    page["captions"]["title"] = "Connection";
+    const auto saved = read(render(wheel));
+    require(saved == wheel);
+    const auto model = dial(saved);
+    const auto& nav = model.pages.network;
+    const auto& layout = model.pages.content().network;
+    require(nav.back == Key::pageBack && nav.bar.x == 48 && nav.bar.y == 148 && nav.bar.width == 144);
+    require(layout.signal.x == 65 && !layout.ip.width && layout.title == "Connection");
+    require(model.pages.content().settings.geometry.exit.x == 0);
+
+    rejectPages(files, R"({"network":{"back":"none"}})", "pages.network");
+    rejectPages(files, R"({"network":{"back":{"action":"network.open"}}})", "pages.network");
+    rejectPages(files, R"({"network":{"regions":{"back":{"center":[130,178]}}}})", "pages.network");
+    rejectPages(files, R"({"network":{"readouts":{"signal":[0,0,6]}}})", "pages.network");
+    rejectPages(files, R"({"network":{"captions":{"ssid":"Fake"}}})", "pages.network");
+    rejectPages(files, R"({"network":{"webmin":"https://example.com"}})", "pages.network");
 }
 
 void keypadRegions(Json wheel) {
@@ -392,7 +635,7 @@ void accessoryButtons(Json wheel) {
     button = {{"device", "home_assistant"}, {"action", "switch"}, {"target", "lamp"}, {"value", "on"}};
     const auto files = render(wheel);
     const auto model = dial(read(files));
-    const auto& action = std::get<equipment_button::Accessory>(model.equipment[1]->command);
+    const auto& action = std::get<equipment_button::Accessory>(model.equipmentAt(1)->command);
     require(action.target == "lamp" && action.on && model.pages.home.labels[1] == "lamp On");
     require(page_config::write(page_config::read(wheel.at("pages"))) == wheel.at("pages"));
 
@@ -414,7 +657,8 @@ void lightingButtons(Json wheel) {
     button = {{"device", "home_assistant"}, {"action", "activate_scene"}, {"target", "movie_lights"}};
     const auto files = render(wheel);
     const auto model = dial(read(files));
-    require(std::get<equipment_button::LightingScene>(model.equipment[1]->command).target == "movie_lights");
+    require(std::get<equipment_button::LightingScene>(model.equipmentAt(1)->command).target ==
+            "movie_lights");
     require(page_config::write(page_config::read(wheel.at("pages"))) == wheel.at("pages"));
     for (const auto value : {"off", "on"}) {
         button["value"] = value;
@@ -461,10 +705,10 @@ void equipmentButtons(const Json& defaults, const Json& choices) {
     const auto files = render(saved);
     require(saved.at("pages") == pages && read(render(saved)) == saved);
     const auto model = dial(saved);
-    require(std::holds_alternative<equipment_button::ChooseCompression>(model.equipment[0]->command));
+    require(std::holds_alternative<equipment_button::ChooseCompression>(model.equipmentAt(0)->command));
     require(model.pages.home.labels[0] == "DRC");
-    require(std::get<denon::Compression>(model.equipment[1]->command) == denon::Compression::medium);
-    require(std::get<denon::Compression>(model.equipment[3]->command) == denon::Compression::off);
+    require(std::get<denon::Compression>(model.equipmentAt(1)->command) == denon::Compression::medium);
+    require(std::get<denon::Compression>(model.equipmentAt(3)->command) == denon::Compression::off);
     require(model.pages.home.labels[1] == "Medium" && model.pages.home.labels[3] == "Normal");
 
     auto bad = [&](const Json& fields, const char* path) {
@@ -501,10 +745,17 @@ int main() try {
     fixedPages(defaults);
     hiddenButtons(defaults);
     menuLayouts(defaults);
+    timeoutChoices(defaults);
     keypadRegions(defaults);
     pageLinks(defaults);
+    handsetPicker(defaults);
+    handsetBindings(defaults);
+    handsetViewer(defaults);
     homeRegions(defaults);
+    sceneHomes(defaults);
     contentLayout(defaults);
+    networkLayout(defaults);
+    favoritesLayout(defaults);
     shortcuts(defaults);
     accessoryButtons(defaults);
     lightingButtons(defaults);
@@ -536,6 +787,8 @@ int main() try {
     auto input = defaults;
     input["pages"]["home"]["center"] = "pause";
     input["pages"]["keypad"]["keyboard"] = "off";
+    require(defaults.at("display").at("remote_min_button_px") == 58);
+    input["display"]["remote_min_button_px"] = 72;
     input["display"]["theme"]["colors"]["accent"] = "#FF7799";
     input["scenes"][0]["id"] = "movie";
     input["scenes"][0]["label"] = "Movie // /* A */";
@@ -545,6 +798,7 @@ int main() try {
     auto saved = read(files);
     auto model = dial(saved);
     require(model.initial == 1 && model.targets[1].label == "Movie // /* A */");
+    require(model.settings.remoteMinButtonPx == 72);
     require(!model.pages.followPlayer);
     require(model.pages.home.center == puck::Key::pauseOnly && model.settings.theme.accent == 0xff7799);
     require(changes(defaults, saved) == "display, pages, scenes, room");
@@ -556,6 +810,8 @@ int main() try {
     require(partial["scenes"][0]["id"] == "movie");
     reject(files, 1, templates[1]); // movie no longer exists
     reject(files, 0, R"({"volume_ring":true,"volume_ring":false})");
+    reject(files, 0, R"({"dark_after_seconds":60,"deep_sleep_after_minutes":2,"remote_min_button_px":0})");
+    reject(files, 0, R"({"dark_after_seconds":60,"deep_sleep_after_minutes":2,"remote_min_button_px":467})");
     reject(files, 0, R"({"dark_after_seconds":500,"deep_sleep_after_minutes":2})");
     reject(files, 0, R"({"dark_after_seconds":60,"deep_sleep_after_minutes":2,"unknown":1})");
     rejectPages(files, R"({"home":{"center":"dance"}})");

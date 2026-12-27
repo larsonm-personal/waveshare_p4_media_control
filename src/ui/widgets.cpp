@@ -27,10 +27,21 @@ void sector(const Paint& p, const Sector& region, Key key, Key active, const Fac
     p.arc(0, 0, region.edge(), region.thickness(), region.arcStart(), region.arcEnd(), bg);
     const auto [x, y] = region.label();
     const Ink ink = enabled ? p.theme.text : disabled;
+    // Leave space for the optional Full remote launcher on the top sector.
+    const auto& home = f.pages.home;
+    const bool alongside = f.view == View::home && x == 0 && y < 0 && f.hasHandsets() &&
+                           home.fullRemote != Key::none && home.remoteButton.y < -100;
+    const int offset = alongside ? (home.remoteButton.x > 0 ? -46 : 46) : 0;
     switch (key) {
     case Key::mute:
-        p.text(x, y, 100, f.muted ? LV_SYMBOL_MUTE : LV_SYMBOL_VOLUME_MAX, lv_font_montserrat_32,
+        p.text(x + offset, y, 100, f.muted ? LV_SYMBOL_MUTE : LV_SYMBOL_VOLUME_MAX, lv_font_montserrat_32,
                f.muted ? p.theme.warning : ink);
+        break;
+    case Key::favorites:
+        if (x == 0)
+            p.text(x + offset, y, 118, "Favorites", lv_font_montserrat_20, p.theme.accent);
+        else
+            p.text(x, y, 76, "Favorites", lv_font_montserrat_14, p.theme.accent);
         break;
     case Key::scenes:
         if (x == 0)
@@ -81,10 +92,10 @@ void sector(const Paint& p, const Sector& region, Key key, Key active, const Fac
     case Key::equipmentBottom:
     case Key::equipmentLeft:
         if (const auto reason = f.equipmentBlock[equipmentSlot(key)])
-            p.text(x, y - 11, 76, reason, lv_font_montserrat_14, ink);
+            p.text(x, y - 11, 82, reason, lv_font_montserrat_14, ink);
         else
             p.text(x, y - 11, 68, LV_SYMBOL_SETTINGS, lv_font_montserrat_16, ink);
-        p.text(x, y + 12, x == 0 ? 164 : 68, f.pages.home.labels[equipmentSlot(key)], lv_font_montserrat_14,
+        p.text(x, y + 12, x == 0 ? 164 : 68, f.activeRing().labels[equipmentSlot(key)], lv_font_montserrat_14,
                ink);
         break;
     case Key::irTop:
@@ -93,7 +104,7 @@ void sector(const Paint& p, const Sector& region, Key key, Key active, const Fac
     case Key::irLeft:
         if (enabled) {
             p.text(x, y - 12, 68, "IR", lv_font_montserrat_16, p.theme.accent);
-            p.text(x, y + 12, x == 0 ? 164 : 68, f.pages.home.labels[irSlot(key)], lv_font_montserrat_14,
+            p.text(x, y + 12, x == 0 ? 164 : 68, f.activeRing().labels[irSlot(key)], lv_font_montserrat_14,
                    p.theme.text);
         }
         break;
@@ -200,8 +211,9 @@ void drawListRows(const Paint& p, const Face& face, DrawRow row) {
     p.layer->_clip_area = saved;
 }
 
-void drawDivider(const Paint& p, int top, int width) {
-    p.box(-width / 2, top, width, 1, 0, p.theme.border.value_or(0x2b3b46));
+void drawDivider(const Paint& p, const Readout& slot) {
+    if (slot.width)
+        p.box(slot.x - slot.width / 2, slot.y, slot.width, 1, 0, p.theme.border.value_or(0x2b3b46));
 }
 
 void drawLevel(const Paint& p, const Face& face, const LevelLayout& layout, int center) {

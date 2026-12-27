@@ -59,13 +59,27 @@ std::vector<GoalPreview> previewScene(const SceneSet& room, const SceneTarget& t
     const auto input = seen.receiver.at(now) == av::Power::on && !seen.input.predates(seen.receiver.since())
                            ? PlayerRoutes::key(seen.input.at(now))
                            : std::string{};
-    const bool onRoute = goals.input.empty() || input == goals.input;
+    bool onRoute = goals.input.empty() || input == goals.input;
     if (!goals.input.empty()) {
         GoalPreview row{"route", "receiver.input", publicRoute(goals.input), publicRoute(input), {}, {}};
         if (input.empty())
             row.note = seen.input.expired(now) ? "stale" : "no active input";
         else
             row.matches = onRoute;
+        rows.push_back(std::move(row));
+    }
+    if (!goals.tvInput.empty()) {
+        const auto tv = seen.activeTvSource(now);
+        GoalPreview row{"route", "tv.input", goals.tvInput, "unknown", {}, {}};
+        if (tv.app || !tv.input.empty()) {
+            row.observed = tv.app ? "TV app" : tv.input;
+            row.matches = tv.input == goals.tvInput;
+        }
+        if (!row.matches.value_or(false)) {
+            onRoute = false;
+            row.note = seen.tvSource.expired(now) ? "stale" : tvIssue(tv);
+            row.note += ", wait only";
+        }
         rows.push_back(std::move(row));
     }
     switches("after_route", goals.switches.afterRoute);

@@ -48,7 +48,11 @@ Change `"center"` to `"pause"` to make the middle tap pause only. To undo just t
 | Factory source under `pages/` | What it controls |
 | --- | --- |
 | [home](pages/home.json), [scenes](pages/scenes.json), [keypad](pages/keypad.json) | Home controls and [readouts](../../modules/page_config/README.md#readouts-and-list-layout), scene picker buttons and player keys. Define the actual activities in [scenes.json](scenes.json) at the root. |
+| [favorites](pages/favorites.json) | [Four extra buttons](../../modules/page_config/README.md#favorites), tap regions, title and center Back. Open it with a Home button or a keyboard shortcut. |
+| [handsets](pages/handsets.json) | [Full remote picker](../../docs/full-remotes.md#change-the-picker) positions, role links, captions and icons. Set up the actual profiles under `remotes` in [room.json](room.json). |
+| [handset](pages/handset.json) | [Viewer controls](../../docs/full-remotes.md#move-the-viewer-controls) shared by every full remote. Swap Back and zoom or move the title, feedback and scrollbar. |
 | [settings](pages/settings.json) | Section order, captions, row size, exit position and links to menus |
+| [network](pages/network.json) | [Network info](../../modules/page_config/README.md#network-info) captions, signal bars, connection and build readouts, Back button and tap area |
 | [menu_switches](pages/menu_switches.json), [menu_ir](pages/menu_ir.json), [menu_compression](pages/menu_compression.json), [menu_shortcuts](pages/menu_shortcuts.json), [menu_pairing](pages/menu_pairing.json), [menu_bluetooth](pages/menu_bluetooth.json) | Row size, title, exit rectangle, selection and exit actions for lists whose entries come from the running puck. Keep each `source` matched to its filename. |
 | [shortcuts](pages/shortcuts.json) | Keyboard bindings as an array |
 | [receiver](pages/receiver.json), [remote](pages/remote.json), [step](pages/step.json), [observer](pages/observer.json), [playback](pages/playback.json) | Controls, readout positions, visibility and captions in special modes, including the read-only playback view |

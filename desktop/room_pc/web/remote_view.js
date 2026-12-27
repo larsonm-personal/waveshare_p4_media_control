@@ -1,5 +1,5 @@
 /* exported setupHandsets */
-/* global el, api, RemoteFace, remoteViewport, show, write, report, sendInput */
+/* global el, api, RemoteFace, remoteViewport, show, write, report, sendInput, current, display */
 "use strict";
 
 // This dialog is for live taps. Layout edits always use the inert editor.
@@ -15,7 +15,32 @@ function setupHandsets(chooseRemote) {
         return { button, name: row.querySelector("h3").textContent };
     });
     const views = new Map();
-    let profiles, revision, version, role, pending, timer;
+    let profiles, revision, version, role, pending, timer, mounted;
+    let queued, saveTimer;
+
+    function changed(view) {
+        if (!role) return;
+        queued = { role, revision, view };
+        views.set(role, { view, saving: true });
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(flush, 250);
+    }
+
+    async function flush() {
+        if (!queued) return;
+        const edit = queued;
+        queued = null;
+        const previous = current;
+        try {
+            const data = await api("remote-position", edit);
+            if (current === previous) display(data);
+        } catch (error) {
+            report("status", error.message, true);
+        } finally {
+            const entry = views.get(edit.role);
+            if (entry?.view === edit.view) entry.saving = false;
+        }
+    }
 
     function clear() {
         clearTimeout(timer);
@@ -52,12 +77,33 @@ function setupHandsets(chooseRemote) {
         press,
         cancel: clear,
         release,
+        changed,
+    });
+
+    function syncViews(saved) {
+        for (const [name, view] of Object.entries(saved)) {
+            const entry = views.get(name);
+            if (entry?.saving) continue; // Keep the local gesture ahead of older polls.
+            const old = entry?.view;
+            if (old?.scale === view.scale && old.x === view.x && old.y === view.y) continue;
+            views.set(name, { view });
+            if (role === name) viewport.restore(view);
+        }
+    }
+
+    function saveNow() {
+        if (role) viewport.capture();
+        flush();
+    }
+    window.addEventListener("pagehide", saveNow);
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden) saveNow();
     });
 
     function leave() {
+        saveNow();
         viewport.reset();
         clear();
-        if (role) views.set(role, viewport.save());
         role = null;
         face.replaceChildren();
     }
@@ -67,9 +113,9 @@ function setupHandsets(chooseRemote) {
         role = device.value;
         const profile = profiles[role];
         device.title = profile.name;
-        RemoteFace.draw(face, profile);
+        const area = RemoteFace.draw(face, profile, true);
         for (const key of profile.buttons) RemoteFace.add(face, key, "key");
-        viewport.restore(views.get(role));
+        viewport.restore(views.get(role)?.view, area);
     }
 
     function close() {
@@ -77,17 +123,20 @@ function setupHandsets(chooseRemote) {
         dialog.close();
     }
 
+    async function loadProfiles() {
+        if (profiles) return;
+        const data = await api("remote-view", {});
+        if (data.revision !== revision) throw Error("Remote changed. Try again.");
+        profiles = data.profiles;
+        device.replaceChildren();
+        for (const [name, p] of Object.entries(profiles)) device.add(new Option(p.name, name));
+    }
+
     async function launch(requested) {
         if (open.disabled) return;
         open.disabled = true;
         try {
-            if (!profiles) {
-                const data = await api("remote-view", {});
-                if (data.revision !== revision) throw Error("Remote changed. Try again.");
-                profiles = data.profiles;
-                device.replaceChildren();
-                for (const [name, p] of Object.entries(profiles)) device.add(new Option(p.name, name));
-            }
+            await loadProfiles();
             if (requested) device.value = requested;
             dialog.showModal();
             draw();
@@ -104,16 +153,20 @@ function setupHandsets(chooseRemote) {
     open.onclick = () => launch();
 
     // Cache artwork only while the installed maps, routes and links still match.
-    return (frame) => {
+    function update(frame) {
         version = frame?.version;
         const installed = frame?.handsets;
-        if (revision === installed?.revision) return;
+        if (revision === installed?.revision) {
+            syncViews(installed?.views ?? {});
+            return;
+        }
         if (dialog.open) {
             close();
             report("status", "Remote changed. Reopen Full remotes.", true);
         }
         profiles = null;
         views.clear();
+        syncViews(installed?.views ?? {});
         revision = installed?.revision;
         const roles = installed?.roles ?? [];
         open.hidden = roles.length === 0;
@@ -126,6 +179,33 @@ function setupHandsets(chooseRemote) {
             button.title = (active ? "View full remote for " : "Choose remote for ") + name;
             button.setAttribute("aria-label", button.title);
             button.onclick = active ? () => launch(target) : () => chooseRemote(target);
+        }
+    }
+
+    return async (frame, handset) => {
+        update(frame);
+        const previous = mounted;
+        mounted = handset;
+        if (!handset || (handset === previous && profiles)) return;
+        const { art, role: target, width, x, y } = handset;
+        try {
+            if (!profiles) {
+                art.replaceChildren();
+                await loadProfiles();
+                // A newer viewport may already own this same SVG group.
+                if (mounted !== handset) return;
+            }
+            const profile = profiles[target];
+            if (!art.firstChild || previous?.role !== target) {
+                RemoteFace.artwork(art, profile);
+                for (const key of profile.buttons) RemoteFace.add(art, key, "key");
+            }
+            art.setAttribute(
+                "transform",
+                "translate(" + x + "," + y + ") scale(" + width / profile.image.width + ")",
+            );
+        } catch (error) {
+            report("status", error.message, true);
         }
     };
 }

@@ -12,6 +12,7 @@ function sceneFields(root, { groups, bindings }) {
             { disc: "Blu-ray", shield: "Shield", roku: "Roku", phone: "Phone", none: "None" },
         ],
         ["tv", "TV power", power],
+        ["tvInput", "Check LG input ID"],
         ["receiver", "Receiver power", power],
         ["input", "Receiver input"],
         [
@@ -107,8 +108,10 @@ function sceneFields(root, { groups, bindings }) {
             const input = document.createElement(options ? "select" : "input");
             input.name = key;
             const audio = !["label", "playback", "tv", "receiver", "input"].includes(key);
-            const property = names.get(key);
-            const value = property ? scene.ensure[property] : ((audio ? scene.audio : scene)?.[key] ?? "");
+            const property = names.get(key) ?? (key === "tvInput" ? "tv.input" : undefined);
+            const value = property
+                ? (scene.ensure?.[property] ?? "")
+                : ((audio ? scene.audio : scene)?.[key] ?? "");
             if (typeof value !== "string") throw Error();
             if (key === "compression" && scene.rules?.length) {
                 // One compression goal per scene. Keep the rule intact on unrelated edits.
@@ -121,7 +124,8 @@ function sceneFields(root, { groups, bindings }) {
             } else {
                 input.value = value;
                 input.maxLength = 64;
-                if (key === "input") input.placeholder = "Leave as is";
+                if (key === "tvInput") input.placeholder = "Blank skips the check";
+                else if (key === "input") input.placeholder = "Leave as is";
                 else
                     input.oninput = () => {
                         tab.textContent = input.value || "Untitled";
@@ -141,7 +145,7 @@ function sceneFields(root, { groups, bindings }) {
     }
     return {
         title: "Scenes",
-        guide: "Groups run in the order shown. Edit room defines the groups, delays and receiver guard.",
+        guide: "An LG input ID waits for that port without switching it. Leave it blank to skip the check. Groups run in the order shown.",
         jsonGuide:
             "Keep one to four scenes and the IDs used by startup, tiles and shortcuts. After reordering, check that numbered and fixed tiles still select different scenes.",
         fill(value) {
@@ -172,7 +176,7 @@ function sceneFields(root, { groups, bindings }) {
             });
         },
         problem() {
-            return "Check scene names, IDs, tile assignments, shortcuts and sub-scenes. Clear input and audio choices if the receiver is off or left as is. Saved scenes are unchanged.";
+            return "Check IDs, tiles, shortcuts and sub-scenes. An LG input check needs a port ID and TV power set to On or Leave as is. Clear input and audio choices if the receiver is off or left as is. Saved scenes are unchanged.";
         },
     };
 }

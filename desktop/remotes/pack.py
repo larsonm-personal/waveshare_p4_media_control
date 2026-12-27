@@ -1,21 +1,20 @@
 """Build a bounded flash image from checked layouts. No equipment or credentials."""
 
-import base64
 import json
 import struct
 import zlib
 from pathlib import Path
 
-from .artwork import check_image
-from .catalog import validate
+from .artwork import prepare_artwork
+from .catalog import picture, validate
 
 # RMT2: four little-endian record lengths followed by the nonempty records in order.
 ROLES = ("receiver", "tv", "disc", "shield")
 CAPACITY = 256 * 1024
 
 
-def record(doc: dict, svg: bytes) -> bytes:
-    check_image(doc["image"], svg)
+def record(doc: dict, data: bytes, *, hide_app_buttons: bool) -> bytes:
+    doc, svg = prepare_artwork(doc, data, hide_app_buttons=hide_app_buttons)
     layout = json.dumps(doc, separators=(",", ":"), ensure_ascii=True).encode("ascii")
     if len(layout) > 65536:
         raise ValueError("Remote layout exceeds 64 KiB")
@@ -45,42 +44,38 @@ def drawings(data: bytes) -> dict:
         result[role] = {
             "name": doc["name"],
             "image": doc["image"],
-            "picture": "data:image/svg+xml;base64," + base64.b64encode(svg).decode("ascii"),
+            "picture": picture(svg),
             "buttons": [{key: b[key] for key in ("label", "polygon")} for b in doc["buttons"]],
         }
     return result
 
 
-def apply_overrides(doc: dict, overrides: dict) -> None:
-    keys = {item["id"]: item for item in doc["buttons"]}
-    for name, binding in overrides.items():
-        if name not in keys:
-            raise ValueError(f"Unknown button {name} on {doc['id']}")
-        button = keys[name]
-        button.pop("action", None)
-        button.pop("unavailable", None)
-        button.update(binding)
-
-
 def selected(checker: Path, folder: Path, role: str, choice: dict) -> bytes:
-    name = choice["profile"]
-    path = folder / name
-    doc = validate(checker, (path / "profile.jsonc").read_bytes())
-    if doc["id"] != name or doc["device"] != role or doc["revision"] != choice["revision"]:
-        raise ValueError(f"Wrong handset or revision for {role}")
-    apply_overrides(doc, choice.get("overrides", {}))
-    ids = {button["id"] for button in doc["buttons"]}
-    if choice.get("ir", {}).get("commands", {}).keys() - ids:
-        raise ValueError(f"Unknown IR button on {name}")
-    return record(doc, (path / doc["image"]["file"]).read_bytes())
+    path = folder / choice["profile"]
+    # The P4 and PC check the complete key set before hiding app shortcuts.
+    data = (
+        json.dumps(choice, ensure_ascii=True).encode("ascii") + b"\n" + (path / "profile.jsonc").read_bytes()
+    )
+    doc = validate(checker, data, "--bind", role)
+    svg = (path / doc["image"]["file"]).read_bytes()
+    return record(doc, svg, hide_app_buttons=choice.get("hide_app_buttons", True))
 
 
-def pack(checker: Path, folder: Path, selections: dict) -> bytes:
+def pack(checker: Path, folder: Path, selections: dict, *, sources: dict[str, Path] | None = None) -> bytes:
     # The room reader checks IDs before path lookup and limits overrides to
     # the same typed binding fields as the stock profile.
     room = json.dumps({"remotes": selections}, ensure_ascii=True).encode("ascii")
     choices = validate(checker, room, "--room")
-    records = [selected(checker, folder, role, choices[role]) if role in choices else b"" for role in ROLES]
+    # Resolve any staged profiles before publishing either half of a replacement.
+    sources = sources or {}
+    records = []
+    for role in ROLES:
+        if role not in choices:
+            records.append(b"")
+            continue
+        choice = choices[role]
+        root = sources.get(choice["profile"], folder)
+        records.append(selected(checker, root, role, choice))
     data = struct.pack("<4s4I", b"RMT2", *(len(part) for part in records)) + b"".join(records)
     if len(data) > CAPACITY:
         raise ValueError("Selected remotes exceed the 256 KiB partition")

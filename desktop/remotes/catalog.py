@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .artwork import check_image
+from .artwork import prepare_artwork
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILES = ROOT / "modules" / "image_remote" / "profiles"
@@ -26,14 +26,20 @@ def validate(checker: Path, data: bytes, *options: str) -> dict:
     return json.loads(result.stdout)
 
 
-def illustrated(checker: Path, file: Path) -> dict:
+def picture(data: bytes) -> str:
+    return "data:image/svg+xml;base64," + base64.b64encode(data).decode("ascii")
+
+
+def illustrated(checker: Path, file: Path, *, variants=False) -> dict:
     profile = validate(checker, file.read_bytes())
     if profile["id"] != file.parent.name:
         raise ValueError("The ID must match the folder name")
     meta = profile["image"]
     data = file.with_name(meta["file"]).read_bytes()
-    check_image(meta, data)
-    profile["picture"] = "data:image/svg+xml;base64," + base64.b64encode(data).decode("ascii")
+    filtered, svg = prepare_artwork(profile, data, hide_app_buttons=variants)
+    if filtered is not profile:
+        profile["without_apps"] = {**filtered, "picture": picture(svg)}
+    profile["picture"] = picture(data)
     return profile
 
 

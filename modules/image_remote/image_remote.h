@@ -13,15 +13,18 @@ struct Point {
 
 using Polygon = std::vector<Point>;
 
+// TV port IDs are case-sensitive. Display names are not identifiers.
+bool validTvInputId(const std::string& id);
+
 enum class Device { Receiver, Tv, Disc, Shield };
-enum class Action { Unavailable, Key, ReceiverInput, Infrared };
+enum class Action { Unavailable, Key, TvInput, ReceiverInput, ReceiverVolume, ReceiverCompression, Infrared };
 
 struct Button {
     std::string id;
     std::string label;
     Polygon polygon;
     Action action = Action::Unavailable;
-    std::string value; // Key name, input ID or explanation for an unavailable key.
+    std::string value; // Key, input ID, compression level or reason the key is unavailable.
 };
 
 struct Image {
@@ -29,6 +32,12 @@ struct Image {
     int width = 0;
     int height = 0;
     std::string sha256;
+};
+
+// Extents of the installed hit regions in original artwork coordinates.
+struct ButtonArea {
+    int left, top, right, bottom;
+    int smallestSpan;
 };
 
 struct Profile {
@@ -39,6 +48,8 @@ struct Profile {
     Image image{};
     std::vector<Button> buttons;
 
+    ButtonArea buttonArea() const;
+
     // Image coordinates. Gaps and exact edges never select a button.
     const Button* hit(double x, double y) const;
 };
@@ -47,6 +58,10 @@ struct Profile {
 // The caller checks image dimensions and digest before presenting the pair.
 nlohmann::json readDocument(std::istream& input);
 Profile parse(const nlohmann::json& document);
+
+// Match one validated room choice to an unfiltered profile. Resolve overrides
+// only after checking the original buttons, including any hidden app keys.
+void bindSelection(nlohmann::json& document, const std::string& role, const nlohmann::json& choice);
 
 enum class Transport { None, Api, Infrared };
 
@@ -57,6 +72,9 @@ struct Route {
 
 // Decide once, before any I/O. A missing reply can never trigger a second press.
 Route route(const nlohmann::json& choice, const Button& button, bool apiAvailable);
+
+// Shared named emitter settings for handset layouts and player navigation.
+void validateIr(const nlohmann::json& ir);
 
 // Validate the room's optional remotes object without loading images or profiles.
 void validateSelections(const nlohmann::json& selections);

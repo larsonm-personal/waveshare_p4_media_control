@@ -19,7 +19,12 @@ using puck::Key;
 
 using Choices = std::initializer_list<Key>;
 const Choices tiles{Key::none, Key::scene1, Key::scene2, Key::scene3, Key::scene4};
+const Choices handsetActions{Key::none, Key::receiverHandset, Key::tvHandset, Key::discHandset,
+                             Key::shieldHandset};
 const Choices receiverActions{Key::mute, Key::louder, Key::quieter, Key::screenOff, Key::none};
+const Choices launchers{Key::fullRemote,  Key::receiverHandset, Key::tvHandset,
+                        Key::discHandset, Key::shieldHandset,   Key::none};
+const Choices playbackActions{Key::play, Key::playOnly, Key::pauseOnly, Key::none};
 const Choices padActions{Key::none,  Key::navBack, Key::navHome, Key::previous, Key::next,
                          Key::navUp, Key::navDown, Key::navLeft, Key::navRight, Key::select};
 
@@ -35,7 +40,7 @@ struct Slot {
     const char* name;
     Key& key;
     Choices allowed;
-    Definition* home; // Only Home ring slots accept equipment and IR bindings.
+    Definition* home;
     size_t index;
     std::string* tileId = nullptr;
 };
@@ -49,6 +54,13 @@ Json savedAction(const Slot& field) {
             return writeBinding(button);
     }
     return writeKey(field.key);
+}
+
+Key readAllowed(const Json& value, const std::string& path, Choices allowed) {
+    const auto key = readKey(value, path);
+    if (std::find(allowed.begin(), allowed.end(), key) == allowed.end())
+        throw std::runtime_error("Action not available at " + path);
+    return key;
 }
 
 void slots(Json& page, const std::string& path, std::initializer_list<Slot> fields, Mode mode,
@@ -89,11 +101,7 @@ void slots(Json& page, const std::string& path, std::initializer_list<Slot> fiel
             field->key = link.key;
             continue;
         }
-        const auto key = readKey(value, location);
-        const auto& allowed = field->allowed;
-        if (std::find(allowed.begin(), allowed.end(), key) == allowed.end())
-            throw std::runtime_error("Action not available at " + location);
-        field->key = key;
+        field->key = readAllowed(value, location, field->allowed);
     }
 }
 
@@ -206,7 +214,74 @@ void modeButtons(Json& doc, puck::PageBindings& pages, Mode mode) {
         playback["buttons"] = Json::array();
 }
 
+void readSceneHomes(const Json& entries, Definition& pages, const SceneIds& ids) {
+    if (!entries.is_object())
+        throw std::runtime_error("Expected an object at pages.home.by_scene");
+    for (const auto& [id, fields] : entries.items()) {
+        const auto path = "pages.home.by_scene." + id;
+        if (std::find(ids.begin(), ids.end(), id) == ids.end())
+            throw std::runtime_error("Unknown scene at " + path);
+        if (!fields.is_object())
+            throw std::runtime_error("Expected Home actions at " + path);
+        auto& changes = pages.byScene[id];
+        for (const auto& [name, value] : fields.items()) {
+            const auto location = path + "." + name;
+            if (name == "center")
+                changes.center = readAllowed(value, location, playbackActions);
+            else if (name == "full_remote")
+                changes.fullRemote = readAllowed(value, location, launchers);
+            else {
+                const auto it = std::find(homeSlots.begin(), homeSlots.end(), name);
+                if (it == homeSlots.end())
+                    throw std::runtime_error("Unknown Home position at " + location);
+                changes.ring.emplace(it - homeSlots.begin(),
+                                     readBinding(value, location, ids, BindingSite::ring));
+            }
+        }
+    }
+}
+
+void writeSceneHomes(Json& home, const Definition& pages) {
+    for (const auto& [id, changes] : pages.byScene) {
+        auto& fields = home["by_scene"][id] = Json::object();
+        for (const auto& [slot, binding] : changes.ring)
+            fields[homeSlots[slot]] = writeBinding(binding);
+        if (changes.center)
+            fields["center"] = writeKey(*changes.center);
+        if (changes.fullRemote)
+            fields["full_remote"] = writeKey(*changes.fullRemote);
+    }
+}
+
+void bindFavorites(Json& page, Definition& pages, Mode mode, const SceneIds& ids) {
+    auto& ring = pages.bindings.favorites;
+    // The editor reuses Home's ring choices, excluding the link back to this page.
+    if (mode == Mode::read && !page.is_object())
+        throw std::runtime_error("Expected an object at pages.favorites");
+    for (size_t i = 0; i < homeSlots.size(); ++i) {
+        const auto* name = homeSlots[i];
+        if (mode == Mode::write) {
+            const auto item = pages.favorites.find(i);
+            page[name] = item == pages.favorites.end() ? writeKey(ring.ring[i]) : writeBinding(item->second);
+        } else if (mode == Mode::read && page.contains(name)) {
+            const auto path = std::string("pages.favorites.") + name;
+            const auto& value = page.at(name);
+            if (ir_button::embedsSignal(value))
+                throw std::runtime_error("Use a public IR reference at " + path);
+            auto binding = readBinding(value, path, ids, BindingSite::ring);
+            setHomeAction(ring, i, binding);
+            if (ring.ring[i] == Key::favorites)
+                throw std::runtime_error("Favorites cannot open itself at " + path);
+            if (!std::holds_alternative<Key>(binding))
+                pages.favorites.emplace(i, std::move(binding));
+            page.erase(name);
+        }
+    }
+    slots(page, "pages.favorites", {{"center", ring.center, {Key::pageBack}}}, mode);
+}
+
 void bindPages(Json& doc, Definition& pages, Mode mode, const SceneIds& ids = {}) {
+    bindFavorites(doc["favorites"], pages, mode, ids);
     auto& h = pages.bindings.home;
     auto& s = pages.bindings.scenes;
     auto& pad = pages.bindings.keypad;
@@ -217,8 +292,25 @@ void bindPages(Json& doc, Definition& pages, Mode mode, const SceneIds& ids = {}
            sector(1),
            sector(2),
            sector(3),
-           {"center", h.center, {Key::play, Key::playOnly, Key::pauseOnly, Key::none}}},
+           {"full_remote", h.fullRemote, launchers},
+           {"center", h.center, playbackActions}},
           mode, ids);
+    auto& viewer = pages.bindings.handset;
+    const Choices viewerActions{Key::pageBack, Key::handsetZoom};
+    slots(doc["handset"], "pages.handset",
+          {{"left", viewer.left, viewerActions}, {"right", viewer.right, viewerActions}}, mode);
+    if (mode == Mode::read && viewer.left == viewer.right)
+        throw std::runtime_error("Keep one Back and one zoom action at pages.handset");
+
+    auto& picker = pages.bindings.handsets;
+    auto handset = [&](size_t i) { return Slot{puck::ui::tileSlots[i], picker.tiles[i], handsetActions}; };
+    slots(doc["handsets"], "pages.handsets",
+          {handset(0), handset(1), handset(2), handset(3), {"center", picker.center, {Key::pageBack}}}, mode);
+    if (mode == Mode::read) {
+        for (auto key : puck::handsetKeys)
+            if (std::count(picker.tiles.begin(), picker.tiles.end(), key) > 1)
+                throw std::runtime_error("Repeated handset role in pages.handsets");
+    }
     auto tile = [&](size_t i) { return Slot{puck::ui::tileSlots[i], s.tiles[i], pages.tileIds[i]}; };
     slots(doc["scenes"], "pages.scenes",
           {tile(0),
@@ -254,41 +346,23 @@ void bindPages(Json& doc, Definition& pages, Mode mode, const SceneIds& ids = {}
     settingOrder(doc["settings"], "sections", options.sections, puck::sectionKeys, mode);
     if (mode != Mode::read)
         writeMenus(doc, pages.bindings.menus, mode);
+    slots(doc["network"], "pages.network", {{"back", pages.bindings.network.back, {Key::pageBack}}}, mode);
     slots(doc["settings"], "pages.settings",
           {{"bottom", options.bottom, {Key::home, Key::scenes, Key::pageBack}}}, mode);
 }
 } // namespace
 
 void Definition::bind(size_t slot, HomeButton button) {
-    auto& home = bindings.home;
-    if (const auto* equipment = std::get_if<equipment_button::Button>(&button)) {
-        home.ring.at(slot) = puck::equipmentKeys.at(slot);
-        home.labels[slot] = equipment->caption();
-    } else if (std::holds_alternative<ir_button::Button>(button)) {
-        home.ring.at(slot) = puck::irKeys.at(slot);
-        home.labels[slot].clear(); // Only a host with an IR handler presents this button.
-    } else {
-        const auto* link = std::get_if<SceneLink>(&button);
-        home.ring.at(slot) = link ? link->key : std::get<Key>(button);
-        home.labels[slot].clear();
-    }
+    setHomeAction(bindings.home, slot, button);
     buttons[slot] = std::move(button);
-}
-
-equipment_button::Slots Definition::equipmentSlots() const {
-    equipment_button::Slots result;
-    for (size_t i = 0; i < buttons.size(); ++i)
-        if (const auto* button = std::get_if<equipment_button::Button>(&buttons[i]))
-            result[i] = *button;
-    return result;
 }
 
 Definition read(const Json& pages, const SceneIds& ids) {
     if (!pages.is_object())
         throw std::runtime_error("Expected an object at pages");
     Json doc;
-    for (const auto* name :
-         {"home", "scenes", "keypad", "settings", "remote", "receiver", "step", "observer", "playback"})
+    for (const auto* name : {"home", "favorites", "handsets", "handset", "scenes", "keypad", "settings",
+                             "network", "remote", "receiver", "step", "observer", "playback"})
         doc[name] = Json::object();
     doc["menus"] = Json::array();
     Definition result;
@@ -299,6 +373,10 @@ Definition read(const Json& pages, const SceneIds& ids) {
         }
         if (!doc.contains(name))
             throw std::runtime_error("Unknown page in pages");
+        if (name == "favorites" && !value.contains("center"))
+            throw std::runtime_error("Keep page.back at pages.favorites.center");
+        if (name == "handset" && (!value.contains("left") || !value.contains("right")))
+            throw std::runtime_error("Keep both controls at pages.handset");
         doc[name] = value;
     }
     auto layout = std::make_shared<puck::PageContent>();
@@ -319,11 +397,19 @@ Definition read(const Json& pages, const SceneIds& ids) {
         if (keypad.contains(slot) && (keypad.at(slot) == "home" || keypad.at(slot) == "back"))
             keypad[slot] = writeKey(keypad[slot] == "home" ? Key::navHome : Key::navBack);
     }
+    auto& page = doc.at("home");
+    if (page.contains("by_scene")) {
+        readSceneHomes(page.at("by_scene"), result, ids);
+        page.erase("by_scene");
+    }
     bindPages(doc, result, Mode::read, ids);
     readRegions(std::move(regions), result.bindings);
-    const auto& home = result.bindings.home.ring;
-    if (std::find(home.begin(), home.end(), Key::scenes) == home.end())
-        throw std::runtime_error("Keep a scenes button on the Home ring (default pages.home.bottom).");
+    for (const auto& [id, changes] : result.byScene) {
+        auto home = result.bindings.home;
+        for (const auto& [slot, binding] : changes.ring)
+            setHomeAction(home, slot, binding);
+        checkHome(home, "pages.home.by_scene." + id);
+    }
     if (result.bindings.scenes.top == result.bindings.scenes.bottom)
         throw std::runtime_error("Keep home and settings on opposite sides of pages.scenes.");
     const auto& receiver = result.bindings.receiver.ring;
@@ -362,6 +448,8 @@ std::string homeLabel(const Definition& pages, size_t slot) {
         return equipment->caption();
     if (const auto* link = std::get_if<SceneLink>(&button))
         return "Scene " + link->id;
+    if (const auto* press = std::get_if<HandsetPress>(&button))
+        return press->role + " / " + press->button;
     const auto key = pages.bindings.home.ring[slot];
     if (const auto* title = actionTitle(key))
         return title;
@@ -372,6 +460,7 @@ Json write(const Definition& pages) {
     auto copy = pages;
     Json doc;
     bindPages(doc, copy, Mode::write);
+    writeSceneHomes(doc["home"], pages);
     writeRegions(doc, pages.bindings);
     writeContent(doc, pages.bindings.content());
     doc["shortcuts"] = writeShortcuts(pages.shortcuts);

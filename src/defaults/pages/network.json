@@ -1,0 +1,34 @@
+{
+  "back": { "action": "page.back" },
+  "regions": {
+    "back": { "center": [0, 178], "size": [184, 54] }
+  },
+  "readouts": {
+    "heading": [0, -172, 248],
+    "wifi": [-19, -126, 52],
+    "signal": [25, -126, 26],
+    "checking": [0, -80, 380],
+    "ssid": [0, -97, 380],
+    "ip": [0, -62, 374],
+    "top_rule": [0, -34, 328],
+    "off": [0, 0, 360],
+    "hint": [0, 34, 400],
+    "instructions": [0, -6, 386],
+    "webmin": [0, 26, 410],
+    "login": [0, 56, 384],
+    "bottom_rule": [0, 85, 294],
+    "build": [0, 114, 346]
+  },
+  "captions": {
+    "title": "Network info",
+    "wireless": "Wi-Fi",
+    "waiting": "Checking connection...",
+    "disconnected": "Disconnected",
+    "address": "IP",
+    "no_address": "No IP address",
+    "disabled": "Webmin is off",
+    "open": "Open Webmin on this Wi-Fi",
+    "sign_in": "Use your Webmin password",
+    "back": "Back"
+  }
+}

@@ -1,4 +1,5 @@
 /* global api, setupComparison */
+/* exported compressionChoices */
 
 "use strict";
 

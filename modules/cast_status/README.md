@@ -56,4 +56,6 @@ with connect("player.example.test") as cast:
         print(reading.playback.state, reading.playback.position_ms)
 ```
 
-The optional Windows launcher consumes the same readings. The module has no dependency on the UI. The tests use the installed client with synthetic replies. They check the outbound status request, namespace loss, a session switch, missing fields, title opt-in and cleanup. Active media on the installed Shield still needs comparison with the screen.
+The [live PC room](../../desktop/room_pc/README.md#watch-cast-on-the-shield) and standalone Windows viewer share the same reader. The room starts [cast_stream.py](../../desktop/players/cast_stream.py) in this module's Windows virtual environment on request. Each poll reads one sample from the open connection. Only HDMI flags, playback state, timing, the live indicator and explicit codecs can reach Webmin or the P4 through this reader.
+
+The standalone reader works without pairing. The module has no dependency on the UI. The tests use the installed client with synthetic replies. They check the outbound status request, namespace loss, a session switch, missing fields, title opt-in and cleanup. Active media on the installed Shield still needs comparison with the screen.

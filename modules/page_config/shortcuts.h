@@ -1,23 +1,10 @@
 #pragma once
-#include "equipment_button.h"
-#include "ir_binding.h"
-#include "ui/actions.h"
+#include "home_bindings.h"
 #include <algorithm>
 #include <cstdint>
-#include <string>
-#include <variant>
 #include <vector>
 
 namespace page_config {
-// Host-independent actions. A shortcut owns its binding, never a Home position.
-// Keep the ID for edits and storage. The key is resolved once for this wheel.
-struct SceneLink {
-    std::string id;
-    puck::Key key = puck::Key::none;
-};
-using SceneIds = std::vector<std::string>;
-using HomeButton = std::variant<puck::Key, SceneLink, ir_button::Button, equipment_button::Button>;
-
 struct Trigger {
     std::uint8_t usage = 0;
     bool ctrl = false; // Exactly one of Ctrl (true) or Alt (false).

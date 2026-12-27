@@ -68,9 +68,14 @@ void drawConfirm(const Paint& p, const Face& f, const TapMap&) {
     drawListFrame(p, f, "Restore defaults?", "Cancel");
     const int row = f.settingsList().confirmRow(f.list);
     const int shift = geometry.y + (row == 0 ? geometry.height : 0);
-    p.text(0, shift - 100, 290, "Reset scenes, buttons,", p.labelFont(), p.theme.text);
-    p.text(0, shift - 72, 310, "display and timing?", p.labelFont(), p.theme.text);
-    p.text(0, shift - 26, 322, "Device connections stay saved.", lv_font_montserrat_16, p.theme.secondary);
+    const bool stock = f.resetStockFiles;
+    p.text(0, shift - 100, 304, stock ? "Reset scenes and settings?" : "Reset scenes, buttons,",
+           p.labelFont(), p.theme.text);
+    p.text(0, shift - 72, 324, stock ? "Replace stock remote files?" : "display and timing?", p.labelFont(),
+           p.theme.text);
+    p.text(0, shift - 26, 344,
+           stock ? "Pairings and private remotes stay." : "Device connections stay saved.",
+           lv_font_montserrat_16, p.theme.secondary);
     const int y = geometry.center(row);
     p.box(-146, y - 24, 292, 48, p.corner(14), 0x392427, 0x894839);
     p.text(0, y, 280, LV_SYMBOL_REFRESH "   Restore defaults", p.labelFont(), p.theme.warning);

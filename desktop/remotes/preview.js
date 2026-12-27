@@ -46,13 +46,17 @@
     }
 
     function addKey(key) {
-        const value = key.action?.key ?? key.action?.value ?? "Learned key";
+        const value = key.action?.key ?? key.action?.value ?? (key.action ? "Learned IR key" : "Unassigned");
         const kind = key.action ? "mapped" : "gap";
         const region = RemoteFace.add(face, key, kind);
         const row = button(key.label);
         row.className = "key " + kind;
         const code = document.createElement("span");
-        code.textContent = value ?? "Unassigned";
+        if (["receiver.input", "receiver.volume"].includes(key.action?.action))
+            code.textContent = "Receiver / " + value;
+        else if (key.action?.action === "tv.input") code.textContent = "TV / " + value;
+        else if (key.action?.action === "receiver.compression") code.textContent = "DRC / " + value;
+        else code.textContent = value;
         row.append(code);
         keys.append(row);
 

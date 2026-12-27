@@ -15,7 +15,8 @@ function see(pattern) {
     for (let i = 0; i < 500; ++i) {
         const match = board.serial.match(pattern);
         if (match) return match;
-        if (/OTA error|Guru Meditation|abort\(\)|assert failed/.test(board.serial)) break;
+        const failure = board.serial.match(/(?:OTA error|Guru Meditation|abort\(\)|assert failed)[^\r\n]*/);
+        if (failure) throw Error("Waiting for " + pattern + " | " + failure[0]);
         wait(50);
     }
     throw Error("Missing " + pattern + "\n" + board.serial.slice(-750));
@@ -97,9 +98,20 @@ try {
     tap(313, 347);
     open();
     const preview = read("dial");
-    assert.deepEqual(Object.keys(preview).sort(), ["Home", "Keypad", "Scenes", "Settings"]);
+    assert.deepEqual(Object.keys(preview).sort(), [
+        "Favorites",
+        "Home",
+        "Keypad",
+        "Network",
+        "Scenes",
+        "Settings",
+    ]);
     assert.ok(preview.Settings.length > 1);
     const hasText = (commands, text) => commands.some((cmd) => cmd[0] === "text" && cmd[4].includes(text));
+    assert.ok(hasText(preview.Network[0], "Network info"));
+    assert.ok(hasText(preview.Network[0], "Checking connection..."));
+    assert.ok(hasText(preview.Network[0], "Build "));
+    assert.ok(hasText(preview.Favorites[0], "Favorites"));
     assert.ok(hasText(preview.Scenes[0], "Cinema"));
     assert.ok(hasText(preview.Settings[0], "Screen off"));
     assert.ok(hasText(preview.Settings.at(-1), "Restore defaults"));
@@ -196,6 +208,8 @@ try {
     savePages({ home: { bottom: "none" } }, 422);
     savePages({ scenes: { top_left: "select scene 2" } }, 422);
     savePages({ settings: { rows: ["volume ring", "volume ring"] } }, 422);
+    savePages({ settings: { screen_seconds: [30, 30] } }, 422);
+    savePages({ settings: { sleep_minutes: [1441] } }, 422);
     savePages({ home: { right: example.home.right } }, 422); // Private timings.
     savePages({ room: {} }, 422);
     assert.deepEqual(read("pages"), data);
@@ -206,10 +220,17 @@ try {
     changed.home.readouts.source = [16, -96, 152];
     changed.playback.readouts.video = false;
     changed.playback.captions.status = "Listening";
+    changed.settings.screen_seconds = [20, 90, 300];
+    changed.settings.sleep_minutes = [1, 5, 25];
     changed.settings.list.height = 54;
     changed.settings.list.exit = { center: [-48, 148], size: [144, 44] };
     changed.settings.list.exit_label = "Return";
     changed.settings.captions.screen = "Idle time";
+    changed.network.regions.back = { center: [48, 148], size: [144, 44] };
+    changed.network.captions.title = "Link";
+    changed.network.captions.back = "Done";
+    changed.network.readouts.heading = [10, -170, 228];
+    changed.network.readouts.build = false;
     changed.home.regions.top = { radius: [150, 204], angle: [320, 40] };
     const compression = (value) => ({ device: "denon", action: "compression", value });
     const levels = ["off", "low", "medium", "high", "auto"].map(compression);
@@ -223,6 +244,11 @@ try {
     savePages({ home: { right: compression("loud") } }, 422);
     changed.home.bottom = { ...compression("off"), label: "Movie" };
     changed.home.left = chooser;
+    changed.favorites.captions.title = "Movie controls";
+    changed.favorites.top = { ...chooser, label: "Sound" };
+    changed.favorites.right = { action: "handset.press", role: "tv", button: "home" };
+    changed.shortcuts.push({ mods: ["ctrl"], key: "f", bind: { action: "page.open", page: "favorites" } });
+    changed.home.by_scene = { shield: { bottom: { ...compression("low"), label: "Late" } } };
     const fixed = data.labels.map(({ id }) => ({ action: "scene.select", scene: id }));
     assert.deepEqual(
         data.choices.scenes.top_left.filter((v) => v.action === "scene.select"),
@@ -253,6 +279,11 @@ try {
     const pretty = JSON.stringify(changed, null, 1);
     assert.ok(pretty.length > 8192 && pretty.length < 16384);
     const layout = draft("pages", pretty);
+    assert.ok(hasText(layout.Favorites[0], "Movie controls"));
+    assert.ok(hasText(layout.Favorites[0], "Sound"));
+    assert.ok(hasText(layout.Favorites[0], "No remote"));
+    assert.ok(hasText(layout["Home / shield"][0], "Late"));
+    assert.ok(!hasText(layout.Home[0], "Late"));
     assert.ok(layout.Home[0].some((c) => c[0] === "text" && c[1] === 249 && c[2] === 137 && c[3] === 152));
     assert.ok(
         layout.Settings[0].some(
@@ -260,6 +291,14 @@ try {
         ),
     );
     assert.ok(hasText(layout.Settings[0], "Idle time"));
+    const network = layout.Network[0];
+    assert.ok(
+        network.some(
+            (c) => c[0] === "text" && c[1] === 243 && c[2] === 63 && c[3] === 228 && c[4] === "Link",
+        ),
+    );
+    assert.ok(network.some((c) => c[0] === "text" && c[1] === 281 && c[2] === 381 && c[4].includes("Done")));
+    assert.ok(!hasText(network, "Build "));
     assert.ok(layout.Settings[0].some((c) => c[0] === "list" && c[2] === 125 && c[4] === 216));
     assert.ok(layout.Settings.length < displayDraft.Settings.length);
     assert.ok(hasText(layout.Settings[0], "Shortcuts"));
@@ -315,6 +354,7 @@ try {
     open();
     const { scenes: savedScenes, groups, bindings } = read("scenes");
     assert.equal(bindings["receiver.input"], "input");
+    assert.equal(bindings["tv.input"], "tvInput");
     assert.equal(bindings["receiver.compression"], "compression");
     assert.deepEqual(
         groups.map((g) => g.id),
@@ -326,6 +366,10 @@ try {
     post("scenes", JSON.stringify([savedScenes[1], savedScenes[1]]), 422);
     draft("scenes", JSON.stringify([{ ...savedScenes[1], receiver: "off" }]), 422);
     const revised = structuredClone(savedScenes);
+    // Preserve a check-only TV goal through preview, approval, and USB.
+    revised[3].ensure = { "tv.input": "HDMI_2" };
+    post("scenes", JSON.stringify(revised), 422); // This scene leaves the TV off.
+    revised[3].tv = "leave";
     Object.assign(revised[2], { label: "Music", playback: "phone", input: "Bluetooth", tv: "off" });
     revised[2].audio.compression = "medium";
     revised[1].ensure = { "receiver.input": "MPLAY", "receiver.compression": "off" };
@@ -411,6 +455,8 @@ try {
     plan.scene_worker.max_attempts = 4;
     plan.demo.volume.max_db = -8.5;
     plan.switches.sub_a.label = "Front sub";
+    plan.remotes.disc = { profile: "panasonic-n2qayb001206", revision: 1, mode: "ip_only" };
+    const packs = snapshot(0x1020000, 0x1060000);
     const body = JSON.stringify(plan);
     assert.deepEqual(draft("room", body), {});
     assert.deepEqual(read("room").room, room);
@@ -418,7 +464,10 @@ try {
     assert.match(board.serial, /OTA HTTPS replay 403/);
     assert.match(board.serial, /OTA wheel review room/);
     assert.ok(snapshot(0x9000, 0x1d000).equals(beforeRoom), "Room changed before approval");
+    assert.ok(snapshot(0x1020000, 0x1060000).equals(packs), "Webmin installed artwork before approval");
     tap(313, 347);
+    see(/Remote pack active 1/);
+    assert.equal(snapshot(0x1040004, 0x1040008).toString("ascii"), "RMT2");
     open();
     assert.deepEqual(read("room"), { room: plan, scenes: choices });
     assert.equal(read("scenes").bindings.source, "input");
@@ -451,8 +500,9 @@ try {
     tap(233, 263);
     see(/Denon compression Medium already set/);
     assert.equal(board.serial.slice(start).match(/Sent Denon compression Medium/g)?.length, 1);
-    tap(233, 411);
-    see(/Denon compression Off confirmed/);
+    tap(233, 411); // Shield overrides the ordinary Off button.
+    see(/Denon compression Low confirmed/);
+    assert.doesNotMatch(board.serial.slice(start), /Sent Denon compression Off/);
     assert.doesNotMatch(board.serial.slice(start), /IR preview|Sent (?:Plug|TV|Denon (?!compression))/);
     tap(411, 233);
     see(/IR preview \(right\).*OpenInfrared 31929ce2.*INFO \/ OSD/);
@@ -467,6 +517,11 @@ try {
     );
     assert.equal(board.serial.match(/then -> compression/g)?.length, 1);
     assert.doesNotMatch(board.serial, /Sent (?:Front sub|Plug B)|else -> compression/);
+    board.serial = "";
+    tap(233, 411); // Blu-ray inherits the same position from ordinary Home.
+    see(/Denon compression Off confirmed/);
+    assert.doesNotMatch(board.serial, /Sent Denon compression Low/);
+    console.log("The same Home button set Low for Shield and Off for Blu-ray.");
     console.log(
         "The saved rule waited for the disc input and selected compression once with both outlets left on.",
     );

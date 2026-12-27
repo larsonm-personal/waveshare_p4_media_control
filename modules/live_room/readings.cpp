@@ -3,6 +3,7 @@
 #include <denon/signal_json.h>
 #include <denon/signal_text.h>
 #include <home/home_source.h>
+#include <player/playback_json.h>
 #include <set>
 #include <utility>
 
@@ -27,17 +28,18 @@ static av::State readOutlets(const sim::Config& config, const Json& readings, Mi
     return result;
 }
 
-void Dial::showPages(Face& face, const page_config::Definition& pages, sim::IrPreview& ir) {
+void Dial::showPages(Face& face, const page_config::Definition& pages) {
     face.pages = pages.bindings;
     face.hasShortcuts = true;
     face.hasPairing = true;
     face.network.emplace();
     face.list = {};
     face.syncSettings();
-    for (size_t i = 0; i < pages.buttons.size(); ++i) {
-        if (const auto* button = std::get_if<ir_button::Button>(&pages.buttons[i]))
-            ir.bind(face, i, button->label, ir_button::catalogReference(*button));
-    }
+}
+
+void Dial::bindHome() {
+    const auto id = scene.homeScene(observedScene);
+    buttons.bindHome(face, ir, config.pages.bindings.home, config.pages, id, true);
 }
 
 static bool complete(const denon::Zone& zone) {
@@ -74,25 +76,11 @@ static std::string showReceiver(Face& face, const sim::Config& config, const Jso
     return input;
 }
 
-// Different presets can share a player. Only highlight an unambiguous scene.
-static std::string selectedScene(const sim::Config& config, const std::string& input) {
-    if (input.empty())
-        return {};
-    std::string selected;
-    for (const auto& target : config.targets) {
-        if (input != sim::PlayerRoutes::key(target.equipment.input))
-            continue;
-        if (!selected.empty())
-            return {};
-        selected = target.id;
-    }
-    return selected;
-}
-
 void Dial::refresh(const Json& devices, Millis now) {
     // Replace the hardware state while preserving the open page and scroll position.
     const auto view = face.view;
     const auto list = face.list;
+    const auto timerStarts = face.timerStarts;
     auto choices = std::move(face.choices);
     auto history = std::move(face.history);
     auto network = std::move(face.network);
@@ -100,7 +88,8 @@ void Dial::refresh(const Json& devices, Millis now) {
     face = Face{};
     face.listRevision = revision;
     face.settings = config.policy;
-    showPages(face, config.pages, ir);
+    face.timerStarts = timerStarts;
+    showPages(face, config.pages);
     face.view = view;
     face.history = std::move(history);
     if (network)
@@ -113,24 +102,68 @@ void Dial::refresh(const Json& devices, Millis now) {
     }
 
     receiver = sim::readDenon(devices);
-    const auto input = showReceiver(face, config, devices, receiver);
+    player.input = showReceiver(face, config, devices, receiver);
     // Partial readings can identify a player but cannot authorize a receiver command.
     if (receiver && receiver->zone.power == denon::Power::on && !complete(receiver->zone))
         receiver.reset();
-    face.active = sim::PlayerRoutes(config).lookup(input);
-    sim::showSceneTiles(face, config.targets, selectedScene(config, input));
     const auto shield = devices.value("shield", Json::object());
     const auto tv = devices.value("tv", Json::object());
+    const auto expired = devices.value("expired_inputs", Json::object());
+    player.source = expired.empty() ? tvSource(tv) : av::TvSource{};
+    player.inputExpired = expired.contains("denon");
+    player.tvOff = !tv.value("on", true);
+    player.shieldOn = shield.value("on", false);
+    player.shieldHasApp = !shield.value("app_id", "").empty();
+    player.cast.reset();
+    if (const auto cast = devices.find("cast"); cast != devices.end() && !castInactive(*cast))
+        player.cast = playbackClock(cast->value("playback", Json{}), now);
+    player.irReady = devices.value("ir_ready", false);
+
     sampled = now;
     outlets = readOutlets(config, devices, now);
-    scene.follow(receiver ? &*receiver : nullptr, tv, shield, outlets, now);
-    const auto roku = devices.value("roku", Json::object());
-    route = tv.value("on", true)
-                ? navigationFor(face.active, shield.value("on", false), roku.value("ir_ready", false))
-                : Navigation{};
-    face.controls.navigation = static_cast<bool>(route);
-    face.controls.playback = route.player == Scene::shield && !shield.value("app_id", "").empty();
-
+    scene.follow(receiver ? &*receiver : nullptr, tv, shield, player.source, outlets, now, pending);
+    updatePlayer();
+    bindHome();
     goals.lights.linked = devices.value("lighting_scenes", std::set<std::string>{});
+}
+
+void Dial::updatePlayer() {
+    const sim::PlayerRoutes routes(config);
+    const auto& input = player.input;
+    // If the route works without a TV reading, an aging TV sample must
+    // not interrupt the adapter's receiver check during a keypress.
+    checkTvInput = !routes.acceptsTv(input, {}, scene.selected());
+    const bool matched = !checkTvInput || routes.acceptsTv(input, player.source, scene.selected());
+    face.active = matched ? routes.lookup(input) : Scene::off;
+    observedScene = matched ? sim::PlayerRoutes::uniqueScene(config, input) : std::string_view{};
+    sim::showSceneTiles(face, config.targets, observedScene);
+    routeIssue = matched ? "" : player.inputExpired ? "Input expired" : sim::tvIssue(player.source);
+
+    // The receiver can still confirm the previous input while a scene is
+    // changing. Keep routed presses out of both players until it settles.
+    const auto pad = irKeypads.find(face.active);
+    const bool hasIr = player.irReady && pad != irKeypads.end();
+    route =
+        scene.pending() || player.tvOff ? Navigation{} : navigationFor(face.active, player.shieldOn, hasIr);
+    // Only a routed player can open the keypad. A disc with just chapter
+    // keys still has a route, with its unmapped arrows blocked individually.
+    face.controls.navigation = static_cast<bool>(route);
+    face.playerFilter = route && hasIr ? pad->second.keys : PlayerKeyFilter{};
+    face.controls.playback =
+        route && hasIr ? pad->second.playback : route.player == Scene::shield && player.shieldHasApp;
+    if (!castReady())
+        player.cast.reset();
+    // Display only the measured position. Timing updates do not change the
+    // Android Play/Pause key or displace the receiver's signal readouts.
+    if (player.cast)
+        face.showPlayback(*player.cast, player.cast->sampledAt);
+    else
+        face.progress = -1;
+    face.playbackKnown = false;
+}
+
+bool Dial::castReady() const {
+    return route.player == Scene::shield && face.controls.playback && !player.source.app &&
+           !player.inputExpired;
 }
 } // namespace live_room

@@ -1,6 +1,7 @@
 #include "image_remote.h"
 #include "geometry.h"
 #include "schema.h"
+#include <algorithm>
 #include <set>
 #include <utility>
 
@@ -73,5 +74,30 @@ Profile parse(const Json& doc) {
     }
     validatePolygons(profile.buttons);
     return profile;
+}
+
+void bindSelection(Json& doc, const std::string& role, const Json& choice) {
+    const auto profile = parse(doc);
+    require(doc.at("device") == role && choice.at("profile") == profile.id &&
+                choice.at("revision") == profile.revision,
+            "Wrong handset or revision for " + role);
+    auto& buttons = doc.at("buttons");
+    const auto find = [&](const std::string& id) -> Json& {
+        const auto it =
+            std::find_if(buttons.begin(), buttons.end(), [&](const Json& b) { return b.at("id") == id; });
+        require(it != buttons.end(), "Unknown button " + id + " on " + profile.id);
+        return *it;
+    };
+    if (choice.contains("ir"))
+        for (const auto& entry : choice.at("ir").at("commands").items())
+            find(entry.key());
+    if (choice.contains("overrides")) {
+        for (const auto& [id, binding] : choice.at("overrides").items()) {
+            auto& button = find(id);
+            button.erase("action");
+            button.erase("unavailable");
+            button.update(binding);
+        }
+    }
 }
 } // namespace image_remote

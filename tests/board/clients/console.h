@@ -5,6 +5,8 @@
 #include <string_view>
 
 namespace ota_trial {
+maintenance::Screen inspectHandsets();
+maintenance::Screen editHandsets();
 void checkLayouts(const puck::PageBindings& pages);
 const char* readLine();
 void keyboardInput(std::string_view packet, puck::Millis now);

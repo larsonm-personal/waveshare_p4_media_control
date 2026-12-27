@@ -15,6 +15,17 @@ inline constexpr PlayerButton playerButtons[] = {
     {0x4f, Key::navRight, "right"}, {0x28, Key::select, "select"}, {0x29, Key::navBack, "back"},
     {0x4a, Key::navHome, "home"}};
 
+// A player may offer separate Play and Pause without a reliable toggle.
+struct PlaybackButton {
+    Key key;
+    const char* command;
+};
+inline constexpr PlaybackButton playbackButtons[] = {{Key::play, "toggle"},
+                                                     {Key::playOnly, "play"},
+                                                     {Key::pauseOnly, "pause"},
+                                                     {Key::previous, "previous"},
+                                                     {Key::next, "next"}};
+
 inline const char* navigationCommand(Key key) {
     const auto it = std::find_if(std::begin(playerButtons), std::end(playerButtons),
                                  [key](const PlayerButton& button) { return button.key == key; });
@@ -46,8 +57,10 @@ inline Key keyboardNavigation(Face& face, unsigned usage) {
         }
         return Key::none;
     }
+    if (face.view == View::favorites)
+        return usage == 0x29 ? face.pages.favorites.center : Key::none;
     if (face.view == View::network)
-        return usage == 0x29 ? Key::pageBack : Key::none;
+        return usage == 0x29 ? face.pages.network.back : Key::none;
     if (!face.pages.followPlayer)
         return Key::none;
     if (face.view == View::settings || face.view == View::scenes)

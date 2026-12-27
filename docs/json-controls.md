@@ -1,6 +1,6 @@
 # JSON pages and scenes
 
-The factory wheel already has [pages](../src/defaults/README.md#edit-one-page), [scenes](../src/defaults/scenes.json), [room policy](../src/defaults/room.json) and [display settings](../src/defaults/display.json). The factory pages now link to local screens and player commands. Home buttons, [picker tiles](../modules/page_config/README.md#scene-picker) and keyboard shortcuts can target a specific scene by ID. The [fixed screen layouts](../modules/page_config/README.md#scene-picker) now include the special modes. The [Settings layout and generated menus](../modules/page_config/README.md#settings-and-generated-menus) use named sections and row actions. The [maintenance buttons](../src/defaults/README.md#maintenance-buttons) compile separately. The [scene properties](#scene-properties) connect Denon and Home Assistant goals to compatible observations. Keep one set of definitions for the physical panel, the P4 emulator and the Webmin dial.
+The factory wheel already has [pages](../src/defaults/README.md#edit-one-page), [scenes](../src/defaults/scenes.json), [room policy](../src/defaults/room.json) and [display settings](../src/defaults/display.json). The factory pages now link to local screens and player commands. Home buttons, [picker tiles](../modules/page_config/README.md#scene-picker) and keyboard shortcuts can target a specific scene by ID. The [fixed screen layouts](../modules/page_config/README.md#scene-picker) now include the special modes. The [Settings layout and generated menus](../modules/page_config/README.md#settings-and-generated-menus) use named sections and row actions. The [maintenance buttons](../src/defaults/README.md#maintenance-buttons) compile separately. The [scene properties](#scene-properties) connect Denon, LG and Home Assistant goals to their readings. Keep one set of definitions for the physical panel, the P4 emulator and the Webmin dial.
 
 ## What runs today
 
@@ -14,17 +14,23 @@ Tap (233, 411) to open Scenes. At (233, 375) you are inside the radial gap. At (
 
 For a fixed shortcut, put `{"action":"scene.select","scene":"shield"}` at `home.top`. The [action guide](../modules/page_config/README.md#links) covers player Home, local Home and returning to the previous page. The [keypad example](../modules/page_config/README.md#player-keypad) moves a circle and resizes Done. The [keyboard shortcut example](keyboard-shortcuts.md#store-the-trigger-beside-the-action) uses the same IDs.
 
-[Page selection](../src/face.cpp) and the [individual renderers](../src/ui/pages/) show why adding a new screen still requires a build.
+`handset.open` shows the picture. `handset.press` runs [one installed key](full-remotes.md#bind-a-remote-key-to-home-or-a-shortcut) from Home or a keyboard shortcut. Changing that button in Remote layouts updates both. Use a [TV input goal](#check-the-lg-input) to wait for a specific HDMI port in a scene.
+
+The [factory list](../modules/room_config/page_sources.cmake) names 20 dial files, including shortcuts and six generated menus. [Setup](../src/defaults/pages/setup/) has 12 more. Editing a live `.jsonc` file changes an existing layout. Adding a page ID or action still requires a build. See the [checks for each change](#checks-for-each-change) before growing the defaults.
 
 | Round screen or state | In the current JSON | Still decided by code |
 | --- | --- | --- |
-| Home | Four ring actions, center transport, all five regions, [readouts and captions](../modules/page_config/README.md#readouts-and-list-layout), display flags and theme | Slot count, permitted actions, available player, compact layout and live values |
+| Home | Four ring actions, center transport, Full remote launcher, [per-scene changes](#change-home-buttons-by-scene), regions, [readouts and captions](../modules/page_config/README.md#readouts-and-list-layout), display flags and theme | Which scene is active, allowed actions, available player and live values |
+| [Favorites](../modules/page_config/README.md#favorites) | Four [ring buttons](../src/defaults/pages/favorites.json), title, Back caption, tap regions and readouts. Link from Home or a shortcut | Center Back, available actions and equipment status |
+| [Full remote picker](full-remotes.md#scene-remote-picker) | Role bindings, icons, captions, sectors and center Back in [handsets.json](../src/defaults/pages/handsets.json). Direct links from Home and shortcuts | Installed profiles, offline availability and saved views |
+| [Handset viewer](full-remotes.md#using-the-remote) | [Header, Back, zoom, feedback and scroll track](full-remotes.md#move-the-viewer-controls) in [handset.json](../src/defaults/pages/handset.json). Handset artwork, polygons, assignments, transport, app visibility and minimum button size remain separate | Zoom cycle, scroll limits, delivery results, hit testing and saved positions |
 | Scenes | Four tile sectors with fixed IDs or list positions, two navigation bars and links, center radius, All off, Cancel and Retry off | Navigation wins over sectors. The worker determines when a retry is possible. `select scene 2` follows list position |
 | Player keypad | All nine circle bindings, Done and transport actions, circle and bar positions and sizes, keyboard follow mode | Slot count, caption styling and player availability |
-| Settings | Ordered sections, row captions, list geometry, exit rectangle and bottom link | Availability, scrolling and confirmation |
+| Settings | Ordered sections, [timer choices](../modules/page_config/README.md#timer-choices), row captions, list geometry, exit rectangle and bottom link | Availability, timer limits, scrolling and reset confirmation |
+| [Network info](../modules/page_config/README.md#network-info) | [Readouts, signal placement, captions and Back button](../src/defaults/pages/network.json). Settings owns the menu entry. | Station readings, Webmin availability, URL, hint, build summary and local navigation |
 | Browser and switches | Switch, IR and Bluetooth menu bindings, list and exit layout, labels, switch roles and IR references | Rows from remotes, profiles, commands, groups and roles |
 | Choices, shortcuts and pairing | Menu sources, row and exit actions, list and exit layout, labels, keyboard triggers | Shared scrolling picker, available compression levels, detected keys, candidates and confirmations |
-| Receiver-only dial, single-step trial, remote | Ring regions, receiver buttons, arm and cancel, connection states, exit and playback actions, readouts and captions | Mode selection, availability, arming, one-step limit and actual device control |
+| Receiver-only dial, single-step trial, Bluetooth remote | Ring regions, receiver buttons, arm and cancel, connection states, exit and playback actions, readouts and captions | Mode selection, availability, arming, one-step limit and actual device control |
 | Observer and playback | Readout positions, widths, visibility and captions, optional observer Settings button and rectangle, empty playback button list | Read-only enforcement, Settings permission and live fields |
 | Dark and sleeping | Timers | A wake tap is consumed. Sleep and wake sources belong to the device |
 | Setup, USB, LAN, update and review | [Factory buttons and USB-editable rectangles](../src/defaults/README.md#maintenance-buttons) and theme | [Maintenance panel](../hardware/main/updates/panel.cpp), available transports, review data, local approval and recovery |
@@ -44,6 +50,37 @@ The [Scenes page](../src/defaults/pages/scenes.json) defines the center button f
 ```
 
 While a scene is pending, tapping Cancel stops further writes. A blocked shutdown offers Retry off. The three actions share `regions.center`. Set `cancel` to `none` to keep just a status display while running. The [page guide](../modules/page_config/README.md#scene-picker) covers the other bindings.
+
+## Change Home buttons by scene
+
+To open the Shield remote directly while watching Shield, choose **Edit buttons > Home** in Webmin. Set **Home for** to **Shield** and **Full remote** to **Open Shield**. **Preview draft** opens **Home / shield**. Switch to **Home** to compare. Apply the edit to keep it. Blu-ray and other scenes still open the picker.
+
+For the same edit on USB, add the `by_scene` field to the existing `pages/home.jsonc` object. Use the ID from `scenes.jsonc`. Leave `full_remote` at its factory value outside `by_scene`.
+
+```json
+{
+  "by_scene": {
+    "shield": {
+      "full_remote": { "action": "handset.open", "role": "shield" }
+    }
+  }
+}
+```
+
+Only the listed buttons change. Moving a scene in the list leaves its buttons attached. A receiver input that matches one scene selects its buttons, even after a source change on another remote. If the scene checks the TV input, that port must match too. If [two presets use the same input](#compare-two-shield-presets), the puck waits for confirmation of a specific preset. During a transition, after a failed selection or without a matching scene, Home shows its ordinary buttons. Opening Home and previewing a layout never run a scene.
+
+See [button inheritance and validation](../modules/page_config/README.md#home-buttons-by-scene) for hiding a button, restoring it and removing a scene.
+
+## Runtime settings
+
+You can [split the picker between LG and Shield](full-remotes.md#change-the-picker) or [open one role directly](full-remotes.md#open-one-remote-directly). You can [move the viewer controls](full-remotes.md#move-the-viewer-controls) on all four roles. A shared map drives [drawing](../modules/live_room/remote_draw.cpp) and [touch handling](../modules/live_room/remote_panel.cpp). Use [`pages/settings.jsonc`](../modules/page_config/README.md#timer-choices) to change the available timeouts. The selected times stay in `display.jsonc`.
+
+### Checks for each change
+
+- Keep [factory JSON](../src/defaults/), live and template JSONC files on USB and in `pc_usb/`, and Webmin on the same parser. On the emulated P4, apply a valid edit, reject an invalid one, reboot and restore just the edited page or section. A preview sends no equipment requests. Preserve other pages, private settings and pairings.
+- Keep [page registration](../modules/room_config/page_sources.cmake), [file pairs](../modules/wheel_files/wheel_files.h) and Webmin reset choices in sync. Check the exported file with comments against 8 KiB and the compact saved record against 16 KiB. Compacting the output of `puck_config.exe defaults` with JSON-21 gave 10,526 bytes including 8,472 for `pages`. Adding the Shield launcher override above gave 10,606 bytes. The remaining 5,778 bytes must also fit other bindings, scene edits and [changed setup layouts](../hardware/main/storage/wheel_store.cpp). Exercise a customized wheel before growing the defaults.
+- Check the finished update image against the [app slot](../hardware/partitions.csv) separately from [USB storage](firmware-updates.md#usb-drive-mode). The JSON-21 ESP-EMU trial image uses 4,067,328 bytes of 4 MiB, leaving 124 KiB. The full Montserrat web font takes 111,874 bytes in flash with gzip, down from 243,180. Measure the hardware build separately.
+- Keep protocol details, retry decisions, reset confirmation and installation approval in code. Never repeat a one-shot key after uncertain delivery. Use the existing typed actions, layout checks and scene worker. The JSON selects supported behavior. It cannot execute code or supply evidence that a command worked.
 
 ## Split the dial between two scenes
 
@@ -82,13 +119,30 @@ On USB, merge these fields into `pages/scenes.jsonc`. Keep the other region sett
 
 ## Scene properties
 
-The factory definitions already work. A scene sets one value per property. The [room compiler](../modules/room_config/scene_properties.cpp) resolves the setter and the matching observation together. The saved files keep your property names, including in a scene draft. The equipment controllers receive typed targets.
+A scene sets one value per property. The [room compiler](../modules/room_config/scene_properties.cpp) resolves each observation and, for writable properties, its setter. The saved files keep your property names, including in a scene draft. The equipment controllers receive typed targets.
 
 | Short form | Built-in property | Setter | Feedback |
 | --- | --- | --- | --- |
 | `input` | `receiver.input` | Denon input | Main-zone input, with source codes such as `MPLAY` normalized to Media Player |
+| None | `tv.input` | Read only | Exact foreground port ID from the LG TV while powered on |
 | `audio.compression` | `receiver.compression` | Denon compression | Usable compression reading on the selected input |
 | `subscenes.*.set.sub_a` | `sub_a` | Home Assistant switch | State from the same switch role. Every configured switch gets its own binding |
+
+### Check the LG input
+
+To wait for HDMI-CEC when selecting Shield, merge this example into the Shield object in `scenes.jsonc`. Keep its existing Denon `input`. If the scene already has `ensure`, add `tv.input` inside it.
+
+```json
+{ "ensure": { "tv.input": "HDMI2" } }
+```
+
+Replace `HDMI2` with the [port ID the LG reports](full-remotes.md#select-an-lg-tv-input) for the cable from the receiver. IDs are case sensitive and use 1-64 letters, digits, hyphens or underscores. Two ports can share a label. The factory scenes leave the ID unset.
+
+The check never wakes the TV or changes its input. `"tv": "on"` still asks for power separately. Use `"tv": "leave"` to leave power alone. A scene that turns the TV off cannot require a port.
+
+After the Denon input matches, the worker waits for fresh confirmation from the TV before `after_route` groups and audio settings. The dial distinguishes **TV input unknown**, **TV input differs** and **TV app active**. Cancel the scene or let it time out to stop waiting. A late match cannot resume the remaining steps. A later app or port change also blocks [player keys](player-navigation.md#decide-once-per-press).
+
+To rehearse offline, use the [planner](#compare-two-shield-presets) with `--goals shield shield disc`. The first scene seeds the simulated TV port. Give Disc a different ID to see a mismatch, or start with a scene without an ID to see unknown feedback.
 
 ### Compare two Shield presets
 
@@ -119,7 +173,7 @@ The second command runs the offline rehearsal. Expect one Compression High reque
 
 ### Optional names in room.jsonc
 
-Add a `properties` member to the room object to give a binding a reusable name. These are all supported pairs. Each `target` is a switch role from the same file. The local Home Assistant enrollment resolves that role to a private entity ID.
+Add a `properties` member to the room object to give a binding a reusable name. These are all supported setter and feedback pairs. Use the built-in `tv.input` directly for the read-only TV check. Each `target` is a switch role from the same file. The local Home Assistant enrollment resolves that role to a private entity ID.
 
 ```json
 {

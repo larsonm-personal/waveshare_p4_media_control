@@ -10,6 +10,7 @@ from updates import check_updates, dependencies
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
+BOARD_COMPONENTS = ("idf", "waveshare/waveshare_boards", "espressif/esp_board_manager", "espressif/zlib")
 
 CLIENTS = {
     "android_tv": "androidtvremote2",
@@ -80,8 +81,7 @@ def manifests(pins):
     usb = ("espp/usb_device", "espressif/esp_tinyusb")
     yield (
         "hardware/main/idf_component.yml",
-        "targets:\n  - esp32p4\ndependencies:\n"
-        + exact("idf", "waveshare/waveshare_boards", "espressif/esp_board_manager"),
+        "targets:\n  - esp32p4\ndependencies:\n" + exact(*BOARD_COMPONENTS),
     )
     yield "hardware/main/remote_store/idf_component.yml", "dependencies:\n" + exact("espressif/zlib")
     yield "modules/ha_discovery/idf_component.yml", "dependencies:\n" + exact("espressif/mdns")
@@ -131,7 +131,7 @@ def check_files(pins, *, write=False, root=ROOT):
     expected = idf_versions(pins)
     problems.extend(
         f"Reconfigure the normal hardware build to lock {name} at {expected[name]}."
-        for name in ("idf", "lvgl/lvgl", "espressif/esp_board_manager", "waveshare/waveshare_boards")
+        for name in (*BOARD_COMPONENTS, "lvgl/lvgl")
         if locked.get(name) != expected[name]
     )
     return problems

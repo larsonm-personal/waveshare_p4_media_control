@@ -97,6 +97,14 @@ int main() {
         CHECK(commandPath(Input::bluRay) == "/goform/formiPhoneAppDirect.xml?SIBD");
         CHECK(commandPath(Input::bluetooth) == "/goform/formiPhoneAppDirect.xml?SIBT");
         CHECK(commandPath(Input::cableSat) == "/goform/formiPhoneAppDirect.xml?SISAT/CBL");
+        const auto enter = parseMenuKey("select");
+        CHECK(enter && std::get<MenuKey>(*enter) == MenuKey::enter);
+        CHECK(commandPath(MenuKey::back) == "/goform/formiPhoneAppDirect.xml?MNRTN");
+        CHECK(commandPath(MenuKey::openSetup) == "/goform/formiPhoneAppDirect.xml?MNMEN%20ON");
+        CHECK(!commandPath(static_cast<MenuKey>(255)));
+        CHECK(!parseMenuKey("setup") && !parseMenuKey("MNENT") && !parseMenuKey("up&PowerOn"));
+        CHECK(!parseSetting("menu", "up") && !parseSetting("menu", "power"));
+        CHECK(!needsSignal(MenuKey::info) && !matches({*disc, {}}, MenuKey::info));
         CHECK(commandPath(SoundMode::pureDirect) == "/goform/formiPhoneAppDirect.xml?MSPURE%20DIRECT");
         CHECK(commandPath(Compression::high) == "/goform/formiPhoneAppDirect.xml?PSDRC%20HI");
         CHECK(commandPath(DynamicVolume::light) == "/goform/formiPhoneAppDirect.xml?PSDYNVOL%20LIT");

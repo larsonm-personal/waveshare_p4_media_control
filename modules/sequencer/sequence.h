@@ -12,12 +12,13 @@ namespace av {
 using Millis = std::uint64_t;
 enum class Power { unknown, off, on };
 enum class Goal { leave, off, on };
-enum class Device { none, receiver, tv, input, outlet, audio };
+enum class Device { none, receiver, tv, input, outlet, audio, tvInput };
 
 struct Target {
     Goal receiver = Goal::leave, tv = Goal::leave;
     std::string input; // Empty leaves the current route alone.
     switch_plan::Phases switches;
+    std::string tvInput{}; // Read-only. An empty ID skips this check.
 };
 
 struct Policy {
@@ -55,11 +56,23 @@ private:
     std::optional<Millis> last;
 };
 
+// A foreground app without an external port is distinct from missing feedback.
+struct TvSource {
+    std::string input{};
+    bool app = false;
+    bool operator!=(const TvSource& other) const { return input != other.input || app != other.app; }
+};
+
 struct State {
     Reading<Power> receiver, tv;
     Reading<std::string> input;
     Reading<std::string> codec; // Diagnostics can be older than the input poll.
     std::vector<Reading<Power>> switches;
+    Reading<TvSource> tvSource{};
+
+    TvSource activeTvSource(Millis now) const {
+        return tv.at(now) == Power::on && tvSource.since() >= tv.since() ? tvSource.at(now) : TvSource{};
+    }
 
     const Reading<Power>& outlet(std::size_t slot) const {
         static const Reading<Power> missing;

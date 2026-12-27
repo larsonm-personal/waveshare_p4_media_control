@@ -8,6 +8,7 @@ import subprocess
 import zlib
 from pathlib import Path
 
+from ..equipment.recording import heos_fields
 from ..errors import SettingsError
 from ..paths import READER, ROOT
 from ..storage.usb_files import convert
@@ -32,7 +33,17 @@ def decode(recording):
     )
     if process.returncode or not process.stdout:
         raise SettingsError("Choose a nonempty Denon recording and rebuild puck_receiver if needed.")
-    return [json.loads(line) for line in process.stdout.splitlines()]
+    events = [json.loads(line) for line in process.stdout.splitlines()]
+    # The independent HEOS timeline is for human comparison only. The P4
+    # still receives just the receiver sample validated by the native reader.
+    try:
+        for event, raw in zip(events, recording.splitlines(), strict=True):
+            row = json.loads(raw)
+            if "heos" in row:
+                event["heos"] = [{"at_ms": int(item["at_ms"]), **heos_fields(item)} for item in row["heos"]]
+    except (ValueError, TypeError, KeyError, OverflowError) as error:
+        raise SettingsError("Invalid HEOS comparison in this recording.") from error
+    return events
 
 
 async def render(events):

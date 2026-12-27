@@ -50,8 +50,7 @@ function Invoke-PuckFirmwareModule([string]$Module) {
     finally { Pop-Location }
 }
 
-Push-Location "$root\hardware"
-try {
+function Invoke-PuckBoardBuild {
     if (-not (Test-Path -LiteralPath 'components\gen_bmgr_codes\board_manager.defaults')) {
         python $idf bmgr -b esp32_p4_knob_touch_amoled_1_75
         if ($LASTEXITCODE) { throw 'Board configuration failed.' }
@@ -101,6 +100,31 @@ try {
         $shell = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
         [pscustomobject]@{ shell="$PSHOME\$shell"; directories=$dirs; sdk=$sdk } |
             ConvertTo-Json | Set-Content -LiteralPath "$runtime\rebuild.local.json" -Encoding utf8
+    }
+}
+
+Push-Location "$root\hardware"
+try {
+    # A source watcher and an SDK shell can build at the same time. Even
+    # different variants share the ESP-IDF managed_components directory.
+    $checkout = $root.ToUpperInvariant() -replace '[\\/:]', '_'
+    $gate = [System.Threading.Mutex]::new($false, "MediaPuck.Build.$checkout")
+    try {
+        if (-not $gate.WaitOne(0)) {
+            Write-Output 'Waiting for the other firmware build in this checkout...'
+            [void]$gate.WaitOne()
+        }
+    } catch [System.Threading.AbandonedMutexException] {
+        # WaitOne transfers ownership when the previous process exits early.
+        Write-Verbose 'Continuing after an interrupted firmware build.'
+    }
+    try { Invoke-PuckBoardBuild }
+    finally {
+        $gate.ReleaseMutex()
+        $gate.Dispose()
+    }
+
+    if ($LiveRoom) {
         if ($Check) {
             Push-Location -LiteralPath $root
             try {
@@ -114,8 +138,14 @@ try {
     if ($Check -and $Ota) {
         Invoke-PuckFirmwareModule desktop.firmware.tests.test_webmin
         if ($LASTEXITCODE) { throw 'Webmin configuration check failed.' }
+        node "$checks\updates\check_drive.mjs" $Emulator board-merged.bin
+        if ($LASTEXITCODE) { throw 'USB partition and mount checks failed.' }
         node "$checks\updates\check_settings.mjs" $Emulator board-merged.bin
         if ($LASTEXITCODE) { throw 'USB drive wheel settings failed.' }
+        node "$checks\updates\check_handsets.mjs" $Emulator board-merged.bin
+        if ($LASTEXITCODE) { throw 'USB drive handset selection failed.' }
+        node "$checks\updates\check_restore.mjs" $Emulator board-merged.bin
+        if ($LASTEXITCODE) { throw 'Restoring the wheel and handset files failed.' }
         node "$checks\updates\check_wifi.mjs" $Emulator board-merged.bin
         if ($LASTEXITCODE) { throw 'USB drive Wi-Fi import failed.' }
         node "$checks\updates\check_lan.mjs" $Emulator board-merged.bin

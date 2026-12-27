@@ -1,18 +1,26 @@
 #include "schema.h"
 
 namespace image_remote {
+bool validTvInputId(const std::string& id) {
+    return !id.empty() && id.size() <= 64 &&
+           id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") ==
+               std::string::npos;
+}
+
 namespace schema {
 namespace {
+bool volumeKey(const string& name) {
+    return oneOf(name, {"volume_up", "volume_down", "mute"});
+}
+
 // These are short key intents, never client commands or proof of support.
 bool key(Device target, const string& name) {
     if (oneOf(name, {"up", "down", "left", "right", "select", "back"}))
         return true;
     if (target != Device::Receiver && name == "home")
         return true;
-    if (target == Device::Receiver || target == Device::Tv) {
-        if (oneOf(name, {"volume_up", "volume_down", "mute"}))
-            return true;
-    }
+    if ((target == Device::Receiver || target == Device::Tv) && volumeKey(name))
+        return true;
     if (target == Device::Disc || target == Device::Tv) {
         if (oneOf(name, {"red", "green", "yellow", "blue"}) ||
             (name.size() == 1 && name[0] >= '0' && name[0] <= '9'))
@@ -20,17 +28,20 @@ bool key(Device target, const string& name) {
     }
     switch (target) {
     case Device::Receiver:
-        return oneOf(name, {"info", "option", "setup", "page_up", "page_down", "previous", "next", "toggle",
-                            "movie", "music", "game", "pure", "hdmi_out", "usb", "internet_radio"});
+        return oneOf(name, {"info", "option", "setup", "setup_open", "setup_close", "page_up", "page_down",
+                            "previous", "next", "toggle", "movie", "music", "game", "pure", "hdmi_out", "usb",
+                            "internet_radio"});
     case Device::Tv:
         return oneOf(name, {"guide", "more", "channel_up", "channel_down", "home_hub", "input", "settings",
-                            "netflix", "prime"});
+                            "netflix", "prime", "wheel_up", "wheel_down", "tv_cc", "info", "exit", "play",
+                            "pause", "stop", "rewind", "forward"});
     case Device::Disc:
         return oneOf(name, {"audio", "cc", "disc_menu", "status", "playback_info", "internet", "space",
                             "cancel", "rewind", "play", "forward", "previous", "pause", "next", "stop",
                             "popup_menu", "hdr", "top_menu", "option"});
     case Device::Shield:
-        return oneOf(name, {"toggle", "forward", "rewind"});
+        return oneOf(name, {"toggle", "forward", "rewind", "play", "pause", "previous", "next", "app_menu",
+                            "settings", "captions_toggle"});
     }
     return false;
 }
@@ -51,10 +62,26 @@ void readBinding(const Json& obj, Device target, Button& b) {
         b.action = Action::Key;
         b.value = text(a, "key");
         require(key(target, b.value), "Unknown remote key for " + b.id);
+    } else if (kind == "receiver.volume") {
+        fields(a, {"action", "key"});
+        b.action = Action::ReceiverVolume;
+        b.value = text(a, "key");
+        require(volumeKey(b.value), "Unknown receiver volume key for " + b.id);
+    } else if (kind == "receiver.compression") {
+        fields(a, {"action", "value"});
+        b.action = Action::ReceiverCompression;
+        b.value = text(a, "value");
+        require(oneOf(b.value, {"off", "low", "medium", "high", "auto"}),
+                "Unknown receiver compression level for " + b.id);
     } else if (kind == "remote.ir") {
         fields(a, {"action"});
         b.action = Action::Infrared;
-    } else if (kind == "receiver.input" && target == Device::Receiver) {
+    } else if (kind == "tv.input") {
+        fields(a, {"action", "value"});
+        b.action = Action::TvInput;
+        b.value = text(a, "value");
+        require(validTvInputId(b.value), "Expected a TV input ID for " + b.id);
+    } else if (kind == "receiver.input") {
         fields(a, {"action", "value"});
         b.action = Action::ReceiverInput;
         b.value = text(a, "value");
@@ -85,7 +112,12 @@ void checkRouting(const Json& choice) {
         require(mode == "ip_only", "Select an IR destination");
         return;
     }
-    const auto& ir = choice.at("ir");
+    validateIr(choice.at("ir"));
+}
+} // namespace
+
+void validateIr(const nlohmann::json& ir) {
+    using namespace schema;
     fields(ir, {"destination", "device", "commands"});
     const auto entity = text(ir, "destination");
     const auto dot = entity.find('.');
@@ -101,7 +133,6 @@ void checkRouting(const Json& choice) {
         checkName(text(commands, it.key().c_str()));
     }
 }
-} // namespace
 
 Route route(const nlohmann::json& choice, const Button& button, bool apiAvailable) {
     if (button.action == Action::Unavailable)
@@ -111,9 +142,10 @@ Route route(const nlohmann::json& choice, const Button& button, bool apiAvailabl
         return {Transport::Api, {}};
     if (mode == "ip_only")
         return {Transport::None, "API unavailable"};
-    // Raw presses cannot enforce a listening ceiling or confirm a source change.
-    if (button.action == Action::ReceiverInput ||
-        schema::oneOf(button.value, {"volume_up", "volume_down", "mute"}) ||
+    // Keep state checks, TV wheel motion and device-specific captions on their original APIs.
+    if (button.action == Action::TvInput || button.action == Action::ReceiverInput ||
+        button.action == Action::ReceiverCompression || schema::volumeKey(button.value) ||
+        schema::oneOf(button.value, {"captions_toggle", "tv_cc", "wheel_up", "wheel_down"}) ||
         schema::oneOf(button.id, {"power", "tv_power", "volume_up", "volume_down", "mute", "tv_louder",
                                   "tv_quieter", "quick_1", "quick_2", "quick_3", "quick_4"}))
         return {Transport::None, "Requires API"};
@@ -127,7 +159,10 @@ Route route(const nlohmann::json& choice, const Button& button, bool apiAvailabl
 void validateSelections(const nlohmann::json& selections) {
     schema::fields(selections, {"receiver", "tv", "disc", "shield"});
     for (const auto& [role, choice] : selections.items()) {
-        schema::fields(choice, {"profile", "revision", "mode", "ir", "overrides"});
+        schema::fields(choice, {"profile", "revision", "mode", "ir", "overrides", "hide_app_buttons"});
+        if (choice.contains("hide_app_buttons"))
+            schema::require(choice.at("hide_app_buttons").is_boolean(),
+                            "Expected hide_app_buttons to be a boolean");
         schema::identifier(schema::text(choice, "profile"));
         schema::integer(choice.at("revision"), 1, 65535);
         checkRouting(choice);

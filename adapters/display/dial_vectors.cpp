@@ -2,6 +2,7 @@
 #include <scenes/scene_tiles.h>
 #include <ui/pages.h>
 #include <dial_defaults.h>
+#include <home/buttons.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <memory>
@@ -16,6 +17,21 @@ struct Commands final : Drawing {
 
     void box(int x, int y, int w, int h, int r, Ink fill, std::optional<Ink> edge) override {
         items.push_back(Json::array({"box", x, y, w, h, r, fill, edge ? int(*edge) : -1}));
+    }
+    void handset(int x, int y, int width, int height, const std::string& role,
+                 const std::vector<ui::Point>& outline, Ink color, PanRange pan) override {
+        auto points = Json::array();
+        for (const auto& pt : outline)
+            points.push_back({pt.x, pt.y});
+        items.push_back(Json::array({"handset",
+                                     x,
+                                     y,
+                                     width,
+                                     height,
+                                     role,
+                                     std::move(points),
+                                     color,
+                                     {pan.minLeft, pan.maxLeft, pan.minTop, pan.maxTop, pan.step}}));
     }
     void thumb(int x, int y, int w, int h, int travel, Ink fill) override {
         items.push_back(Json::array({"thumb", x, y, w, h, travel, fill}));
@@ -47,7 +63,7 @@ std::string liveVectors(const Face& current) {
     return frame(current).dump(-1, ' ', true);
 }
 
-std::string dialVectors(const Face& current, const sim::DialDefaults* draft) {
+std::string dialVectors(const Face& current, const HomePreview& preview, const sim::DialDefaults* draft) {
     // The caller owns the display lock while we measure text.
     auto face = std::make_unique<Face>(current);
     face->closeChoices();
@@ -62,23 +78,39 @@ std::string dialVectors(const Face& current, const sim::DialDefaults* draft) {
         sim::showSceneTiles(*face, draft->targets, confirmed ? std::string_view(initial.id) : "");
         if (!face->preset.empty())
             face->preset = initial.label;
-        for (size_t i = 0; i < draft->ir.size(); ++i)
-            if (!draft->ir[i].label.empty())
-                face->setIrButton(i, draft->ir[i].label);
     }
     face->syncSettings();
     Json result;
-    auto capture = [&](View view, const char* name) {
+    auto capture = [&](View view, const std::string& name) {
         face->view = view;
         result[name].push_back(frame(*face));
     };
-    capture(View::home, "Home");
+    const auto base = face->pages.home;
+    sim::IrPreview ir;
+    sim::Buttons buttons;
+    const auto home = [&](const std::string& id) {
+        face->view = View::home;
+        buttons.bindHome(*face, ir, base, preview.actions, id, preview.live);
+        buttons.show(*face, preview.state, preview.goals, preview.now);
+        result[id.empty() ? "Home" : "Home / " + id].push_back(frame(*face));
+    };
+    home("");
+    for (const auto& item : preview.actions.byScene)
+        home(item.first);
+    face->view = View::favorites;
+    buttons.show(*face, preview.state, preview.goals, preview.now);
+    capture(View::favorites, "Favorites");
     capture(View::scenes, "Scenes");
     capture(View::keypad, "Keypad");
     for (int row = 0; row <= face->list.last(); ++row) {
         face->list = {row, face->list.count};
         capture(View::settings, "Settings");
     }
+    // A build without a station sample previews the startup state. Do not
+    // add unavailable features to its Settings list.
+    if (!face->network)
+        face->network.emplace();
+    capture(View::network, "Network");
     return result.dump(-1, ' ', true);
 }
 } // namespace puck

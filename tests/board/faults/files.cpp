@@ -18,10 +18,19 @@ void File::selectFile(const char* command) {
         std::string_view name;
         Fault fault{};
     } conditions[] = {
-        {"lost", Fault::lostReply},      {"offline", Fault::offline},     {"origin", Fault::foreignOrigin},
-        {"nogrant", Fault::noGrant},     {"nosession", Fault::noSession}, {"replay", Fault::replay},
-        {"finish", Fault::lostFinish},   {"packet", Fault::packet},       {"extra", Fault::extraFile},
+        {"lost", Fault::lostReply},
+        {"offline", Fault::offline},
+        {"origin", Fault::foreignOrigin},
+        {"nogrant", Fault::noGrant},
+        {"nosession", Fault::noSession},
+        {"replay", Fault::replay},
+        {"finish", Fault::lostFinish},
+        {"packet", Fault::packet},
+        {"extra", Fault::extraFile},
+        {"full", Fault::fullDrive},
         {"changed", Fault::changedFile},
+        {"readonly", Fault::readOnly},
+        {"templates", Fault::damagedTemplates},
     };
     for (const auto& condition : conditions)
         if (condition.name == name)

@@ -1,6 +1,8 @@
 // ESP-EMU supplies the network and file adapters over UART. Only the public
 // wheel, current observations and user input cross this link. No credentials.
 #include "live_transport.h"
+#include "storage/wheel_record.h"
+#include "remote_drawing.h"
 #include <remote_store.h>
 #include "dial.h"
 #include "knob.h"
@@ -46,14 +48,21 @@ std::string receive() {
 } // namespace
 
 void serve(lv_display_t* display) {
+    // The PC launcher normally supplies a standalone pack. If this flash
+    // has a wheel from a USB install, follow its committed bank instead.
+    try {
+        std::string saved;
+        if (wheel_record::readRecord(saved) && !saved.empty())
+            remote_store::useBank(wheel_record::bank(nlohmann::json::parse(saved)));
+    } catch (const std::exception&) {
+        std::puts("Invalid saved remote selection");
+    }
     std::unique_ptr<Dial> dial;
-    image_remote::Profile active;
-    std::string activeRole;
     {
         DisplayLock lock;
         auto* screen = lv_display_get_screen_active(display);
         lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
-        dial = std::make_unique<Dial>(screen);
+        dial = std::make_unique<Dial>(screen, loadDrawing, remote_store::loadProfile);
     }
     std::printf("PUCK ready %s\n", esp_app_get_description()->project_name);
     for (;;) {
@@ -69,17 +78,7 @@ void serve(lv_display_t* display) {
                 DisplayLock lock;
                 if (const int steps = knob::takeSteps())
                     dial->turn(steps);
-                if (request.contains("handset")) {
-                    const auto role = request.at("handset").get<std::string>();
-                    if (role != activeRole) {
-                        // The current pack is immutable until the next boot.
-                        active = remote_store::load(role).profile;
-                        activeRole = role;
-                    }
-                    response = dial->exchange(request, &active);
-                } else {
-                    response = dial->exchange(request);
-                }
+                response = dial->exchange(request);
                 // Finish the LVGL draw before reporting the corresponding Webmin view.
                 lv_refr_now(display);
             }

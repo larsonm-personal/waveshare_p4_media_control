@@ -5,14 +5,14 @@ import json
 import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from denon_peer import STEREO_HDMI, DenonPeer
 from room_fixture import WIFI, RoomTest
 
 from desktop.room_pc import app
 from desktop.room_pc.emulator import denon_review
-from desktop.room_pc.equipment import denon, devices
+from desktop.room_pc.equipment import denon, devices, heos
 from desktop.room_pc.equipment.monitor import ATTEMPTS, Sample
 from desktop.room_pc.equipment.recording import DenonRecording
 from desktop.room_pc.paths import READER
@@ -103,6 +103,80 @@ class RecordingTests(RoomTest):
         self.assertNotIn("signal", events[2]["denon"])
         self.assertIn("error", events[3]["denon"])
         self.assertEqual(events[4]["denon"]["signal"]["codec"], "Dolby TrueHD")
+
+    @unittest.skipUnless(READER.is_file(), "Build puck_receiver first")
+    async def test_heos_events_stay_separate_across_an_input_change(self):
+        stream = asyncio.StreamReader()
+        process = SimpleNamespace(stdout=stream, returncode=None, kill=Mock(), wait=AsyncMock())
+        self.enterContext(patch.object(heos, "PYTHON", READER))
+        with (
+            patch.object(devices, "receiver", return_value={"on": False}) as read,
+            patch.object(asyncio, "create_subprocess_exec", return_value=process) as launch,
+        ):
+            self.assertEqual((await self.request("start-heos")).status, 200)
+            await self.poll()
+            launch.assert_not_called()
+            read.return_value = {"on": True, "input": "Family room"}
+            await self.poll()
+            launch.assert_awaited_once()
+            self.assertEqual(launch.await_args.args[-3:], ("192.168.1.7", "--host-player", "--watch"))
+
+            async def report(**fields):
+                stream.feed_data(json.dumps({**fields, "title": "private track"}).encode() + b"\n")
+                await asyncio.sleep(0)
+
+            await report(state="PAUSED", source_id=1024, position_ms=45000, media_revision=0)
+            read.return_value = {"on": True, "input": "BT"}
+            await self.poll()
+            await report(state="PLAYING", source_id=1024, media_revision=0)
+            await report(state="PLAYING", source_id=7, position_ms=0, media_revision=1)
+            capture = self.watch.recording
+            self.assertEqual(capture.status("other"), {"phase": "busy"})
+            self.assertEqual(capture.status("phone")["heos"]["count"], 3)
+            self.assertNotIn("heos", self.room.devices.readings())
+            self.assertEqual((await self.request("finish", "other")).status, 409)
+            self.assertEqual((await self.request("finish")).status, 200)
+            await asyncio.gather(self.watch.tasks["heos"], return_exceptions=True)
+            process.kill.assert_called_once()
+            process.wait.assert_awaited_once()
+            self.assertFalse(capture.heos_change({"state": "STOPPED"}))
+
+        text = json.loads((await self.request("download")).body)["text"]
+        for hidden in ("private", "192.168.", "Family room", "title", "host"):
+            self.assertNotIn(hidden, text)
+        before, after = denon_review.decode(text.encode())
+        self.assertEqual(before["denon"]["input"], "Input 1")
+        self.assertEqual(before["heos"][0]["position_ms"], 45000)
+        self.assertEqual(after["denon"]["input"], "BT")
+        resumed, updated = after["heos"]
+        self.assertEqual((resumed["source_id"], resumed["media_revision"]), (1024, 0))
+        self.assertNotIn("position_ms", resumed)
+        self.assertGreaterEqual(resumed["at_ms"], after["at_ms"])
+        self.assertEqual((updated["source_id"], updated["position_ms"], updated["media_revision"]), (7, 0, 1))
+
+    async def test_no_heos_match_does_not_stop_or_retry_receiver_recording(self):
+        stream = asyncio.StreamReader()
+        stream.feed_eof()
+        process = SimpleNamespace(stdout=stream, returncode=2, wait=AsyncMock(return_value=2))
+        self.enterContext(patch.object(heos, "PYTHON", heos.READER))
+        with (
+            patch.object(devices, "receiver", return_value={"on": True}) as read,
+            patch.object(asyncio, "create_subprocess_exec", return_value=process) as launch,
+        ):
+            await self.request("start-heos")
+            await self.poll()
+            await self.watch.tasks["heos"]
+            await self.poll()
+            launch.assert_awaited_once()
+            status = self.watch.recording.status("phone")
+            self.assertEqual(status["heos"]["last"]["state"], "NO_MATCH")
+            self.assertEqual(status["phase"], "recording")
+            self.assertEqual(read.await_count, 2)
+            await self.request("discard")
+            await self.request("start")
+            await self.poll()
+            self.assertNotIn("heos", self.watch.recording.samples[0])
+            launch.assert_awaited_once()
 
     async def test_discard_in_flight_and_finish_during_pause(self):
         delayed = asyncio.get_running_loop().create_future()

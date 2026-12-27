@@ -755,6 +755,7 @@ For example, replace the `scenes` array in the example file with the array below
 | `label` | Short text on the tile. The dial shortens long text to fit. IDs and labels are included in exports. |
 | `receiver`, `tv` | Each takes `on`, `off` or `leave`. Leave keeps the current power state. |
 | `input` | Optional Denon input. Names and codes such as `Media Player` and `MPLAY` are equivalent. Omit it to leave the input unchanged and disable transport. |
+| `ensure` | Optional [named goals](docs/json-controls.md#scene-properties) for receiver input and compression. Add [`tv.input`](docs/json-controls.md#check-the-lg-input) here to wait for the LG port carrying the receiver before running `after_route`. |
 | `before` | Optional list of sub-scenes to finish on entry. `["audio_off"]` silences both subs even if the receiver stays on. |
 | `after_route` | Optional list to run after power and input are confirmed. `["audio_on"]` starts the factory subs after the receiver delay. Omit a group to leave those switches alone unless the receiver guard applies. |
 | `playback` | Destination for play, pause, previous and next, and the tile icon. Choose `disc`, `shield`, `roku`, `phone` or `none`. Playback waits for a confirmed route. |

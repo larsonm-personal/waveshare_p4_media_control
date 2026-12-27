@@ -177,6 +177,27 @@ class FinderTests(unittest.TestCase):
 
 
 class ListenerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_repeat_noise_and_reboot_between_index_and_frame(self):
+        class Receiver:
+            async def call(self, name, **args):
+                assert (name, args) == ("since", {"after_id": 0})
+                return {"boot": 42, "items": [{"id": n} for n in range(1, 13)]}
+
+            async def frame(self, index):
+                if index == 10:
+                    return {"error": "expired"}
+                return {
+                    "boot": 43 if index == 12 else 42,
+                    "id": index,
+                    "length": 3,
+                    "timings_us": [450, 500 if index == 11 else -500, 550],
+                }
+
+        presses = {}
+        self.assertEqual(await ir_listen.collect(Receiver(), 42, 0, presses), 12)
+        self.assertEqual(list(presses), [f"Press {i}" for i in range(2, 10)])
+        self.assertTrue(all(p == {"timings_us": [450, -500, 550]} for p in presses.values()))
+
     async def test_only_fresh_complete_presses_reach_the_mailbox(self):
         class Receiver:
             async def call(self, name, **args):

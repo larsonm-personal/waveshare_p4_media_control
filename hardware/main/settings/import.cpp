@@ -10,6 +10,8 @@ SettingsImport edits;
 void SettingsImport::discard() {
     proposal.clear();
     changed.clear();
+    sources = {};
+    std::string{}.swap(remotePack);
     setup::discard();
     account::session.discard();
 }
@@ -20,7 +22,7 @@ void SettingsImport::approve() const {
     } else if (screen == Screen::wheelReview && !proposal.empty()) {
         start(Screen::applying, [] {
             const bool saved = edits.changed == "ha" ? account::apply(edits.proposal)
-                                                     : trial::WheelStore::commit(edits.proposal);
+                                                     : edits.wheel->commit(edits.proposal, edits.remotePack);
             edits.discard();
             if (!saved)
                 job.fail("Cannot save settings");

@@ -33,28 +33,8 @@ void readPair(const Json& value, int maximum, const std::string& path, int& from
 using Names = std::array<const char*, 4>;
 constexpr Names stepSlots{"top", "", "bottom", ""};
 
-void readRing(const Json& value, const std::string& path, RingRegions& result, const Names& slots,
-              const puck::ButtonSet& buttons, bool tiles = false) {
-    for (const auto& [name, shape] : value.items()) {
-        const auto field = path + "." + name;
-        if (name == "center" && shape.size() == 1 && shape.contains("radius")) {
-            result.center = number(shape.at("radius"), puck::ui::radius, field + ".radius");
-            continue;
-        }
-        const auto slot = std::find(slots.begin(), slots.end(), name);
-        if (name.empty() || slot == slots.end() || !shape.is_object())
-            throw std::runtime_error("Unknown region or invalid object at " + field);
-        auto& sector = result.sectors[slot - slots.begin()];
-        for (const auto& [key, pair] : shape.items()) {
-            if (key == "radius")
-                readPair(pair, puck::ui::radius, field + ".radius", sector.inner, sector.outer);
-            else if (key == "angle")
-                readPair(pair, 359, field + ".angle", sector.start, sector.end);
-            else
-                throw std::runtime_error("Unknown region property at " + field);
-        }
-    }
-    // Keep the central readout clear and leave room for two-line labels in each wedge.
+void checkRing(const std::string& path, RingRegions& result, const Names& slots,
+               const puck::ButtonSet& buttons, bool tiles) {
     if (result.center < (tiles ? puck::ui::menuHub : puck::ui::hub))
         throw std::runtime_error("Center too small for the readout at " + path + ".center");
     for (size_t i = 0; i < result.sectors.size(); ++i) {
@@ -79,6 +59,31 @@ void readRing(const Json& value, const std::string& path, RingRegions& result, c
     }
 }
 
+void readRing(const Json& value, const std::string& path, RingRegions& result, const Names& slots,
+              const puck::ButtonSet& buttons, bool tiles = false) {
+    for (const auto& [name, shape] : value.items()) {
+        const auto field = path + "." + name;
+        if (name == "center" && shape.size() == 1 && shape.contains("radius")) {
+            result.center = number(shape.at("radius"), puck::ui::radius, field + ".radius");
+            continue;
+        }
+        const auto slot = std::find(slots.begin(), slots.end(), name);
+        if (name.empty() || slot == slots.end() || !shape.is_object())
+            throw std::runtime_error("Unknown region or invalid object at " + field);
+        auto& sector = result.sectors[slot - slots.begin()];
+        for (const auto& [key, pair] : shape.items()) {
+            if (key == "radius")
+                readPair(pair, puck::ui::radius, field + ".radius", sector.inner, sector.outer);
+            else if (key == "angle")
+                readPair(pair, 359, field + ".angle", sector.start, sector.end);
+            else
+                throw std::runtime_error("Unknown region property at " + field);
+        }
+    }
+    // Keep the central readout clear and leave room for two-line labels in each wedge.
+    checkRing(path, result, slots, buttons, tiles);
+}
+
 Json writeRing(const RingRegions& regions, const Names& slots) {
     Json result;
     result["center"] = {{"radius", regions.center}};
@@ -95,13 +100,21 @@ int square(int n) {
     return n * n;
 }
 
+bool overlaps(const Rectangle& a, const Rectangle& b) {
+    return std::abs(a.x - b.x) * 2 < a.width + b.width && std::abs(a.y - b.y) * 2 < a.height + b.height;
+}
+
 bool overlaps(const Rectangle& rect, const Circle& circle) {
     const int dx = std::max(0, std::abs(rect.x - circle.x) - rect.width / 2);
     const int dy = std::max(0, std::abs(rect.y - circle.y) - rect.height / 2);
     return square(dx) + square(dy) <= square(circle.radius);
 }
 
-void readBar(const Json& shape, const std::string& field, Rectangle& bar) {
+bool onDial(const Rectangle& r) {
+    return square(std::abs(r.x) + (r.width + 1) / 2) + square(std::abs(r.y) + r.height / 2) <= square(radius);
+}
+
+void readBar(const Json& shape, const std::string& field, Rectangle& bar, int minWidth = 144) {
     if (!shape.is_object())
         throw std::runtime_error("Expected a rectangle at " + field);
     for (const auto& [key, data] : shape.items()) {
@@ -112,8 +125,7 @@ void readBar(const Json& shape, const std::string& field, Rectangle& bar) {
         else
             throw std::runtime_error("Unknown rectangle property at " + field);
     }
-    if (bar.width < 144 || bar.height < 44 || bar.width % 2 || bar.height % 2 ||
-        square(std::abs(bar.x) + bar.width / 2) + square(std::abs(bar.y) + bar.height / 2) > square(radius))
+    if (bar.width < minWidth || bar.height < 44 || bar.width % 2 || bar.height % 2 || !onDial(bar))
         throw std::runtime_error("Use even sizes and keep the entire bar on screen at " + field);
 }
 
@@ -124,8 +136,7 @@ Json writeBar(const Rectangle& r) {
 void checkRegions(const puck::PageBindings::Keypad& keypad, const std::string& path) {
     const auto& pad = keypad.regions;
     // The transport strip also carries the Bluetooth status when controlling a player directly.
-    if (std::abs(pad.done.x - pad.transport.x) * 2 < pad.done.width + pad.transport.width &&
-        std::abs(pad.done.y - pad.transport.y) * 2 < pad.done.height + pad.transport.height)
+    if (overlaps(pad.done, pad.transport))
         throw std::runtime_error("Overlapping bars at " + path);
     for (size_t i = 0; i < pad.circles.size(); ++i) {
         const auto& c = pad.circles[i];
@@ -227,6 +238,55 @@ std::string caption(const Json& value, const std::string& path) {
     return label;
 }
 
+void readViewer(Json& page, puck::ui::ViewerLayout& layout) {
+    const std::string path = "pages.handset.regions";
+    if (page.contains("regions")) {
+        const auto& regions = page.at("regions");
+        if (!regions.is_object())
+            throw std::runtime_error("Expected an object at " + path);
+        for (const auto& [name, value] : regions.items()) {
+            const auto field = path + "." + name;
+            if (name == "header_height")
+                layout.headerHeight = number(value, radius, field, 44);
+            else if (name == "left" || name == "right")
+                readBar(value, field, name == "left" ? layout.left : layout.right, 88);
+            else if (name == "feedback")
+                readBar(value, field, layout.feedback);
+            else if (name == "track")
+                readBar(value, field, layout.track, 4);
+            else
+                throw std::runtime_error("Unknown viewer region at " + field);
+        }
+        page.erase("regions");
+    }
+
+    const auto& left = layout.left;
+    const auto& right = layout.right;
+    const int edge = layout.headerHeight - radius;
+    if (left.y + left.height / 2 > edge || right.y + right.height / 2 > edge || overlaps(left, right))
+        throw std::runtime_error("Keep both buttons separate and inside the header at " + path);
+    const auto& [x, y, width] = layout.title;
+    const Rectangle title{x, y, width, 22};
+    if (width &&
+        (!onDial(title) || y + title.height / 2 > edge || overlaps(title, left) || overlaps(title, right)))
+        throw std::runtime_error(
+            "Keep the title clear of buttons in the header at pages.handset.readouts.title");
+    const auto& track = layout.track;
+    const auto& feedback = layout.feedback;
+    if (track.width > 16 || layout.trackEdge() < 150 || track.y - track.height / 2 < edge)
+        throw std::runtime_error("Use a narrow track along either edge below the header at " + path);
+    if (feedback.y - feedback.height / 2 < edge || overlaps(feedback, track))
+        throw std::runtime_error("Keep feedback clear of the header and scroll track at " + path);
+}
+
+Json writeViewer(const puck::ui::ViewerLayout& layout) {
+    return {{"header_height", layout.headerHeight},
+            {"left", writeBar(layout.left)},
+            {"right", writeBar(layout.right)},
+            {"feedback", writeBar(layout.feedback)},
+            {"track", writeBar(layout.track)}};
+}
+
 void readList(Json& page, const std::string& path, puck::ui::ListLayout& layout) {
     if (!page.contains("list"))
         return;
@@ -267,7 +327,8 @@ Json writeList(const puck::ui::ListLayout& layout) {
 
 Json takeRegions(Json& pages) {
     Json regions;
-    for (const auto* name : {"home", "scenes", "keypad", "receiver", "remote", "step", "observer"}) {
+    for (const auto* name : {"home", "favorites", "handsets", "scenes", "keypad", "network", "receiver",
+                             "remote", "step", "observer"}) {
         auto& page = pages.at(name);
         if (!page.contains("regions")) {
             regions[name] = Json::object();
@@ -281,10 +342,30 @@ Json takeRegions(Json& pages) {
     return regions;
 }
 
+static void requireScenes(const puck::PageBindings::Home& home, const std::string& path) {
+    if (std::find(home.ring.begin(), home.ring.end(), puck::Key::scenes) == home.ring.end())
+        throw std::runtime_error("Keep a scenes button on the Home ring at " + path);
+}
+
+void checkHome(puck::PageBindings::Home& home, const std::string& path) {
+    requireScenes(home, path);
+    checkRing(path + ".regions", home.regions, puck::homeSlots, home.ring, false);
+}
+
 void readRegions(Json regions, puck::PageBindings& b) {
     using puck::Key;
-    readRing(regions.at("home"), "pages.home.regions", b.home.regions, puck::homeSlots, b.home.ring);
+    auto& home = regions.at("home");
+    if (home.contains("full_remote")) {
+        readBar(home.at("full_remote"), "pages.home.regions.full_remote", b.home.remoteButton, 88);
+        home.erase("full_remote");
+    }
+    readRing(home, "pages.home.regions", b.home.regions, puck::homeSlots, b.home.ring);
+    requireScenes(b.home, "pages.home");
+    readRing(regions.at("favorites"), "pages.favorites.regions", b.favorites.regions, puck::homeSlots,
+             b.favorites.ring);
     readTiles(std::move(regions.at("scenes")), b.scenes);
+    readRing(regions.at("handsets"), "pages.handsets.regions", b.handsets.regions, puck::ui::tileSlots,
+             b.handsets.tiles, true);
     readKeypadRegions(regions.at("keypad"), b.keypad);
     readRing(regions.at("receiver"), "pages.receiver.regions", b.receiver.regions, puck::homeSlots,
              b.receiver.ring);
@@ -293,6 +374,11 @@ void readRegions(Json regions, puck::PageBindings& b) {
              {Key::controlShield, b.remote.right, b.remote.bottom, b.remote.left});
     readRing(regions.at("step"), "pages.step.regions", b.step.regions, stepSlots,
              {b.step.cancel, Key::none, b.step.bottom, Key::none});
+    for (const auto& [name, shape] : regions.at("network").items()) {
+        if (name != "back")
+            throw std::runtime_error("Unknown region at pages.network.regions." + name);
+        readBar(shape, "pages.network.regions.back", b.network.bar, 88);
+    }
     auto& observer = regions.at("observer");
     navigation(observer, "pages.observer.regions.", "bottom", b.observer.bar, puck::ui::hub);
     if (!observer.empty())
@@ -301,6 +387,9 @@ void readRegions(Json regions, puck::PageBindings& b) {
 
 void writeRegions(Json& pages, const puck::PageBindings& b) {
     pages["home"]["regions"] = writeRing(b.home.regions, puck::homeSlots);
+    pages["favorites"]["regions"] = writeRing(b.favorites.regions, puck::homeSlots);
+    pages["home"]["regions"]["full_remote"] = writeBar(b.home.remoteButton);
+    pages["handsets"]["regions"] = writeRing(b.handsets.regions, puck::ui::tileSlots);
     auto& tiles = pages["scenes"]["regions"];
     tiles = writeRing(b.scenes.regions, puck::ui::tileSlots);
     tiles["top"] = writeBar(b.scenes.topBar);
@@ -309,6 +398,7 @@ void writeRegions(Json& pages, const puck::PageBindings& b) {
     pages["receiver"]["regions"] = writeRing(b.receiver.regions, puck::homeSlots);
     pages["remote"]["regions"] = writeRing(b.remote.regions, puck::homeSlots);
     pages["step"]["regions"] = writeRing(b.step.regions, stepSlots);
+    pages["network"]["regions"]["back"] = writeBar(b.network.bar);
     pages["observer"]["regions"]["bottom"] = writeBar(b.observer.bar);
 }
 } // namespace page_config

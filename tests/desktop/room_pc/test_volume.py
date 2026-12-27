@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 from aiohttp import web
 from denon_peer import VOLUME, DenonPeer
-from room_fixture import WIFI, RoomTest
+from room_fixture import WIFI, RoomTest, reconnect_wifi
 
 from desktop.room_pc import app, portal
 from desktop.room_pc.emulator.p4 import IMAGE
@@ -87,9 +87,14 @@ class VolumeTests(RoomTest):
         await self.dial.frame(self.room.devices.readings())
 
     async def gesture(self, text, *, physical=False):
+        return await self.press(gesture=text, physical=physical)
+
+    async def press(self, *, physical=False, **event):
         self.room.wifi_checked = time.monotonic()
         frame = await self.dial.frame(self.room.devices.readings())
-        result = await self.room.input({"version": frame["version"], "gesture": text}, physical)
+        if "handset" in event:
+            event["revision"] = frame["handsets"]["revision"]
+        result = await self.room.input({"version": frame["version"], **event}, physical)
         self.assertEqual(result.status, 200, result.text)
         return json.loads(result.text)
 
@@ -121,6 +126,83 @@ class VolumeTests(RoomTest):
         )
         self.assertEqual(self.peer.reads, 0)
         self.assertIn("signal", self.room.devices.readings()["denon"])
+
+    async def test_handheld_volume_round_trip_discards_a_delayed_turn(self):
+        before = self.dial.current["version"]
+        for db in (-46, -45):
+            self.peer.db = db
+            await self.refresh()
+        self.room.wifi_checked = time.monotonic()
+        stale = await self.room.input({"version": before, "gesture": "turn -1"}, False)
+        self.assertEqual(stale.status, 409, self.peer.writes)
+        self.assertFalse(self.peer.writes)
+        await self.gesture("turn -1")
+        self.assertEqual(self.peer.writes, [VOLUME + "-45.5"])
+
+    async def test_receiver_handset_shares_the_wheel_limit(self):
+        # RC-1262 image coordinates from Webmin. A turn and a tap share one ceiling.
+        await self.gesture("turn 1", physical=True)
+        up = await self.press(handset="receiver", x=370, y=751)
+        self.assertEqual(up["message"], "Check volume limit")
+        down = await self.press(handset="receiver", x=370, y=891)
+        self.assertEqual(down["message"], "API sent")
+        mute = await self.press(handset="receiver", x=237, y=891)
+        self.assertEqual(mute["message"], "API sent")
+        self.assertEqual(self.peer.writes, [VOLUME + "-44.5", VOLUME + "-45.0", MUTE + "On"])
+        self.assertEqual(self.peer.zone_reads, 3)
+
+    async def test_shield_volume_targets_the_denon_without_a_linked_player(self):
+        choices = self.dial.settings["remotes"]
+        choices["shield"].update(
+            mode="ip_first",
+            ir={"destination": "remote.closet", "device": "fixture", "commands": {"menu": "OldKey"}},
+            overrides={
+                button: {"action": {"action": "receiver.volume", "key": key}}
+                for button, key in (
+                    ("volume_up", "volume_up"),
+                    ("volume_down", "volume_down"),
+                    ("menu", "mute"),
+                )
+            },
+        )
+        self.dial.drive.write("remotes", choices)
+        await self.dial.board.close()
+        self.room.load_settings()
+        self.dial = self.room.dial
+        await self.refresh()
+        ir = self.enterContext(patch.object(app, "infrared", AsyncMock()))
+
+        await self.gesture("touch 307 75 307 75")
+        await self.gesture("touch 336 336 336 336")
+        await self.gesture("turn 6", physical=True)
+        up = "touch 283 315 283 315"
+        result = await self.gesture(up, physical=True)
+        self.assertEqual(result["message"], "API sent")
+        self.assertIn("shield / volume_up -> Denon / volume_up", "\n".join(result["dial"]["output"]))
+        self.assertEqual((await self.gesture(up))["message"], "Check volume limit")
+        self.assertEqual((await self.gesture("touch 283 398 283 398"))["message"], "API sent")
+
+        # A lost mute reply must not replay the old assignment or the toggle.
+        await self.gesture("turn -6")
+        self.peer.lost_reply = True
+        menu = "touch 283 156 283 156"
+        self.assertEqual((await self.gesture(menu))["message"], "API uncertain")
+        self.assertTrue(self.room.devices.readings()["denon"]["muted"])
+
+        # The Denon can disappear between the P4 hit test and the host send.
+        request = self.dial.board.request
+
+        async def disconnect(event):
+            response = await request(event)
+            if response.get("handset_press"):
+                del self.room.devices.last["denon"]
+            return response
+
+        with patch.object(self.dial.board, "request", disconnect):
+            self.assertEqual((await self.gesture(menu))["message"], "Remote changed")
+        self.assertEqual((await self.gesture(menu))["message"], "Requires API")
+        self.assertEqual(self.peer.writes, [VOLUME + "-44.5", VOLUME + "-45.0", MUTE + "On"])
+        ir.assert_not_awaited()
 
     async def test_turn_preempts_background_formats_but_never_queues_behind_manual_check(self):
         started = asyncio.Event()
@@ -171,6 +253,36 @@ class VolumeTests(RoomTest):
         self.assertNotIn("inputVersion", frame)
         self.assertIn("confirmation timed out", "\n".join(frame["dial"]["output"]))
         self.assertEqual(self.peer.writes, [VOLUME + "-44.5"])
+
+    async def test_turn_does_not_follow_the_receiver_across_wifi_reconnect(self):
+        exchange = self.dial.board.request
+
+        async def reconnect(event):
+            reply = await exchange(event)
+            if "physical" in event:
+                await reconnect_wifi(self.room, denon=self.room.devices.last["denon"].value)
+            return reply
+
+        with patch.object(self.dial.board, "request", reconnect):
+            frame = await self.gesture("turn -1", physical=True)
+        self.assertEqual(self.peer.writes, [])
+        self.assertNotIn("inputVersion", frame)
+        await self.gesture("turn -1", physical=True)
+        self.assertEqual(self.peer.writes, [VOLUME + "-45.5"])
+
+    async def test_loss_after_volume_write_drops_the_reply_and_queued_turns(self):
+        receive = controls.receiver
+
+        async def disconnect(*args):
+            reply = await receive(*args)
+            await self.room.monitor.check(None)
+            return reply
+
+        with patch.object(controls, "receiver", disconnect):
+            frame = await self.gesture("turn -1")
+        self.assertEqual(self.peer.writes, [VOLUME + "-45.5"])
+        self.assertNotIn("denon", self.room.devices.last)
+        self.assertNotIn("inputVersion", frame)
 
     async def test_uncertain_mute_and_disconnect_never_replay(self):
         self.peer.lost_reply = True

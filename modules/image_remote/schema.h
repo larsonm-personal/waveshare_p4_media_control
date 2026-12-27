@@ -1,5 +1,6 @@
 #pragma once
 #include "image_remote.h"
+#include "remote_id.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <stdexcept>
@@ -40,9 +41,7 @@ inline string text(const Json& obj, const char* key) {
 }
 
 inline string identifier(const string& s) {
-    require(!s.empty() && s.size() <= 64 &&
-                s.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") == string::npos,
-            "Invalid remote ID: " + s);
+    require(validId(s), "Invalid remote ID: " + s);
     return s;
 }
 

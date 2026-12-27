@@ -1,6 +1,11 @@
 {
   "version": 4,
   "volume_ceiling_db": null,
+  "remotes": {
+    "receiver": { "profile": "denon-rc1262", "revision": 1, "mode": "ip_only" },
+    "tv": { "profile": "lg-ai-mr26ga-us", "revision": 1, "mode": "ip_only", "hide_app_buttons": true },
+    "shield": { "profile": "shield-2019", "revision": 1, "mode": "ip_only", "hide_app_buttons": true }
+  },
   "switches": {
     "sub_a": { "label": "Plug A", "via": "home_assistant", "feedback": "state" },
     "sub_b": { "label": "Plug B", "via": "home_assistant", "feedback": "state" }
@@ -49,8 +54,10 @@
       "bottom": { "action": "page.open", "page": "scenes" },
       "left": "previous",
       "center": "play/pause",
+      "full_remote": { "action": "page.open", "page": "handsets" },
       "regions": {
         "center": { "radius": 137 },
+        "full_remote": { "center": [74, -158], "size": [104, 50] },
         "top": { "radius": [137, 233], "angle": [315, 45] },
         "right": { "radius": [137, 233], "angle": [45, 135] },
         "bottom": { "radius": [137, 233], "angle": [135, 225] },
@@ -67,6 +74,56 @@
         "volume": [0, -56, 180]
       },
       "captions": {"muted": "Muted", "pause": "Pause", "play": "Play"}
+    },
+    "handset": {
+      "left": { "action": "page.back" },
+      "right": { "action": "handset.zoom" },
+      "captions": { "back": "Back" },
+      "readouts": { "title": [0, -156, 88] },
+      "regions": {
+        "header_height": 108,
+        "left": { "center": [-96, -156], "size": [100, 48] },
+        "right": { "center": [96, -156], "size": [100, 48] },
+        "feedback": { "center": [0, 140], "size": [274, 44] },
+        "track": { "center": [214, 0], "size": [8, 156] }
+      }
+    },
+    "favorites": {
+      "top": { "action": "page.open", "page": "settings" },
+      "right": "next",
+      "bottom": "play/pause",
+      "left": "previous",
+      "center": { "action": "page.back" },
+      "regions": {
+        "center": { "radius": 137 },
+        "top": { "radius": [137, 233], "angle": [315, 45] },
+        "right": { "radius": [137, 233], "angle": [45, 135] },
+        "bottom": { "radius": [137, 233], "angle": [135, 225] },
+        "left": { "radius": [137, 233], "angle": [225, 315] }
+      },
+      "readouts": { "heading": [0, -58, 210], "notice": [0, 62, 208] },
+      "captions": { "title": "Favorites", "back": "Back" }
+    },
+    "handsets": {
+      "top_left": { "action": "handset.open", "role": "receiver" },
+      "top_right": { "action": "handset.open", "role": "tv" },
+      "bottom_left": { "action": "handset.open", "role": "disc" },
+      "bottom_right": { "action": "handset.open", "role": "shield" },
+      "center": { "action": "page.back" },
+      "roles": {
+        "receiver": { "label": "Denon", "icon": "volume" },
+        "tv": { "label": "LG TV", "icon": "image" },
+        "disc": { "label": "Blu-ray", "icon": "video" },
+        "shield": { "label": "Shield", "icon": "play" }
+      },
+      "captions": { "back": "Back", "missing": "Not set" },
+      "regions": {
+        "center": { "radius": 76 },
+        "top_left": { "radius": [76, 233], "angle": [270, 0] },
+        "top_right": { "radius": [76, 233], "angle": [0, 90] },
+        "bottom_left": { "radius": [76, 233], "angle": [180, 270] },
+        "bottom_right": { "radius": [76, 233], "angle": [90, 180] }
+      }
     },
     "scenes": {
       "top": { "action": "page.open", "page": "home" },
@@ -115,17 +172,54 @@
         "transport": { "center": [0, 178], "size": [184, 54] }
       }
     },
+    "network": {
+      "back": { "action": "page.back" },
+      "regions": {
+        "back": { "center": [0, 178], "size": [184, 54] }
+      },
+      "readouts": {
+        "heading": [0, -172, 248],
+        "wifi": [-19, -126, 52],
+        "signal": [25, -126, 26],
+        "checking": [0, -80, 380],
+        "ssid": [0, -97, 380],
+        "ip": [0, -62, 374],
+        "top_rule": [0, -34, 328],
+        "off": [0, 0, 360],
+        "hint": [0, 34, 400],
+        "instructions": [0, -6, 386],
+        "webmin": [0, 26, 410],
+        "login": [0, 56, 384],
+        "bottom_rule": [0, 85, 294],
+        "build": [0, 114, 346]
+      },
+      "captions": {
+        "title": "Network info",
+        "wireless": "Wi-Fi",
+        "waiting": "Checking connection...",
+        "disconnected": "Disconnected",
+        "address": "IP",
+        "no_address": "No IP address",
+        "disabled": "Webmin is off",
+        "open": "Open Webmin on this Wi-Fi",
+        "sign_in": "Use your Webmin password",
+        "back": "Back"
+      }
+    },
     "settings": {
       "rows": ["screen timeout", "deep sleep", "playback time", "volume ring", "audio format", "video format"],
+      "screen_seconds": [15, 30, 60, 120, 300],
+      "sleep_minutes": [15, 30, 60, 120, 240, 480],
       "sections": [
         "display.rows", "switches.open", "shortcuts.open", "pairing.open",
-        "ir.open", "display.save", "defaults.review"
+        "network.open", "ir.open", "display.save", "defaults.review"
       ],
       "bottom": { "action": "page.open", "page": "scenes" },
       "captions": {
         "audio": "Audio format",
         "browse": "Browse",
         "ir": "IR remotes",
+        "network": "Network info",
         "pairing": "Pair equipment",
         "playback": "Playback time",
         "restore": "Restore defaults",
@@ -331,6 +425,7 @@
   "display": {
     "dark_after_seconds": 60, "deep_sleep_after_minutes": 240,
     "elapsed_time": false, "volume_ring": true, "show_audio": true, "show_video": true,
+    "remote_min_button_px": 58,
     "theme": {
       "colors": { "text": "#F0F5F9", "secondary": "#9BAEBA", "accent": "#77F2CE", "warning": "#FF937C" },
       "fonts": { "label": 18, "scene": 22, "readout": 48 },

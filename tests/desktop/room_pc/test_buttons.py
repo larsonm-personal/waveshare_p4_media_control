@@ -90,6 +90,52 @@ class ButtonTests(RoomTest):
         self.assertEqual(Profile(self.path).data["shield"]["key"], "private")
         room.dispatch.assert_not_called()
 
+    async def test_timer_lists_survive_readings_and_restore_separately(self):
+        room = self.open_room()
+        display = dict(room.dial.settings["display"], dark_after_seconds=75, deep_sleep_after_minutes=2)
+        room.dial.drive.write("display", display)
+        menu = json.loads((await room.buttons()).body)
+        pages = menu["pages"]
+        pages["settings"].update(screen_seconds=[30, 90, 180], sleep_minutes=[1, 5])
+        draft = {"revision": menu["revision"], "draft": json.dumps(pages), "action": "apply"}
+        self.assertEqual((await room.buttons(draft)).status, 200)
+        path = self.profile.usb / "pages/settings.jsonc"
+        saved = path.read_bytes()
+
+        async def send(**event):
+            frame = await room.dial.frame(room.devices.readings())
+            response = await room.input({"version": frame["version"], **event}, False)
+            self.assertEqual(response.status, 200, response.text)
+            return room.dial.settings["display"]
+
+        await send(page="settings")
+        for seconds in (90, 30, 75, 90):
+            # Each new room sample rebuilds the face between taps.
+            room.devices.last["denon"] = Sample({"on": False, "db": -seconds})
+            current = await send(gesture="touch 233 143 233 143")
+            self.assertEqual(current["dark_after_seconds"], seconds)
+        for minutes in (5, 2):
+            current = await send(gesture="touch 233 203 233 203")
+            self.assertEqual(current["deep_sleep_after_minutes"], minutes)
+        self.assertEqual(path.read_bytes(), saved)
+        room.dispatch.assert_not_called()
+        await room.dial.board.close()
+
+        room = self.open_room()
+        self.assertEqual(room.dial.settings["display"], current)
+        menu = json.loads((await room.buttons()).body)
+        self.assertEqual(menu["pages"]["settings"], pages["settings"])
+        menu["pages"]["settings"] = menu["defaults"]["settings"]
+        draft.update(revision=menu["revision"], draft=json.dumps(menu["pages"]))
+        self.assertEqual((await room.buttons(draft)).status, 200)
+        self.assertEqual(room.dial.settings["display"], current)
+        await send(page="settings")
+        # The restored factory list omits 90, but it is the starting value now.
+        for seconds in (120, 15, 30, 60, 90):
+            result = await send(gesture="touch 233 143 233 143")
+            self.assertEqual(result["dark_after_seconds"], seconds)
+        room.dispatch.assert_not_called()
+
     async def test_home_region_preview_and_taps_after_reboot(self):
         room = self.open_room()
         menu = json.loads((await room.buttons()).body)
@@ -124,6 +170,228 @@ class ButtonTests(RoomTest):
         self.assertEqual(await tap(135, 375), "home")  # Angular gap near Previous.
         self.assertEqual(await tap(233, 411), "scenes")
         room.dispatch.assert_not_called()
+
+    async def test_scene_home_follows_receiver_and_rejects_old_frame(self):
+        room = self.open_room()
+        menu = json.loads((await room.buttons()).body)
+        pages = menu["pages"]
+        pages["home"]["by_scene"] = {
+            "shield": {
+                "full_remote": pages["handsets"]["bottom_right"],
+                "top": {"action": "handset.press", "role": "tv", "button": "heart"},
+            },
+            "roku": {"top": "none"},
+        }
+        request = {"revision": menu["revision"], "draft": json.dumps(pages)}
+        preview = await room.buttons({**request, "action": "preview"})
+        self.assertEqual(preview.status, 200, preview.text)
+        frames = json.loads(preview.body)
+        self.assertIn("heart", str(frames["Home / shield"]))
+        for title in ("Home", "Home / roku"):
+            self.assertNotIn("heart", str(frames[title]))
+        self.assertEqual((await room.buttons({**request, "action": "apply"})).status, 200)
+        await room.dial.board.close()
+        room = self.open_room()
+        self.assertEqual(room.dial.settings["pages"]["home"], pages["home"])
+
+        async def observe(source):
+            room.devices.last["denon"] = Sample({"on": True, "db": -45, "muted": False, "input": source})
+            return await room.dial.frame(room.devices.readings())
+
+        launcher = {"gesture": "touch 307 75 307 75"}
+        old = await observe("MPLAY")
+        self.assertIn("heart", str(old["commands"]))
+        disc = await observe("BD")
+        self.assertNotIn("heart", str(disc["commands"]))
+        stale = await room.input({"version": old["version"], **launcher}, False)
+        self.assertEqual(stale.status, 409)
+        self.assertEqual(room.dial.page, "home")
+        for source, page in (("BD", "handsets"), ("Media Player", "shield")):
+            frame = await observe(source)
+            reply = await room.input({"version": frame["version"], **launcher}, False)
+            self.assertEqual(reply.status, 200, reply.text)
+            self.assertEqual(room.dial.panel_role or room.dial.page, page)
+            back = "touch 137 77 137 77" if page == "shield" else "touch 233 233 233 233"
+            reply = await room.input({"version": room.dial.current["version"], "gesture": back}, True)
+            self.assertEqual(reply.status, 200, reply.text)
+            self.assertEqual(room.dial.page, "home")
+            self.assertFalse(room.dial.scene)
+        room.dispatch.assert_not_called()
+
+        # Hold the input on Shield throughout a failed disc selection.
+        # The last known route must not re-enable Shield's controls.
+        send = room.dial.board.request
+        await send({"page": "scenes"})
+        pending = await send({"gesture": "touch 130 130 130 130"})
+        self.assertEqual(pending["scene"]["state"], "pending")
+        self.assertNotIn("heart", str(pending["commands"]))
+        blocked = await send({"scene_run": pending["scene"]["run"], "scene_disconnected": True})
+        self.assertEqual(blocked["scene"]["state"], "blocked")
+        home = await send({"page": "home", "readings": room.devices.readings()})
+        self.assertNotIn("heart", str(home["commands"]))
+        self.assertNotIn("action", home)
+
+    async def test_handset_picker_and_direct_links(self):
+        room = self.open_room()
+        menu = json.loads((await room.buttons()).body)
+        pages = menu["pages"]
+        picker = pages["handsets"]
+        folder = room.profile.usb / "pages"
+        live = folder / "handsets.jsonc"
+        template = folder / "handsets.template.jsonc"
+        original = live.read_bytes()
+        factory = template.read_bytes()
+        self.assertEqual(picker, menu["defaults"]["handsets"])
+        shield = picker["bottom_right"]
+        self.assertIn(shield, menu["choices"]["home"]["full_remote"])
+        picker["top_right"], picker["bottom_right"] = shield, picker["top_right"]
+        picker["roles"]["shield"]["label"] = "Streamer"
+        pages["shortcuts"] = [{"mods": ["ctrl"], "key": "h", "bind": shield}]
+
+        async def edit(action):
+            return await room.buttons(
+                {"action": action, "draft": json.dumps(pages), "revision": menu["revision"]}
+            )
+
+        async def press(gesture=None, *, physical=False, **keys):
+            frame = await room.dial.frame({})
+            event = {"gesture": gesture} if gesture else keys
+            reply = await room.input({"version": frame["version"], **event}, physical)
+            self.assertEqual(reply.status, 200, reply.text)
+            room.dispatch.assert_not_called()
+            return room.dial.panel_role or room.dial.page
+
+        def picture():
+            return next(c[1:6] for c in room.dial.current["commands"] if c[0] == "handset")
+
+        launcher = "touch 307 75 307 75"
+        back = "touch 137 77 137 77"
+        preview = await edit("preview")
+        self.assertEqual(preview.status, 200, preview.text)
+        commands = json.loads(preview.body)["Handsets"][0]
+        self.assertIn("Streamer", preview.text)
+        self.assertEqual(live.read_bytes(), original)
+        self.assertEqual((await edit("apply")).status, 200)
+        self.assertEqual(await press(launcher), "handsets")
+        self.assertEqual(room.dial.current["commands"], commands)
+        self.assertEqual(await press("touch 336 130 336 130", physical=True), "shield")
+        await press("touch 329 77 329 77")
+        await press("turn 2")
+        saved = picture()
+        self.assertEqual(await press(back), "home")
+        await press(launcher)
+        self.assertEqual(await press("touch 336 336 336 336"), "tv")
+        self.assertEqual(await press(back), "home")
+        self.assertEqual(await press(modifier="ctrl", shift=False, usage=11), "shield")
+        self.assertEqual(picture(), saved)
+        await press(back)
+
+        menu = json.loads((await room.buttons()).body)
+        picker["top_left"] = picker["bottom_left"] = "none"
+        picker["regions"]["top_right"]["angle"] = [165, 0]
+        self.assertEqual((await edit("apply")).status, 422)  # Overlaps the lower right.
+        picker["regions"]["top_right"]["angle"] = [180, 0]
+        picker["regions"]["bottom_right"]["angle"] = [0, 180]
+        self.assertEqual((await edit("apply")).status, 200)
+        self.assertEqual(template.read_bytes(), factory)
+        await room.dial.board.close()
+        room = self.open_room()
+        self.assertEqual(room.dial.settings["pages"]["handsets"], picker)
+        await press(launcher, physical=True)
+        self.assertEqual(await press("touch 232 100 234 100"), "handsets")
+        self.assertEqual(await press("touch 232 100 232 100"), "shield")
+        self.assertEqual(picture(), saved)
+        await press(back)
+        await press(launcher)
+        self.assertEqual(await press("touch 234 100 234 100", physical=True), "tv")
+        await press(back)
+        await press(launcher)
+        self.assertEqual(await press("touch 233 233 233 233"), "home")
+
+        # Restore only the picker. The direct Home link and shortcut are independent.
+        menu = json.loads((await room.buttons()).body)
+        pages["handsets"] = menu["defaults"]["handsets"]
+        pages["home"]["full_remote"] = shield
+        self.assertEqual((await edit("apply")).status, 200)
+        self.assertEqual(live.read_bytes(), original)
+        self.assertEqual(await press(launcher, physical=True), "shield")
+        self.assertEqual(picture(), saved)
+        self.assertEqual(await press(back), "home")
+        self.assertEqual(room.dial.settings["pages"]["shortcuts"], pages["shortcuts"])
+
+    async def test_viewer_header_and_scroll_limits(self):
+        room = self.open_room()
+        menu = json.loads((await room.buttons()).body)
+        pages = menu["pages"]
+        viewer = pages["handset"]
+        path = room.profile.usb / "pages/handset.jsonc"
+        factory = path.read_bytes()
+        self.assertEqual(viewer["left"], {"action": "page.back"})
+        self.assertEqual(viewer["right"], {"action": "handset.zoom"})
+
+        async def edit(action):
+            return await room.buttons(
+                {"action": action, "draft": json.dumps(pages), "revision": menu["revision"]}
+            )
+
+        viewer["left"] = viewer["right"]
+        self.assertEqual((await edit("apply")).status, 422)
+        viewer["right"] = {"action": "page.back"}
+        regions = viewer["regions"]
+        regions["left"]["center"] = [96, -156]
+        self.assertEqual((await edit("apply")).status, 422)
+        regions["left"]["center"] = [-96, -156]
+        regions["header_height"] = 132
+        regions["track"] = {"center": [-188, 0], "size": [10, 198]}
+        viewer["captions"]["back"] = "Done"
+        preview = await edit("preview")
+        self.assertEqual(preview.status, 200, preview.text)
+        sample = json.loads(preview.body)["Viewer"][0]
+        self.assertTrue(any(c[0] == "text" and c[1] == 329 and "Done" in c[4] for c in sample))
+        self.assertTrue(any(c[0] == "text" and c[1] == 137 and c[4] == "1x" for c in sample))
+        self.assertEqual(path.read_bytes(), factory)
+        self.assertEqual((await edit("apply")).status, 200)
+        await room.dial.board.close()
+        room = self.open_room()
+        self.assertEqual(room.dial.settings["pages"]["handset"], viewer)
+
+        async def gesture(value, physical=False):
+            frame = await room.dial.frame({})
+            reply = await room.input({"version": frame["version"], "gesture": value}, physical)
+            self.assertEqual(reply.status, 200, reply.text)
+            room.dispatch.assert_not_called()
+
+        def command(name):
+            return next(c for c in room.dial.current["commands"] if c[0] == name)
+
+        for role, point in (("shield", "336 336"), ("receiver", "130 130")):
+            await gesture("touch 307 75 307 75")
+            await gesture(f"touch {point} {point}")
+            image = command("handset")
+            self.assertEqual(image[5], role)
+            bottom, top = image[8][2:4]
+            self.assertEqual(image[2], top)
+            if role == "shield":
+                self.assertEqual(top, 66)  # An extra 24 header pixels move the first key down by 24.
+            self.assertEqual(command("thumb")[1:4], [41, 135, 8])
+            for _ in range((top - bottom + 399) // 400):
+                await gesture("touch 233 433 233 33")
+            self.assertEqual(command("handset")[2], bottom)
+            thumb = command("thumb")
+            self.assertEqual(thumb[2], 135 + thumb[5])
+            for _ in range((top - bottom + 399) // 400):
+                await gesture("touch 233 33 233 433", physical=True)
+            self.assertEqual(command("handset")[2], top)
+            self.assertEqual(command("thumb")[2], 135)
+            await gesture("touch 137 77 137 77", physical=True)
+            self.assertEqual(command("handset")[3], image[3] * 1.5)
+            await gesture("touch 329 77 329 77")
+            self.assertEqual(room.dial.page, "home")
+
+        menu = json.loads((await room.buttons()).body)
+        pages["handset"] = menu["defaults"]["handset"]
+        self.assertEqual((await edit("apply")).status, 200)
+        self.assertEqual(path.read_bytes(), factory)
 
     async def test_readout_and_menu_files_on_reboot(self):
         room = self.open_room()

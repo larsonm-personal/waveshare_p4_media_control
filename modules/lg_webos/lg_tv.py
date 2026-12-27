@@ -1,11 +1,13 @@
 """Explicit webOS pairing and controls on one subscribed connection."""
 
 import asyncio
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from typing import Literal
 
-from aiowebostv import WebOsClient, WebOsTvConnectionError, WebOsTvPairError
+from aiowebostv import WebOsClient, WebOsTvConnectionError, WebOsTvError, WebOsTvPairError
 
 from . import picture
 
@@ -25,9 +27,19 @@ _KEYS = {
     "netflix": "NETFLIX",
     "prime": "AMAZON",
     "more": "SCREEN_REMOTE",
+    "tv_cc": "CC",
+    "info": "INFO",
+    "exit": "EXIT",
+    "play": "PLAY",
+    "pause": "PAUSE",
+    "stop": "STOP",
+    "rewind": "REWIND",
+    "forward": "FASTFORWARD",
     **{color: color.upper() for color in ("red", "green", "yellow", "blue")},
     **{str(i): str(i) for i in range(10)},
 }
+# One vertical wheel step. The directional ring and wheel click remain buttons.
+_WHEEL = {"wheel_up": -1, "wheel_down": 1}
 
 
 @dataclass(frozen=True)
@@ -91,15 +103,50 @@ class Session:
 
     @property
     def available_keys(self):
-        return tuple(_KEYS) if self.connected and self._tv.tv_state.is_on else ()
+        return (*_KEYS, *_WHEEL) if self.connected and self._tv.tv_state.is_on else ()
+
+    @property
+    def inputs(self) -> dict[str, str]:
+        """External input IDs and their display labels on this connection."""
+        if not self.connected or not self._tv.tv_state.is_on:
+            return {}
+        ports = {}
+        for port in self._tv.tv_state.inputs.values():
+            name = port.get("id")
+            if isinstance(name, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
+                label = port.get("label")
+                ports[name] = label if isinstance(label, str) and label else name
+        return ports
+
+    async def select_input(self, port: str) -> Literal["unavailable", "unchanged", "confirmed", "uncertain"]:
+        """Send once and wait for the subscribed foreground app to match the port."""
+        if port not in self.inputs:
+            return "unavailable"
+        if self.snapshot().input_id == port:
+            return "unchanged"
+        try:
+            async with asyncio.timeout(3):
+                await self._tv.set_input(port)
+                while self.connected and self._tv.tv_state.is_on:
+                    if self.snapshot().input_id == port:
+                        return "confirmed"
+                    await asyncio.sleep(0.1)
+        except (WebOsTvError, TimeoutError, OSError):
+            return "uncertain"
+        return "uncertain"
 
     async def press(self, key: str) -> bool:
         """True means submitted once. Never wake, reconnect or replay a key."""
-        button = _KEYS.get(key)
-        if not button or not self.connected or not self._tv.tv_state.is_on:
+        if key not in self.available_keys:
             return False
-        async with asyncio.timeout(4):
-            await self._tv.button(button)
+        try:
+            async with asyncio.timeout(4):
+                if key in _WHEEL:
+                    await self._tv.scroll(0, _WHEEL[key])
+                else:
+                    await self._tv.button(_KEYS[key])
+        except WebOsTvError as error:
+            raise ConnectionError("TV button delivery is uncertain.") from error
         return True
 
     def _picture_source(self) -> dict[str, str | None]:

@@ -15,3 +15,10 @@ label{display:block;margin-bottom:8px;font-size:14px;font-weight:600}
 #note{font:inherit;background:#0d161f;color:var(--fg);padding:8px 10px;border:1px solid var(--line);border-radius:10px}
 #notesStatus{font-size:13px;margin-top:6px}
 @media(max-width:780px){#dial{width:min(70vw,38vh)}.pair{margin-top:12px}main{gap:28px}h2{font-size:28px;margin:6px 0}dl{font-size:14px;margin:14px 0;padding:12px 0}footer{flex-wrap:wrap}}
+#heos{margin-top:18px;font-size:13px}
+#heos h3{margin:0;font-size:17px;font-weight:550}
+#heos p{margin:6px 0;color:var(--dim);line-height:1.45}
+#heos table{width:100%;border-collapse:collapse;text-align:left;font-size:clamp(11px,3.3vw,13px)}
+#heos th,#heos td{padding:6px 2px;border-bottom:1px solid var(--line)}
+#heos th{font-weight:500;color:var(--accent)}
+#heos :is(th,td):last-child{text-align:right}

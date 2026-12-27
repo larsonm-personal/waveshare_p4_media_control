@@ -1,4 +1,5 @@
 #include "wheel_files.h"
+#include <private_ir.h>
 #include <scene_config.h>
 #include <switch_config.h>
 #include <nlohmann/json.hpp>
@@ -98,7 +99,8 @@ Json assemble(Json parts) {
     auto doc = std::move(parts.at("room"));
     parts.erase("room");
     fields(doc, {"version", "properties", "switches", "lighting_scenes", "subscenes", "receiver_guard",
-                 "new_scene_defaults", "all_off", "scene_worker", "volume_ceiling_db", "remotes", "demo"});
+                 "new_scene_defaults", "all_off", "scene_worker", "volume_ceiling_db", "remotes", "roku_ir",
+                 "demo"});
     if (doc.at("version") != 4)
         throw std::runtime_error("Expected wheel version 4.");
     if (doc.contains("demo"))
@@ -108,14 +110,14 @@ Json assemble(Json parts) {
     for (auto& [name, section] : parts.items())
         doc[name] = std::move(section);
     fields(doc.at("display"), {"dark_after_seconds", "deep_sleep_after_minutes", "elapsed_time",
-                               "volume_ring", "show_audio", "show_video", "theme"});
+                               "volume_ring", "show_audio", "show_video", "remote_min_button_px", "theme"});
     return doc;
 }
 
 Json validate(Json parts) {
     auto result = sim::sceneSettings(assemble(std::move(parts)));
     const auto& home = result.at("pages").at("home");
-    if (std::any_of(home.begin(), home.end(), ir_button::embedsSignal))
+    if (!ir_button::privateSignals(home).empty())
         throw std::runtime_error("Keep private IR captures off USB.");
     // Normalization adds omitted defaults. Check that the next export still fits.
     render(result);
@@ -162,13 +164,18 @@ sim::DialDefaults dial(const Json& wheel) {
     result.settings = cfg.policy;
     result.pages = cfg.pages.bindings;
     result.shortcuts = std::move(cfg.pages.shortcuts);
-    for (size_t i = 0; i < cfg.pages.buttons.size(); ++i) {
-        const auto& button = cfg.pages.buttons[i];
-        if (const auto* ir = std::get_if<ir_button::Button>(&button))
-            result.setIrButton(i, ir->label, ir_button::catalogReference(*ir));
-        if (const auto* equipment = std::get_if<equipment_button::Button>(&button))
-            result.setEquipmentButton(i, *equipment);
-    }
+    static_cast<page_config::HomeBindings&>(result) = std::move(cfg.pages);
+    // The display only needs the label and a public catalog identity for an IR preview.
+    auto publicPreview = [](page_config::HomeButton& binding) {
+        if (auto* ir = std::get_if<ir_button::Button>(&binding))
+            if (auto* frame = std::get_if<ir_button::Signal>(&ir->source))
+                *frame = {};
+    };
+    for (auto& binding : result.buttons)
+        publicPreview(binding);
+    for (auto& entry : result.byScene)
+        for (auto& slot : entry.second.ring)
+            publicPreview(slot.second);
     static_cast<sim::SceneSet&>(result) = std::move(cfg);
     for (size_t i = 1; i < result.targets.size(); ++i)
         result.draftPrefixes[i] = sim::draftPrefix(result, i, wheel.at("scenes").at(i - 1));

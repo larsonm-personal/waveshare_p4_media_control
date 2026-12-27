@@ -124,7 +124,7 @@ with TemporaryDirectory() as tmp:
     ring["left"] = dict(ring["right"], value="off", label="Movie")
     save(candidate, buttons)
     preview = run("compile-dial", candidate)
-    assert "d.setEquipmentButton(1," in preview and "d.setEquipmentButton(3," in preview
+    assert "d.setHomeButton(1," in preview and "d.setHomeButton(3," in preview
     assert '"Movie"' in preview
     ring["right"]["action"] = "compresson"
     save(candidate, buttons)
@@ -146,7 +146,8 @@ with TemporaryDirectory() as tmp:
     home["top"] = {"label": "Sample", "ir": {"carrier_hz": 38123, "timings_us": [7319, -8319, 500]}}
     save(candidate, ir)
     preview = run("compile-dial", candidate)
-    assert "OpenInfrared aaaaaaaa  /  DVD/Test/One  /  TOP MENU" in preview and '"Menu"' in preview
+    assert 'ir_button::Button{"Menu", ir_button::CatalogKey{' in preview
+    assert '"DVD/Test/One", "TOP MENU"' in preview and "a" * 40 in preview
     assert '"Sample"' in preview and all(value not in preview for value in ("38123", "7319", "8319"))
     home["top"]["ir"]["timings_us"][1] = 8319
     save(candidate, ir)

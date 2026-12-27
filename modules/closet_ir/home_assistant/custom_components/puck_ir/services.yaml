@@ -1,3 +1,14 @@
+list_commands:
+  name: List approved IR keys
+  description: Read device and command names for one emitter without transmitting.
+  fields:
+    entity_id:
+      required: true
+      selector:
+        entity:
+          domain: infrared
+          device_class: emitter
+
 send_command:
   name: Send an approved IR key
   description: Send one named key to the configured infrared emitter.

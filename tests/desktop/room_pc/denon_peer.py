@@ -74,7 +74,8 @@ class DenonPeer:
                 '<param name="dynamiceq">1</param></list></cmd></rx>'
             )
         self.writes.append((request.raw_path, self.reads))
-        if not self.stuck:
+        # The receiver gives no observable menu position for these single presses.
+        if not self.stuck and not request.raw_path.startswith(MENU):
             if request.raw_path in (STANDBY, WAKE):
                 self.power = "ON" if request.raw_path == WAKE else "STANDBY"
             elif request.raw_path == MODE:
@@ -95,6 +96,7 @@ class DenonPeer:
         return web.Response(text="<ok/>")
 
 
+MENU = "/goform/formiPhoneAppDirect.xml?MN"
 VOLUME = "/goform/formiPhoneAppVolume.xml?1+"
 CABLE = "/goform/formiPhoneAppDirect.xml?SISAT/CBL"
 LOW = "/goform/formiPhoneAppDirect.xml?PSDRC%20LOW"

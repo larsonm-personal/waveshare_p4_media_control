@@ -16,7 +16,7 @@ if(PUCK_CORE_ONLY)
 endif()
 
 add_executable(image_remote_tests ../modules/image_remote/tests/profile_test.cpp)
-target_link_libraries(image_remote_tests PRIVATE image_remote)
+target_link_libraries(image_remote_tests PRIVATE image_remote_artwork)
 add_test(NAME remote_geometry COMMAND image_remote_tests
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/modules/image_remote/profiles")
 
@@ -25,6 +25,13 @@ if(Python3_Interpreter_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL 3.11)
         "PUCK_REMOTE_CHECKER=$<TARGET_FILE:puck_remote_check>"
         "${Python3_EXECUTABLE}" -B -m unittest discover -s tests/desktop/remotes
         WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    add_test(NAME offline_tools COMMAND "${CMAKE_COMMAND}" -E env
+        "PUCK_REMOTE_CHECKER=$<TARGET_FILE:puck_remote_check>"
+        "${Python3_EXECUTABLE}" -B -m unittest discover -s tests/tools
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
+    if(TARGET puck_receiver)
+        set_tests_properties(offline_tools PROPERTIES ENVIRONMENT "PUCK_RECEIVER=$<TARGET_FILE:puck_receiver>")
+    endif()
     add_test(NAME dependency_pins COMMAND "${Python3_EXECUTABLE}" -B
         "${PROJECT_SOURCE_DIR}/third_party/deps.py" check)
     add_test(NAME dependency_tools COMMAND "${Python3_EXECUTABLE}" -B -m unittest discover
@@ -44,6 +51,10 @@ add_subdirectory(module_reuse)
 add_executable(face_example ../src/tests/press_release.cpp)
 target_link_libraries(face_example PRIVATE puck_face)
 add_test(NAME face_press_release COMMAND face_example)
+
+add_executable(live_display desktop/live_display.cpp)
+target_link_libraries(live_display PRIVATE live_room)
+add_test(NAME live_display COMMAND live_display)
 
 add_library(dial_surface ../src/tests/surface.cpp)
 target_include_directories(dial_surface PUBLIC ../src/tests)

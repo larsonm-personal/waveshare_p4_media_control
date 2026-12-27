@@ -6,6 +6,7 @@
 #include <esp_tls.h>
 #include <mbedtls/ssl.h>
 #include <cJSON.h>
+#include <zlib.h>
 #include <esp_http_client.h>
 #include <esp_timer.h>
 #include <esp_system.h>
@@ -71,6 +72,23 @@ std::string endpoint(Request request, const std::string& section = {}) {
     }
 }
 
+// Decode the public scripts in the virtual browser, as a real browser does.
+bool unpackScript(std::string& body) {
+    std::string script(32768, '\0');
+    z_stream stream{};
+    stream.next_in = reinterpret_cast<Bytef*>(body.data());
+    stream.avail_in = body.size();
+    stream.next_out = reinterpret_cast<Bytef*>(script.data());
+    stream.avail_out = script.size();
+    if (inflateInit2(&stream, MAX_WBITS + 16) != Z_OK)
+        return false;
+    const bool ok = inflate(&stream, Z_FINISH) == Z_STREAM_END;
+    inflateEnd(&stream);
+    if (ok)
+        body.assign(script, 0, stream.total_out);
+    return ok;
+}
+
 int request(Request op, std::string& body, File* requestFile = nullptr, std::string_view password = {},
             const std::string& section = {}) {
     const bool login = op == Request::login;
@@ -91,7 +109,11 @@ int request(Request op, std::string& body, File* requestFile = nullptr, std::str
     config.cert_pem = reinterpret_cast<const char*>(ca);
     config.method = get ? HTTP_METHOD_GET : HTTP_METHOD_POST;
     config.timeout_ms = 8000;
+    bool gzip{};
+    config.user_data = &gzip;
     config.event_handler = [](esp_http_client_event_t* event) -> esp_err_t {
+        if (event->event_id == HTTP_EVENT_ON_HEADER && !strcasecmp(event->header_key, "Content-Encoding"))
+            *static_cast<bool*>(event->user_data) = !strcasecmp(event->header_value, "gzip");
         if (event->event_id == HTTP_EVENT_ON_HEADER && !strcasecmp(event->header_key, "Retry-After"))
             std::printf("OTA HTTPS wait %s\n", event->header_value);
         return ESP_OK;
@@ -99,6 +121,9 @@ int request(Request op, std::string& body, File* requestFile = nullptr, std::str
     auto client = esp_http_client_init(&config);
     if (!client)
         return 0;
+    const bool script = url.ends_with(".js");
+    if (script)
+        esp_http_client_set_header(client, "Accept-Encoding", "gzip");
     if (!get)
         esp_http_client_set_header(client, "Origin",
                                    fault == Fault::foreignOrigin ? "https://other.invalid" : origin);
@@ -147,6 +172,8 @@ int request(Request op, std::string& body, File* requestFile = nullptr, std::str
             status = 0;
     }
     esp_http_client_cleanup(client);
+    if (status == 200 && script && (!gzip || !unpackScript(body)))
+        return 0;
     return status;
 }
 } // namespace

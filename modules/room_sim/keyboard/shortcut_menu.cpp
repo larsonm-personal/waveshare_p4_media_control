@@ -36,6 +36,33 @@ std::string roleName(const std::map<std::string, std::string>& labels, const std
 }
 } // namespace
 
+void ShortcutMenu::addHandsets(const Face& face) {
+    if (!loadHandsets)
+        return;
+    handsets = loadHandsets();
+    loadHandsets = {};
+    for (size_t i = 0; i < handsetRoles.size(); ++i) {
+        const auto* role = handsetRoles[i];
+        const auto found = handsets.find(role);
+        if (found == handsets.end())
+            continue;
+        Category section{face.pages.content().handsets.roles[i].label + " keys", {}};
+        for (const auto& key : found->second)
+            section.items.emplace_back(HandsetPress{role, key.id});
+        actions.push_back(std::move(section));
+    }
+}
+
+const HandsetChoice* ShortcutMenu::choice(const HandsetPress& ref) const {
+    const auto found = handsets.find(ref.role);
+    if (found == handsets.end())
+        return nullptr;
+    const auto& options = found->second;
+    const auto key = std::find_if(options.begin(), options.end(),
+                                  [&](const HandsetChoice& item) { return item.id == ref.button; });
+    return key == options.end() ? nullptr : &*key;
+}
+
 std::string ShortcutMenu::describe(const HomeButton& binding) const {
     if (const auto* button = std::get_if<equipment_button::Button>(&binding)) {
         const auto& cmd = button->command;
@@ -52,7 +79,15 @@ std::string ShortcutMenu::describe(const HomeButton& binding) const {
         return "IR preview / " + ir->label;
     if (const auto* link = std::get_if<SceneLink>(&binding))
         return "Scene / " + sceneLabels.at(sceneSlot(link->key));
+    if (const auto* ref = std::get_if<HandsetPress>(&binding)) {
+        const auto* item = choice(*ref);
+        return ref->role + " / " + ref->button + " - " + (item ? item->assignment : "Unavailable");
+    }
     const auto key = std::get<Key>(binding);
+    if (key == Key::fullRemote)
+        return "Remote picker";
+    if (const auto role = handsetSlot(key); role < handsetRoles.size())
+        return std::string("Open remote / ") + handsetRoles[role];
     if (const auto* label = actionTitle(key))
         return label;
     const auto* name = actionText(key);
@@ -60,10 +95,11 @@ std::string ShortcutMenu::describe(const HomeButton& binding) const {
 }
 
 void ShortcutMenu::configure(Face& face, const SceneSet& room, const Shortcuts& shortcuts, Save save,
-                             bool canListen) {
+                             bool canListen, LoadKeys loadKeys) {
     *this = {};
     bindings = shortcuts;
     commit = std::move(save);
+    loadHandsets = std::move(loadKeys);
     listeningAvailable = canListen;
     if (!face.hasShortcuts) {
         face.hasShortcuts = true;
@@ -80,7 +116,7 @@ void ShortcutMenu::configure(Face& face, const SceneSet& room, const Shortcuts& 
             continue;
         if (key == Key::mute)
             receiver.items.emplace_back(key);
-        else if (key == Key::scenes || key == Key::settings)
+        else if (key == Key::scenes || key == Key::settings || key == Key::favorites)
             dial.items.emplace_back(key);
         else
             player.items.emplace_back(key);
@@ -93,6 +129,12 @@ void ShortcutMenu::configure(Face& face, const SceneSet& room, const Shortcuts& 
 
     dial.items.emplace_back(Key::home);
     dial.items.emplace_back(Key::pageBack);
+    if (face.hasHandsets()) {
+        dial.items.emplace_back(Key::fullRemote);
+        for (const auto key : handsetKeys)
+            if (face.homeAction(key) != Key::none)
+                dial.items.emplace_back(key);
+    }
 
     // The menu owns display names. Saved actions contain only the public role ID.
     Category ha{"Home Assistant", {}};
@@ -126,6 +168,7 @@ void ShortcutMenu::close(Face& face) {
 }
 
 void ShortcutMenu::show(Face& face, Step next) {
+    addHandsets(face);
     if (face.view != View::shortcuts) {
         previous = face.view;
         previousList = face.list;
@@ -196,6 +239,11 @@ void ShortcutMenu::show(Face& face, Step next) {
     case Step::action:
         list.title = actions[group].label;
         for (const auto& item : actions[group].items) {
+            if (const auto* ref = std::get_if<HandsetPress>(&item)) {
+                const auto* key = choice(*ref);
+                row(key ? key->label : ref->button, key ? key->assignment : "Unavailable");
+                continue;
+            }
             const auto* link = std::get_if<SceneLink>(&item);
             row(describe(item), link ? link->id : "");
         }
@@ -373,7 +421,7 @@ void ShortcutMenu::guide(Face& face, bool open) {
         return;
     }
     if (!face.hasShortcuts || face.screen != Screen::awake || face.restore == Restore::confirm ||
-        (face.view != View::home && face.view != View::scenes && face.view != View::keypad &&
+        (!face.onRing() && face.view != View::scenes && face.view != View::keypad &&
          face.view != View::settings))
         return;
     show(face, Step::guide);

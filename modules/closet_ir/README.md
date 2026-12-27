@@ -116,6 +116,21 @@ python -B -m modules.closet_ir.ir_match denon.info_1 denon.info_2 denon.back_1 d
 
 Omit `--contains` to search the full archive. Use `--archive PATH` and `--library PATH` to work from private copies. The report omits local capture names and waveforms. It never qualifies a command for automated use. Validate a candidate separately against the appliance.
 
+### Compare with specific catalog keys
+
+Use [ir_compare](../../tools/ir_compare.py) from the full checkout for IR-07 and IR-08. It reads the same four saved presses and cached archive as the matcher above. It can explain a length disagreement even when the shortlist is empty.
+
+```powershell
+python -B -m tools.ir_compare denon.info_1 denon.info_2 denon.back_1 denon.back_2 --contains denon --reference "AV Receiver/Denon/DNK-04-01" "INFO / OSD" "RETURN / BACK" --reference "Other/denon/Denon_RC-1075" Display RETURN
+python -B -m tools.ir_compare disc.menu_1 disc.menu_2 disc.back_1 disc.back_2 --contains panasonic --reference DVD/Panasonic/PAN-B0-00 "TOP MENU/DIRECT NAV" RETURN
+```
+
+- `search` is the ordinary two-key result, including ties. `--contains` restricts only that search. Each `--reference` names a profile and its exact A and B labels. The first example intentionally requests `RETURN` on RC-1075 to show a missing key.
+- `presses` shows the first mark and space in microseconds and the assumed carrier. A receiver capture cannot verify carrier frequency. The final idle gap is ignored. Set `--gap-us` only for a measured repeat separator. Inspect `gaps_us` alongside the per-segment lengths in `search.buttons`.
+- `interior_pairs` counts pairs between the initial mark/space pair and final mark. This is a structural check only. `length_delta` counts extra or missing timings per press relative to that reference. A 99-timing capture against a 91-timing entry gives +8 and a null timing error. The tool never fits a common prefix or repairs a captured signal.
+
+Keep the comparison with your private remote model, mode and trial notes. [Catalog comparisons](../../docs/ir-catalog.md#compare-handset-keys) list useful starting points. No command is assigned or sent.
+
 ## Learn one button
 
 Start with a short press of **Info** on the Denon or Panasonic remote, aimed at the AR01V3 in the closet. Verify the blaster can see the equipment's front IR windows with the doors closed. The first test should be reversible and have an obvious on-screen result.
@@ -239,6 +254,18 @@ for (std::size_t i = 0; i < puck::irKeys.size(); ++i) {
 For an IR tap, look up `ir_pack::findHome(puck::irSlot(key))`. Its `button` points to the selected `ManualButton`. Keep the header private. The normal firmware build does not load it automatically.
 
 ### Check the pack without an IR node
+
+From the checkout root, compare an existing export against the [current manual trials](../../tools/ir_verify.py). Use the original trial numbers. The check reads the journal and library again, so a later failure or changed waveform can invalidate a previously exported file.
+
+```powershell
+python -B -m tools.ir_verify 2 5 --header buttons.local.h
+python -B -m tools.ir_verify 2 5 --home-assistant modules/closet_ir/closet.local.json
+python -B -m tools.ir_verify 2 5 --home-assistant modules/closet_ir/closet.local.json --room pc_usb/room.jsonc --profiles pc_usb/remotes --emitter infrared.closet
+```
+
+For a header use the original order and the same `--layout` and `--archive` options, if any. The verifier rebuilds the expected header in memory, including source, revision, warnings, aliases and Home positions. The entire file must match. For the [Home Assistant export](home_assistant/README.md) it checks every device, command, carrier and timing against the selected trials from one node. JSON order and spacing can differ. The file contains no trial or physical emitter identity.
+
+The last command also uses `puck_remote_check` to check the handset revisions, artwork and button IDs for one `infrared.*` emitter. It compares the exact device and command names for IR-enabled handsets and any [Roku navigation keys](../../docs/player-navigation.md#roku-navigation-over-ir) mapped to this emitter. It skips IP-only selections and other destinations. A match establishes file consistency only. The live path still checks button availability and equipment guards. Check the actual emitter, permission and effect separately. All three commands leave the files alone and print no waveforms. Keep the output private.
 
 From `modules/closet_ir`, CMake generates three synthetic buttons in the build tree and compiles the lookup test. It also checks selection, a changed command and interrupted replacement.
 

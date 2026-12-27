@@ -41,6 +41,37 @@ bool sends(const Decision& d, Device device, P power = P::unknown) {
     return d.phase == Phase::send && d.command.device == device && d.command.power == power;
 }
 
+void tvInputFeedback() {
+    auto target = movie(0);
+    target.tvInput = "HDMI2";
+    Policy timing;
+    timing.timeout = 500;
+    timing.maxAttempts = 2;
+    Sequence worker(timing);
+    State state;
+    read(state, 0, P::on, P::on, P::on, P::on);
+    worker.start(target, 0);
+    CHECK(worker.poll(state, 0).command.device == Device::tvInput);
+    state.tvSource.record({"HDMI1"}, 100, 100);
+    CHECK(worker.poll(state, 100).phase == Phase::missing);
+    state.tvSource.record({{}, true}, 500, 500);
+    CHECK(worker.poll(state, 500).attempt == 2);
+    state.tvSource.record({"HDMI2"}, 750, 750);
+    CHECK(worker.poll(state, 750).phase == Phase::ready);
+
+    // A matching but expired port cannot release the after-route task.
+    read(state, 5750, P::on, P::on, P::off, P::on);
+    worker.start(target, 5750);
+    CHECK(worker.poll(state, 5750, "Compression").phase == Phase::missing);
+    CHECK(worker.poll(state, 6250).attempt == 2);
+    CHECK(worker.poll(state, 6750).phase == Phase::failed);
+    CHECK(worker.status().command.device == Device::tvInput);
+    state.tvSource.record({"HDMI2"}, 6900, 6900);
+    CHECK(worker.poll(state, 6900).phase == Phase::failed);
+    worker.start(target, 7000);
+    CHECK(sendsOutlet(worker.poll(state, 7000), 0, P::on));
+}
+
 void startup() {
     State s;
     CHECK(plan(video, s, 0, stock).phase == Phase::missing);
@@ -473,6 +504,7 @@ void retries() {
 
 int main() {
     try {
+        tvInputFeedback();
         startup();
         tvPower();
         shutdown();

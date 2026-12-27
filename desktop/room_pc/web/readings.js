@@ -51,9 +51,34 @@ function setupInputs() {
     });
 }
 
+function showCast(data) {
+    const { active, message } = data.cast;
+    const ready = data.watch.active && data.connected.shield && data.dial?.castReady;
+    show("castPanel", ready || active || message);
+    show("watchCast", ready || active);
+    write("watchCast", active ? "Stop watching Cast" : "Watch Cast");
+    const sample = data.readings.cast;
+    let text = message;
+    if (!text && !active) text = "Read progress from an existing Cast session on this Shield.";
+    else if (!text && !sample) text = "Waiting for a fresh Cast reading.";
+    else if (!text && (sample.active_input === false || sample.hdmi_standby))
+        text = "Cast reports HDMI inactive.";
+    else if (!text && !sample.playback)
+        text = "No Cast playback reported. Native apps may not share progress.";
+    else if (!text) {
+        const media = sample.playback;
+        const state = { PLAYING: "Playing", PAUSED: "Paused", BUFFERING: "Buffering" }[media.state];
+        text = ["Cast", state, media.stream_type === "LIVE" ? "Live" : "", media.codecs]
+            .filter(Boolean)
+            .join(" | ");
+    }
+    write("castState", text);
+}
+
 // Presentation only. The room server timestamps, expires and filters observations.
 function presentReadings(data) {
     const { denon: d, tv: t, shield: a, home_assistant: h } = data.readings;
+    showCast(data);
     const p = data.profile;
     const level = d?.muted ? "Muted" : Number.isFinite(d?.db) ? d.db + " dB" : "";
     const power = (item) => (item?.on === undefined ? "Unknown" : item.on ? "On" : "Standby");

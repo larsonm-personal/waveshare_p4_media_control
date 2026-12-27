@@ -1,10 +1,15 @@
 #pragma once
 #include <wear_levelling.h>
 #include <cstdio>
+#include <string>
 
 namespace maintenance::drive {
+inline constexpr char partitionLabel[] = "update";
 inline constexpr char root[] = "/drive";
-inline constexpr char entry[] = "/drive/wifi_password_entry.json";
+inline constexpr char wifiFile[] = "wifi_password_entry.json";
+
+// FatFs uses a drive number for file attributes, independently of the VFS mount point.
+std::string fatPath(wl_handle_t drive, const char* name);
 
 // Mounted only while the application owns the volume. Destroy the mount
 // before exposing the same partition through the USB mass storage driver.

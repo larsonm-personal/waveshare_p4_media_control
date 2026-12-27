@@ -45,7 +45,8 @@ def demo_samples():
 
 def samples(host, title, reader):
     failures = 0
-    while failures < 3:
+    attempts = 3
+    while failures < attempts:
         try:
             with reader.connect(host) as cast:
                 while True:
@@ -56,7 +57,7 @@ def samples(host, title, reader):
                     yield sample
         except (OSError, ValueError, reader.PyChromecastError):
             failures += 1
-            yield {"unavailable": True}
+            yield {"unavailable": True, "attempt": failures, "limit": attempts}
 
 
 def main():

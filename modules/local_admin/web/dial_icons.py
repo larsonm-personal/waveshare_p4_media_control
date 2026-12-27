@@ -1,5 +1,6 @@
-"""Build the dial's web font from LVGL's symbol definitions and source artwork."""
+"""Package LVGL's dial symbols and the full Webmin text font for flash."""
 
+import gzip
 import re
 import sys
 from pathlib import Path
@@ -46,4 +47,7 @@ def build(source, header, output):
 
 
 if __name__ == "__main__":
-    build(*map(Path, sys.argv[1:]))
+    source, header, icons, text, compressed = map(Path, sys.argv[1:])
+    build(source, header, icons)
+    # The browser decompresses the original TTF. No font conversion or RAM buffer on the puck.
+    compressed.write_bytes(gzip.compress(text.read_bytes(), mtime=0))

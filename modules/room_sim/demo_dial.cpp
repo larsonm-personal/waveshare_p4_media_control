@@ -20,6 +20,11 @@ DemoDial::DemoDial(OutputLog output, Millis start, MockPlayer::Clock clock, Disp
 void DemoDial::refresh(Millis now) {
     actions().tick(power, now);
     face.screen = power.screen;
+    if (face.homeScene) {
+        const auto id = worker.homeScene(defaults, now);
+        if (*face.homeScene != defaults.layoutId(id))
+            buttons.bindHome(face, ir, defaults.pages.home, defaults, id);
+    }
     home = showHome(face, worker, defaults.targets, devices.receiver(), now, buttons);
     ir.show(face, now);
     level.show(face);
@@ -36,12 +41,8 @@ void DemoDial::reset() {
     switches.configure(defaults, {}, std::move(save));
     actions().configure(defaults.settings, defaults.pages, store ? DisplaySave::ready : DisplaySave::hidden,
                         Restore::ready);
-    buttons.configure(defaults.equipment);
-    for (size_t i = 0; i < defaults.ir.size(); ++i) {
-        const auto& button = defaults.ir[i];
-        if (!button.label.empty())
-            ir.bind(face, i, button.label, button.catalog);
-    }
+    buttons = {};
+    buttons.bindHome(face, ir, defaults.pages.home, defaults, {});
 }
 
 void DemoDial::shortcut(page_config::Trigger trigger, Millis now) {
@@ -52,6 +53,9 @@ void DemoDial::shortcut(page_config::Trigger trigger, Millis now) {
     const auto action = shortcutPress(face, bindings, trigger, now, worker.output);
     if (action.key != Key::none)
         press(action.key, now);
+    else if (action.handset)
+        worker.output.line(now,
+                           action.handset->role + " / " + action.handset->button + " - Remote unavailable");
     else if (action.equipment && power.accept(now, Key::none)) {
         actions().equipment(Key::none, action.equipment, now);
         refresh(now);
@@ -92,11 +96,11 @@ bool DemoDial::tick(Millis now) {
     // Keep observations fresh without repainting for each poll or a hidden clock.
     const auto visible = [this] {
         const bool onHome = face.view == View::home;
-        return std::make_tuple(face.view, face.choices.current, face.active, face.equipmentBlock,
-                               face.canTurnOff, face.canRetryOff, face.scenePending, face.warning,
-                               face.notice, face.source, face.preset, face.detail, face.audio, face.video,
-                               face.volume, face.muted, onHome && face.playing, onHome ? face.progress : -1,
-                               onHome ? face.time : "");
+        return std::make_tuple(face.view, face.choices.current, face.active, face.homeScene,
+                               face.equipmentBlock, face.canTurnOff, face.canRetryOff, face.scenePending,
+                               face.warning, face.notice, face.source, face.preset, face.detail, face.audio,
+                               face.video, face.volume, face.muted, onHome && face.playing,
+                               onHome ? face.progress : -1, onHome ? face.time : "");
     };
     const auto screen = face.screen;
     const auto before = visible();

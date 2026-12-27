@@ -1,13 +1,14 @@
-/* global clearPairing, chooseServer, openDeviceForm, sendInput, saveConnection, presentReadings, setupEnrollment, setupInputs, setupRecording, showDial, showSetup, setupRemoteEditor, setupHandsets */
+/* global clearPairing, chooseServer, openDeviceForm, sendInput, saveConnection, presentReadings, setupEnrollment, setupInputs, setupRoutes, setupRecording, showDial, showSetup, setupRemoteEditor, setupHandsets */
 /* exported action, api, withSetup, current, display, el, local, pollState, report, saveFile, show, value, write */
 
 "use strict";
 const el = (id) => document.getElementById(id);
 const show = (id, visible) => {
-    el(id).hidden = !visible;
+    el(id).toggleAttribute("hidden", !visible);
 };
 const write = (id, value) => {
-    el(id).textContent = value;
+    const node = el(id);
+    if (node.textContent !== value) node.textContent = value;
 };
 const value = (id) => el(id).value.trim();
 const local = location.protocol === "http:";
@@ -16,7 +17,8 @@ let current,
 
 async function api(action, body, signal) {
     const headers = { "X-Puck": "1", "X-Puck-Build": document.documentElement.dataset.build };
-    const options = { headers, signal };
+    // A final remote position may be sent as the tab is hidden or reloaded.
+    const options = { headers, signal, keepalive: action === "remote-position" };
     if (body) {
         headers["Content-Type"] = "application/json";
         Object.assign(options, { method: "POST", body: JSON.stringify(body) });
@@ -65,6 +67,7 @@ function action(id, output, wait, task) {
     });
 }
 
+const showRoutes = setupRoutes();
 const remoteEditor = setupRemoteEditor();
 const showHandsets = setupHandsets(remoteEditor.open);
 let stateTimer;
@@ -89,15 +92,16 @@ async function pollState() {
 function display(data) {
     clearTimeout(stateTimer);
     stateTimer = setTimeout(pollState, data.watch.active ? 1500 : 4000);
-    showDial(data);
+    const handset = showDial(data);
     current = data;
-    showHandsets(data.dial);
+    showHandsets(data.dial, handset);
     show("codeUpdate", Boolean(data.codeUpdate));
     write("codeUpdate", data.codeUpdate ?? "");
     presentReadings(data);
+    showRoutes(data);
     for (const node of document.querySelectorAll("[data-pair]")) node.hidden = !(local || data.pairing);
     showSetup(data);
-    remoteEditor.show(local || data.pairing, data.remoteError);
+    remoteEditor.show(local || data.pairing, data.remoteError, data.readings.denon);
     show("endPairing", !local && data.pairing);
     if (!local) return;
     show("revokePairing", data.pairing);
@@ -127,8 +131,19 @@ action("refresh", "status", "Reading saved devices...", async () => {
     display(await api("refresh", { manual: true }));
     return "";
 });
+action("saveSceneReport", "sceneReportStatus", "Preparing report...", async () => {
+    const data = await api("scene-history");
+    saveFile("scene-report.local.json", JSON.stringify(data, null, 2) + "\n", "application/json");
+    const note = data.dropped ? " Earlier events no longer fit in the log." : "";
+    return "Downloaded " + data.events.length + (data.events.length === 1 ? " event." : " events.") + note;
+});
 action("watch", "status", "Updating room watch...", async () => {
     display(await api("watch", { active: !current.watch.active }));
+    return "";
+});
+action("watchCast", "castFeedback", "Updating Cast...", async () => {
+    const action = current.cast.active ? "stop" : "start";
+    display(await api("cast", { action }));
     return "";
 });
 action("receiver", "receiverResult", "Checking the model...", async () => {

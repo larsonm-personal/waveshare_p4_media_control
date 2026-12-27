@@ -92,6 +92,7 @@ Page keypadPage(const Face& face) {
     taps.layout = TapMap::Layout::keypad;
     taps.keypad = face.pages.keypad;
     taps.navigation = face.controls.navigation;
+    taps.playerFilter = face.playerFilter;
     taps.playback = face.controls.playback;
     if (face.standaloneKeypad) {
         // The standalone test remote consumes the legacy desktop key codes.
@@ -104,8 +105,8 @@ Page keypadPage(const Face& face) {
     } else {
         taps.top = taps.keypad.done;
     }
-    if (taps.playback && face.remote != RemoteState::active)
-        taps.bottom = taps.keypad.transport;
+    if (face.remote != RemoteState::active)
+        taps.bottom = face.homeAction(taps.keypad.transport);
     return {drawKeypad, taps};
 }
 } // namespace puck::ui

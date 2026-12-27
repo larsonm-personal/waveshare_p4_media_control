@@ -118,7 +118,13 @@ try {
 
     // Same one-time import as the PC host. Keep unknown outlets at their
     // configured default and never send a command on behalf of an observation.
-    board.uartPeer.seed({ on: false, tvOn: true, outlets: { sub_a: true, sub_b: false, extra: true } });
+    const tvSource = { input: "HDMI2", app: false };
+    board.uartPeer.seed({
+        on: false,
+        tvOn: true,
+        tvSource,
+        outlets: { sub_a: true, sub_b: false, extra: true },
+    });
     restart();
     menu();
     assert.match(board.serial, /OTA equipment imported/);
@@ -126,11 +132,13 @@ try {
     assert.deepEqual(readings(), ["Standby", "On", "None", "", "On", "Off"]);
     const savedRoom = JSON.parse(board.uartPeer.saved);
     assert.deepEqual(savedRoom.outlets, { sub_a: true, sub_b: false });
+    assert.deepEqual(savedRoom.tvSource, tvSource);
     assert.doesNotMatch(board.serial, /Sent |retry |timed out/);
     restart();
     menu();
     assert.match(board.serial, /OTA equipment restored/);
     assert.doesNotMatch(board.serial, /OTA equipment imported/);
+    assert.deepEqual(JSON.parse(board.uartPeer.saved).tvSource, tvSource);
     console.log("PC readings seeded the signed room once. A reboot retained the simulated equipment.");
 
     board.uartPeer.seed({

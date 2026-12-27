@@ -1,4 +1,5 @@
 #include "drive.h"
+#include "files.h"
 #include "volume.h"
 #include "wheel_drive.h"
 #include "settings/setup.h"
@@ -12,7 +13,26 @@
 
 namespace maintenance::drive {
 namespace {
+const auto wifiPath = std::string(root) + "/" + wifiFile;
 const auto tokenPath = std::string(root) + "/" + ha_enrollment::tokenFile;
+
+// Before sharing, discard both edits. Only a clean eject supplies a token
+// buffer and stages the Wi-Fi settings. Reset both even if one is invalid.
+bool resetEntries(wl_handle_t drive, device_secret::Entry* token = nullptr) {
+    const auto* haError = makeWritable(drive, ha_enrollment::tokenFile)
+                              ? ha_enrollment::resetToken(tokenPath.c_str(), token)
+                              : "Cannot restore HA entry";
+    if (!makeWritable(drive, wifiFile))
+        return job.fail("Cannot restore Wi-Fi entry");
+    if (token) {
+        if (!setup::readEntry(job, wifiPath.c_str()))
+            return false;
+    } else if (const auto* error = wifi_settings::resetEntry(wifiPath.c_str())) {
+        return job.fail(error);
+    }
+    return !haError || job.fail(haError);
+}
+
 // Device side. Use only the mounted filesystem to decide what to review.
 static bool readApp(firmware::Review& update, Progress& status, Volume& drive, bool preview) {
     DIR* entries = opendir(root);
@@ -61,12 +81,7 @@ bool prepare() {
     Volume drive;
     if (!drive.mount(true))
         return job.fail("Drive unavailable");
-    const auto* haError = ha_enrollment::resetToken(tokenPath.c_str());
-    if (auto* error = wifi_settings::resetEntry(entry))
-        return job.fail(error);
-    if (haError)
-        return job.fail(haError);
-    if (!publishWheel(job, drive.handle))
+    if (!resetEntries(drive.handle) || !publishWheel(job, drive.handle))
         return false;
     std::printf("OTA drive wifi_password_entry.json ready\n");
     return true;
@@ -78,17 +93,9 @@ Screen eject() {
         job.fail("Drive not ready");
         return Screen::failed;
     }
-    // Reset both one-use files before reviewing anything, even on a bad edit.
     device_secret::Entry token;
-    const auto* haError = ha_enrollment::resetToken(tokenPath.c_str(), &token);
-    if (!setup::readEntry(job, entry))
-        return Screen::failed;
-    if (haError) {
-        job.fail(haError);
-        return Screen::failed;
-    }
     Edit edit = Edit::none;
-    if (!reviewWheel(job, drive.handle, edit, token))
+    if (!resetEntries(drive.handle, &token) || !reviewWheel(job, drive.handle, edit, token))
         return Screen::failed;
     switch (edit) {
     case Edit::wifi:

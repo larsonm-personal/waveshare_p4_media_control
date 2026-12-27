@@ -13,10 +13,14 @@ struct TapMap {
     RingRegions ring;
     PageBindings::Keypad keypad;
     bool navigation = false, playback = false;
+    PlayerKeyFilter playerFilter;
     bool padEnabled(Key key) const {
-        return key == Key::previous || key == Key::next ? playback : navigation;
+        const bool chapter = key == Key::previous || key == Key::next;
+        return (chapter ? playback : navigation) && playerFilter.allows(key);
     }
     Key center = Key::none;
+    Key shortcut = Key::none;
+    Rectangle shortcutArea{};
     Key top = Key::none, right = Key::none, bottom = Key::none, left = Key::none;
     ButtonSet tiles{};
     Rectangle upper = topBar, lower = bottomBar;

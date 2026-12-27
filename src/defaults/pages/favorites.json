@@ -1,0 +1,16 @@
+{
+  "top": { "action": "page.open", "page": "settings" },
+  "right": "next",
+  "bottom": "play/pause",
+  "left": "previous",
+  "center": { "action": "page.back" },
+  "regions": {
+    "center": { "radius": 137 },
+    "top": { "radius": [137, 233], "angle": [315, 45] },
+    "right": { "radius": [137, 233], "angle": [45, 135] },
+    "bottom": { "radius": [137, 233], "angle": [135, 225] },
+    "left": { "radius": [137, 233], "angle": [225, 315] }
+  },
+  "readouts": { "heading": [0, -58, 210], "notice": [0, 62, 208] },
+  "captions": { "title": "Favorites", "back": "Back" }
+}

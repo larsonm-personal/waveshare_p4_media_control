@@ -4,13 +4,25 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 
 const source = (name) => readFileSync(new URL("../web/" + name, import.meta.url), "utf8");
-function element() {
+function element(_namespace, localName) {
     return {
+        localName,
         children: [],
         attrs: {},
         classList: { add() {}, toggle() {}, remove() {} },
+        closest() {
+            return null;
+        },
         append(child) {
+            child.parentNode = this;
             this.children.push(child);
+        },
+        remove() {
+            const siblings = this.parentNode.children;
+            siblings.splice(siblings.indexOf(this), 1);
+        },
+        getAttribute(name) {
+            return this.attrs[name];
         },
         replaceChildren() {
             this.children = [];
@@ -26,8 +38,21 @@ function element() {
         },
     };
 }
+const timers = new Map();
+function expire(ms) {
+    const callback = timers.get(ms);
+    timers.delete(ms);
+    callback();
+}
 const preview = runInNewContext(source("dial_knob.js") + source("dial_svg.js") + "\ndialPreview", {
-    document: { createDocumentFragment: element, createElementNS: element, createElement: element },
+    clearTimeout(id) {
+        timers.delete(id);
+    },
+    setTimeout(callback, ms) {
+        timers.set(ms, callback);
+        return ms;
+    },
+    document: { createElementNS: element, createElement: element },
 });
 let rotation;
 const rim = {
@@ -43,17 +68,22 @@ const rim = {
     },
     setPointerCapture() {},
 };
+let boundsReads = 0;
 const svg = {
     ...element(),
     setPointerCapture() {},
-    getBoundingClientRect: () => ({ left: 10, top: 20, width: 233, height: 233 }),
-    replaceChildren(frame) {
-        this.frame = frame;
+    getBoundingClientRect() {
+        boundsReads++;
+        return { left: 10, top: 20, width: 233, height: 233 };
     },
 };
+let knobReads = 0;
 const dial = {
     querySelector: (key) => (key === ".dialRim" ? rim : svg),
-    getBoundingClientRect: () => ({ left: -10, top: 0, width: 273, height: 273 }),
+    getBoundingClientRect() {
+        knobReads++;
+        return { left: -10, top: 0, width: 273, height: 273 };
+    },
     addEventListener(name, listener) {
         this[name] = listener;
     },
@@ -81,7 +111,9 @@ function spin(direction) {
 let tag = 1;
 view.live([], String(tag));
 for (const direction of [1, -1]) {
+    knobReads = 0;
     spin(direction);
+    assert.equal(knobReads, 1);
     let total = 0;
     while (sent.length) {
         const [version, command] = sent.shift();
@@ -147,26 +179,51 @@ const settings = [
     ["thumb", 411, 131, 5, 136, 68, 0],
     ["list", 67, 113, 332, 240, 0, 120],
 ];
-const finger = (y) => ({ pointerId: 2, button: 0, isPrimary: true, clientX: 127, clientY: 20 + y / 2 });
+const finger = (y) => ({
+    target: svg,
+    pointerId: 2,
+    button: 0,
+    isPrimary: true,
+    clientX: 127,
+    clientY: 20 + y / 2,
+});
 sent.length = 0;
+// The reply is visible under the dial, even if the normal status line is below the fold.
+view.live([], "player");
+const guide = nodes.p.textContent;
+svg.onpointerdown(finger(139));
+svg.onpointerup(finger(139));
+view.inputResult(204, "player", "IR sent");
+assert.equal(nodes.p.textContent, "IR sent");
+expire(2400);
+assert.equal(nodes.p.textContent, guide);
+svg.onpointerdown(finger(139));
+svg.onpointerup(finger(139));
+view.inputResult(204, "player", "IR uncertain");
+assert.equal(nodes.p.textContent, "IR uncertain");
+view.live([], undefined);
+expire(2400);
+assert.equal(nodes.p.textContent, "Live | View only");
+assert.equal(sent.splice(0).length, 2);
+
 // A scrollable screen uses swipes. Only the rim can move the angle here.
 view.live(settings, "list");
 assert.equal(wheel(svg, -100, true), false); // Browser zoom.
 assert.equal(wheel(svg, 100, false, 300), false); // Beyond the visible rim.
-const rowsAtStart = svg.frame.children[2].children[0];
+const rowsAtStart = svg.children[2].children[0];
 // The browser can keep delivering events to the rim after the pointer moves inside.
 assert.equal(wheel(rim, 100, false, 126.5), true);
 assert.equal(rowsAtStart.attrs.transform, "translate(0,-20)");
 wheel();
 wheel();
 assert.equal(rowsAtStart.attrs.transform, "translate(0,-60)");
-assert.equal(svg.frame.children[0].attrs.transform, "translate(0,34)");
+assert.equal(svg.children[0].attrs.transform, "translate(0,34)");
 assert.equal(rotation, undefined);
 assert.deepEqual(sent.splice(0), [["list", "touch 233 243 233 223"]]);
 view.inputResult(204, "lower");
 const at = (position) => [settings[0], [...settings[1].slice(0, 5), position, 120]];
 view.live(at(20), "lower");
-assert.equal(svg.frame.children[2].children[0].attrs.transform, "translate(0,-40)");
+assert.equal(svg.children[2].children[0].attrs.transform, "translate(0,-40)");
 assert.deepEqual(sent.splice(0), [["lower", "touch 233 253 233 213"]]);
 wheel(); // Crossing onto the rim drops the queued menu motion.
 wheel(svg, -100, false, 252); // The pointer is on the ring, even with an old SVG target.
@@ -188,14 +245,14 @@ wheel(); // Already clamped to the bottom.
 wheel(svg, -100);
 wheel(svg, -100);
 wheel(svg, -100);
-assert.equal(svg.frame.children[2].children[0].attrs.transform, "translate(0,20)");
+assert.equal(svg.children[2].children[0].attrs.transform, "translate(0,20)");
 assert.deepEqual(sent.splice(0), [["approach", "touch 233 243 233 223"]]);
 view.live(at(100), "partial");
-assert.equal(svg.frame.children[2].children[0].attrs.transform, "translate(0,40)");
+assert.equal(svg.children[2].children[0].attrs.transform, "translate(0,40)");
 view.inputResult(204, "partial");
 assert.deepEqual(sent.splice(0), [["partial", "touch 233 213 233 253"]]);
 view.inputResult(409);
-assert.equal(svg.frame.children[2].children[0].attrs.transform, "translate(0,0)");
+assert.equal(svg.children[2].children[0].attrs.transform, "translate(0,0)");
 
 // Scrolling into a boundary must neither turn the knob nor tap the last row.
 view.live(at(0), "top");
@@ -224,7 +281,7 @@ view.inputResult(204, "fits");
 console.log("Center wheel scrolls lists only. Rim and non-scrolling pages still turn.");
 
 view.live(settings, "a");
-const [thumb, , clip] = svg.frame.children;
+const [thumb, , clip] = svg.children;
 const rows = clip.children[0];
 svg.onpointerdown(finger(300));
 svg.onpointermove(finger(270));
@@ -250,6 +307,34 @@ svg.onpointerup(finger(215));
 assert.equal(sent.length, 0);
 console.log("Pixel drag, off-dial release, cancellation and page changes passed.");
 
+// Two swipes can overlap the first reply. Keep the second preview under
+// the finger while that frame arrives, then send only the remaining distance.
+view.live(settings, "first-swipe");
+boundsReads = 0;
+const savedRows = svg.children[2].children[0];
+svg.onpointerdown(finger(300));
+svg.onpointermove(finger(280));
+svg.onpointerup(finger(250));
+assert.deepEqual(sent.splice(0), [["first-swipe", "touch 234 300 234 250"]]);
+svg.onpointerdown(finger(300));
+svg.onpointermove(finger(270));
+assert.equal(savedRows.attrs.transform, "translate(0,-80)");
+view.live(at(50), "second-swipe");
+view.inputResult(204, "second-swipe");
+assert.equal(savedRows, svg.children[2].children[0]);
+assert.equal(savedRows.attrs.transform, "translate(0,-30)");
+svg.onpointermove(finger(255));
+svg.onpointerup(finger(255));
+assert.equal(boundsReads, 2);
+assert.deepEqual(sent.splice(0), [["second-swipe", "touch 233 255 233 210"]]);
+// A tap while the list is still ahead cannot select an old row.
+svg.onpointerdown(finger(250));
+svg.onpointerup(finger(250));
+view.inputResult(204, "settled");
+view.live(at(95), "settled");
+assert.equal(savedRows.attrs.transform, "translate(0,0)");
+assert.equal(sent.length, 0);
+
 // Mouse and touch can both be primary. The ring owns the gesture even
 // between turn acknowledgements, when the transport is no longer busy.
 view.live(settings, "c");
@@ -260,10 +345,10 @@ rim.onpointermove(polar(6));
 assert.deepEqual(sent.splice(0), [["c", "turn 1"]]);
 view.inputResult(204, "d");
 view.live(settings, "d");
-const heldRows = svg.frame.children[2].children[0];
+const heldRows = svg.children[2].children[0];
 svg.onpointerdown(finger(300));
 svg.onpointermove(finger(240));
-assert.equal(heldRows.attrs.transform, undefined);
+assert.equal(heldRows.attrs.transform, "translate(0,0)");
 rim.onpointerup(polar(6));
 svg.onpointerup(finger(240));
 assert.equal(sent.length, 0);
@@ -285,6 +370,187 @@ svg.onpointerup(finger(270));
 assert.deepEqual(sent.splice(0), [["d", "touch 234 300 234 270"]]);
 view.inputResult(409);
 console.log("Ring capture excludes menu swipes until release or cancellation.");
+
+// The round remote has a movable picture, an independent thumb and a fixed header.
+const remote = (x, y, role = "tv") => [
+    [
+        "handset",
+        x,
+        y,
+        700,
+        1400,
+        role,
+        [
+            [30, 30],
+            [50, 30],
+            [50, 50],
+        ],
+        0,
+        [-270, 36, -1167, 233, 48],
+    ],
+    ["thumb", 444, 161, 6, 40, 112, 0],
+    ["box", 0, 0, 466, 108, 0, 0, -1],
+];
+const atXY = (x, y) => ({ ...finger(y), clientX: 10 + x / 2 });
+const picture = () => svg.children[0].attrs.transform;
+view.live(remote(0, 108), "tv");
+svg.onpointerdown(atXY(260, 310));
+svg.onpointermove(atXY(180, 210));
+assert.equal(picture(), "translate(-80,-100)");
+assert.equal(svg.children[1].attrs.transform, "translate(0,8)");
+assert.equal(svg.children.at(-1).attrs.transform, undefined);
+assert.equal(sent.length, 0);
+svg.onpointerup(atXY(180, 210));
+assert.deepEqual(sent.splice(0), [["tv", "touch 260 310 180 210"]]);
+
+// The first frame arrives in the middle of the next swipe. No snap back.
+svg.onpointerdown(atXY(200, 320));
+svg.onpointermove(atXY(140, 240));
+assert.equal(picture(), "translate(-140,-180)");
+view.live(remote(-80, 8), "tv2");
+assert.equal(picture(), "translate(-60,-80)");
+view.inputResult(204, "tv2");
+assert.equal(picture(), "translate(-60,-80)");
+svg.onpointerup(atXY(140, 240));
+assert.deepEqual(sent.splice(0), [["tv2", "touch 263 273 203 193"]]);
+view.inputResult(204, "tv3");
+view.live(remote(-140, -72), "tv3");
+
+// Crossing a knob control while panning, returning to the start or losing
+// capture must never become a real press.
+for (const stop of ["onpointercancel", "onlostpointercapture", "onpointerup"]) {
+    svg.onpointerdown(atXY(329, 77));
+    svg.onpointermove(atXY(26, 290));
+    assert.equal(picture(), "translate(-130,213)");
+    svg[stop](atXY(329, 77));
+    assert.equal(picture(), "translate(0,0)");
+}
+assert.equal(sent.length, 0);
+const angleBefore = rotation;
+wheel();
+wheel();
+wheel();
+wheel(svg, -100);
+assert.equal(picture(), "translate(0,-80)");
+assert.equal(rotation, angleBefore);
+assert.deepEqual(sent.splice(0), [["tv3", "touch 233 253 233 213"]]);
+// Taps while the picture is ahead of the puck are discarded, not queued.
+svg.onpointerdown(finger(225));
+svg.onpointerup(finger(225));
+view.inputResult(204, "tv4");
+view.live(remote(-140, -112), "tv4");
+assert.equal(picture(), "translate(0,-40)");
+assert.deepEqual(sent.splice(0), [["tv4", "touch 233 253 233 213"]]);
+view.inputResult(409);
+assert.equal(picture(), "translate(0,0)");
+wheel(rim, -100);
+assert.equal(picture(), "translate(0,-48)");
+assert.deepEqual(sent.splice(0), [["tv4", "turn 1"]]);
+view.inputResult(0);
+assert.equal(picture(), "translate(0,0)");
+
+view.live(remote(0, -1164), "near-bottom");
+wheel();
+assert.equal(picture(), "translate(0,-3)");
+// The browser can move the thumb a fraction of a pixel.
+assert.equal(svg.children[1].attrs.transform, "translate(0,0.24)");
+assert.deepEqual(sent.splice(0), [["near-bottom", "touch 233 238 233 227"]]);
+view.live(remote(0, -1167), "bottom");
+view.inputResult(204, "bottom");
+wheel();
+assert.equal(sent.length, 0);
+wheel(svg, -100);
+wheel(svg, -100);
+view.inputResult(204, "late");
+view.live(remote(0, 108, "receiver"), "different-device");
+assert.deepEqual(sent.splice(0), [["bottom", "touch 233 213 233 253"]]);
+svg.onpointerdown(atXY(137, 77));
+svg.onpointerup(atXY(137, 77));
+assert.deepEqual(sent.splice(0), [["different-device", "touch 137 77 137 77"]]);
+view.inputResult(409);
+// Large bursts use bounded swipes. Stopping short of the end must leave
+// the thumb at the destination while the intermediate frames arrive.
+view.live(remote(0, 108), "burst");
+for (let i = 0; i < 13; i++) wheel();
+assert.deepEqual(sent.splice(0), [["burst", "touch 233 253 233 213"]]);
+view.inputResult(204, "burst1");
+view.live(remote(0, 68), "burst1");
+assert.equal(picture(), "translate(0,-480)");
+assert.deepEqual(sent.splice(0), [["burst1", "touch 233 433 233 33"]]);
+view.live(remote(0, -332), "burst2");
+view.inputResult(204, "burst2");
+assert.equal(picture(), "translate(0,-80)");
+assert.deepEqual(sent.splice(0), [["burst2", "touch 233 273 233 193"]]);
+view.inputResult(204, "burst3");
+view.live(remote(0, -412), "burst3");
+assert.equal(picture(), "translate(0,0)");
+assert.equal(sent.length, 0);
+console.log("Handset drag, wheel, rim, capture loss, delayed frames and target changes passed.");
+
+// Native SVG hits light immediately, independent of the firmware reply.
+// The image, key regions and header survive scroll acknowledgements.
+const art = view.handset.art;
+view.live(remote(0, -200), "unpaired");
+assert.equal(view.handset.art, art);
+const key = (px) => {
+    const classes = new Set();
+    const target = {
+        classList: { add: (name) => classes.add(name), remove: (name) => classes.delete(name) },
+        closest: (name) => (name === "polygon.key" ? target : null),
+    };
+    return { ...atXY(px, 200), target, lit: () => classes.has("pressed") };
+};
+const first = key(200),
+    second = key(330);
+svg.onpointerdown(first);
+assert.ok(first.lit());
+assert.equal(sent.length, 0);
+svg.onpointerup(first);
+assert.ok(first.lit());
+svg.onpointerdown(second);
+svg.onpointerup(second);
+assert.ok(!first.lit() && second.lit());
+assert.deepEqual(sent.splice(0), [["unpaired", "touch 200 200 200 200"]]);
+expire(200);
+assert.ok(!second.lit());
+view.inputResult(204, "unpaired", "API unavailable");
+assert.equal(nodes.p.textContent, "API unavailable");
+svg.onpointerdown(first);
+svg.onpointermove(atXY(200, 170));
+assert.ok(!first.lit());
+svg.onpointerup(first);
+svg.onpointerdown(first);
+svg.onlostpointercapture(first);
+assert.ok(!first.lit());
+assert.equal(sent.length, 0);
+svg.onpointerdown(first);
+svg.onpointerup(first);
+view.inputResult(409);
+assert.ok(first.lit());
+expire(200);
+assert.ok(!first.lit());
+sent.length = 0;
+console.log("First contact, busy presses, unpaired keys and cancellation passed.");
+
+// A swipe previews during a key request. Only a matching reply can
+// release that movement, even if the key returned an unchanged frame.
+for (const status of [204, 409]) {
+    view.live(remote(0, 0), "pending-key");
+    svg.onpointerdown(first);
+    svg.onpointerup(first);
+    svg.onpointerdown(first);
+    svg.onpointermove(atXY(200, 150));
+    svg.onpointerup(atXY(200, 150));
+    assert.equal(picture(), "translate(0,-50)");
+    assert.deepEqual(sent.splice(0), [["pending-key", "touch 200 200 200 200"]]);
+    view.inputResult(status, "pending-key", "API unavailable");
+    if (status === 204) {
+        assert.deepEqual(sent.splice(0), [["pending-key", "touch 233 258 233 208"]]);
+        view.inputResult(409);
+    }
+    assert.equal(picture(), "translate(0,0)");
+    assert.equal(sent.length, 0);
+}
 
 // A read-only preview scrolls locally. It cannot send button presses to the room.
 view.close();

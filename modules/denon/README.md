@@ -1,6 +1,6 @@
 # Denon AVR main zone
 
-This C++17 library handles one receiver. Volume, mute, input selection, power and audio settings all use `denon::Command`. The module also decodes main-zone state, audio format, sample rate, HDMI data and the available sound settings. The protocol code has no dependency on the puck UI, other equipment or Home Assistant.
+This C++17 library handles one receiver. Volume, mute, input selection, power, audio settings and menu keys all use `denon::Command`. The module also decodes main-zone state, audio format, sample rate, HDMI data and the available sound settings. The protocol code has no dependency on the puck UI, other equipment or Home Assistant.
 
 ## Windows tools
 
@@ -60,6 +60,12 @@ void selectPlayer(denon::WindowsReceiver& receiver) {
 Create one `denon::WindowsReceiver` with the local host and expected model name. Call the blocking methods from one worker. The same `send` method accepts `denon::SetVolume{-40.5}`, `denon::Compression::medium`, `denon::DynamicVolume::light`, `denon::SoundMode::stereo`, `denon::SetMute{true}` or `denon::Power::standby`. A disengaged result from `matches` means that the setting cannot currently be checked. An explicit false means that it differs.
 
 Call `readInputs()` on `WindowsReceiver` or `EspReader` for a separate main-zone inventory. It checks the model, uses zone 0 of `Deviceinfo.xml` and joins `GetRenameSource` and `GetDeletedSource` by factory function. Match `source` through `inputFromName()`. The editable `label` can be empty or duplicated. Missing `visible` means the receiver supplied no usable flag. If the main-zone read fails, Windows throws and the ESP reader returns an empty list.
+
+### Menu keys
+
+Use `denon::MenuKey::enter` directly or call `denon::parseMenuKey("select")` to get an optional `Command`. The other logical names are `up`, `down`, `left`, `right`, `back`, `option`, `info`, `setup_open` and `setup_close`. [Denon's protocol](https://assets.denon.com/DocumentMaster/UK/AVRX3000_PROTOCOL_1020__V03.pdf#page=26) has separate Setup on and off commands. Check support on the target model.
+
+Call `sendIfUnchanged` once per press with the displayed main zone. There is no menu position in the status report, so `matches` returns an empty optional for keys. Keep presses out of setting retries, even if the receiver disconnects before acknowledging the command. `parseSetting` and the console setter accept only settings.
 
 ### Assigned HDMI inputs
 
@@ -146,6 +152,34 @@ Expect **Denon loopback passed (36/36 requests)**. The first 18 requests check m
 The remaining requests check a changed model, a remote volume change and deadlines expiring before or during the final check. Two independent trials start at -45.0 dB. Each sends exactly one empty-body `GET /goform/formiPhoneAppVolume.xml?1+-45.5` and reads back -45.5 dB. The first receives an empty HTTP 200. In the second the server deliberately closes the socket without a reply, so a warning from `httpd_uri` is expected. The emulator may also warn about PVT calibration at boot.
 
 All 36 requests passed on ESP-IDF 5.5.4 and 6.1.0 with esp-emu 1.5.0. The [read-only Waveshare receiver](../../desktop/firmware/README.md#read-only-denon) and the [one-step rehearsal](../../desktop/firmware/README.md#one-denon-step) use 6.1.0 with the board drivers. The client sets the XML content type before attaching the body. During the first test on 6.1.0, setting the body after a GET with no content type failed before sending the main-zone query. Radio, LAN timing and physical screen behavior still need a board trial.
+
+## Compare saved readings with the front panel
+
+For AVR-02 and SIG-01, run [denon_info](../../tools/denon_info.py) from the Windows checkout with Python 3.11+ and the Release build of `puck_receiver`. It uses only the native reader's `--replay` mode. Each line of the [example](../../denon.example.jsonl) is one completed read, numbered from 1.
+
+```powershell
+python -B -m tools.denon_info denon.example.jsonl --check 6 "codec=Dolby Digital | sound=Dolby Surround | hdr_in=HDR10 | hdr_out=SDR" --check 9 "codec=PCM | sound=Dolby Surround"
+```
+
+These six fields match. Adding `| hdr_in=HDR10` at reading 9 gives **unavailable**. Changing the reported range at reading 6 to `hdr_out=HDR10` in the comparison gives **different**. Either result exits with code 1. The report shows the two values, elapsed time, read duration and receiver state. Standby, expired and failed reads retain no signal fields.
+
+For a [recorded session](../../desktop/room_pc/README.md#record-receiver-readings), keep the JSONL and the browser review from the same capture. In **INFO screen notes**, enter observations like `INFO muted=off | db=-46.5 | channels=FL,FR | rate=48 kHz`. Choose **Save notes** and compare them locally.
+
+```powershell
+python -B -m tools.denon_info receiver.local.jsonl --notes denon-notes.local.json
+```
+
+Only notes starting with `INFO ` are compared. Each marked reading must agree with the saved time, duration and receiver data. Use one entry per reading and include only fields you saw. The report can contain private labels and levels.
+
+| Fields | Values to enter |
+| --- | --- |
+| `on`, `muted`, `loudness`, `dynamic_eq` | `on` or `off` |
+| `db`, `input`, `sound` | Numeric level in dB, source ID or recording alias, listening mode |
+| `codec`, `channels`, `rate` | Incoming audio format, channel names in any order, reported rate with units |
+| `hdmi_in`, `hdr_in`, `hdmi_out`, `hdr_out` | Resolution and dynamic range for each side separately |
+| `compression`, `dynamic_volume` | Reported setting names |
+
+Compare the physical input label with the private alias mapping separately. The tool ignores letter case in text values. It never infers a codec from a mode, a range from a resolution or power from a lost connection.
 
 ## What has been verified
 

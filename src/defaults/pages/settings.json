@@ -1,5 +1,7 @@
 {
   "rows": ["screen timeout", "deep sleep", "playback time", "volume ring", "audio format", "video format"],
+  "screen_seconds": [15, 30, 60, 120, 300],
+  "sleep_minutes": [15, 30, 60, 120, 240, 480],
   "sections": [
     "display.rows", "switches.open", "shortcuts.open", "pairing.open",
     "network.open", "ir.open", "display.save", "defaults.review"

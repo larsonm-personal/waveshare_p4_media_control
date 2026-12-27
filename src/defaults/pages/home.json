@@ -4,8 +4,10 @@
   "bottom": { "action": "page.open", "page": "scenes" },
   "left": "previous",
   "center": "play/pause",
+  "full_remote": { "action": "page.open", "page": "handsets" },
   "regions": {
     "center": { "radius": 137 },
+    "full_remote": { "center": [74, -158], "size": [104, 50] },
     "top": { "radius": [137, 233], "angle": [315, 45] },
     "right": { "radius": [137, 233], "angle": [45, 135] },
     "bottom": { "radius": [137, 233], "angle": [135, 225] },

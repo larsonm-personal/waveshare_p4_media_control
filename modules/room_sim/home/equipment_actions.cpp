@@ -40,8 +40,8 @@ bool CompressionGoal::request(Compression level, const denon::Reading& reading, 
     return true;
 }
 
-std::optional<Compression> CompressionGoal::poll(const denon::Reading* reading, Millis now,
-                                                 const OutputLog& log, bool allowSend) {
+CompressionGoal::Step CompressionGoal::poll(const denon::Reading* reading, Millis now, const OutputLog& log,
+                                            bool allowSend) {
     if (!goal)
         return {};
     if (!goal->source.matches(reading)) {
@@ -55,7 +55,7 @@ std::optional<Compression> CompressionGoal::poll(const denon::Reading* reading, 
     }
     if (denon::matches(*reading, level).value_or(false)) {
         finish(now, log, goal->attempts ? "confirmed" : "already set");
-        return {};
+        return {{}, true};
     }
     if (now < goal->due)
         return {};
@@ -67,7 +67,7 @@ std::optional<Compression> CompressionGoal::poll(const denon::Reading* reading, 
         return {};
     ++goal->attempts;
     goal->due = now + timeout;
-    return level;
+    return {level};
 }
 
 void CompressionGoal::sent(Millis now, const OutputLog& log, const char* channel, bool lostReply) {

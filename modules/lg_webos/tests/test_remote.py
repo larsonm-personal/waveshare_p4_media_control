@@ -10,6 +10,87 @@ from aiowebostv import WebOsClient
 
 
 class RemoteTests(IsolatedAsyncioTestCase):
+    async def test_cc_button_is_not_an_explicit_subtitle_setting(self):
+        client = WebOsClient("tv.invalid", "saved")
+        client.tv_state.channels = []
+        await client.set_power_state({"state": "Active"})
+        client.input_connection = SimpleNamespace(send_str=AsyncMock())
+        with patch.object(client, "is_connected", return_value=True):
+            tv = lg_webos.Session(client)
+            for action in ("subtitles_on", "subtitles_off", "cc"):
+                self.assertNotIn(action, tv.available_keys)
+                self.assertFalse(await tv.press(action))
+            client.input_connection.send_str.assert_not_awaited()
+            self.assertTrue(await tv.press("tv_cc"))
+            client.input_connection.send_str.assert_awaited_once_with("type:button\nname:CC\n\n")
+
+    async def test_wheel_motion_is_separate_from_buttons(self):
+        client = WebOsClient("tv.invalid", "saved")
+        client.tv_state.channels = []
+        await client.set_power_state({"state": "Active"})
+        send = AsyncMock()
+        client.input_connection = SimpleNamespace(send_str=send)
+        with patch.object(client, "is_connected", return_value=True):
+            tv = lg_webos.Session(client)
+            for key in (
+                "wheel_up",
+                "wheel_down",
+                "up",
+                "select",
+                "info",
+                "exit",
+                "play",
+                "pause",
+                "stop",
+                "rewind",
+                "forward",
+            ):
+                self.assertIn(key, tv.available_keys)
+                self.assertTrue(await tv.press(key))
+            self.assertFalse(await tv.press("wheel_up\nname:POWER"))
+            await client.set_power_state({"state": "Active Standby"})
+            self.assertFalse(await tv.press("wheel_down"))
+            self.assertEqual(tv.available_keys, ())
+        buttons = ("UP", "ENTER", "INFO", "EXIT", "PLAY", "PAUSE", "STOP", "REWIND", "FASTFORWARD")
+        self.assertEqual(
+            [c.args[0] for c in send.await_args_list],
+            ["type:scroll\ndx:0\ndy:-1\n\n", "type:scroll\ndx:0\ndy:1\n\n"]
+            + [f"type:button\nname:{button}\n\n" for button in buttons],
+        )
+
+    async def test_select_input_waits_for_a_matching_report(self):
+        client = WebOsClient("tv.invalid", "saved")
+        client.tv_state.channels = []
+        await client.set_power_state({"state": "Active"})
+        await client.set_inputs_state(
+            [
+                {"appId": "external.one", "id": "HDMI1", "label": "Player"},
+                {"appId": "external.two", "id": "HDMI_2", "label": "Player"},
+                {"appId": "missing.id", "label": "Other"},
+            ]
+        )
+        await client.set_current_app_state("external.one")
+        with (
+            patch.object(client, "is_connected", return_value=True),
+            patch.object(client, "request", return_value={"returnValue": True}) as request,
+        ):
+            tv = lg_webos.Session(client)
+            self.assertEqual(tv.inputs, {"HDMI1": "Player", "HDMI_2": "Player"})
+            self.assertEqual(await tv.select_input("Player"), "unavailable")
+            self.assertEqual(await tv.select_input("HDMI1"), "unchanged")
+            request.assert_not_awaited()
+
+            change = asyncio.create_task(tv.select_input("HDMI_2"))
+            await asyncio.sleep(0)
+            request.assert_awaited_once_with("tv/switchInput", {"inputId": "HDMI_2"})
+            self.assertFalse(change.done(), "A successful reply alone does not confirm the input")
+            await client.set_current_app_state("external.two")
+            self.assertEqual(await change, "confirmed")
+            await client.set_power_state({"state": "Active Standby"})
+            self.assertEqual(tv.inputs, {})
+            self.assertEqual(await tv.select_input("HDMI1"), "unavailable")
+            request.assert_awaited_once()
+
     async def test_one_subscription_for_readings_controls_and_picture(self):
         client = WebOsClient("tv.invalid", "saved")
         client.tv_state.channels = []

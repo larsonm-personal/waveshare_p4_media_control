@@ -40,9 +40,13 @@ Replace the array in `pages/shortcuts.jsonc`. In Webmin, the same array is the `
 
 - `mods` requires exactly one of `ctrl` and `alt`, optionally with `shift`. Names are case insensitive. Reordering the modifiers and changing capitalization produces the same trigger. The parser reports both array indexes on a duplicate.
 - `key` names a physical key. Examples include `1`, `pad_1`, `comma`, `left_bracket`, `space`, `f3` and `up`. See the [key names](../modules/page_config/key_names.h). Tab leaves browser capture.
-- `bind` contains the action itself. Choose a [Home ring action](../modules/page_config/README.md), a supported equipment action or a public IR catalog reference. IR shows a preview only. `none`, embedded IR timings and guarded switches are rejected. Remove a row to unbind it.
+- `bind` contains the action itself. Choose a [Home ring action](../modules/page_config/README.md), a supported equipment action or a public IR catalog reference. A direct IR catalog reference only logs a preview. A [handset key](full-remotes.md#bind-a-remote-key-to-home-or-a-shortcut) can send a real API or IR command. `none`, embedded IR timings and guarded switches are rejected. Remove a row to unbind it.
 
-**Dial and scenes** shows scene labels. A saved `scene.select` keeps the scene ID when you rename or reorder the picker. Removing the ID requires updating its bindings too. `page.back` returns to a local page. The separate `player.back` and `player.home` commands go to the selected source from Home or the keypad.
+**Dial and scenes** includes [Favorites](../modules/page_config/README.md#favorites) and shows scene labels. Use `{"action":"page.open","page":"favorites"}` to open your four extra controls. A saved `scene.select` keeps the scene ID when you rename or reorder the picker. Removing the ID requires updating its bindings too. `page.back` returns to a local page. The separate `player.back` and `player.home` commands go to the selected source from Home or the keypad.
+
+On the live dial, **Dial and scenes** also offers the [remote picker](full-remotes.md#scene-remote-picker) and installed handsets. For example, `{"mods":["ctrl"],"key":"h","bind":{"action":"handset.open","role":"shield"}}` opens Shield in its last position. The link follows the role if you move the tile. Opening a remote sends no equipment command.
+
+To press an individual button, scroll to a group such as **LG TV keys** in the action picker. For example, after assigning the LG heart, `{"mods":["ctrl"],"key":"h","bind":{"action":"handset.press","role":"tv","button":"heart"}}` runs its current assignment without opening the picture. Use only one Ctrl + H binding at a time.
 
 Moving or replacing a dial button preserves the shortcut. Restoring the factory pages clears all shortcuts. Each [USB file](../modules/wheel_files/wheel_files.h), including `pages/shortcuts.jsonc`, has 8192 bytes for comments and formatted JSON. The compact settings record must fit in 16384 bytes. Importing a file cannot authorize a keyboard.
 

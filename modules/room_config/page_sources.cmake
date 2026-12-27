@@ -1,5 +1,5 @@
 # Only public, named pages can enter the firmware. Home is the entry page.
-set(dial_pages home scenes keypad settings receiver remote step observer playback shortcuts)
+set(dial_pages home favorites handsets handset scenes keypad settings network receiver remote step observer playback shortcuts)
 set(dial_menus switches ir compression shortcuts pairing bluetooth)
 
 function(wheel_sources directory variable)

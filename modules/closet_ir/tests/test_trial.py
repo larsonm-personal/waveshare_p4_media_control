@@ -4,8 +4,10 @@ import io
 import json
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import patch
 
 from modules.closet_ir import ir_library, ir_trial
@@ -76,6 +78,25 @@ class TrialTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "changed"):
                 self.run_cli("test", "1", "--transmit")
         self.send.assert_not_called()
+
+    def test_two_presses_that_both_read_prepared_only_submit_once(self):
+        self.plan()
+        ready = Barrier(2, timeout=5)
+        candidate = ir_trial.candidate
+
+        def together(name, library):
+            result = candidate(name, library)
+            ready.wait()  # Both connections saw the same prepared trial before either could claim it.
+            return result
+
+        with patch.object(ir_trial, "candidate", together), ThreadPoolExecutor(max_workers=2) as pool:
+            attempts = [pool.submit(self.run_cli, "test", "1", "--transmit") for _ in range(2)]
+        errors = [task.exception() for task in attempts if task.exception()]
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], ValueError)
+        self.assertIn("not prepared", str(errors[0]))
+        self.send.assert_awaited_once_with(self.signal, None, "closet")
+        self.assertEqual(self.run_cli("list")[0]["state"], "attempted")
 
     def test_attempt_committed_before_timeout(self):
         self.plan()

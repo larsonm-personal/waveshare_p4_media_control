@@ -118,6 +118,14 @@ void poll(sim::DemoDial& room, Screen shown, puck::Millis now) {
     const auto* line = console.poll();
     if (!line || (online && (station::interrupt(room, line, now) || browserCommand(shown, line))))
         return;
+    if (shown == Screen::armed && path == Path::drive && !std::strcmp(line, "handsets")) {
+        start(Screen::reading, inspectHandsets);
+        return;
+    }
+    if (shown == Screen::armed && path == Path::drive && !std::strcmp(line, "edit-handsets")) {
+        start(Screen::reading, editHandsets);
+        return;
+    }
     if (shown == Screen::armed && path == Path::drive && !std::strcmp(line, "layouts")) {
         checkLayouts(room.defaults.pages);
         return;

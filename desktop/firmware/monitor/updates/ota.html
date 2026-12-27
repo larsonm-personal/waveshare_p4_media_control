@@ -98,6 +98,18 @@
                 <button type="button" id="showPair">View template</button>
                 <a id="saveWheel">Download</a>
             </div>
+            <div id="handsetPicker" hidden>
+                <div class="entryRow">
+                    <select id="stockHandset" aria-label="Stock remote"></select>
+                    <button type="button" id="chooseHandset" disabled>Use in draft</button>
+                    <button type="button" id="openHandset">Open pair...</button>
+                    <input hidden id="handsetInput" type="file" multiple accept=".jsonc,.svg" />
+                </div>
+                <p>
+                    Choose a stock model or open profile.jsonc and face.svg together. Save files copies your
+                    draft to the drive. Eject, then confirm on the puck to install.
+                </p>
+            </div>
             <textarea
                 id="wheelText"
                 aria-label="Current settings"
@@ -168,6 +180,7 @@
             <option value="short" data-path="1" disabled>Short transfer</option>
             <option value="packet" data-path="1" disabled>Corrupt USB frame</option>
             <option value="finish" data-path="1" disabled>Lose final USB reply</option>
+            <option value="full" data-path="2" disabled>USB drive full</option>
             <option value="extra" data-path="2" disabled>Two .bin files</option>
             <option value="changed" data-path="2" disabled>Changed sector after review</option>
         </select>

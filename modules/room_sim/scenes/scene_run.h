@@ -10,6 +10,7 @@ std::string deviceName(const av::Command& command, const Switches& switches);
 bool staleSwitch(const av::Decision& step, const av::State& readings, av::Millis now);
 // The receiver snapshot and the input sample come from the same poll.
 bool currentAudioSource(const av::State& seen, const denon::Reading& receiver, av::Millis now);
+const char* powerName(av::Power value);
 std::string publicRoute(const std::string& input);
 std::string audioValue(const denon::Command& value);
 std::string request(const av::Command& cmd, const SceneTarget& target, const Switches& switches);
@@ -87,7 +88,7 @@ public:
         // Wait for a previously accepted write before comparing a newer target.
         if (goals.receiver.pending() && devices.inFlight().device == av::Device::none) {
             const auto* reading = availableReceiver(devices.receiver(), now);
-            if (const auto change = goals.receiver.poll(reading, now, output, true)) {
+            if (const auto change = goals.receiver.poll(reading, now, output, true).change) {
                 const denon::Command command = *change;
                 const av::Decision step{av::Phase::send,
                                         {av::Device::audio, av::Power::unknown, {}, "Compression"}};
@@ -97,6 +98,7 @@ public:
         }
     }
 
+    std::string_view homeScene(const SceneSet& room, av::Millis now) const;
     bool pending() const { return running; }
     bool shuttingDown() const { return scene.id == "off"; }
     const SceneTarget& target() const { return scene; }
@@ -104,6 +106,10 @@ public:
     const av::Decision& status() const { return worker.status(); }
     const av::State& seen() const { return readings; }
     const PlayerRoutes& inputs() const { return routes; }
+    bool tvRouteMatches(av::Millis now) const {
+        return routes.acceptsTv(readings.input.at(now), readings.activeTvSource(now),
+                                following() ? nullptr : &scene.equipment);
+    }
     puck::Scene attachedPlayer() const { return routed; }
     bool playing(av::Millis now) const { return controls(now).playback && player.clock.playingAt(now); }
     puck::Controls controls(av::Millis now) const;

@@ -155,7 +155,7 @@ void draw() {
         line(path == Path::drive ? "USB drive stopped" : "Update stopped", 146, &lv_font_montserrat_28,
              style.dial.warning);
         line(job.problem, 208);
-        line(path == Path::drive ? "Check the file and try again" : "Current app retained", 252, labelFont(),
+        line(path == Path::drive ? "Return to the menu to retry" : "Current app retained", 252, labelFont(),
              style.dial.secondary);
         buttons(layout::failed);
         break;

@@ -72,6 +72,27 @@ def check_config(out):
             raise ValueError(f"Unexpected board configuration for {name}")
 
 
+def check_board_inputs(out):
+    """Keep the virtual board and its example credentials out of signed board builds."""
+    project = json.loads((out / "project_description.json").read_bytes())
+    try:
+        board = Path(project["project_path"])
+        generated = Path(project["build_dir"])
+        components = project["build_component_info"].values()
+        sources = {Path(name) for component in components for name in component["sources"]}
+    except (KeyError, TypeError, AttributeError) as error:
+        raise ValueError("Missing ESP-IDF component sources") from error
+    if board / "main/main.cpp" not in sources:
+        raise ValueError("Missing board entry point in ESP-IDF sources")
+    trial = board.parent / "tests/board"
+    # IDF lists EMBED_TXTFILES as generated assembly, including the SDK
+    # example files selected by tests/board/board.cmake.
+    examples = {"webmin.test.json.S", "cacert.pem.S", "servercert.pem.S", "prvtkey.pem.S"}
+    for source in sources:
+        if source.is_relative_to(trial) or (source.parent == generated and source.name in examples):
+            raise ValueError(f"Test input {source.name} found in board release")
+
+
 def check_keys(key, public_key):
     if key.resolve(strict=True).is_relative_to(BOARD.parent):
         raise ValueError("Keep the private signing key outside the repository")
@@ -87,6 +108,7 @@ def package(version, note, key, public_key, dest):
     check_keys(key, public_key)
     app, data = build_app(OUT, version, note)
     check_config(OUT)
+    check_board_inputs(OUT)
     parts = serial_parts(OUT)
 
     # Sign exactly the bytes inspected, even if another build starts.

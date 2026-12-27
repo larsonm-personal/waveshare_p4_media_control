@@ -3,7 +3,7 @@
 set(trial "${CMAKE_CURRENT_LIST_DIR}")
 list(APPEND extra_sources
     "${trial}/trial.cpp" "${trial}/layouts.cpp" "${trial}/clients/console.cpp" "${trial}/clients/host.cpp"
-    "${trial}/clients/drive.cpp" "${trial}/clients/usb.cpp" "${trial}/clients/browser.cpp"
+    "${trial}/clients/drive.cpp" "${trial}/clients/handsets.cpp" "${trial}/clients/usb.cpp" "${trial}/clients/browser.cpp"
     "${trial}/clients/webmin.cpp" "${trial}/faults/files.cpp"
     "${trial}/peripherals/mdns_lan.cpp" "${trial}/peripherals/network.cpp" "${trial}/peripherals/station.cpp"
     "${trial}/peripherals/usb.cpp" "${trial}/peripherals/usb_cable.cpp"

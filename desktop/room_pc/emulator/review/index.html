@@ -41,6 +41,26 @@
                         <input type="range" id="cursor" min="0" value="0" aria-label="Reading number" />
                         <button type="button" id="next">Next</button>
                     </div>
+                    <section id="heos" hidden>
+                        <h3>HEOS changes</h3>
+                        <p id="interval"></p>
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>At</th>
+                                    <th>Player</th>
+                                    <th>Source</th>
+                                    <th>Media</th>
+                                    <th>Position</th>
+                                </tr>
+                            </thead>
+                            <tbody id="changes"></tbody>
+                        </table>
+                        <p>
+                            Media starts at 0 and counts new media reports. A source ID can linger after the
+                            receiver switches inputs.
+                        </p>
+                    </section>
                     <dl id="facts"></dl>
                     <label for="note">INFO screen notes</label>
                     <div class="row">

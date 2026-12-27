@@ -1,4 +1,5 @@
 #include "player_view.h"
+#include <player/playback_json.h>
 #include <cmath>
 #include <utility>
 
@@ -49,16 +50,15 @@ puck::PlayerReport playerReport(const Json& line, PlayerKind kind, puck::Millis 
     clock.sampledAt = sampled;
     report.readMs = line.value("read_ms", puck::Millis{0});
     const bool cast = kind == PlayerKind::cast;
-    report.hdmiInactive =
-        cast && (line.value("active_input", Json{}) == false || line.value("hdmi_standby", Json{}) == true);
+    report.hdmiInactive = cast && puck::castInactive(line);
     const auto media = line.find("playback");
     if (media == line.end())
         return report;
-    const auto state = reportText(*media, "state");
-    if (state != "PLAYING" && state != "PAUSED" && state != "BUFFERING")
+    const auto sample = puck::playbackClock(*media, sampled);
+    if (!sample)
         return report;
+    clock = *sample;
     report.status = playerState(*media);
-    clock.playing = state == "PLAYING";
     if (cast) {
         const auto type = reportText(*media, "content_type");
         const auto codecs = reportText(*media, "codecs");
@@ -67,13 +67,9 @@ puck::PlayerReport playerReport(const Json& line, PlayerKind kind, puck::Millis 
             report.format = "Cast  " + (codecs.empty() ? type : codecs);
     }
     const auto position = media->value("position_ms", Json{});
-    const auto duration = media->value("duration_ms", Json{});
     if (reportText(*media, "stream_type") == "LIVE") {
         report.notice = "Live";
-    } else if (position.is_number_unsigned() && duration.is_number_unsigned() && duration > 0 &&
-               position <= duration) {
-        clock.position = position.get<puck::Millis>();
-        clock.duration = duration.get<puck::Millis>();
+    } else if (clock.duration) {
         const auto rate = media->value("rate", Json{});
         if (rate.is_number() && rate > 0)
             report.rate = rate.get<double>();

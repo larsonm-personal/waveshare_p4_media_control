@@ -32,14 +32,17 @@ endif()
 if(live)
     list(APPEND room_libs esp_app_format remote_store)
     include("../../modules/live_room/sources.cmake")
-    list(APPEND extra_sources ${wheel_sources} live_transport.cpp ${live_room_sources})
+    list(APPEND extra_sources ${wheel_sources} live_transport.cpp remote_drawing.cpp ${live_room_sources})
 elseif(ota OR release)
-    list(APPEND wheel_sources "../../modules/image_remote/bindings.cpp")
+    set(remote "../../modules/image_remote")
+    list(APPEND wheel_sources "${remote}/bindings.cpp" "${remote}/profile.cpp" "${remote}/geometry.cpp"
+         usb/handset_review.cpp remote_store/records.cpp "${remote}/artwork.cpp")
     set(admin "../../modules/local_admin")
     set(wifi "../../modules/wifi_settings")
     set(secrets "../../modules/device_secret")
     set(ha "../../modules/ha_enrollment")
-    list(APPEND wheel_sources storage/wheel_store.cpp usb/wheel_drive.cpp)
+    list(APPEND wheel_sources storage/wheel_store.cpp storage/restore.cpp usb/wheel_drive.cpp usb/handsets.cpp usb/files.cpp)
+    list(APPEND ota_libs espressif__zlib tinyxml2)
     list(APPEND extra_sources
         ${wheel_sources} updates/update_view.cpp updates/panel.cpp updates/session.cpp updates/installation.cpp
         usb/drive.cpp usb/volume.cpp settings/setup.cpp settings/account.cpp settings/import.cpp
@@ -70,11 +73,11 @@ if(ota)
     idf_component_get_property(lvgl_dir lvgl__lvgl COMPONENT_DIR)
     set(fonts "${lvgl_dir}/scripts/built_in_font")
     set(icons "${CMAKE_BINARY_DIR}/dial-icons.woff")
-    set(admin_font "${fonts}/Montserrat-Medium.ttf" "${icons}")
+    set(text_font "${fonts}/Montserrat-Medium.ttf")
+    set(packed_font "${CMAKE_BINARY_DIR}/Montserrat-Medium.ttf.gz")
+    set(admin_font "${packed_font}" "${icons}")
     set(web "${admin}/web")
-    set(admin_pages "${web}/webmin.html" "${web}/webmin.css" "${web}/webmin.js" "${web}/display_editor.js"
-        "${web}/dial_knob.js" "${web}/dial_svg.js" "${web}/pages_editor.js" "${web}/scenes_editor.js"
-        "${web}/room_editor.js" "${web}/device_choice.js" "${web}/ha_editor.js" "${web}/settings_editor.js"
+    set(admin_pages "${web}/webmin.html" "${web}/webmin.css"
         "${fonts}/font_license/Montserrat/OFL.txt" "${fonts}/font_license/FontAwesome5/LICENSE.txt")
 endif()
 idf_component_register(SRCS "main.cpp" "knob.cpp" ${extra_sources}
@@ -90,6 +93,14 @@ if(ota OR release)
     idf_build_get_property(python PYTHON)
     include("../../modules/setup_layout/build.cmake")
     add_setup_layout(${COMPONENT_LIB} "${python}")
+    set(profiles "${CMAKE_CURRENT_LIST_DIR}/../../modules/image_remote/profiles")
+    file(GLOB pairs CONFIGURE_DEPENDS "${profiles}/*/profile.jsonc" "${profiles}/*/face.svg")
+    set(pack "${CMAKE_CURRENT_LIST_DIR}/usb/compile_handsets.py")
+    set(stock "${CMAKE_CURRENT_BINARY_DIR}/factory_handsets.h")
+    add_custom_command(OUTPUT "${stock}"
+        COMMAND "${python}" -B "${pack}" "${stock}" ${pairs}
+        DEPENDS "${pack}" ${pairs} VERBATIM)
+    target_sources(${COMPONENT_LIB} PRIVATE "${stock}")
     set_source_files_properties("../../modules/setup_layout/setup_layout.cpp" PROPERTIES COMPILE_OPTIONS "-Os")
     target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_BINARY_DIR}" "${CMAKE_CURRENT_LIST_DIR}"
         "${wifi}" "${ha}" "${secrets}")
@@ -108,12 +119,19 @@ elseif(ota)
     # The OTA simulator also carries a virtual LAN, storage and test clients.
     # Build these and the admin code for size. The dial and display keep their normal flags.
     set_source_files_properties(${extra_sources} PROPERTIES COMPILE_OPTIONS "-Os")
+    set(web_dir "${CMAKE_CURRENT_LIST_DIR}/${web}")
+    set(scripts "${CMAKE_CURRENT_BINARY_DIR}/web_scripts.h")
+    file(GLOB script_inputs CONFIGURE_DEPENDS "${web_dir}/*.js")
+    add_custom_command(OUTPUT "${scripts}"
+        COMMAND "${python}" -B "${web_dir}/pack_scripts.py" "${scripts}"
+        DEPENDS "${web_dir}/pack_scripts.py" "${web_dir}/webmin.html" ${script_inputs} VERBATIM)
+    target_sources(${COMPONENT_LIB} PRIVATE "${scripts}")
     set(icon_builder "${CMAKE_CURRENT_LIST_DIR}/${web}/dial_icons.py")
     set(icon_font "${fonts}/FontAwesome5-Solid+Brands+Regular.woff")
     set(symbols "${lvgl_dir}/src/font/lv_symbol_def.h")
-    add_custom_command(OUTPUT "${icons}"
-        COMMAND "${python}" "${icon_builder}" "${icon_font}" "${symbols}" "${icons}"
-        DEPENDS "${icon_builder}" "${icon_font}" "${symbols}"
+    add_custom_command(OUTPUT "${icons}" "${packed_font}"
+        COMMAND "${python}" "${icon_builder}" "${icon_font}" "${symbols}" "${icons}" "${text_font}" "${packed_font}"
+        DEPENDS "${icon_builder}" "${icon_font}" "${symbols}" "${text_font}"
         VERBATIM)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE PUCK_OTA_DEMO=1)
     target_include_directories(${COMPONENT_LIB} PRIVATE "${trial}" "${admin}" "../../modules/ha_observer")

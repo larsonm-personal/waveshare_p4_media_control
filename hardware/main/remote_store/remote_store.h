@@ -12,6 +12,9 @@ struct Handset {
     std::unique_ptr<lv_svg_node_t, decltype(&lv_svg_node_delete)> artwork{nullptr, lv_svg_node_delete};
 };
 
+// Select once on boot, before opening any layouts.
+void useBank(int bank);
+image_remote::Profile loadProfile(std::string_view role);
 Handset load(std::string_view role);
 nlohmann::json measure(std::string_view role);
 } // namespace remote_store

@@ -9,6 +9,7 @@ Use **Settings > Shortcuts** or the **Shortcuts** button in live Webmin to [bind
 In **Edit buttons**, browse by configured device to see what it can do. Choose an action and its value, then pick a compatible position. Starting from an existing button opens the same menu filtered for that position. Local navigation, playback, scene shortcuts and saved IR buttons appear alongside equipment. For example, **Home > Right > Denon > Dynamic Compression > Medium** previews a button labeled "Medium". Give it a short custom label in Webmin or JSON. Editing, moving and previewing a button sends no equipment commands.
 
 - **Set a value** with one tap. "Lamp on" and "Lamp off" work independently. A second tap on "Lamp on" leaves it on.
+- **Press a handset key** on the live dial. Choose **LG TV keys** or another installed remote in either picker. The [binding](full-remotes.md#bind-a-remote-key-to-home-or-a-shortcut) follows the assignment in Remote layouts, including its IP and IR policy.
 - **Activate once** to run a saved lighting scene. Another deliberate tap runs that preset again.
 - **Choose on tap** opens a value list. Try **Home > Right > Denon > Dynamic Compression > Choose on tap**. The saved **DRC** button shows the current level and offers only supported choices. Scroll with the knob or a drag. Tap a level to request it through the same receiver checks and retry policy as a fixed button. Use Up or Down and Enter with a keyboard. **Back** or Esc cancels. Scrolling leaves volume alone.
 
@@ -95,6 +96,19 @@ The TV and receiver use their existing pairing slots. Reordering, renaming or di
 - **Editor.** Both Webmin clients render the [firmware menu](../modules/wheel_files/button_editor.cpp) and use the same [USB validation](../modules/wheel_files/wheel_files.cpp). The live host checks that the saved buttons, scene definitions and equipment assignments still match before saving. A new playback reading alone does not invalidate the draft.
 - **Execution.** Resolve one typed request in firmware from the slot the user saw. Share that decision between [simulated equipment](../modules/room_sim/dial_actions.h) and the [live dial](../modules/live_room/dial.cpp). Let the [PC transport](../desktop/room_pc/equipment/controls.py) or board adapter translate it. Use the existing bounded worker for a single desired change. Skip an already satisfied target and read after a lost reply. Stop on a changed route, manual override or replacement request. An isolated button must leave the saved scene and unrelated equipment alone.
 - **Feedback.** For a one-time activation, send once and distinguish "Requested" from confirmed equipment state. Never replay after reconnect. Show the result on the puck and log the destination, requested value, transport, retry count and result using public labels. A timeout on one device must leave unrelated controls usable.
+
+## Subtitle controls
+
+ACT-06 remains open for the playback checks. These offline tests intercept the installed libraries' messages in memory. The LG and Shield offer separate manual keys. The default layouts leave both shortcuts unassigned.
+
+| Playback owner | What the pinned clients showed | What to check before exposing On and Off |
+| --- | --- | --- |
+| LG tuner or built-in app | [aiowebostv 2.0.3](../modules/lg_webos/tests/test_remote.py) sends one `CC` button through [TV CC button](full-remotes.md#assign-an-lg-wheel-or-tv-key) with no target state. | Try TV captions and a built-in app separately. Check who draws the text and whether CC opens a menu or toggles. An HDMI port alone cannot identify an external player. |
+| Shield app | [androidtvremote2 0.3.3](../modules/android_tv/tests/test_remote.py) sends one short `KEYCODE_CAPTIONS` through [Toggle captions](full-remotes.md#assign-a-shield-shortcut). The adapter rejects explicit subtitle On and Off. | Check the actual app and track. A foreground package alone cannot establish support. Never repeat a toggle to reach a guessed state. |
+| Existing Cast media session | [PyChromecast 14.1.1](../modules/cast_status/tests/test_subtitles.py) requested just the chosen text ID for On and an empty active list for Off, twice each. Neither request preserved an active audio ID. A new media session with omitted track fields retained the previous client's cached tracks, active IDs and edit flag. | Require fresh track, active-ID and capability data for the same session and item. Verify other tracks stay selected. A submitted edit cannot confirm an on-screen change. |
+| Panasonic disc | [panacotta 0.2](../modules/panasonic_bluray/tests/test_remote.py) rejected UB key requests. The [catalog](ir-catalog.md#compare-handset-keys) has a combined Off/On label. | Check player CC setup separately from disc subtitles and the title's own menu. |
+
+For each route, start with a visible subtitle track. Try On twice, Off twice and a title without subtitles. Record the owner, available tracks, selected track and visible result each time. Change the app or input while an operation is pending. A changed owner cancels the request. An uncertain response must never redirect the press to another device.
 
 ## Device research
 

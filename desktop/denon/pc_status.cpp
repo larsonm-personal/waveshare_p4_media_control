@@ -82,13 +82,13 @@ int printInputs(const denon::WindowsReceiver& receiver, unsigned short menuPort)
     return 0;
 }
 
-// One absolute setting per transaction. Recheck the decoder on every
-// attempt, including retries. The P4 owns the scene and the retry budget.
-const char* setting(denon::WindowsReceiver& receiver, const denon::Zone& shown,
+// One command per transaction. Only absolute goals can request a retry from the P4.
+// A menu press uses the same model and main-zone check without a decoder query.
+const char* control(denon::WindowsReceiver& receiver, const denon::Zone& shown,
                     const nlohmann::json& request) {
     const auto key = request.at("key").get<std::string>();
     const auto value = request.at(key == "input" ? "input" : "value").get<std::string>();
-    auto command = denon::parseSetting(key, value);
+    auto command = key == "menu" ? denon::parseMenuKey(value) : denon::parseSetting(key, value);
     if (key == "power" && (value == "on" || value == "off"))
         command = value == "on" ? denon::Power::on : denon::Power::standby;
     if (!command)
@@ -170,7 +170,7 @@ int apply(denon::WindowsReceiver& receiver) {
     }
     if (key == "volume" || key == "mute" || key == "level_read")
         return level(receiver, zone, request);
-    const nlohmann::json result{{"delivery", setting(receiver, zone, request)}};
+    const nlohmann::json result{{"delivery", control(receiver, zone, request)}};
     std::cout << result.dump() << '\n';
     return 0;
 }

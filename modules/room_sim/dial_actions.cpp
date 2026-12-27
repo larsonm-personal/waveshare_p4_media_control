@@ -131,7 +131,7 @@ bool DialActions::press(Key key, Millis now) const {
     }
     if (navigationCommand(key)) {
         const auto target = worker.navigation(now);
-        if ((face.view == View::home || face.view == View::keypad) && target) {
+        if ((face.onRing() || face.view == View::keypad) && target) {
             if (face.view == View::keypad)
                 face.highlight = key;
             worker.output.media(now, target.player, key,

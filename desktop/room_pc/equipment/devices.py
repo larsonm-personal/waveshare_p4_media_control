@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import re
 import time
 from dataclasses import dataclass
 
@@ -12,8 +13,9 @@ from ..errors import Problem, Unauthorized
 from ..storage.credentials import seal, unseal
 from . import home_assistant as ha
 from . import shield
+from .cast import CastWatch
 from .denon import receiver
-from .lg import pair_tv, picture_report, read_tv
+from .lg import current_tv_reading, pair_tv, picture_report, read_tv
 from .monitor import ATTEMPTS, Sample
 
 
@@ -32,6 +34,7 @@ class Equipment:
         self.candidate = None
         self.blocked = set()
         self.locks = {name: asyncio.Lock() for name in ("denon", "tv", "shield", "home_assistant")}
+        self.cast = CastWatch()
         self.pairing = shield.Pairing()
         self.tv = self.shield = None
         self.tv_session = 0
@@ -220,20 +223,25 @@ class Equipment:
             self.last[name] = Sample(result)
             return self.last[name]
 
-    async def scene_read(self, name, wifi):
+    async def scene_read(self, name, wifi, connected):
         """A dedicated poll. A monitor refresh or a volume read cannot satisfy it."""
         record = self.profile.data.get(name)
         if not self.linked(name, record):
             return None
         try:
             async with asyncio.timeout(3.5), self.locks[name]:
+                # A disconnect can clear the watch while we wait for the
+                # device lock or for its reply. Neither may revive an old poll.
+                if not connected() or not self.linked(name, record):
+                    return None
                 started = time.monotonic()
                 value = await self._observe(name, record, wifi, continuous=False)
-                if self.linked(name, record):
+                if connected() and self.linked(name, record):
                     sample = self.last[name] = Sample(value)
                     return sample, started
         except Unauthorized as error:
-            self.reject(name, record, error)
+            if connected():
+                self.reject(name, record, error)
         except (Problem, OSError, ValueError):
             pass  # Missing feedback advances the firmware's bounded read budget.
         return None
@@ -310,8 +318,32 @@ class Equipment:
             return {"session": self.tv_session, "receiver": receiver, **report}
 
     def readings(self):
+        readings = self.device_readings()
+        if sample := self.cast.current():
+            readings["cast"] = sample
+        return readings
+
+    def device_readings(self):
         now = time.monotonic()
         readings = {name: sample.current(now) for name, sample in self.last.items()}
+        if self.tv and "tv" in readings:
+            readings["tv"] = current_tv_reading(self.tv, readings["tv"])
+        # Keep route age separate. Device comparisons before a send should
+        # not mistake the passage of time for a change of receiver input.
+        if readings.get("tv", {}).get("on"):
+            expired = {
+                name: True
+                for name in ("tv", "denon")
+                if readings.get(name, {}).get("on") and now - self.last[name].received >= 5
+            }
+            if expired:
+                readings["expired_inputs"] = expired
+        # Only an active receiver can route a player key. Advertise the link,
+        # not a player state. The P4 owns the command mapping.
+        if readings.get("denon", {}).get("on") and self.linked(
+            "home_assistant", self.profile.data.get("home_assistant")
+        ):
+            readings["ir_ready"] = True
         ha = readings.get("home_assistant")
         if ha is not None and "stale" not in ha and "error" not in ha:
             scenes = self.profile.data.get("home_assistant", {}).get("lighting_scenes", {})
@@ -340,6 +372,12 @@ class Equipment:
         tv = readings.get("tv", {})
         if "on" in tv:
             result["tvOn"] = tv["on"]
+        if tv.get("on") and "tv" not in readings.get("expired_inputs", {}):
+            port = tv.get("input_id")
+            if isinstance(port, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", port):
+                result["tvSource"] = {"input": port, "app": False}
+            elif tv.get("app_id") and not port:
+                result["tvSource"] = {"input": "", "app": True}
         ha = readings.get("home_assistant", {})
         outlets = {
             role: item["state"] == "on"

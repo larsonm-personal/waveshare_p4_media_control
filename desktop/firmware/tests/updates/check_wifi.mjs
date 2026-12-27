@@ -1,11 +1,11 @@
 // Exercise the P4's shared USB drive, local review, crypto and NVS.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { openBoard } from "../test_board.mjs";
+import { openDriveBoard } from "./drive_board.mjs";
 import { sendFile } from "../../emulator/ota_host.mjs";
 
 const inputs = process.argv.slice(2);
-let { chip, board, wait, tap, restart } = await openBoard(inputs);
+let { chip, board, wait, tap, restart, see, selectDrive, command } = await openDriveBoard(inputs);
 const example = readFileSync(new URL("../../../../wifi.example.json", import.meta.url), "utf8");
 const form = readFileSync(
     new URL("../../../../modules/wifi_settings/wifi_password_entry.template.json", import.meta.url),
@@ -17,17 +17,7 @@ const ssid = "Test room";
 const password = "Trial-only private credential";
 const make = (name = ssid, secret = password) =>
     JSON.stringify({ version: 1, wifi: { ssid: name, password: secret } });
-const command = (line) => chip.uart_input(new TextEncoder().encode(line + "\n"));
-
 const nvs = () => flash().subarray(0x9000, 0x1d000);
-function see(pattern) {
-    for (let n = 0; n < 360; n++) {
-        if (pattern.test(board.serial)) return;
-        if (/Guru Meditation|abort\(\)|assert failed|OTA error/.test(board.serial)) break;
-        wait(50);
-    }
-    throw Error("Missing " + pattern + "\n" + board.serial.slice(-740));
-}
 function clean() {
     assert.ok(!nvs().includes(password), "Wi-Fi password written to private settings");
     assert.ok(!board.serial.includes(password) && !board.serial.includes(ssid), "Credentials in UART");
@@ -37,11 +27,7 @@ function blank() {
     clean();
 }
 function openDrive() {
-    see(/OTA state menu/);
-    wait(160);
-    board.serial = "";
-    tap(233, 307);
-    see(/OTA state armed 2 USB drive/);
+    selectDrive();
     assert.match(board.serial, /OTA drive wifi_password_entry\.json ready/);
     blank();
 }
@@ -49,6 +35,7 @@ function copy(file, fault = "normal") {
     openDrive();
     sendFile(chip, Buffer.from(file), fault, "edit");
     see(/OTA state copied/);
+    if (fault === "readonly") see(/OTA host read-only wifi_password_entry\.json/);
     assert.ok(drive().includes(file), "Edit did not reach the shared volume");
     assert.doesNotMatch(board.serial, /OTA WiFi review|OTA WiFi saved/);
     clean();
@@ -104,7 +91,7 @@ try {
         blank();
         assert.doesNotMatch(board.serial, /wifiReview|OTA offer/);
     }
-    copy(make());
+    copy(make(), "readonly");
     restart();
     see(/OTA state menu/);
     assert.match(board.serial, /OTA WiFi unconfigured/);
@@ -129,7 +116,7 @@ try {
         "Shared drive, restored template, empty edits, restart before eject, cancel and invalid files passed.",
     );
 
-    review(make());
+    review(make(), "readonly");
     approve();
     const first = saved();
     assert.equal(first.wifi.ssid, ssid);
@@ -170,7 +157,7 @@ try {
     console.log("Saved sample restored. Test LAN access available. Both app slots unchanged.");
 
     chip.free();
-    ({ chip, board, wait, tap, restart } = await openBoard(inputs));
+    ({ chip, board, wait, tap, restart, see, selectDrive, command } = await openDriveBoard(inputs));
     see(/OTA state menu/);
     reject(JSON.stringify(first), "Cannot unlock password");
     review(make());

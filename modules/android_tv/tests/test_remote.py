@@ -68,6 +68,27 @@ class RemoteTests(AndroidTVPeer, IsolatedAsyncioTestCase):
                 await task
         self.assert_no_files()
 
+    async def test_captions_is_a_single_toggle_and_cannot_set_subtitles(self):
+        attempt = await android_tv.begin_pairing(self.player_host)
+        credentials = await attempt.finish("123ABC")
+        async with android_tv.session(self.player_host, credentials) as device:
+            shown = device.revision
+            for action in ("subtitles_on", "subtitles_off", "captions"):
+                self.assertEqual(
+                    android_tv.press(device, shown, action, send=True), android_tv.KeyResult.UNAVAILABLE
+                )
+            self.assertEqual(android_tv.press(device, shown, "captions_toggle"), android_tv.KeyResult.PREVIEW)
+            self.assertFalse(self.keys)
+            android_tv.press(device, shown, "captions_toggle", send=True)
+            self.power(False)
+            self.power(True)
+            for action in ("captions_toggle", "app_menu"):
+                self.assertEqual(
+                    android_tv.press(device, device.revision, action, send=True),
+                    android_tv.KeyResult.UNAVAILABLE,
+                )
+            self.assertEqual(self.keys, [(RemoteKeyCode.KEYCODE_CAPTIONS, RemoteDirection.SHORT)])
+
     async def test_observe_press_and_preview_wake(self):
         attempt = await android_tv.begin_pairing(self.player_host, name="Example Remote")
         credentials = await attempt.finish("123ABC")

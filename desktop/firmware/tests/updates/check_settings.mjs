@@ -1,57 +1,56 @@
 // Exercise the real FAT contents and attributes, local approval and NVS.
 import assert from "node:assert/strict";
-import { openBoard } from "../test_board.mjs";
+import { openDriveBoard } from "./drive_board.mjs";
 import { sendFile } from "../../emulator/ota_host.mjs";
 
-const { chip, board, wait, tap, restart, scrollToEnd } = await openBoard(process.argv.slice(2));
+const { chip, board, wait, tap, restart, scrollToEnd, see, selectDrive, command } = await openDriveBoard(
+    process.argv.slice(2),
+);
 board.allowRestart = true;
 const names = [
     "display",
     "pages/home",
+    "pages/handsets",
+    "pages/handset",
     "pages/scenes",
     "pages/keypad",
     "pages/settings",
+    "pages/network",
+    "pages/favorites",
     "pages/shortcuts",
     "scenes",
     "room",
 ];
 const nvs = () => Buffer.from(chip.flash_state()).subarray(0x9000, 0x1d000);
-const eject = () => chip.uart_input(new TextEncoder().encode("eject\n"));
+const eject = () => command("eject");
 const values = (text) => JSON.parse(text.replace(/^\/\/.*$/gm, ""));
 
-function see(pattern) {
-    for (let n = 0; n < 500; ++n) {
-        if (pattern.test(board.serial)) return;
-        if (/Guru Meditation|abort\(\)|assert failed|OTA error/.test(board.serial)) break;
-        wait(50);
-    }
-    throw Error("Missing " + pattern + "\n" + board.serial.slice(-900));
-}
 function openDrive() {
-    see(/OTA state menu/);
-    wait(160);
-    board.serial = "";
-    tap(233, 307);
-    see(/OTA state armed 2 USB drive/);
+    selectDrive();
     const files = {};
     for (const [, name, mode, text] of board.serial.matchAll(/^OTA doc (\S+) (\S+) (.+)$/gm)) {
         assert.equal(mode, name.includes(".template.") ? "ro" : "rw");
         files[name] = JSON.parse(text);
         assert.match(files[name], /^\/\//);
     }
-    assert.equal(Object.keys(files).length, 64);
+    assert.equal(Object.keys(files).length, 72);
     assert.ok(files["pages/setup/menu.jsonc"] && files["pages/setup/menu.template.jsonc"]);
     assert.ok(files["pages/home.jsonc"] && files["pages/home.template.jsonc"]);
+    assert.ok(files["pages/network.jsonc"] && files["pages/network.template.jsonc"]);
     assert.equal(files["pages.jsonc"], undefined);
     return files;
 }
-function copy(edits) {
-    sendFile(chip, Buffer.from(JSON.stringify(edits)), "normal", "docs");
+function copy(edits, fault) {
+    sendFile(chip, Buffer.from(JSON.stringify(edits)), fault, "docs");
     see(/OTA state copied/);
+    if (fault === "templates") see(/OTA host damaged templates/);
+    if (fault === "readonly") {
+        for (const name of Object.keys(edits)) assert.ok(board.serial.includes("OTA host read-only " + name));
+    }
     assert.doesNotMatch(board.serial, /wheelReview|OTA restart/);
 }
-function review(edits) {
-    copy(edits);
+function review(edits, fault) {
+    copy(edits, fault);
     eject();
     see(/OTA state wheelReview/);
     wait(160);
@@ -141,14 +140,39 @@ try {
     const display = original["display.template.jsonc"].replace("#77F2CE", "#FF7799");
     const pages = {
         home: values(original["pages/home.template.jsonc"]),
+        handset: values(original["pages/handset.template.jsonc"]),
+        handsets: values(original["pages/handsets.template.jsonc"]),
         scenes: values(original["pages/scenes.jsonc"]),
         keypad: values(original["pages/keypad.jsonc"]),
         settings: values(original["pages/settings.jsonc"]),
+        network: values(original["pages/network.jsonc"]),
+        favorites: values(original["pages/favorites.jsonc"]),
         shortcuts: values(original["pages/shortcuts.jsonc"]),
     };
     pages.home.center = "pause";
+    pages.home.by_scene = {
+        movie: { full_remote: { action: "handset.open", role: "shield" }, left: "pause" },
+    };
+    const homeKey = { action: "handset.press", role: "tv", button: "home" };
+    pages.home.right = homeKey;
+    pages.shortcuts.push({ mods: ["ctrl"], key: "h", bind: homeKey });
+    const viewer = pages.handset;
+    [viewer.left, viewer.right] = [viewer.right, viewer.left];
+    viewer.regions.header_height = 120;
+    viewer.regions.track.center = [-200, 0];
+    const remotes = pages.handsets;
+    [remotes.top_right, remotes.bottom_right] = [remotes.bottom_right, remotes.top_right];
+    remotes.roles.shield.label = "Streamer";
+    pages.home.full_remote = remotes.top_right;
     pages.home.readouts.source = [17, -94, 162];
     pages.settings.list.exit = { center: [-48, 148], size: [144, 44] };
+    pages.settings.screen_seconds = [30, 90, 180];
+    pages.settings.sleep_minutes = [1, 2, 10];
+    pages.network.regions.back = { center: [48, 148], size: [144, 44] };
+    pages.network.captions.title = "Link";
+    pages.favorites.captions.title = "Movie controls";
+    pages.favorites.right = homeKey;
+    pages.shortcuts.push({ mods: ["ctrl"], key: "f", bind: { action: "page.open", page: "favorites" } });
     pages.keypad.done = { action: "page.back" };
     pages.keypad.regions.done.size = [160, 50];
     // Both links point to an ID introduced by the same USB edit.
@@ -164,9 +188,13 @@ try {
     const edits = {
         "display.jsonc": display,
         "pages/home.jsonc": JSON.stringify(pages.home),
+        "pages/handsets.jsonc": JSON.stringify(pages.handsets),
+        "pages/handset.jsonc": JSON.stringify(viewer),
         "pages/scenes.jsonc": JSON.stringify(pages.scenes),
         "pages/keypad.jsonc": JSON.stringify(pages.keypad),
         "pages/settings.jsonc": JSON.stringify(pages.settings),
+        "pages/network.jsonc": JSON.stringify(pages.network),
+        "pages/favorites.jsonc": JSON.stringify(pages.favorites),
         "pages/shortcuts.jsonc": JSON.stringify(pages.shortcuts),
         "scenes.jsonc": original["scenes.jsonc"].replace('"id": "shield"', '"id": "movie"'),
         "room.jsonc": original["room.jsonc"].replace('"shield"', '"movie"'),
@@ -174,11 +202,11 @@ try {
     copy(edits);
     restart(); // No eject.
     assert.deepEqual(openDrive(), original);
-    copy({ "display.jsonc": "// comment only\n" + original["display.jsonc"] });
+    copy({ "display.jsonc": "// comment only\n" + original["display.jsonc"] }, "templates");
     eject();
     see(/OTA state menu/);
     assert.doesNotMatch(board.serial, /wheelReview|OTA offer/);
-    openDrive();
+    assert.deepEqual(openDrive(), original, "Missing or truncated templates were not repaired");
     copy({ "pages/home.jsonc": "// unfinished\n{" });
     eject();
     see(/OTA error pages\/home\.jsonc/);
@@ -225,19 +253,28 @@ try {
         assert.deepEqual(values(saved[file]), values(edits[file]));
         assert.equal(saved[template], original[template]);
     }
-    review({
-        "display.jsonc": saved["display.template.jsonc"],
-        "pages/keypad.jsonc": saved["pages/keypad.template.jsonc"],
-    });
+    // A file manager can carry a template's read-only attribute onto the live copy.
+    review(
+        {
+            "display.jsonc": saved["display.template.jsonc"],
+            "pages/keypad.jsonc": saved["pages/keypad.template.jsonc"],
+            "pages/favorites.jsonc": saved["pages/favorites.template.jsonc"],
+            "pages/handsets.jsonc": saved["pages/handsets.template.jsonc"],
+        },
+        "readonly",
+    );
     apply();
     assert.match(board.serial, /OTA theme .*--accent:#77F2CE/);
     const partial = openDrive();
     assert.equal(partial["display.jsonc"], original["display.jsonc"]);
     assert.equal(partial["pages/keypad.jsonc"], original["pages/keypad.jsonc"]);
+    assert.equal(partial["pages/favorites.jsonc"], original["pages/favorites.jsonc"]);
+    assert.equal(partial["pages/handsets.jsonc"], original["pages/handsets.jsonc"]);
+    assert.equal(partial["pages/handset.jsonc"], saved["pages/handset.jsonc"]);
     assert.equal(partial["pages/home.jsonc"], saved["pages/home.jsonc"]);
     assert.equal(partial["pages/scenes.jsonc"], saved["pages/scenes.jsonc"]);
     assert.equal(partial["pages/shortcuts.jsonc"], saved["pages/shortcuts.jsonc"]);
-    console.log("Linked edits survived reboot. Restored just display and keypad from their templates.");
+    console.log("Linked edits survived reboot. Restored display, keypad and handset picker from templates.");
 
     eject();
     see(/OTA state menu/);
@@ -246,21 +283,37 @@ try {
     const movedExit = [185, 381];
     const factoryExit = [233, 411];
     checkExit(movedExit, factoryExit);
+    tap(233, 143); // 60 seconds (not listed) -> 90.
+    tap(233, 203); // 240 minutes wraps to 2. One minute is too short.
+    tap(233, 143); // Skip 180 and wrap to 30.
+    tap(233, 143); // Include the starting 60 for this visit.
+    tap(233, 143); // Back to 90.
     tap(233, 263); // Playback time
     scrollToEnd();
     tap(233, 263); // Save display
     assert.match(board.serial, /Display settings saved/);
     restart();
     const fromDial = openDrive();
-    assert.equal(values(fromDial["display.jsonc"]).elapsed_time, true);
+    const active = values(fromDial["display.jsonc"]);
+    assert.equal(active.elapsed_time, true);
+    assert.equal(active.dark_after_seconds, 90);
+    assert.equal(active.deep_sleep_after_minutes, 2);
+    assert.equal(fromDial["pages/settings.jsonc"], saved["pages/settings.jsonc"]);
     assert.equal(fromDial["room.jsonc"], saved["room.jsonc"]);
     assert.deepEqual(values(fromDial["pages/setup/menu.jsonc"]), menu);
     assert.deepEqual(values(fromDial["pages/home.jsonc"]), pages.home);
     assert.deepEqual(values(fromDial["pages/shortcuts.jsonc"]), pages.shortcuts);
-    review({ "pages/settings.jsonc": fromDial["pages/settings.template.jsonc"] });
+    assert.deepEqual(values(fromDial["pages/network.jsonc"]), pages.network);
+    review({ "pages/network.jsonc": fromDial["pages/network.template.jsonc"] });
+    apply();
+    const networkReset = openDrive();
+    assert.equal(networkReset["pages/network.jsonc"], original["pages/network.jsonc"]);
+    assert.equal(networkReset["pages/settings.jsonc"], saved["pages/settings.jsonc"]);
+    review({ "pages/settings.jsonc": networkReset["pages/settings.template.jsonc"] });
     apply();
     const restored = openDrive();
     assert.equal(restored["pages/settings.jsonc"], original["pages/settings.jsonc"]);
+    assert.deepEqual(values(restored["display.jsonc"]), active);
     assert.equal(restored["pages/home.jsonc"], saved["pages/home.jsonc"]);
     eject();
     see(/OTA state menu/);

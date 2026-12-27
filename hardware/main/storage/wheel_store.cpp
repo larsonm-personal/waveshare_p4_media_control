@@ -1,38 +1,22 @@
 #include "wheel_store.h"
+#include "wheel_record.h"
 #include "display_nvs.h"
+#include "remote_store/records.h"
 #include <enrollment.h>
 #include <scene_config.h>
 #include <scene_properties.h>
 #include <shortcut_json.h>
 #include <nlohmann/json.hpp>
-#include <nvs_flash.h>
-#include <nvs_handle.hpp>
-#include <esp_system.h>
 #include <algorithm>
 #include <cstdio>
+#include <utility>
 
 namespace trial {
 namespace {
-constexpr char key[] = "wheel_v1";
-constexpr char space[] = "puck";
 using sim::Json;
-
-bool readRecord(std::string& out) {
-    if (nvs_flash_init() != ESP_OK)
-        return false;
-    esp_err_t error;
-    auto storage = nvs::open_nvs_handle(space, NVS_READONLY, &error);
-    if (!storage)
-        return error == ESP_ERR_NVS_NOT_FOUND;
-    size_t size = 0;
-    error = storage->get_item_size(nvs::ItemType::BLOB, key, size);
-    if (error == ESP_ERR_NVS_NOT_FOUND)
-        return true;
-    if (error != ESP_OK || !size || size > wheel_files::maxRecord)
-        return false;
-    out.resize(size);
-    return storage->get_blob(key, out.data(), size) == ESP_OK;
-}
+using wheel_record::key;
+using wheel_record::readRecord;
+using wheel_record::space;
 
 Json current(const std::string& active) {
     if (!active.empty()) {
@@ -66,8 +50,17 @@ sim::DialDefaults WheelStore::boot() {
     auto dial = sim::factoryDial();
     try {
         healthy = readRecord(active);
+        resetFailed = !resumeReset();
         if (healthy && !active.empty()) {
             auto wheel = Json::parse(active);
+            // The private bank selector travels with the approved wheel in
+            // NVS. Never expose it as a user-editable room setting.
+            bank = wheel_record::bank(wheel);
+            if (bank >= 0) {
+                wheel.erase(wheel_record::selector);
+                active = wheel.dump();
+                std::printf("Remote pack active %d\n", bank);
+            }
             setup_layout::restore(wheel, setup);
             wheel.erase("setup");
             dial = wheel_files::dial(wheel);
@@ -78,6 +71,7 @@ sim::DialDefaults WheelStore::boot() {
     }
     if (!healthy) {
         setup = setup_layout::factory;
+        bank = -1;
         active.clear();
         std::printf("OTA wheel invalid\n");
     }
@@ -101,7 +95,7 @@ bool WheelStore::load(puck::Settings& settings) {
     return healthy && (!active.empty() || DisplayNvs{}.load(settings));
 }
 
-bool WheelStore::commit(const std::string& record) {
+static bool writeRecord(const std::string& record) {
     auto storage = nvs::open_nvs_handle(space, NVS_READWRITE);
     if (!storage || record.size() > wheel_files::maxRecord)
         return false;
@@ -116,6 +110,29 @@ bool WheelStore::commit(const std::string& record) {
     }
     std::printf("Wheel write failed: %s\n", esp_err_to_name(result));
     return false;
+}
+
+bool WheelStore::commit(const std::string& record, const std::string& pack) const {
+    if (pack.empty() && bank < 0)
+        return writeRecord(record);
+    try {
+        // Finish and read back the other copy first. A power cut before the
+        // single NVS commit leaves the previous settings and bank together.
+        const int next = pack.empty() ? bank : nextBank();
+        auto wheel = Json::parse(record);
+        wheel[wheel_record::selector] = next;
+        const auto saved = wheel.dump();
+        if (saved.size() > wheel_files::maxRecord)
+            return false;
+        if (!pack.empty()) {
+            if (!remote_store::writeVerified(next, pack))
+                return false;
+            std::printf("Remote pack verified %d %u bytes\n", next, unsigned(pack.size()));
+        }
+        return writeRecord(saved);
+    } catch (const std::exception&) {
+        return false;
+    }
 }
 
 bool WheelStore::save(const puck::Settings& settings) {
@@ -151,22 +168,6 @@ bool WheelStore::saveShortcuts(const page_config::Shortcuts& shortcuts) {
     }
 }
 
-bool WheelStore::clear() {
-    if (!DisplayNvs{}.clear())
-        return false;
-    auto storage = nvs::open_nvs_handle(space, NVS_READWRITE);
-    if (!storage)
-        return false;
-    auto result = storage->erase_item(key);
-    if (result == ESP_ERR_NVS_NOT_FOUND)
-        return true;
-    if (result != ESP_OK || storage->commit() != ESP_OK)
-        return false;
-    // Rebuild the room, its action bindings and admin theme together.
-    std::printf("OTA wheel cleared\n");
-    esp_restart();
-}
-
 std::string WheelStore::settingsJson(std::string_view section, wheel_files::ButtonDevices devices) const {
     auto wheel = current(active);
     if (section == "display")
@@ -177,7 +178,7 @@ std::string WheelStore::settingsJson(std::string_view section, wheel_files::Butt
             groups.push_back({{"id", id}, {"label", group.at("label")}});
         return Json{{"scenes", wheel.at("scenes")},
                     {"groups", std::move(groups)},
-                    {"bindings", sim::receiverFields(wheel)}}
+                    {"bindings", sim::sceneFields(wheel)}}
             .dump(-1, ' ', true);
     }
     if (section == "room") {
@@ -193,7 +194,8 @@ std::string WheelStore::settingsJson(std::string_view section, wheel_files::Butt
     if (section != "pages")
         return {};
     devices.lighting = &linkedLighting;
-    return wheel_files::buttonEditor(wheel, roles, devices).dump(-1, ' ', true);
+    return wheel_files::buttonEditor(std::move(wheel.at("pages")), wheel.at("scenes"), roles, devices)
+        .dump(-1, ' ', true);
 }
 
 bool WheelStore::reviewSection(std::string_view section, const std::string& input,
@@ -215,10 +217,16 @@ wheel_files::Files WheelStore::files(bool templates) const {
     return wheel_files::render(current(active));
 }
 
+Json WheelStore::handsets() const {
+    return current(active).value("remotes", Json::object());
+}
+
 std::string WheelStore::review(const wheel_files::Files& input, const setup_layout::Layout& next,
-                               std::string& proposal) const {
+                               std::string& proposal, bool artworkChanged) const {
     auto candidate = wheel_files::read(input);
     auto changed = wheel_files::changes(current(active), candidate);
+    if (artworkChanged)
+        changed += changed.empty() ? "remotes" : ", remotes";
     if (!std::equal(setup.begin(), setup.end(), next.begin(), setup_layout::same))
         changed += changed.empty() ? "setup" : ", setup";
     if (!changed.empty())

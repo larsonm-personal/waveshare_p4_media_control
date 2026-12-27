@@ -17,4 +17,4 @@ target_link_libraries(denon_face PUBLIC puck_core denon PRIVATE volume_dial)
 
 add_library(dial_vectors display/dial_vectors.cpp)
 target_include_directories(dial_vectors PUBLIC .)
-target_link_libraries(dial_vectors PUBLIC puck_face PRIVATE room_config)
+target_link_libraries(dial_vectors PUBLIC puck_face PRIVATE room_config room_panel)

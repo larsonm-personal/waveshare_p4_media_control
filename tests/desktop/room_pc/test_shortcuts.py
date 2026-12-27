@@ -90,13 +90,31 @@ class ShortcutTests(RoomTest):
         self.assertIn("Add shortcut", await self.tap(2))
         self.assertEqual(self.pages.read_bytes(), self.original)
 
-    async def test_named_scene_survives_reorder(self):
+    async def dial_actions(self, chord):
         await self.event(page="shortcuts")
         await self.tap(0)
         await self.tap(0)
-        chord = {"modifier": "ctrl", "usage": 30, "shift": False}
         self.assertIn("Dial and scenes", await self.event(**chord))
-        self.assertIn("Scene / Shield", await self.tap(2))
+        return await self.tap(2)
+
+    async def test_favorites_shortcut_works_with_player_navigation_off(self):
+        await self.event(follow=False)
+        chord = {"modifier": "ctrl", "usage": 9, "shift": False}
+        self.assertIn("Favorites", await self.dial_actions(chord))
+        self.assertIn("Review", await self.tap(0))
+        await self.tap(2)
+        saved = self.dial.settings["pages"]["shortcuts"][0]
+        self.assertEqual(saved["bind"], {"action": "page.open", "page": "favorites"})
+        await self.event(page="home")
+        await self.event(**chord)
+        self.assertEqual(self.dial.page, "favorites")
+        await self.event(usage=0x29)
+        self.assertEqual(self.dial.page, "home")
+
+    async def test_named_scene_survives_reorder(self):
+        chord = {"modifier": "ctrl", "usage": 30, "shift": False}
+        await self.dial_actions(chord)
+        self.assertIn("Scene / Shield", await self.event(gesture="turn -3"))
         self.assertIn("Review", await self.tap(3))
         await self.tap(2)
         saved = self.dial.settings["pages"]["shortcuts"][0]

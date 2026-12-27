@@ -74,6 +74,7 @@ void mount(lv_display_t* display) {
 #endif
 #ifdef PUCK_BOARD_RELEASE
     static auto& dial = source;
+    static auto& storage = source.wheel();
 #else
     static auto& dial = source.dial;
 #ifdef PUCK_OTA_DEMO
@@ -83,6 +84,11 @@ void mount(lv_display_t* display) {
 #endif
 #if !defined(PUCK_HID_DEMO) && !defined(PUCK_DENON_STEP_DEMO)
     dial.power.allowSleep = false; // Panel blanking only. CPU sleep needs verified hardware wake.
+#endif
+#if defined(PUCK_OTA_DEMO) || defined(PUCK_BOARD_RELEASE)
+    dial.face.resetStockFiles = true;
+    if (storage.restoreFailed())
+        dial.face.restore = puck::Restore::failed;
 #endif
     auto* screen = lv_display_get_screen_active(display);
     lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
@@ -126,7 +132,7 @@ void mount(lv_display_t* display) {
 #elif defined(PUCK_BOARD_RELEASE)
     if (maintenance::link::enabled(firmware::Source::usb) ||
         maintenance::link::enabled(firmware::Source::drive))
-        maintenance::panel::mount(display, source.wheel(), dial.face.settings.theme);
+        maintenance::panel::mount(display, storage, dial.face.settings.theme);
 #endif
     lv_timer_create(
         [](lv_timer_t*) {

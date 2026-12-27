@@ -75,6 +75,13 @@ int main() {
         lv_indev_read(touch);
     };
     press();
+    dial.cancelTouch();
+    release();
+    if (!received({})) {
+        std::cerr << "A cancelled press activated a row.\n";
+        return 1;
+    }
+    press();
     std::swap(model.choices.rows[0], model.choices.rows[2]);
     release();
     press();
@@ -109,6 +116,31 @@ int main() {
         std::cerr << "The empty menu lost its exit.\n";
         return 1;
     }
+
+    // Even an identical tap key can point to a different device in a new scene.
+    model.view = View::home;
+    model.homeScene = "shield";
+    dial.show(model);
+    press();
+    model.homeScene = "roku";
+    release();
+    press();
+    model.homeScene = "";
+    dial.show(model);
+    model.homeScene = "roku";
+    release();
+    if (!received({})) {
+        std::cerr << "A tap crossed a change of Home layout.\n";
+        return 1;
+    }
+    press();
+    dial.show(model);
+    release();
+    if (!received({Key::play})) {
+        std::cerr << "Refreshing the same layout lost a tap.\n";
+        return 1;
+    }
+    model.homeScene.reset();
 
     // With fractional scrolling, the Restore row can overlap both lower slots.
     model.view = View::settings;

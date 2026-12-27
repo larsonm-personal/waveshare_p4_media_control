@@ -19,24 +19,26 @@ Choose a handset and scroll. Tap a key to highlight its outline and read its act
 
 Use the [Webmin editor or room files](../../docs/full-remotes.md#choose-a-handset) for the live emulator. The original profile stays separate from per-room button assignments.
 
+The gallery always shows every key. When packing, `hide_app_buttons` defaults to true per selection. The [artwork filter](../../desktop/remotes/artwork.py) uses stable button IDs, independent of labels and overrides. For app keys, put the caption in a `<text>` immediately after the `<polygon id="key-netflix">` or group the entire key under a matching SVG group ID. The packer checks the source digest before filtering, then records the digest of the installed drawing.
+
 To build an offline partition file, build `puck_remote_check`. Packing uses the Python standard library and this native reader. Run `python -B -m desktop.remotes pack` to write the three defaults to `build/remotes.bin`. Use `--room pc_usb/room.jsonc --profiles pc_usb/remotes` after `pack` to compile your own choices. Set `--out PATH` to choose the destination. The binary includes artwork and resolved buttons. Keep private packs local.
 
 ## Reference layouts
 
 The original SVG illustrations use these manufacturer diagrams as references. Check the part number, region and key arrangement before choosing a layout. A mapping identifies a logical command. It says nothing about network support, IR approval or verification on a particular device.
 
-| Profile | Layout reference | Regions | Mapped | Unassigned |
-| --- | --- | ---: | ---: | ---: |
-| [Denon RC-1262](profiles/denon-rc1262/profile.jsonc) | [AVR-X3900H](https://manuals.denon.com/AVRX3900H/NA/en/GFNFSYaubbfivv.php) | 45 | 36 | 9 |
-| [LG C6H 83-inch, MR26GA US](profiles/lg-ai-mr26ga-us/profile.jsonc) | [2026 AI Magic Remote](https://www.lg.com/us/tv-home-theater-accessories/lg-mr26ga-magic-remote) | 24 | 15 | 9 |
-| [LG MR23GN US](profiles/lg-mr23gn-us/profile.jsonc) | [2023 Magic Remote](https://www.lg.com/us/support/pdf/remotes/2023-Magic-Remote-MR23.pdf) | 38 | 30 | 8 |
-| [Panasonic N2QAYB001206](profiles/panasonic-n2qayb001206/profile.jsonc) | [DP-UB420 US, pp. 4-5](https://help.na.panasonic.com/wp-content/uploads/2023/02/DPUB420_TQBS0231_ENG_ESP.pdf#page=5) | 46 | 39 | 7 |
-| [Panasonic N2QAYA000217](profiles/panasonic-n2qaya000217/profile.jsonc) | [DP-UB450, pp. 5, 8](https://help.na.panasonic.com/wp-content/uploads/2024/05/DPUB150_UB154_UB450_TQBS0382_ENG_ESP.pdf#page=8) | 34 | 32 | 2 |
-| [NVIDIA Shield 2019](profiles/shield-2019/profile.jsonc) | [SHIELD TV guide, section 3.2](https://www.nvidia.com/en-us/shield/support/shield-tv/) | 16 | 10 | 6 |
+| Profile | Layout reference | All keys | Mapped | Unassigned | Hidden by default |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [Denon RC-1262](profiles/denon-rc1262/profile.jsonc) | [AVR-X3900H](https://manuals.denon.com/AVRX3900H/NA/en/GFNFSYaubbfivv.php) | 45 | 36 | 9 | 0 |
+| [LG C6H 83-inch, MR26GA US](profiles/lg-ai-mr26ga-us/profile.jsonc) | [2026 AI Magic Remote](https://www.lg.com/us/tv-home-theater-accessories/lg-mr26ga-magic-remote) | 24 | 17 | 7 | 6 |
+| [LG MR23GN US](profiles/lg-mr23gn-us/profile.jsonc) | [2023 Magic Remote](https://www.lg.com/us/support/pdf/remotes/2023-Magic-Remote-MR23.pdf) | 38 | 32 | 6 | 6 |
+| [Panasonic N2QAYB001206](profiles/panasonic-n2qayb001206/profile.jsonc) | [DP-UB420 US, pp. 4-5](https://help.na.panasonic.com/wp-content/uploads/2023/02/DPUB420_TQBS0231_ENG_ESP.pdf#page=5) | 46 | 39 | 7 | 1 |
+| [Panasonic N2QAYA000217](profiles/panasonic-n2qaya000217/profile.jsonc) | [DP-UB450, pp. 5, 8](https://help.na.panasonic.com/wp-content/uploads/2024/05/DPUB150_UB154_UB450_TQBS0382_ENG_ESP.pdf#page=8) | 34 | 32 | 2 | 0 |
+| [NVIDIA Shield 2019](profiles/shield-2019/profile.jsonc) | [SHIELD TV guide, section 3.2](https://www.nvidia.com/en-us/shield/support/shield-tv/) | 16 | 10 | 6 | 1 |
 
 For the 83-inch C6H, start with **LG C6H 83-inch / MR26GA US**. [LG's US TV specifications](https://www.lg.com/us/tvs/lg-oled83c6hup-oled-4k-tv) list an MR26. A [parts listing for OLED83C6HUP](https://www.electronica-usa.com/product_AKB30086802.html) identifies MR26GA, part AKB30086802. Confirm the region and shortcut strip on the actual handset. Keep MR23GN as a separate older variant.
 
-The [LG button guide](https://gscs-b2c.lge.com/open/downloadFile?fileId=mUAP3xGEsd3RafOFI7iQ#page=15) distinguishes taps from holds. The MR26GA profile maps short presses only. Home Hub opens the hub. Holding that key selects inputs on the handset. The left rocker adjusts volume and holding it down mutes. The right rocker changes channels. Check the heart button's custom assignment before binding it. Power, the heart, AI and the six app shortcuts are unassigned.
+The [LG button guide](https://gscs-b2c.lge.com/open/downloadFile?fileId=mUAP3xGEsd3RafOFI7iQ#page=15) distinguishes taps from holds. The MR26GA profile maps short presses only. Home Hub opens the hub. Holding that key selects inputs on the handset. The left rocker adjusts volume and holding it down mutes. The right rocker changes channels. Check the heart button's custom assignment before binding it. Netflix and Prime Video have named actions. Power, the heart, AI and the other four app shortcuts are unassigned.
 
 The UB420 has separate Top Menu and Pop-up Menu keys. The UB450 has a single combined key. Both US layouts have a CC key. Do not assume that CC selects disc subtitles. The [Canadian UB420 manual](https://help.na.panasonic.com/wp-content/uploads/2023/02/DPUB420_TQBS0233_2_ENG.pdf#page=8) shows a different N2QAYB001186 with Video Setting. The Shield layout matches the likely player generation, but its programmable key, volume destination and actual handset are unconfirmed.
 
@@ -48,7 +50,18 @@ Each folder under [profiles](profiles/) has one `profile.jsonc` and `face.svg`. 
 - `image` records the local filename, width, height, source, optional reference and lowercase SHA-256 of the exact bytes. The [desktop loader](../../desktop/remotes/catalog.py) checks the digest and dimensions. Use a self-contained SVG with a viewBox of `0 0 width height`, matching integer width and height, and at most 128 KiB. The [artwork checker](../../desktop/remotes/artwork.py) accepts paths, basic shapes, local gradients and text. Keep bitmaps, scripts, external stylesheets and links out of the drawing. After intentional artwork changes check the crop, update the digest with `(Get-FileHash .\face.svg).Hash.ToLowerInvariant()` and check every outline.
 - Keep a stable button `id` even when changing the `label`. IDs use 1 to 64 lowercase ASCII letters, digits, underscores or hyphens. Each `polygon` is one simple outline in image pixels, starting at the upper left with y increasing downwards. The last edge closes automatically. Keep the interior clear of other buttons. Shared boundaries and gaps are inert in the C++ hit test.
 - The reader accepts 1 to 128 keys, 3 to 64 vertices each and integer coordinates from zero through the matching dimension, up to 8192. Concave shapes are allowed. Give each physical press a distinct region, including the halves of a rocker and each direction on a navigation ring.
-- Give each key exactly one action or an `unavailable` explanation. `remote.key` uses [role-specific key names](bindings.cpp). `receiver.input` takes a main-zone source ID. `remote.ir` selects a learned key with no API equivalent. The device name, IR destination and per-button command names live in [room settings](../../docs/full-remotes.md#control-method). Allow only logical intents here. The [routing design](../../docs/full-remotes.md#one-action-per-tap) keeps room overrides, equipment capabilities, volume limits and approved IR signals separate.
+- Give each key exactly one action or an `unavailable` explanation. Keep room links and transport details out of the profile.
+
+| Action | Parameter | Applies to |
+| --- | --- | --- |
+| `remote.key` | `key` from the [role-specific list](bindings.cpp) | The handset's own equipment |
+| [`tv.input`](../../docs/full-remotes.md#select-an-lg-tv-input) | Case-sensitive external port ID in `value` | LG TV from any handset, over IP |
+| [`receiver.input`](../../docs/full-remotes.md#select-a-denon-input) | Main-zone source code such as `BD` in `value` | Denon from any handset, over IP |
+| [`receiver.volume`](../../docs/full-remotes.md#use-the-denon-for-volume) | `volume_up`, `volume_down` or `mute` in `key` | Denon from any handset, over IP |
+| [`receiver.compression`](../../docs/full-remotes.md#set-denon-compression) | `off`, `low`, `medium`, `high` or `auto` in `value` | Denon from any handset, with audio feedback over IP |
+| `remote.ir` | No parameters | Learned key with no API equivalent |
+
+The device name, IR destination and per-button command names live in [room settings](../../docs/full-remotes.md#control-method). The [routing design](../../docs/full-remotes.md#one-action-per-tap) keeps room overrides, equipment capabilities, volume limits and approved IR signals separate.
 
 For example, the following entries would be siblings in `buttons` on a receiver profile.
 
@@ -85,6 +98,10 @@ auto profile = image_remote::parse(image_remote::readDocument(input));
 const auto* button = profile.hit(imageX, imageY);
 ```
 
-The returned pointer belongs to the profile. The result can be null or a key with an unavailability reason. The Webmin editor uses the same SVG and button map. The P4 loads the selected SVG into LVGL. Operating the handset on the puck and Webmin is [separate work](../../docs/backlog.md#full-equipment-remotes).
+The returned pointer belongs to the profile. The result can be null or a key with an unavailability reason. The Webmin editor uses the same SVG and button map. The P4 loads the selected SVG into LVGL. See [Full remotes](../../docs/full-remotes.md#scene-remote-picker) for the on-dial viewer.
+
+To apply room bindings, call `validateSelections(remotes)` before looking up folders. For each role, read its original document and call `bindSelection(document, role, remotes.at(role))`. This checks the profile, equipment, revision and assigned button IDs and applies overrides in place. Do this before filtering hidden keys. The caller checks the actual drawing separately.
+
+The optional `image_remote_artwork` target requires C++20 and `tinyxml2::tinyxml2`. After checking the input digest, call `prepareArtwork(document, svg, hideApps)` on the resolved map and SVG. It checks the SVG structure and matching dimensions and filters the artwork and keys together. If it returns true, replace the document's image digest with the SHA-256 of the modified bytes. The base library has no XML dependency.
 
 Run `ctest --test-dir build -C Release -R "^remote_" --output-on-failure` after building the test executable and checker. The tests compare every shipped SVG key to its JSON polygon, hit each illustrated button, exercise a concave pad and shared edges and import an inert private trace.

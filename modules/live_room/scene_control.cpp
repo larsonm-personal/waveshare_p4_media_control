@@ -1,4 +1,5 @@
 #include "scene_control.h"
+#include "scene_report.h"
 #include <scenes/scene_tiles.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -6,6 +7,18 @@
 #include <utility>
 
 namespace live_room {
+// webOS resolves the foreground app against its own input table. Never
+// derive a port from the app name, title or user-editable HDMI label.
+av::TvSource tvSource(const nlohmann::json& tv) {
+    if (!tv.value("on", false) || tv.value("stale", false))
+        return {};
+    const auto id = tv.find("input_id");
+    if (id != tv.end() && id->is_string() && !id->get_ref<const std::string&>().empty())
+        return {id->get<std::string>(), false};
+    const auto app = tv.find("app_id");
+    return {{}, app != tv.end() && app->is_string() && !app->get_ref<const std::string&>().empty()};
+}
+
 namespace {
 using Json = nlohmann::json;
 using namespace av;
@@ -75,6 +88,14 @@ Json request(const Command& cmd, const sim::AudioTarget* audio, const sim::Switc
 }
 } // namespace
 
+std::string_view SceneControl::homeScene(std::string_view observed) const {
+    if (!run)
+        return observed;
+    if (pending() || !blocked.empty() || run->shuttingDown())
+        return {};
+    return run->target().id;
+}
+
 void SceneControl::select(Key key, const sim::SceneSet& config, Millis now, const puck::OutputLog& log) {
     if (key == Key::cancelScene) {
         if (pending()) {
@@ -89,6 +110,7 @@ void SceneControl::select(Key key, const sim::SceneSet& config, Millis now, cons
     if (pending())
         run->cancel(now);
     ++generation;
+    selectedSlot = index;
     blocked.clear();
     // Treat TV power as potentially linked to receiver power. A selection
     // starts with fresh polls, including a retry of All off.
@@ -97,27 +119,43 @@ void SceneControl::select(Key key, const sim::SceneSet& config, Millis now, cons
 }
 
 void SceneControl::follow(const denon::Reading* receiver, const Json& tv, const Json& shield,
-                          const av::State& outlets, Millis now) {
+                          const av::TvSource& source, const av::State& outlets, Millis now, Json& result) {
     shieldPower = reportedPower(shield);
     // Confirmation belongs to the observed route. A later manual change
     // must not leave an old check mark or hide All off after a manual wake.
     if (!run || pending() || !blocked.empty())
         return;
     const auto& target = run->target().equipment;
-    if ((target.receiver != Goal::leave &&
-         (!receiver || (target.receiver == Goal::on) != (receiver->zone.power == denon::Power::on))) ||
-        (!target.input.empty() &&
-         (!receiver || sim::PlayerRoutes::key(receiver->zone.input) != target.input)) ||
-        (target.tv != Goal::leave &&
-         (!tv.contains("on") || (target.tv == Goal::on) != tv.at("on").get<bool>()))) {
+    const auto withdraw = [&](const char* subject, const char* observed) {
+        result["scene_change"] = {{"subject", subject}, {"observed", observed}};
         run.reset();
-        return;
+    };
+    if (target.receiver != Goal::leave) {
+        if (!receiver)
+            return withdraw("denon", "unknown");
+        const bool on = receiver->zone.power == denon::Power::on;
+        if ((target.receiver == Goal::on) != on)
+            return withdraw("denon", on ? "on" : "off");
+    }
+    if (!target.input.empty()) {
+        const auto input = receiver ? sim::PlayerRoutes::key(receiver->zone.input) : "";
+        if (input != target.input)
+            return withdraw("denon_input", input.empty() ? "unknown" : "different");
+    }
+    if (!target.tvInput.empty() && target.tvInput != source.input)
+        return withdraw("tv_input", source.app ? "app" : source.input.empty() ? "unknown" : "different");
+    if (target.tv != Goal::leave) {
+        const auto power = reportedPower(tv);
+        if (power == Power::unknown || (target.tv == Goal::on) != (power == Power::on))
+            return withdraw("tv", sim::powerName(power));
     }
     // A later observation can withdraw All off, never initiate a new write.
     // One-time entry actions are independent of this continuing power guard.
     if (run->shuttingDown()) {
         if (const auto slot = run->unconfirmedGuard(outlets, now)) {
             const auto state = outlets.outlet(*slot).at(now);
+            result["scene_change"] = {
+                {"subject", "switch"}, {"switch", *slot + 1}, {"observed", sim::powerName(state)}};
             stop(run->switchRoles().at(*slot).label, state == Power::on ? "is on" : "unknown", now);
         }
     }
@@ -140,7 +178,12 @@ void SceneControl::poll(const Json& readings, const Json& sample, const denon::R
     auto seen = run->seen();
     readReceiver(seen, receiver, ages, now);
     const auto tv = readings.value("tv", Json::object());
-    observe(seen.tv, reportedPower(tv), stamp(ages, "tv", now), now);
+    const auto tvStamp = stamp(ages, "tv", now);
+    observe(seen.tv, reportedPower(tv), tvStamp, now);
+    if (tvStamp)
+        seen.tvSource.record(tvSource(tv), *tvStamp, now);
+    else
+        seen.tvSource = {};
     const auto& roles = run->switchRoles();
     seen.switches.resize(roles.size());
     const auto switches = readings.value("home_assistant", Json::object());
@@ -151,41 +194,66 @@ void SceneControl::poll(const Json& readings, const Json& sample, const denon::R
     }
 
     const auto& target = run->target().equipment;
+    auto& trace = result["scene_sample"];
+    const auto unlinked = [&](const char* subject, const std::string& label, size_t slot = 0) {
+        trace = sceneSample(seen, target, shieldPower, now);
+        trace["phase"] = "unlinked";
+        trace["subject"] = subject;
+        if (slot)
+            trace["switch"] = slot;
+        stop(label, "not linked", now);
+    };
     if (target.receiver != Goal::leave && !sample.value("denon", false))
-        return stop("Denon", "not linked", now);
-    if (target.tv != Goal::leave && !sample.value("tv", false))
-        return stop("TV", "not linked", now);
+        return unlinked("denon", "Denon");
+    if ((target.tv != Goal::leave || !target.tvInput.empty()) && !sample.value("tv", false))
+        return unlinked("tv", "TV");
     // Do not start a shutdown that needs a TV power adapter we do not have.
     if (target.tv != Goal::leave && seen.tv.at(now) != Power::unknown &&
-        (target.tv == Goal::on) != (seen.tv.at(now) == Power::on) && !sample.value("tv_power", false))
+        (target.tv == Goal::on) != (seen.tv.at(now) == Power::on) && !sample.value("tv_power", false)) {
+        trace = sceneSample(seen, target, shieldPower, now);
+        trace["phase"] = "unavailable";
+        trace["subject"] = "tv";
         return stop("TV power", "unavailable", now);
+    }
 
     for (const auto* tasks : {&target.switches.before, &target.switches.afterRoute})
         for (const auto& task : *tasks)
             if (task.required && !sample.at("switches").contains(roles[task.slot].id))
-                return stop(roles[task.slot].label, "not linked", now);
+                return unlinked("switch", roles[task.slot].label, task.slot + 1);
 
     const auto* setting = run->poll(std::move(seen), receiver, now);
+    trace = sceneDecision(*run, shieldPower, now);
     const auto& step = run->status();
     const auto& cmd = step.command;
     const auto device = sim::deviceName(cmd, roles);
-    if (step.phase == Phase::failed)
+    if (step.phase == Phase::failed) {
+        if (cmd.device == Device::tvInput)
+            return stop(sim::tvIssue(run->seen().activeTvSource(now)), "(timed out)", now);
         return stop(device, "timed out", now);
+    }
     if (step.phase == Phase::ready) {
         finished = now;
         return;
     }
-    if (cmd.device == Device::outlet && cmd.required && !sample.at("switches").contains(roles[cmd.slot].id))
+    if (cmd.device == Device::outlet && cmd.required && !sample.at("switches").contains(roles[cmd.slot].id)) {
+        trace["phase"] = "unlinked";
         return stop(device, "not linked", now);
-    if (step.phase == Phase::send)
-        result["scene_action"] = request(cmd, setting, roles);
+    }
+    if (step.phase == Phase::send) {
+        auto action = request(cmd, setting, roles);
+        if (cmd.device == Device::audio)
+            trace["setting"] = action.at("key");
+        result["scene_action"] = std::move(action);
+    }
 }
 
 void SceneControl::update(const Json& data, const denon::Reading* receiver, Millis now, Json& result) {
     if (!pending() || data.value("scene_run", 0u) != generation)
         return;
-    if (data.value("scene_disconnected", false))
+    if (data.value("scene_disconnected", false)) {
+        result["scene_disconnected"] = true;
         return stop("Room", "disconnected", now);
+    }
     if (data.contains("scene_delivery")) {
         const auto receipt = data.at("scene_delivery").get<std::string>();
         const auto& cmd = run->status().command;
@@ -216,6 +284,7 @@ void SceneControl::show(puck::Face& face, const sim::SceneSet& config, Millis no
     sim::showSceneTiles(face, config.targets, ready ? target.id : "");
     auto& state = result["scene"];
     state = {{"run", generation},
+             {"slot", selectedSlot},
              {"id", target.id},
              {"label", target.label},
              {"state", ready       ? "confirmed"
@@ -242,6 +311,16 @@ void SceneControl::show(puck::Face& face, const sim::SceneSet& config, Millis no
         state["step"] = device;
     } else {
         state["reason"] = blocked;
+    }
+    if (step.command.device == Device::tvInput && (pending() || step.phase == Phase::failed)) {
+        const auto issue = sim::tvIssue(run->seen().activeTvSource(now));
+        state["hint"] = std::string(issue) + ". Expected " + target.equipment.tvInput;
+        if (face.view == puck::View::home || face.view == puck::View::scenes) {
+            face.warning = !pending();
+            face.notice = issue;
+            face.detail = pending() ? "Waiting" : "Timed out";
+        }
+        return;
     }
     if (face.view != puck::View::scenes && face.view != puck::View::home)
         return;

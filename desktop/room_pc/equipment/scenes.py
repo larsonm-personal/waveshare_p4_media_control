@@ -27,11 +27,11 @@ def switch_links(devices):
     }
 
 
-async def sample(devices, wifi):
+async def sample(devices, wifi, connected):
     # Read the whole protected switch set on one pass. Never renew the other
     # outlet by reading just one, or reuse an earlier main-zone-only sample.
     denon, outlets = await asyncio.gather(
-        devices.scene_read("denon", wifi), devices.scene_read("home_assistant", wifi)
+        devices.scene_read("denon", wifi, connected), devices.scene_read("home_assistant", wifi, connected)
     )
     return {"denon": denon, "home_assistant": outlets}
 
@@ -98,10 +98,10 @@ async def send(devices, wifi, action, shown):
             return "blocked"
 
 
-async def drive_scene(room, dial, run):
+async def drive_scene(room, dial, run, wifi):
     """Keep the dial free for cancellation during both reads and writes."""
     devices = room.devices
-    wifi = room.active_wifi()
+    history_run = dial.history.run
     links = {name: devices.profile.data.get(name) for name in ("denon", "tv", "home_assistant")}
 
     def connected():
@@ -120,9 +120,13 @@ async def drive_scene(room, dial, run):
             if not current() or not connected():
                 return "blocked"
         try:
-            return await send(devices, wifi, action, shown)
+            outcome = await send(devices, wifi, action, shown)
         except (Problem, OSError, ValueError):
-            return "blocked"
+            outcome = "blocked"
+        # An outstanding write may finish after Cancel or a replacement.
+        # Record its reply against the original run without resuming that run.
+        dial.history.delivery(history_run, outcome)
+        return outcome
 
     try:
         # A replacement must take its first readings after the previous write
@@ -131,7 +135,7 @@ async def drive_scene(room, dial, run):
             await asyncio.shield(room.scene_write)
         while current():
             await asyncio.sleep(dial.scene["check_ms"] / 1000)
-            starts = await sample(devices, wifi) if connected() else {}
+            starts = await sample(devices, wifi, connected) if connected() else {}
             async with dial.lock:
                 if not current():
                     return

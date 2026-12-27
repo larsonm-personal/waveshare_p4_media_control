@@ -37,6 +37,41 @@ Merge this section into a complete simulator config. From the repo root, check a
 
 The [simulator](../../desktop/firmware/README.md#edit-buttons-in-webmin) and [live PC Webmin](../../desktop/room_pc/README.md#edit-buttons) share one [Edit buttons form](../local_admin/web/pages_editor.js). The [parser](page_config.cpp) supplies the choices for each position. The [firmware editor](../wheel_files/button_editor.cpp) adds scene labels, defaults and public device status. Moving a button preserves its complete definition, including a custom label or OpenInfrared catalog reference. Both clients validate the draft with the USB file reader.
 
+## Home buttons by scene
+
+Use [`by_scene` in the Home file](../../docs/json-controls.md#change-home-buttons-by-scene) for the buttons that differ. Keys are stable scene IDs. Each entry can change `top`, `right`, `bottom`, `left`, `center` and `full_remote`. Each position accepts the same actions as on ordinary Home. All scenes share tap regions, captions and readouts.
+
+- Omit a position to inherit future changes to the default. Set it to `"none"` to hide it in this scene. Webmin marks changed positions with an asterisk. Select a position to restore just that button. Select **By device > Use default Home** to clear the selected scene's changes.
+- Keep a route to Scenes and avoid overlapping active sectors on every resulting Home. The wheel validator also checks switch guards and scene references. Remove the matching override before removing a scene, or edit both files together on USB.
+- Opening the page runs no action. A press that spans a change of layout is canceled, even when both positions have the same equipment key. [The button dispatcher](../room_sim/home/buttons.cpp) replaces the visible labels, equipment targets and IR references together.
+
+## Favorites
+
+Keep four actions together on one optional page. The [factory Home](../../src/defaults/pages/home.json) has no link to it. In **Edit buttons > Home**, choose **Right > On puck > Favorites**. Keep the Scenes button. In **Favorites**, set the title and choose an action for each outer position. The center always goes back to the page you came from. Escape works too.
+
+For the same change on USB, set `right` in `pages/home.jsonc` to `{"action":"page.open","page":"favorites"}`. To keep every Home button, put this entry in the `pages/shortcuts.jsonc` array instead.
+
+```json
+{ "mods": ["ctrl"], "key": "f", "bind": { "action": "page.open", "page": "favorites" } }
+```
+
+For example, with a [lighting scene](../../desktop/room_pc/README.md#connect-home-assistant) enrolled as `movie_lights`, use this in `pages/favorites.jsonc`. It opens the Denon compression list, presses the installed TV remote's Home key, requests the lighting scene and pauses the current player. Each action runs only when you press its button.
+
+```json
+{
+  "captions": { "title": "Movie controls", "back": "Back" },
+  "top": { "device": "denon", "action": "compression", "choose": true, "label": "Sound" },
+  "right": { "action": "handset.press", "role": "tv", "button": "home" },
+  "bottom": { "device": "home_assistant", "action": "activate_scene", "target": "movie_lights", "label": "Lights" },
+  "left": "pause",
+  "center": { "action": "page.back" }
+}
+```
+
+Use your room's lighting role or replace `bottom` with `"none"`. The file holds the role and button IDs. The enrolled connections and remote assignment supply their destinations. Choose **Preview draft > Favorites** in Webmin to check the labels offline. **Restore defaults > Favorites** restores only [this page](../../src/defaults/pages/favorites.json), preserving your links to it.
+
+The ring has its own [tap regions](#home-tap-regions) and `heading` and `notice` [readouts](#readouts-and-list-layout). Omitted fields use the default layout. Keep an explicit `page.back` in the center. A link from Favorites to itself, an unknown target or an overlap between active sectors fails validation.
+
 ## Home tap regions
 
 Edit `regions` in `pages/home.jsonc` or choose **Edit buttons > Edit JSON** in Webmin. A region stays in its slot when you swap actions. For example, replace the existing `bottom` entry **inside** `regions` with this value to narrow the Scenes button and leave gaps on both sides.
@@ -87,6 +122,12 @@ Use **Edit JSON** or `pages/scenes.jsonc` to move a tile. For example, replace j
 - `center` accepts `all off` or `none`. `retry` accepts `retry off` or `none`. Retry replaces All off only after a blocked shutdown. Hiding All off disables both.
 - `cancel` accepts `cancel scene` or `none`. While a scene is pending, the center shows progress and offers Cancel by default, including when All off is hidden. Cancel stops future steps and retries. A request the equipment already received can still finish. Selecting another tile replaces the pending scene.
 
+## Full remote viewer
+
+[handset.json](../../src/defaults/pages/handset.json) applies to every installed profile. Use `page.back` and `handset.zoom` once each. Swap `left` and `right` to exchange the two actions without moving either rectangle. The title shows the role label from [handsets.json](../../src/defaults/pages/handsets.json).
+
+The [layout reader](regions_json.cpp) checks each rectangle against the round display. Use even dimensions. Both buttons must be at least 88 by 44 pixels and fit beside the optional title within `header_height` (44-233 pixels from the top). Below the header, keep the feedback box at least 144 by 44 and separate from the track. The track is 4-16 pixels wide, at least 44 pixels tall and runs along either side. Keep its inner edge at least 151 pixels from the vertical centerline. The [viewer](../live_room/remote_panel.cpp) computes pan limits from this layout and the installed key polygons. Webmin uses the limits and thumb travel from each frame.
+
 ## Readouts and list layout
 
 Open [playback.json](../../src/defaults/pages/playback.json) to see the eight named fields. For example, merge these entries into `pages/playback.jsonc` to move the source to the right, hide the video line and change the missing-value caption. Leave `buttons` empty.
@@ -118,7 +159,7 @@ Use `y` from -16 to 16 for the center of the four rows. Use even row widths from
 
 ## Special modes
 
-**Edit buttons > Modes** edits controls that only appear in specific operating modes. **Edit JSON** shows their complete definitions. The room preview has four pages (Home, Scenes, Keypad and Settings). Changing a mode layout does not launch that mode or authorize equipment control.
+**Edit buttons > Modes** edits controls that only appear in specific operating modes. **Edit JSON** shows their complete definitions. The room preview shows Home, Scenes, Keypad, Settings and Network. The live room also shows the remote picker and viewer. Changing a mode layout does not launch that mode or authorize equipment control.
 
 | Section | Layout and limits |
 | --- | --- |
@@ -135,6 +176,11 @@ Each of these modes has a [page file](../../src/defaults/pages/). The size limit
 | Binding | Result |
 | --- | --- |
 | `{"action":"page.open","page":"keypad"}` | Open the local keypad when a player accepts navigation. Other local IDs are `home`, `scenes` and `settings`. |
+| `{"action":"page.open","page":"favorites"}` | Open [Favorites](#favorites) from the Home ring or a shortcut. |
+| `{"action":"page.open","page":"handsets"}` | Open the [full remote picker](../../docs/full-remotes.md#change-the-picker) from `home.full_remote` or a shortcut. |
+| `{"action":"handset.zoom"}` | Cycle 1x, 1.5x and 2x. The [viewer](../../docs/full-remotes.md#move-the-viewer-controls) takes this action on one side and `page.back` on the other. |
+| `{"action":"handset.open","role":"tv"}` | Open the installed TV remote from a picker tile, `home.full_remote` or a shortcut. Roles are `receiver`, `tv`, `disc` and `shield`. |
+| `{"action":"handset.press","role":"tv","button":"heart"}` | Press the [installed key](../../docs/full-remotes.md#bind-a-remote-key-to-home-or-a-shortcut) from Home, Favorites or a keyboard shortcut. Use its button ID. A reassignment on the remote also changes these bindings. |
 | `{"action":"page.back"}` | Return to the previous local page. Fall back to Home when there is no history or the previous keypad lost its player. |
 | `{"action":"player.home"}` | Send Home to the current player. The puck stays on its page. |
 | `{"action":"player.back"}` | Send Back to the current player. |
@@ -150,8 +196,12 @@ The wheel ships with [these bindings](../../src/defaults/pages/). Omitted pages 
 
 | Page | Position | Supported actions |
 | --- | --- | --- |
-| `home` | `top`, `right`, `bottom`, `left` | `mute`, `previous`, `next`, `play`, `pause`, `play/pause`, open Scenes, Settings or Keypad, select a scene by ID, player Home or Back, `none`, [IR button](#ir-buttons), [equipment button](#equipment-buttons) |
+| `home` | `top`, `right`, `bottom`, `left` | `mute`, `previous`, `next`, `play`, `pause`, `play/pause`, open Favorites, Scenes, Settings or Keypad, select a scene by ID, player Home or Back, `none`, [IR button](#ir-buttons), [equipment button](#equipment-buttons) |
+| `favorites` | `top`, `right`, `bottom`, `left` | Same ring actions as Home except opening Favorites. Use catalog references for IR. |
+| `favorites` | `center` | Required `page.back` |
 | `home` | `center` | `play/pause`, `play`, `pause`, `none` |
+| `home` | `full_remote` | Open the picker, open one installed remote or `none` |
+| `home.by_scene.<id>` | Any of the six Home positions | Same actions as the corresponding position. Omitted slots inherit from `home` |
 | `scenes` | `top_left`, `top_right`, `bottom_left`, `bottom_right` | `select scene 1` through `select scene 4`, [`scene.select` by ID](#scene-picker), `none` |
 | `scenes` | `top`, `bottom` | Open Home and Settings in either order |
 | `scenes` | `center` | `all off` or `none` |
@@ -161,20 +211,54 @@ The wheel ships with [these bindings](../../src/defaults/pages/). Omitted pages 
 | `keypad` | Nine named circles | `player.up`, `player.down`, `player.left`, `player.right`, `player.select`, `player.home` or `player.back` as action objects, or `previous`, `next`, `none` as strings |
 | `keypad` | `done` | Open Home or go back one page |
 | `keypad` | `transport` | `play/pause`, `play`, `pause`, `none` |
+| `settings` | `screen_seconds`, `sleep_minutes` | [Timer choices](#timer-choices) for the two timeout rows |
 | `settings` | `rows` | An ordered array of one to six distinct choices from `screen timeout`, `deep sleep`, `playback time`, `volume ring`, `audio format`, `video format` |
 | `settings` | `sections` | Ordered [Settings sections](#settings-and-generated-menus), each at most once |
 | `menus` | `source`, `row`, `back` | [Generated lists](#settings-and-generated-menus) with a row action and an exit |
 | `settings` | `bottom` | Open Scenes, open Home or go back one page |
 
-The `pages/shortcuts.jsonc` file contains a single array. In Webmin this is the optional `shortcuts` field beside `home`, `scenes`, `keypad` and `settings`. Each row contains `mods`, `key` and `bind`. The [shortcut parser](shortcut_json.cpp) calls the same action parser as the ring. See [examples and supported keys](../../docs/keyboard-shortcuts.md#store-the-trigger-beside-the-action). Factory pages contain an empty list. **Settings > Shortcuts** edits just this array. The [editor](../room_sim/keyboard/shortcut_menu.cpp) uses the same [physical key names](key_names.h) as JSON.
+The `pages/shortcuts.jsonc` file contains a single array. In Webmin this is the optional `shortcuts` field beside `home`, `favorites`, `scenes`, `keypad` and `settings`. Each row contains `mods`, `key` and `bind`. The [shortcut parser](shortcut_json.cpp) calls the same action parser as the ring. See [examples and supported keys](../../docs/keyboard-shortcuts.md#store-the-trigger-beside-the-action). Factory pages contain an empty list. **Settings > Shortcuts** edits just this array. The [editor](../room_sim/keyboard/shortcut_menu.cpp) uses the same [physical key names](key_names.h) as JSON.
 
 A numbered tile with no corresponding list entry is blank and inert. A fixed tile requires an existing scene ID. Home and keyboard scene shortcuts always use IDs.
 
 `play` and `pause` request a specific state. `play/pause` toggles the current state. Transport still waits for a confirmed player, mute waits for volume control and All off depends on the room state. JSON cannot enable a transmitter or grant permission to save or restore settings.
 
+## Network info
+
+Open **Edit buttons > Network** to rename the page and move or resize Back. Choose **Preview draft** to see both changes. In **Edit JSON** edit `network`, or on USB open `pages/network.jsonc`. Start from the [factory file](../../src/defaults/pages/network.json). For example, replace just these fields to move Back up and right and put the signal bars to the left of Wi-Fi.
+
+```json
+{
+  "back": { "action": "page.back" },
+  "regions": { "back": { "center": [48, 148], "size": [144, 44] } },
+  "readouts": { "wifi": [19, -126, 52], "signal": [-25, -126, 26] },
+  "captions": { "title": "Connection", "back": "Done" }
+}
+```
+
+- Use [readout coordinates](#readouts-and-list-layout) for text, dividers and the four bars as a group. Set an individual readout to `false` to hide it. Signal strength can be zero. If the station has no reading, all four bars disappear.
+- `checking` appears until the first sample. Then `ssid` and `ip` show the connection or the disconnected captions. When Webmin is available, `instructions`, `webmin` and `login` show how to open it. Otherwise `off` and `hint` explain why. The running firmware supplies the readings, URL, hint and build summary.
+- Back and Escape return to Settings with `page.back`. Use even dimensions of at least 88 by 44 pixels and keep all four corners on the dial. The button and its tap area move together. **Restore defaults > Network** or copying `pages/network.template.jsonc` over the live file leaves Settings alone.
+
+## Timer choices
+
+In Webmin, open **Edit buttons > Settings > Timer choices**. Enter whole numbers in increasing order, separated by commas. In `pages/settings.jsonc`, edit the same two lists. For example, merge these fields into the [Settings page](../../src/defaults/pages/settings.json).
+
+```json
+{
+  "screen_seconds": [30, 90, 180],
+  "sleep_minutes": [1, 5, 15]
+}
+```
+
+- **Screen off** takes 1 to 3600 seconds. **Deep sleep** takes 1 to 1440 minutes. Each list needs at least one value. Omit a list to use the factory choices.
+- Tap a timer to advance to the next higher valid time, then wrap to the lowest. The dial skips times that put deep sleep before screen off. Equal times are allowed. If there is no other valid choice, the value stays put.
+- The current value stays in the cycle for this visit to Settings. With the lists above and active timers of 75 seconds and 2 minutes, Screen off cycles through 90, 30 and 75 seconds. Choosing 5 minutes for Deep sleep makes 180 seconds available.
+- The selected values live in `display.jsonc` as `dark_after_seconds` and `deep_sleep_after_minutes`. **Restore defaults > Settings** resets the menu and its lists. It leaves both timers alone.
+
 ## Settings and generated menus
 
-The `network.open` section opens [Network info](../../desktop/room_pc/README.md#find-webmin-and-identify-the-build). Move it within `sections` or add it to an existing layout in `pages/settings.jsonc`. Set `captions.network` to change both the row and the title. Back uses the Settings exit rectangle. The connection details and build line come from the running puck.
+The `network.open` section opens [Network info](../../desktop/room_pc/README.md#find-webmin-and-identify-the-build). Move it within `sections` or add it to an existing layout in `pages/settings.jsonc`. Set `captions.network` to rename the row. The [Network page](#network-info) has its own title and Back button.
 
 To put **Pair equipment** first, open **Edit buttons > Settings** and choose it for Section 1. The previous section moves to its old position. Choose **Hidden** to remove a section. **Display options** expands into the ordered `rows` below it. Keep at least one section and one display option. The bottom link works even when this device has no matching sections.
 
@@ -349,7 +433,7 @@ for (size_t i = 0; i < pages.buttons.size(); ++i)
         face.pages.home.labels[i] = ir->label;
 ```
 
-Read once when loading settings. The portable UI receives typed keys and display labels. The host keeps the IR sources in `pages.buttons`, indexed by `puck::irSlot(key)` for an IR tap. The portable UI does no JSON parsing. For a new button, add a named action in [ui/action_names.h](../../src/ui/action_names.h) and its allowed position in [page_config.cpp](page_config.cpp), supply its drawing and tap behavior, and handle the resulting key in the host. Exercise it through [the headless dial test](../../tests/desktop/page_bindings.cpp).
+Read once when loading settings. The portable UI receives typed keys and display labels. The example shows default Home. For a scene-specific tap, look up the active [binding](home_bindings.h) using `pages.buttonAt(slot, pages.findHome(sceneId))`. For IR, `puck::irSlot(key)` gives the slot. The portable UI does no JSON parsing. For a new button, add a named action in [ui/action_names.h](../../src/ui/action_names.h) and its allowed position in [page_config.cpp](page_config.cpp), supply its drawing and tap behavior, and handle the resulting key in the host. Exercise it through [the headless dial test](../../tests/desktop/page_bindings.cpp).
 
 For a theme alone, include [theme_config.h](theme_config.h) and compile [theme_config.cpp](theme_config.cpp). The adapter has no LVGL or equipment dependencies.
 

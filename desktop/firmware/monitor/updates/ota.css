@@ -26,6 +26,8 @@
 #editWheel,#copyTemplate{color:var(--accent)}
 #wheelEditor .entryRow{margin-top:12px}
 #wheelFile{flex:1 1 205px;font:var(--small) Consolas,monospace}
+#stockHandset{flex:1 1 310px;min-width:0;max-width:100%;font:var(--small) Consolas,monospace;padding-inline:10px}
+#handsetPicker p{font-size:var(--small);color:var(--dim);margin:8px 0}
 #wheelText[readonly]{background:var(--button);color:var(--fg)}
 #wheelHint{flex:1 1 200px;font-size:var(--small);color:var(--dim)}
 #wifiEntry{margin:16px 0;padding-block:12px;border-block:1px solid var(--line)}

@@ -60,7 +60,7 @@ bool attach(Path path) {
         auto& msc = config.msc.emplace();
         msc.media.emplace_back();
         auto& volume = msc.media.front();
-        volume.partition_label = "update";
+        volume.partition_label = drive::partitionLabel;
         volume.base_path = drive::root;
         volume.volume_label = "PUCKUPDATE";
         volume.format_if_unformatted = false;

@@ -12,12 +12,23 @@ from modules.lg_webos.picture import GROUPS
 
 from ..errors import Problem, Unauthorized
 
+DISCONNECTED = "TV disconnected. Power unknown."
+
 
 def tv_reading(view: lg_webos.Reading):
     data = asdict(view)
     if view.on is None:
         del data["on"]
     return data
+
+
+def current_tv_reading(client: lg_webos.Session, sample):
+    """Use the subscribed app and input between monitor ticks without renewing the sample."""
+    if sample.get("stale") or "error" in sample:
+        return sample
+    if not client.connected:
+        return {"error": DISCONNECTED}
+    return tv_reading(client.snapshot())
 
 
 async def picture_report(tv: lg_webos.Session, group):
@@ -65,4 +76,4 @@ async def read_tv(host, key, observe):
             while tv.connected:
                 observe(tv_reading(tv.snapshot()), tv)
                 await asyncio.sleep(1)
-            raise Problem("TV disconnected. Power unknown.")
+            raise Problem(DISCONNECTED)

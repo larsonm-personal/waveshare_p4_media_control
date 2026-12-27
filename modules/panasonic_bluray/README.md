@@ -59,4 +59,8 @@ The iterator reuses a single client and lets the caller choose the delay. For a 
 
 ## Room check
 
+The [offline key checks](tests/test_remote.py) exercise panacotta 0.2 with in-memory replies. In UB mode it returned elapsed playback time but declined all 15 tested keys before making a request, including arrows, Select, Return, menus, transport and power. Automatic detection also declined the next skip after a rejected detail read selected the limited mode. On the BD path a simulated lost skip reply produced one request and an `off` result. That outcome cannot establish standby or justify another skip.
+
+For DISC-01 and REMOTE-08, leave control unavailable until the installed player and its client both support it. Check Home, Top Menu and Pop-up Menu separately. [Compare candidate IR labels](../../docs/ir-catalog.md#compare-handset-keys) for any gaps.
+
 Record the model and compare the disc menu, playback, pause, chapter changes, stop and standby with the player's own status display. Check whether the elapsed time resets between titles and whether duration is consistently available. Repeat with no disc. If the reports look identical across situations, leave that distinction unresolved. Power, playback commands and learned IR are separate trials.

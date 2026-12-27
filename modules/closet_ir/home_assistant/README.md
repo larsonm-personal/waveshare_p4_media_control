@@ -1,6 +1,9 @@
 # Named IR commands for Home Assistant emitters
 
-The [Home Assistant infrared integration](https://www.home-assistant.io/integrations/infrared/) exposes an ESPHome transmitter as an `infrared.*` emitter. It is a building block for device integrations. This optional [adapter](custom_components/puck_ir/__init__.py) gives it one action, `puck_ir.send_command`. The action accepts an emitter ID, device name and command name. The waveform comes from a file you install on Home Assistant. The puck uses its existing Home Assistant login.
+The [Home Assistant infrared integration](https://www.home-assistant.io/integrations/infrared/) exposes an ESPHome transmitter as an `infrared.*` emitter. This optional [adapter](custom_components/puck_ir/__init__.py) uses the puck's existing Home Assistant login and a file of approved keys on Home Assistant.
+
+- `puck_ir.list_commands` checks the account's [control permission](https://contributors.home-assistant.io/core/internals/permissions/) for one emitter. This [response-only action](https://contributors.home-assistant.io/core/integrations/actions/#return-response-data) returns device and command names, the Home Assistant version and whether the emitter is unavailable. It sends no IR and keeps waveforms on Home Assistant.
+- `puck_ir.send_command` takes an emitter ID, device name and command name. It transmits the matching waveform from that emitter's file.
 
 If your hub already supports [remote.send_command](https://www.home-assistant.io/integrations/broadlink/#sending-commands) with named keys, skip this adapter. Select that `remote.*` entity in [Remote layouts](../../../docs/full-remotes.md#control-method).
 
@@ -22,6 +25,10 @@ If your hub already supports [remote.send_command](https://www.home-assistant.io
      infrared.closet: !include closet.local.json
    ```
 
-4. Check the Home Assistant configuration and restart Home Assistant. In **Remote layouts**, choose the handset, IR mode, the same emitter, device and key. **Save layouts** stores the names in `room.jsonc`. Use **Full remotes** for a live press.
+4. Check the Home Assistant configuration and restart Home Assistant. In Webmin, choose an IR mode and the same emitter under **Remote layouts**. Use [Read IR keys](../../../docs/full-remotes.md#read-installed-ir-keys) to check the names before saving. Use **Full remotes** for a live press.
+
+## Upgrade from 0.1.0
+
+Replace the files in `custom_components/puck_ir/` with [version 0.2.0](custom_components/puck_ir/) and restart Home Assistant. Keep your existing key files and YAML. This change runs on Home Assistant and requires no ESPHome firmware update. You can keep entering names by hand with the older adapter.
 
 The [adapter tests](../tests/test_ha_emitter.py) use a recording implementation of the [infrared component API](https://contributors.home-assistant.io/core/entities/infrared/). Verify the integration on your Home Assistant version, confirm the mapping to the correct physical transmitter and check line of sight before using it. A successful submission says nothing about the target's reaction.

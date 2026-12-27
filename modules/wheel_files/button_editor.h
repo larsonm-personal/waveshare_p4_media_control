@@ -16,6 +16,7 @@ struct ButtonDevices {
     const std::set<std::string>* lighting = nullptr;
 };
 
-nlohmann::json buttonEditor(const nlohmann::json& wheel, const switch_plan::Roles& roles,
-                            const ButtonDevices& devices);
+// The HTTPS server can hand over its parsed pages instead of copying the whole layout.
+nlohmann::json buttonEditor(nlohmann::json pages, const nlohmann::json& sources,
+                            const switch_plan::Roles& roles, const ButtonDevices& devices);
 } // namespace wheel_files

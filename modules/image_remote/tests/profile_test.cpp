@@ -1,4 +1,5 @@
 #include "image_remote.h"
+#include "artwork.h"
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -46,6 +47,12 @@ Json sample() {
 
 void testTaps() {
     const auto p = parse(sample());
+    check(p.buttonArea().smallestSpan == 30, "Rocker width limits zoom");
+    auto single = p;
+    single.buttons = {p.buttons[1]};
+    const auto area = single.buttonArea();
+    check(area.left == 12 && area.right == 48 && area.top == 14 && area.bottom == 60,
+          "Ignore casing outside the remaining key");
     check(p.hit(4, 45) == &p.buttons[0], "Left of pad");
     check(p.hit(55, 45) == &p.buttons[0], "Right of pad");
     check(p.hit(11, 25) == nullptr, "Gap");
@@ -87,7 +94,30 @@ void testIllustrations() {
         if (!folder.is_directory())
             continue;
         std::ifstream file(folder.path() / "profile.jsonc");
-        const auto p = parse(readDocument(file));
+        auto doc = readDocument(file);
+        const auto p = parse(doc);
+        std::ifstream face(folder.path() / "face.svg", std::ios::binary);
+        std::string svg(std::istreambuf_iterator<char>{face}, {});
+        const auto original = svg;
+        check(!prepareArtwork(doc, svg, false) && svg == original, "Unexpected artwork rewrite");
+        const bool hidden = prepareArtwork(doc, svg, true);
+        const auto filtered = parse(doc);
+        check(hidden == (filtered.buttons.size() < p.buttons.size()), "Artwork and map must change together");
+        if (hidden) {
+            check(svg.find("key-netflix") == svg.npos && svg.find("NETFLIX") == svg.npos,
+                  "Filtered face retained shortcut or caption");
+            check(!prepareArtwork(doc, svg, true), "Filtering should be idempotent");
+        }
+        auto invalid = original;
+        invalid.replace(invalid.find("viewBox"), 7, "badView");
+        reject([&] { prepareArtwork(doc, invalid, false); });
+        for (const auto* item :
+             {"<image/>", "<script/>", "<g onload='run'/>", "<g onLoad='run'/>", "<g fill='url(elsewhere)'/>",
+              "<style>.a{fill:u<!--split-->rl(elsewhere)}</style>"}) {
+            invalid = original;
+            invalid.insert(invalid.find("</svg>"), item);
+            reject([&] { prepareArtwork(doc, invalid, true); });
+        }
         for (const auto& button : p.buttons) {
             double x = 0, y = 0;
             for (const auto& pt : button.polygon) {
@@ -115,9 +145,15 @@ void testRoutes() {
     check(route(choice, pad.buttons.at(1), false).transport == Transport::None, "No learned command");
     up.action = Action::Infrared;
     check(route(choice, up, true).transport == Transport::Infrared, "IR-only custom button");
-    up.id = "power";
-    check(route(choice, up, true).transport == Transport::None, "Power requires a guarded path");
-    up.id = "up";
+    // A missing learned name would also block the press, hiding a broken guard.
+    for (const auto* id : {"power", "tv_power", "quick_1", "quick_2", "quick_3", "quick_4"}) {
+        auto guarded = up;
+        guarded.id = id;
+        choice["ir"]["commands"][id] = "Old assignment";
+        const auto blocked = route(choice, guarded, false);
+        check(blocked.transport == Transport::None && blocked.value == "Requires API",
+              "Power and Quick Select require a guarded path");
+    }
     up.action = Action::Key;
     choice["mode"] = "ip_only";
     check(route(choice, up, false).transport == Transport::None, "IP only");
@@ -129,14 +165,155 @@ void testRoutes() {
     check(route(choice, up, true).transport == Transport::None, "Disabled button");
     choice["ir"]["destination"] = "infrared.closet";
     validate();
+    choice["hide_app_buttons"] = false;
+    validate();
     const auto saved = choice;
-    for (const auto& field : {"/mode", "/ir/destination", "/ir/device", "/ir/commands/up"}) {
+    for (const auto& field :
+         {"/hide_app_buttons", "/mode", "/ir/destination", "/ir/device", "/ir/commands/up"}) {
         choice = saved;
         choice[Json::json_pointer(field)] = "script/invalid";
         reject(validate);
     }
     choice.erase("ir");
     reject(validate);
+}
+
+void testTvInput() {
+    auto doc = sample();
+    auto& action = doc["buttons"][0]["action"];
+    action = {{"action", "tv.input"}, {"value", "HDMI_2"}};
+    doc["device"] = "receiver";
+    const auto button = parse(doc).buttons[0];
+    check(button.action == Action::TvInput && button.value == "HDMI_2", "Use the TV port ID");
+    auto choice = Json::parse(R"({"profile":"pad","revision":1,"mode":"ip_first",
+        "ir":{"destination":"remote.closet","device":"AVR","commands":{"up":"Up"}}})");
+    choice["overrides"]["up"]["action"] = action;
+    for (const auto* role : {"receiver", "tv", "shield", "disc"})
+        validateSelections(Json{{role, choice}});
+    check(route(choice, button, true).transport == Transport::Api, "TV port available");
+    check(route(choice, button, false).transport == Transport::None, "No IR for a missing TV port");
+    choice["mode"] = "ir_only";
+    check(route(choice, button, true).transport == Transport::None, "No TV input in IR only");
+    action["value"] = "Living room";
+    reject([&] { parse(doc); });
+}
+
+void testTvWheelAndCaptions() {
+    auto doc = sample();
+    const auto choice = Json::parse(R"({"profile":"pad","revision":1,"mode":"ip_first",
+        "ir":{"destination":"remote.closet","device":"LG","commands":{"up":"Old"}}})");
+    for (const auto* key : {"wheel_up", "wheel_down", "tv_cc"}) {
+        doc["buttons"][0]["action"]["key"] = key;
+        const auto button = parse(doc).buttons[0];
+        check(route(choice, button, true).transport == Transport::Api, "TV control");
+        check(route(choice, button, false).transport == Transport::None, "No inherited IR command");
+    }
+    doc["device"] = "receiver";
+    reject([&] { parse(doc); });
+}
+
+void testShieldKeys() {
+    auto choice = Json::parse(R"({"profile":"pad","revision":1,"mode":"ip_first",
+        "ir":{"destination":"remote.closet","device":"Fixture","commands":{"menu":"Toggle"}}})");
+    auto& action = choice["overrides"]["menu"]["action"];
+    action = {{"action", "remote.key"}, {"key", "captions_toggle"}};
+    auto validate = [&] { validateSelections(Json{{"shield", choice}}); };
+    validate();
+    reject([&] { validateSelections(Json{{"tv", choice}}); });
+    for (const auto* key : {"subtitles_on", "subtitles_off", "KEYCODE_MENU", "power"}) {
+        action["key"] = key;
+        reject(validate);
+    }
+}
+
+void testReceiverControls() {
+    auto doc = sample();
+    auto& action = doc["buttons"][0]["action"];
+    auto choice = Json::parse(R"({"profile":"pad","revision":1,"mode":"ip_first",
+        "ir":{"destination":"remote.closet","device":"LG TV","commands":{"up":"Up"}}})");
+    auto validate = [&] {
+        choice["overrides"]["up"]["action"] = action;
+        validateSelections(Json{{"shield", choice}});
+    };
+    action = {{"action", "receiver.input"}, {"value", "BD"}};
+    choice["overrides"]["up"]["action"] = action;
+    for (const auto* role : {"receiver", "tv", "shield", "disc"})
+        validateSelections(Json{{role, choice}});
+    const auto source = parse(doc).buttons[0];
+    check(source.action == Action::ReceiverInput && source.value == "BD", "Distinct receiver input");
+    check(route(choice, source, true).transport == Transport::Api, "Select the main zone input");
+    check(route(choice, source, false).transport == Transport::None, "No inherited input IR");
+    choice["mode"] = "ir_only";
+    check(route(choice, source, true).transport == Transport::None, "No input in IR only");
+    action["zone"] = 2;
+    reject(validate);
+    for (const auto* invalid : {"HDMI_2", "TV;echo", "power"}) {
+        action = {{"action", "receiver.input"}, {"value", invalid}};
+        reject(validate);
+    }
+    choice["mode"] = "ip_first";
+    for (const auto* key : {"volume_up", "volume_down", "mute"}) {
+        action = {{"action", "receiver.volume"}, {"key", key}};
+        validate();
+        const auto button = parse(doc).buttons[0];
+        check(button.action == Action::ReceiverVolume && button.value == key, "Explicit receiver target");
+        check(route(choice, button, true).transport == Transport::Api, "Direct receiver control");
+        check(route(choice, button, false).transport == Transport::None, "No IR fallback on a reused key");
+    }
+    choice["mode"] = "ir_only";
+    check(route(choice, parse(doc).buttons[0], true).transport == Transport::None, "Respect IR-only mode");
+    action["zone"] = 2;
+    reject(validate);
+    action = {{"action", "receiver.volume"}, {"key", "power"}};
+    reject(validate);
+
+    choice["mode"] = "ip_first";
+    for (const auto* level : {"off", "low", "medium", "high", "auto"}) {
+        action = {{"action", "receiver.compression"}, {"value", level}};
+        validate();
+        const auto button = parse(doc).buttons[0];
+        check(button.action == Action::ReceiverCompression && button.value == level, "Fixed DRC level");
+        check(route(choice, button, true).transport == Transport::Api, "Direct compression control");
+        check(route(choice, button, false).transport == Transport::None, "No IR for compression");
+    }
+    choice["mode"] = "ir_only";
+    check(route(choice, parse(doc).buttons[0], true).transport == Transport::None, "No IR shortcut");
+    action["value"] = "toggle";
+    reject(validate);
+    action = {{"action", "receiver.compression"}, {"value", "medium"}, {"zone", 2}};
+    reject(validate);
+}
+
+void testSelection() {
+    auto choice = Json::parse(R"({
+        "profile":"pad","revision":1,"mode":"ip_first",
+        "ir":{"destination":"remote.wardrobe","device":"TV","commands":{"minus":"Quieter"}},
+        "overrides":{"minus":{"action":{"action":"remote.key","key":"volume_down"}},
+                     "ok":{"unavailable":"Unassigned"}}
+    })");
+    auto bind = [&] {
+        auto doc = sample();
+        validateSelections({{"tv", choice}});
+        bindSelection(doc, "tv", choice);
+        return parse(doc);
+    };
+    const auto resolved = bind();
+    check(resolved.buttons[1].action == Action::Unavailable && resolved.buttons[3].value == "volume_down",
+          "Both kinds of override replace the previous binding");
+    choice["ir"]["commands"]["absent"] = "Unknown";
+    reject(bind);
+    choice["ir"]["commands"].erase("absent");
+    choice["overrides"]["absent"] = {{"unavailable", "Unknown"}};
+    reject(bind);
+    choice.erase("overrides");
+    choice["revision"] = 2;
+    reject(bind);
+    choice["revision"] = 1;
+    choice["profile"] = "other";
+    reject(bind);
+    choice["profile"] = "pad";
+    auto doc = sample();
+    reject([&] { bindSelection(doc, "disc", choice); });
 }
 
 void testSchema() {
@@ -154,13 +331,6 @@ void testSchema() {
     }
     std::istringstream duplicate(R"({"a":1,"a":2})");
     reject([&] { readDocument(duplicate); });
-    auto doc = sample();
-    doc["buttons"][0]["action"] = {{"action", "receiver.input"}, {"value", "BD"}};
-    reject([&] { parse(doc); });
-    doc["device"] = "receiver";
-    check(parse(doc).buttons[0].action == Action::ReceiverInput, "Receiver input");
-    doc["buttons"][0]["action"]["value"] = "TV;echo";
-    reject([&] { parse(doc); });
 }
 } // namespace
 
@@ -169,7 +339,12 @@ int main() {
         testTaps();
         testPolygons();
         testSchema();
+        testSelection();
         testRoutes();
+        testTvInput();
+        testTvWheelAndCaptions();
+        testShieldKeys();
+        testReceiverControls();
         testIllustrations();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';

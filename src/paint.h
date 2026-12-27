@@ -1,8 +1,10 @@
 #pragma once
 #include "ui/theme.h"
+#include "ui/radial.h"
 #include "ui/content.h"
 #include <lvgl.h>
 #include <string>
+#include <vector>
 
 namespace puck {
 // The desktop tools outside the dial use the original palette.
@@ -11,12 +13,19 @@ constexpr Ink soft = defaultTheme.secondary, coral = defaultTheme.warning;
 
 std::string fitLine(const std::string& text, int width, const lv_font_t& font, int spacing = 0);
 
+// Allowed picture origins and vertical pixels per clockwise detent.
+struct PanRange {
+    int minLeft, maxLeft, minTop, maxTop, step;
+};
+
 // Optional alternative to a live LVGL layer. Coordinates and text are already fitted.
 struct Drawing {
     virtual void box(int x, int y, int w, int h, int radius, Ink fill, std::optional<Ink> edge) = 0;
     virtual void arc(int x, int y, int radius, int width, int start, int end, Ink color) = 0;
     virtual void text(int x, int y, int width, const std::string&, int height, Ink, lv_text_align_t,
                       int spacing) = 0;
+    virtual void handset(int x, int y, int width, int height, const std::string& role,
+                         const std::vector<ui::Point>& outline, Ink color, PanRange pan) = 0;
     // A vector client can move these rows and the thumb during a drag.
     virtual void thumb(int x, int y, int w, int h, int travel, Ink fill) = 0;
     virtual void list(int x, int y, int w, int h, int position, int limit) = 0;

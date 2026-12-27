@@ -3,8 +3,8 @@
   "volume_ceiling_db": null,
   "remotes": {
     "receiver": { "profile": "denon-rc1262", "revision": 1, "mode": "ip_only" },
-    "tv": { "profile": "lg-ai-mr26ga-us", "revision": 1, "mode": "ip_only" },
-    "shield": { "profile": "shield-2019", "revision": 1, "mode": "ip_only" }
+    "tv": { "profile": "lg-ai-mr26ga-us", "revision": 1, "mode": "ip_only", "hide_app_buttons": true },
+    "shield": { "profile": "shield-2019", "revision": 1, "mode": "ip_only", "hide_app_buttons": true }
   },
   "switches": {
     "sub_a": { "label": "Plug A", "via": "home_assistant", "feedback": "state" },

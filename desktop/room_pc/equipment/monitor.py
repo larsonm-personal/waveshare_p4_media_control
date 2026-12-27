@@ -5,6 +5,8 @@ import math
 import time
 from dataclasses import dataclass, field
 
+from . import heos
+
 FRESH_SECONDS = 30
 WATCH_SECONDS = 10 * 60
 ATTEMPTS = 3
@@ -35,11 +37,20 @@ class RoomWatch:
 
     def start(self, wifi, *, continuous=False):
         if self.wifi:
-            return
+            return False
         self.wifi = wifi
         self.deadline = None if continuous else time.monotonic() + WATCH_SECONDS
         self.message = ""
         self.poll()
+        return True
+
+    def finish_recording(self, *, discard=False):
+        if self.recording:
+            self.recording.finished = True
+        if reader := self.tasks.get("heos"):
+            reader.cancel()
+        if discard:
+            self.recording = None
 
     def poll(self):
         self.next_poll = time.monotonic() + 3
@@ -59,7 +70,7 @@ class RoomWatch:
         capture = self.recording if name == "denon" else None
         if failures >= ATTEMPTS:
             if capture:
-                capture.finished = True  # The rest of the room may still be polling.
+                self.finish_recording()  # The rest of the room may still be polling.
             return
         self.tasks[name] = asyncio.create_task(self._refresh(name, failures + 1, capture))
 
@@ -69,12 +80,16 @@ class RoomWatch:
         # A skipped poll or a result from before Start must never become a new reading.
         if sample is not None and capture and capture is self.recording:
             capture.observe(started, sample)
+            if capture.finished:
+                self.finish_recording()
+            elif capture.heos_host and len(capture.samples) == 1:
+                self.tasks["heos"] = asyncio.create_task(heos.record(capture))
 
     async def check(self, wifi):
         if not self.wifi:
             return
         if wifi != self.wifi:
-            await self.stop("Watch stopped. Check your home Wi-Fi.")
+            await self.stop("Updates stopped. Reconnect to your home Wi-Fi, then choose Resume updates.")
             self.equipment.last.clear()
         elif self.deadline is not None and time.monotonic() >= self.deadline:
             await self.stop("Watch finished after 10 minutes.")
@@ -102,6 +117,8 @@ class RoomWatch:
         self.wifi, self.tasks, self.message = None, {}, message
         for task in tasks.values():
             task.cancel()
+        if reader := self.equipment.cast.stop():
+            tasks["cast"] = reader
         await asyncio.gather(*tasks.values(), return_exceptions=True)
 
     def status(self):

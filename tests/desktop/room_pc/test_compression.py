@@ -58,6 +58,25 @@ class CompressionTests(RoomTest):
         self.dial.current = None
         await self.refresh()
 
+    async def test_favorites_owns_its_compression_picker(self):
+        pages = self.dial.settings["pages"]
+        pages["home"]["right"] = {"action": "page.open", "page": "favorites"}
+        pages["favorites"]["top"] = {"device": "denon", "action": "compression", "choose": True}
+        self.dial.drive.write("pages", pages)
+        self.dial.current = None
+        await self.refresh()
+        await self.tap()
+        self.assertEqual(self.dial.page, "favorites")
+        await self.tap(233, 55, physical=True)
+        self.assertEqual(self.dial.page, "choices")
+        await self.tap(233, 411)
+        self.assertEqual(self.dial.page, "favorites")
+        self.assertEqual(self.peer.writes, [])
+        await self.tap(233, 55)
+        await self.tap(233, 263, physical=True)
+        self.assertEqual(self.dial.page, "favorites")
+        self.assertEqual([path for path, _ in self.peer.writes], [MEDIUM])
+
     async def test_shortcut_and_button_share_the_receiver_worker(self):
         pages = self.dial.settings["pages"]
         pages["shortcuts"] = [
@@ -286,6 +305,21 @@ class CompressionTests(RoomTest):
         await self.tap()
         self.assertEqual(len(self.peer.writes), 2)
         self.assertIn("Receiver changed", self.log())
+
+    async def test_wifi_loss_during_compression_stops_the_readback(self):
+        receive = controls.receiver
+
+        async def disconnect(*args):
+            reply = await receive(*args)
+            await self.room.monitor.check(None)
+            return reply
+
+        with patch.object(controls, "receiver", side_effect=disconnect) as command:
+            await self.tap()
+        self.assertEqual([path for path, _ in self.peer.writes], [MEDIUM])
+        self.assertEqual(command.await_count, 1)
+        self.assertNotIn("denon", self.room.devices.last)
+        self.assertIsNone(self.dial.check_at)
 
     async def test_retry_budget_and_source_guard(self):
         self.peer.stuck = True

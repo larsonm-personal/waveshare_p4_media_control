@@ -376,7 +376,7 @@ dependencies:
       require: private
       version: '>=5.1'
     source:
-      registry_url: https://components.espressif.com
+      registry_url: https://components.espressif.com/
       type: service
     version: 1.4.0
   idf:
@@ -421,10 +421,11 @@ direct_dependencies:
 - espressif/esp_codec_dev
 - espressif/esp_lcd_co5300
 - espressif/esp_lvgl_adapter
+- espressif/zlib
 - idf
 - lvgl/lvgl
 - waveshare/esp_lcd_touch_cst9217
 - waveshare/waveshare_boards
-manifest_hash: 2cb5b6aed1a9d54fe8e28ba9b1fdc16b6a4185f44010649c5afce965a4c6fa09
+manifest_hash: 129227e099695b083b008e429081ffe3fd1b4a3bb432e7c18fafa3c297e87bf0
 target: esp32p4
 version: 3.0.0

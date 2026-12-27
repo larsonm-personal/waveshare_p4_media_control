@@ -6,16 +6,17 @@ import hmac
 import json
 import os
 import time
+from functools import partial
 
 from aiohttp import web
 
 from .addresses import address
 from .emulator import denon_review
 from .emulator.wheel import LiveDial, input_event
-from .equipment import controls, denon, discovery, enrollment
+from .equipment import controls, denon, discovery, enrollment, heos
 from .equipment.devices import Equipment
 from .equipment.dial_pairing import DialPairing
-from .equipment.handsets import api_keys, infrared
+from .equipment.handsets import api_keys, handset_sender, infrared, ir_catalog, tv_inputs
 from .equipment.monitor import RoomWatch
 from .equipment.recording import DenonRecording
 from .equipment.scenes import drive_scene
@@ -25,6 +26,7 @@ from .paths import SIM
 from .portal import COOKIE, Portal, failure
 from .storage import handsets
 from .storage.profile import Profile
+from .storage.remote_views import valid_view
 
 
 class Room:
@@ -94,6 +96,7 @@ class Room:
             "codeUpdate": self.code_update,
             "readings": readings,
             "watch": self.monitor.status(),
+            "cast": {"active": bool(self.devices.cast.task), "message": self.devices.cast.message},
             "checked": {k: v.checked for k, v in self.devices.last.items()},
         }
         if self.enable_simulator:
@@ -143,6 +146,67 @@ class Room:
             return None
         return self.monitor.wifi
 
+    def cast_route(self):
+        # Let the P4 identify the player. Bind the optional reader to the same
+        # physical subscriptions and observed inputs for the whole watch.
+        dial = self.dial
+        devices = self.devices
+        wifi = self.active_wifi()
+        if (
+            not wifi
+            or not dial
+            or not dial.current
+            or not dial.current.get("castReady")
+            or not devices.shield
+        ):
+            return None
+        seen = devices.device_readings()
+        zone = seen.get("denon", {})
+        shield = seen.get("shield", {})
+        tv = seen.get("tv", {})
+        if (
+            not zone.get("on")
+            or not zone.get("input")
+            or not shield.get("on")
+            or not shield.get("app_id")
+            or shield.get("revision") != devices.shield.revision
+            or seen.get("expired_inputs")
+            or devices.pairing.pending
+        ):
+            return None
+        return (
+            wifi,
+            dial.watch_revision,
+            dial.last_scene_run,
+            zone["input"],
+            devices.shield,
+            devices.shield.revision,
+            devices.tv,
+            tv.get("on"),
+            tv.get("input_id"),
+            tv.get("app_id"),
+        )
+
+    async def watch_cast(self, form, local, owner):
+        watch = self.devices.cast
+        if form == {"action": "stop"}:
+            watch.stop()
+        elif form == {"action": "start"}:
+            record = self.profile.data.get("shield")
+            wifi = self.active_wifi()
+            if (
+                not wifi
+                or not self.devices.linked("shield", record)
+                or not self.dial
+                or not self.dial.controls_current(self.devices.device_readings())
+                or not self.dial.current.get("castReady")
+            ):
+                return failure("Select the paired Shield and wait for a current app and receiver input.", 409)
+            watch.start(address(record["host"], wifi.network), self.cast_route)
+        else:
+            return failure("Choose Start or Stop for Cast.")
+        return await self.live_state(local, owner=owner)
+
     async def start_live(self, manual=False):
         if not self.dial:
             return
@@ -157,7 +221,8 @@ class Room:
             self.monitor.message = str(error)
             return
         self.wifi_checked = time.monotonic()
-        self.monitor.start(wifi, continuous=True)
+        if self.monitor.start(wifi, continuous=True):
+            self.dial.watch_started()
 
     async def reload_settings(self):
         # Validate the entire candidate before disturbing the running room.
@@ -194,31 +259,60 @@ class Room:
         self.dial = dial
         await self.start_live(manual=True)
 
+    async def remote_position(self, form, owner):
+        dial = self.dial
+        role = form.get("role")
+        if not isinstance(role, str) or not valid_view(form.get("view")):
+            return failure("Invalid remote view.")
+        if not dial or not dial.board.remotes:
+            return failure("Choose a handset in Remote layouts first.")
+        async with dial.lock:
+            if (
+                dial is not self.dial
+                or role not in dial.settings["remotes"]
+                or form.get("revision") != handsets.revision(dial)
+            ):
+                return failure("Remote changed. Reopen Full remotes.", 409)
+            await dial.set_view(role, form["view"], self.devices.readings())
+        return await self.live_state(owner is None, owner=owner)
+
     async def remote_settings(self, form, owner):
         self.check_pairing_access(owner)
         dial = self.dial
         if not dial or dial.lock.locked():
             return failure("Wait for the dial to be ready.", 409)
-        previous = dial.settings.get("remotes", {})
+        previous = handsets.selection(dial.settings)
         if not form:
-            return web.json_response(handsets.menu(dial.handsets, previous))
-        if set(form) != {"previous", "selected"} or form["previous"] != previous:
+            menu = handsets.menu(dial.handsets, previous)
+            menu["tv_inputs"] = tv_inputs(self.devices)
+            return web.json_response(menu)
+        if set(form) - {"restore"} != {"previous", "selected"} or form["previous"] != previous:
             return failure("The remote selections changed. Reopen the editor and try again.", 409)
         if dial.pending_scene or dial.recheck:
             return failure("Wait for the room change to finish.", 409)
         async with dial.lock:
-            choices = form["selected"]
+            selected = form["selected"]
+            if not isinstance(selected, dict) or set(selected) != set(previous):
+                return failure("Choose the remote layouts and button size.")
+            choices = selected["remotes"]
             if not isinstance(choices, dict):
                 return failure("Choose a profile for each remote or leave it off.")
-            artwork = dial.prepare_remotes(choices)
-            dial.drive.write("remotes", choices)
+            restore = form.get("restore", {})
+            if not isinstance(restore, dict):
+                return failure("Choose the handsets to restore.")
+            # Keypad commands and zoom settings live outside the artwork partition.
             previous_artwork = dial.board.remotes
+            repack = choices != previous["remotes"] or bool(restore)
+            artwork = dial.prepare_remotes(choices, restore) if repack else previous_artwork
+            with handsets.restore_files(dial.handsets, choices, restore):
+                dial.drive.write_remotes(selected)
+            if repack:
+                dial.remember_remotes(artwork)
             if artwork != previous_artwork:
                 await dial.board.close()
                 dial.board.remotes = artwork
-            if artwork != previous_artwork or previous != choices:
+            if artwork != previous_artwork or previous != selected:
                 dial.links_changed()
-            dial.remote_error = ""
         return await self.live_state(owner is None, owner=owner)
 
     def volume_limit(self):
@@ -253,7 +347,15 @@ class Room:
         settings = self.dial.settings
         assignments = [self.profile.data.get(k) for k in self.devices.locks]
         snapshot = json.dumps(
-            [settings["pages"], settings["scenes"], settings.get("properties"), assignments], sort_keys=True
+            [
+                settings["pages"],
+                settings["scenes"],
+                settings.get("properties"),
+                settings.get("remotes"),
+                handsets.revision(self.dial),
+                assignments,
+            ],
+            sort_keys=True,
         )
         return hmac.digest(self.portal.ticket.encode(), snapshot.encode(), "sha256").hex()
 
@@ -261,26 +363,33 @@ class Room:
         capture = self.monitor.recording
         if capture and capture.owner != owner:
             return failure("Another session owns this recording.", 409)
-        if form == {"action": "start"}:
+        if form in ({"action": "start"}, {"action": "start-heos"}):
             if capture:
                 return failure("Discard the previous recording before starting another.", 409)
-            if not self.active_wifi() or not self.profile.data.get("denon"):
+            wifi = self.active_wifi()
+            record = self.profile.data.get("denon")
+            if not wifi or not self.devices.linked("denon", record):
                 return failure("Connect the Denon and resume room updates first.", 409)
-            capture = self.monitor.recording = DenonRecording(owner)
+            host = None
+            if form["action"] == "start-heos":
+                if not heos.PYTHON.is_file():
+                    return failure("Set up the optional HEOS reader first.", 409)
+                host = address(record["host"], wifi.network)
+            capture = self.monitor.recording = DenonRecording(owner, host)
         elif not capture:
             return failure("Start a Denon recording first.", 409)
         elif form == {"action": "discard"}:
-            self.monitor.recording = None
+            self.monitor.finish_recording(discard=True)
             return web.json_response({})
         elif form == {"action": "finish"}:
-            capture.finished = True
+            self.monitor.finish_recording()
         elif form in ({"action": "download"}, {"action": "review"}):
             if capture.status(owner)["phase"] != "ready":
                 return failure("Finish a recording with at least one active reading first.", 409)
             if self.review_lock.locked():
                 return failure("A receiver download is already in progress.", 409)
             async with self.review_lock:
-                text = await denon.recording(capture.samples)
+                text = capture.export(await denon.recording(capture.samples))
                 if form["action"] == "review":
                     text = await denon_review.offline_review(text)
             if self.monitor.recording is not capture:
@@ -337,6 +446,8 @@ class Room:
                 ):
                     return failure("Send a button layout up to 16 KiB.")
                 request = {"draft": draft, "preview": form["action"] == "preview"}
+                if request["preview"]:
+                    request["network"] = dial.network
 
             await dial.sync(self.devices.readings())
             result = await dial.board.request({"editor": request, "wheel": dial.settings})
@@ -361,6 +472,9 @@ class Room:
         dial = self.dial
         event = input_event(form, local)
         version = form.get("version")
+        # Keep this tap on its original connection, even if Wi-Fi returns
+        # while the picker is waiting for the dial or the P4 is drawing.
+        wifi = self.active_wifi()
         # A picker tap can wait for the current panel read or firmware poll.
         # Recheck the displayed controls after acquiring the dial.
         if not dial or (dial.lock.locked() and not dial.picker_touch(event)):
@@ -378,30 +492,50 @@ class Room:
                 "usage" in event or "shortcut" in event or event.get("guide")
             ) and self.devices.pairing.pending:
                 return failure("Finish pairing before using the keyboard.", 409)
-            if "handset" in event:
+            roles = dial.settings.get("remotes", {})
+            on_panel = dial.panel_role and ("gesture" in event or "physical" in event)
+            if "handset" in event or on_panel:
+                role = dial.panel_role if on_panel else event["handset"]
                 if (
-                    form.get("revision") != handsets.revision(dial)
+                    (not on_panel and form.get("revision") != handsets.revision(dial))
                     or not dial.board.remotes
-                    or event["handset"] not in dial.settings.get("remotes", {})
+                    or role not in roles
                 ):
                     return failure("Remote changed. Reopen Full remotes.", 409)
-                if (
+                roles = (role,)
+                if on_panel:
+                    event["panel_role"] = role
+            elif "shortcut" not in event and not (
+                dial.page in ("home", "favorites")
+                and event.get("gesture", event.get("physical", "")).startswith("touch ")
+            ):
+                roles = ()
+
+            # Only firmware knows the target of a saved binding. Capture the
+            # same pre-press state for each possible target before the exchange.
+            dispatch = partial(self.dispatch, wifi)
+            senders = {}
+            if roles and dial.board.remotes:
+                busy = (
                     self.devices.pairing.pending
                     or dial.pending_scene
                     or dial.check_at
                     or (self.scene_write and not self.scene_write.done())
-                ):
+                )
+                if not busy:
+                    event["api_keys"] = api_keys(self.devices, roles, readings)
+                    senders = {role: handset_sender(self.devices, role, dispatch, dial) for role in roles}
+                elif "handset" in event:
                     return failure("Wait for the room change to finish.", 409)
-                event["api_keys"] = api_keys(self.devices, event["handset"], readings)
+                # Local controls still work. No capabilities means no key delivery.
             links = self.profile.data
-            wifi = self.monitor.wifi
             previous = dial.pending_scene
-            message = await dial.apply(readings, event, self.dispatch)
+            message = await dial.apply(readings, event, dispatch, senders)
             if previous != dial.pending_scene:
                 if self.scene_task:
                     self.scene_task.cancel()
                 if dial.pending_scene:
-                    self.scene_task = asyncio.create_task(drive_scene(self, dial, dial.pending_scene))
+                    self.scene_task = asyncio.create_task(drive_scene(self, dial, dial.pending_scene, wifi))
             setup = self.dial_pairing.handle(dial.pair_request, owner) if dial.pair_request else None
             if dial.check_at:
                 self.retry_link = (wifi, links.get(dial.check_device))
@@ -410,32 +544,36 @@ class Room:
             input_version = dial.input_version
         return await self.live_state(local, message, owner, input_version=input_version, setup_device=setup)
 
-    async def dispatch(self, action, shown):
+    async def dispatch(self, wifi, action, shown):
+        # A link can change while waiting for a device lock or a write reply.
+        # Adapters call this again before a follow-up request or publication.
+        def require_wifi():
+            if not wifi or wifi is not self.active_wifi():
+                raise Problem("Refresh the room before using the controls.")
+            return wifi
+
         if action["device"] == "home_assistant" and action["key"] == "activate_scene":
             # The P4 marks lighting busy until it receives the single result.
             self.lighting_task = asyncio.create_task(
-                self.activate_lighting(self.dial, self.dial.link_revision, action["target"])
+                self.activate_lighting(self.dial, self.dial.link_revision, require_wifi, action["target"])
             )
             return "Requested lighting scene."
         if action["device"] == "denon" and action["key"] in controls.LEVEL_KEYS:
+            require_wifi()
             # A slow format poll can yield. Never queue motion behind a manual check.
             await self.monitor.cancel_poll("denon")
             if self.devices.locks["denon"].locked():
                 raise Problem("The receiver is busy. Try again.")
-        wifi = self.active_wifi()
-        if not wifi:
-            raise Problem("Refresh the room before using the controls.")
         if action["device"] == "home_assistant" and action["key"] == "infrared":
-            return await infrared(self.devices, wifi, action)
-        return await controls.send(self.devices, wifi, action, shown)
+            return await infrared(self.devices, require_wifi(), action)
+        return await controls.send(self.devices, require_wifi, action, shown)
 
-    async def activate_lighting(self, dial, revision, role):
+    async def activate_lighting(self, dial, revision, require_wifi, role):
         if dial is not self.dial or dial.link_revision != revision:
             return
         result = "refused"
-        if wifi := self.active_wifi():
-            with contextlib.suppress(Problem, ValueError, OSError):
-                result = await controls.lighting(self.devices, wifi, role)
+        with contextlib.suppress(Problem, ValueError, OSError):
+            result = await controls.lighting(self.devices, require_wifi(), role)
         async with dial.lock:
             if (
                 dial is self.dial
@@ -472,11 +610,12 @@ class Room:
                 event = {"retry": True, "readings": seen}
                 if not linked and device == "home_assistant":
                     event["accessory"] = "blocked"
+                dispatch = partial(self.dispatch, wifi)
                 try:
                     if linked and dial.recheck:
-                        await dial.accessory(seen, dial.recheck, self.dispatch)
+                        await dial.accessory(seen, dial.recheck, dispatch)
                     else:
-                        await dial.apply(seen, event, self.dispatch)
+                        await dial.apply(seen, event, dispatch)
                 except SettingsError:
                     return  # Never replay an action on a restarted P4.
 
@@ -538,6 +677,8 @@ class Room:
         if request.method != "POST":
             return failure("Use POST.", 405)
         form = await request.json()
+        if action == "remote-position":
+            return await self.remote_position(form, owner)
         if action == "remote-view":
             if not self.dial or not self.dial.board.remotes:
                 return failure("Choose a handset in Remote layouts first.")
@@ -546,6 +687,8 @@ class Room:
             return await self.buttons(form)
         if action == "input":
             return await self.input(form, local, owner)
+        if action == "cast":
+            return await self.watch_cast(form, local, owner)
         if action == "denon-recording":
             return await self.receiver_recording(form, owner)
         if action in ("scene-inputs", "denon-audio"):
@@ -574,15 +717,28 @@ class Room:
             "volume-limit",
             "remote-settings",
             "ir-destinations",
+            "ir-commands",
             "cancel-pairing",
         )
         if not local and not (pairing and owner and owner == self.lan.pairing_owner):
             return failure("This operation needs local access or an active pairing session.", 403)
-        if action == "ir-destinations":
+        if action in ("ir-destinations", "ir-commands"):
             self.check_pairing_access(owner)
-            targets = await infrared(self.devices, self.active_wifi())
+            emitter = None
+            if action == "ir-commands":
+                if (
+                    not isinstance(form, dict)
+                    or set(form) != {"entity_id"}
+                    or not isinstance(form["entity_id"], str)
+                ):
+                    return failure("Choose one IR emitter.")
+                emitter = form["entity_id"]
+            account = self.profile.data.get("home_assistant")
+            result = await ir_catalog(self.devices, self.active_wifi(), emitter)
             self.check_pairing_access(owner)
-            return web.json_response(targets)
+            if account is not self.profile.data.get("home_assistant"):
+                return failure("Home Assistant changed. Read the IR list again.", 409)
+            return web.json_response(result)
         if action == "remote-settings":
             return await self.remote_settings(form, owner)
         if action == "volume-limit":
@@ -596,6 +752,10 @@ class Room:
             return await self.buttons()
         if action == "state":
             return await self.live_state(local, owner=owner)
+        if action == "scene-history":
+            if not self.dial or not self.dial.history.events:
+                return failure("Select a scene before saving a report.", 409)
+            return web.json_response(self.dial.history.report())
         if local and action == "panel" and self.dial:
             return web.Response(body=await self.dial.panel(), content_type="application/octet-stream")
         if self.enable_simulator and action == "observed":
@@ -646,7 +806,7 @@ class Room:
         async with dial.lock if dial else contextlib.nullcontext():
             try:
                 await self.devices.link("denon", form, wifi, owner, check_pairing)
-                self.monitor.recording = None
+                self.monitor.finish_recording(discard=True)
             finally:
                 if dial and previous != self.volume_limit():
                     dial.links_changed()
@@ -700,7 +860,7 @@ class Room:
                 async with self.devices.locks[name]:
                     self.profile.set(name, {})
                     if name == "denon":
-                        self.monitor.recording = None
+                        self.monitor.finish_recording(discard=True)
                     self.devices.blocked.discard(name)
                     self.devices.last.pop(name, None)
             finally:
@@ -724,7 +884,7 @@ class Room:
                     await probe.close()
                 capture = self.monitor.recording
                 if capture and capture.owner is not None and capture.owner not in self.lan.sessions:
-                    self.monitor.recording = None
+                    self.monitor.finish_recording(discard=True)
                 # Feed changes to the panel even with no browser connected.
                 # A stopped board reboots on a fresh browser read, never on input.
                 dial = self.dial

@@ -49,6 +49,7 @@ function physical(gesture) {
     const [x, y, u, v] = args.map(Number);
     if (verb === "turn" && args.length === 1 && Number.isInteger(x) && Math.abs(x) <= 6) {
         board.turn(x);
+        board.advance(210);
     } else if (
         verb === "touch" &&
         args.length === 4 &&
@@ -58,7 +59,16 @@ function physical(gesture) {
         if (x !== u || y !== v) board.pointer({ x: u, y: v });
         board.pointer(null);
     } else throw Error("Invalid physical input");
-    board.advance(210);
+    // Wait for the actual touch reports. A normal tap needs only two, while
+    // a drag or a slow display refresh can hold up the release.
+    if (verb === "touch") {
+        const deadline = chip.emulated_us() + 2000000;
+        while (board.queue.length || board.touch.unread) {
+            if (chip.emulated_us() > deadline) throw Error("Touch controller did not release");
+            board.advance(8);
+        }
+        board.advance(12);
+    }
 }
 
 // Keep the board clock moving between host transactions. Limit catch-up

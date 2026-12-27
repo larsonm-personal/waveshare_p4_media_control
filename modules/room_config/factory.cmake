@@ -1,6 +1,7 @@
 # Embed the same public documents as the native dial compiler.
 include("${CMAKE_CURRENT_LIST_DIR}/page_sources.cmake")
-set(default_dir "${CMAKE_CURRENT_LIST_DIR}/../../src/defaults")
+# Use the same absolute path as the portable Settings layout in Ninja's dependency list.
+get_filename_component(default_dir "${CMAKE_CURRENT_LIST_DIR}/../../src/defaults" ABSOLUTE)
 wheel_sources("${default_dir}" factory_inputs)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${factory_inputs})
 foreach(section room scenes display)

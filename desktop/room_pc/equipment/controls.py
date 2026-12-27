@@ -9,25 +9,29 @@ from ..errors import Problem, Unauthorized
 from . import home_assistant as ha
 from . import shield
 from .denon import MainZone, main_zone, receiver
+from .handsets import infrared
+from .lg import tv_reading
 from .monitor import Sample
 
 LEVEL_KEYS = ("volume", "mute", "level_read")
 
 
-async def check_player_input(devices, wifi, shown):
+async def check_player_input(devices, require_wifi, shown, action):
     """Confirm the input the P4 used. Never redirect an old press to the new player."""
+    tv = devices.tv
     record = devices.profile.data.get("denon")
     expected = shown.get("denon", {}).get("input")
     if not expected or not shown["denon"].get("on") or not devices.linked("denon", record):
         raise Problem("Check the Denon input before using the player.")
-    host = address(record["host"], wifi.network)
     try:
         # Include time waiting for a background poll. Never use that poll as the check.
         async with asyncio.timeout(1), devices.locks["denon"]:
             if not devices.linked("denon", record) or devices.readings().get("denon") != shown["denon"]:
                 raise Problem("The receiver changed. Try again.")
             previous = devices.last["denon"]
+            host = address(record["host"], require_wifi().network)
             zone = await main_zone(host, record["model"])
+            require_wifi()
             if devices.last.get("denon") is not previous or not devices.linked("denon", record):
                 raise Problem("The receiver connection changed. Try again.")
             devices.last["denon"] = MainZone(zone, previous)
@@ -35,27 +39,45 @@ async def check_player_input(devices, wifi, shown):
         raise Problem("Denon input check timed out. No key sent.") from None
     if not zone.get("on") or zone.get("input") != expected:
         raise Problem("Denon input changed or receiver is off. No key sent.")
+    current = devices.readings()
+    tv_changed = action.get("check_tv_input") and (
+        devices.tv is not tv or "tv" in current.get("expired_inputs", {})
+    )
+    if devices.pairing.pending or tv_changed or current.get("tv") != shown.get("tv"):
+        raise Problem("Player selection changed or pairing is in progress. Try again.")
 
 
-async def send(devices, wifi, action, shown):
+async def send(devices, require_wifi, action, shown):
     device = action["device"]
     key = action["key"]
-    if device == "home_assistant" and wifi:
-        return await accessory(devices, wifi, action)
-    if device not in ("denon", "tv", "shield") or not wifi:
+    if device == "home_assistant":
+        return await accessory(devices, require_wifi, action)
+    if device in ("roku", "disc") and action.get("routed") and shown.get("ir_ready"):
+        account = devices.profile.data.get("home_assistant")
+        await check_player_input(devices, require_wifi, shown, action)
+        if not devices.linked("home_assistant", account):
+            raise Problem("Home Assistant changed. No key sent.")
+        return await infrared(devices, require_wifi(), action)
+    if device not in ("denon", "tv", "shield"):
         raise Problem("Reconnect to the room and refresh before using the remote.")
     record = devices.profile.data.get(device)
     if not record or not shown.get(device, {}).get("on"):
         raise Problem("Connect this device and turn it on first.")
-    host = address(record["host"], wifi.network)
+    host = address(record["host"], require_wifi().network)
     if action.get("routed"):
-        await check_player_input(devices, wifi, shown)
-        if devices.pairing.pending or devices.readings().get("tv") != shown.get("tv"):
-            raise Problem("Player selection changed or pairing is in progress. Try again.")
+        await check_player_input(devices, require_wifi, shown, action)
     if devices.readings().get(device) != shown[device]:
         raise Problem("The device changed. Try again.")
     if device == "tv":
-        if not devices.tv or not await devices.tv.press(key):
+        tv = devices.tv
+        if tv and key == "input" and "input" in action:
+            delivery = await tv.select_input(action["input"])
+            if tv is not devices.tv:
+                return {"delivery": "uncertain"}
+            if delivery in ("confirmed", "unchanged"):
+                devices.last["tv"] = Sample(tv_reading(tv.snapshot()))
+            return {"delivery": delivery}
+        if not tv or not await tv.press(key):
             raise Problem("Connect the TV to use its remote.")
         return "Sent to LG TV."
     if device == "shield":
@@ -65,6 +87,7 @@ async def send(devices, wifi, action, shown):
 
     async with asyncio.timeout(5):
         async with devices.locks["denon"]:
+            require_wifi()
             if (
                 record is not devices.profile.data.get("denon")
                 or devices.readings().get("denon") != shown["denon"]
@@ -77,16 +100,23 @@ async def send(devices, wifi, action, shown):
                 except (Problem, OSError, TimeoutError, asyncio.CancelledError):
                     devices.last.pop("denon", None)
                     raise
+                require_wifi()
                 previous = devices.last.pop("denon", None)
                 if "zone" in result:
                     devices.last["denon"] = MainZone(result["zone"], previous)
                 return {"level_result": result["level_result"], "readings": devices.readings()}
             result = await receiver(host, record["model"], command)
-            if key == "input":
-                devices.last.pop("denon", None)
+            if key == "menu":
+                # A press has no decoder readback. Keep the displayed sample until
+                # the next poll. Each new press rechecks the main zone before sending.
                 return result
+            require_wifi()
             devices.last.pop("denon", None)
-            devices.last["denon"] = Sample(await receiver(host, record["model"]))
+            if key == "input":
+                return result
+            reading = await receiver(host, record["model"])
+            require_wifi()
+            devices.last["denon"] = Sample(reading)
             if key == "compression":
                 # Include a fresh read even when the receiver lost the write reply.
                 return {"delivery": result["delivery"], "readings": devices.readings()}
@@ -109,7 +139,7 @@ async def lighting(devices, wifi, role):
     return "accepted" if delivery == "sent" else "uncertain"
 
 
-async def accessory(devices, wifi, action):
+async def accessory(devices, require_wifi, action):
     """Resolve only a firmware-approved role. The board owns comparison, timing and retries."""
     name = "home_assistant"
     role = action["target"]
@@ -118,9 +148,10 @@ async def accessory(devices, wifi, action):
     def require_link():
         if not devices.linked(name, account):
             raise Problem("Check the Home Assistant connection.")
+        return require_wifi()
 
     async with devices.locks[name]:
-        require_link()
+        wifi = require_link()
         links = account["switches"]
         entity = links.get(role, {}).get("entity_id")
         if (
@@ -138,6 +169,7 @@ async def accessory(devices, wifi, action):
                 require_link()
             states = await ha.request(read_entities(url, token, [entity]))
         except Unauthorized as error:
+            require_link()
             devices.reject(name, account, error)
             raise
         except (Problem, TimeoutError, OSError, ValueError):

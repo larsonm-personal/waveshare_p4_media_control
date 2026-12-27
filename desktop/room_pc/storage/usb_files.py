@@ -213,9 +213,30 @@ class UsbFiles:
                     and result["files"][name] != self.rendered[name]
                 ]
             else:
-                names = ["room.jsonc" if section in ("volume_ceiling_db", "remotes") else section + ".jsonc"]
+                names = [
+                    "room.jsonc"
+                    if section in ("volume_ceiling_db", "remotes", "roku_ir")
+                    else section + ".jsonc"
+                ]
 
-        # Check the entire edit before replacing the first page.
+        self._save(result, names)
+
+    def write_remotes(self, selected):
+        """Validate the complete edit and keep comments on untouched files."""
+        display = {**self.settings["display"], "remote_min_button_px": selected["remote_min_button_px"]}
+        wheel = {**self.settings, "remotes": selected["remotes"], "display": display}
+        if selected["roku_ir"] is None:
+            wheel.pop("roku_ir", None)
+        else:
+            wheel["roku_ir"] = selected["roku_ir"]
+        result = convert({}, self.account, wheel)
+        names = [
+            name for name in ("room.jsonc", "display.jsonc") if result["files"][name] != self.rendered[name]
+        ]
+        self._save(result, names)
+
+    def _save(self, result, names):
+        # Check the entire edit before replacing the first file.
         for name in names:
             path = self.directory / name
             if not path.is_file() or path.read_bytes() != self.original[name]:

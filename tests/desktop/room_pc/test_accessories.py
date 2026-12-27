@@ -222,6 +222,22 @@ class AccessoryTests(HomeAssistantTest):
         await self.tap()
         self.assertEqual(len(self.peer.requests), count)
 
+    async def test_wifi_loss_during_write_does_not_start_a_followup_read(self):
+        self.peer.release.clear()
+        tap = asyncio.create_task(self.tap())
+        try:
+            await asyncio.wait_for(self.peer.received.wait(), 10)
+            await self.room.monitor.check(None)
+        finally:
+            self.peer.release.set()
+            await tap
+        # The switch accepted the request, but the previous link cannot
+        # supply confirmation or start another authenticated request.
+        self.assertEqual(len(self.peer.writes()), 1)
+        self.assertEqual(self.peer.requests[-1], self.peer.writes()[0])
+        self.assertNotIn("home_assistant", self.room.devices.last)
+        self.assertIsNone(self.dial.check_at)
+
     async def test_accepted_switch_needs_fresh_feedback_before_retry(self):
         self.peer.stuck = True
         await self.tap()
@@ -329,6 +345,75 @@ class LightingTests(HomeAssistantTest):
             self.public(response.text)
         self.assertEqual(self.peer.writes(), [])
         self.peer.requests.clear()
+
+    async def test_movie_favorites_from_live_files(self):
+        await self.api("assign", origin=self.origin, switches=SUBS, lighting_scenes=self.scene)
+        await self.dial.board.close()
+        self.peer.requests.clear()
+        folder = self.profile.usb / "pages"
+        pages = self.dial.settings["pages"]
+        launch = {"action": "page.open", "page": "favorites"}
+        pages["home"]["right"] = launch
+        pages["shortcuts"] = [{"mods": ["ctrl"], "key": "f", "bind": launch}]
+        panel = pages["favorites"]
+        panel["captions"]["title"] = "Movie controls"
+        panel["top"] = {"device": "denon", "action": "compression", "choose": True, "label": "Sound"}
+        panel["right"] = {"action": "handset.press", "role": "tv", "button": "home"}
+        panel["bottom"] = {
+            "device": "home_assistant",
+            "action": "activate_scene",
+            "target": "movie_lights",
+            "label": "Lights",
+        }
+        for name in ("home", "favorites", "shortcuts"):
+            (folder / f"{name}.jsonc").write_text(
+                "// Movie controls\n" + json.dumps(pages[name]), encoding="ascii"
+            )
+
+        room = app.Room(Profile(self.path))
+        self.addAsyncCleanup(room.close_watch, None)
+        dial = room.dial
+
+        async def send(*, physical=False, **event):
+            frame = await dial.frame(room.devices.readings())
+            room.wifi_checked = time.monotonic()
+            response = await room.input({"version": frame["version"], **event}, physical)
+            self.assertEqual(response.status, 200, response.text)
+            return json.loads(response.body)["dial"]
+
+        with patch.object(room, "dispatch", side_effect=AssertionError("Unexpected equipment request")):
+            menu = json.loads((await room.buttons()).body)
+            self.assertEqual(menu["pages"]["favorites"], panel)
+            draft = {"revision": menu["revision"], "draft": json.dumps(menu["pages"])}
+            preview = await room.buttons({**draft, "action": "preview"})
+            self.assertEqual(preview.status, 200, preview.text)
+            expected = json.loads(preview.body)["Favorites"][0]
+            for label in ("Movie controls", "Sound", "Lights", "Back"):
+                self.assertIn(label, str(expected))
+            result = await room.buttons({**draft, "action": "apply"})
+            self.assertEqual(result.status, 200, result.text)
+            opened = await send(gesture="touch 411 233 411 233", physical=True)
+            self.assertEqual(dial.page, "favorites")
+            self.assertEqual(opened["commands"], expected)
+            await send(gesture="touch 233 411 233 411")
+            self.assertIsNone(room.lighting_task)
+            await send(gesture="touch 233 233 233 233")
+            self.assertEqual(dial.page, "home")
+            await send(page="settings")
+            await send(usage=9, modifier="ctrl", shift=False)
+            self.assertEqual(dial.page, "favorites")
+            await send(usage=0x29)
+            self.assertEqual(dial.page, "settings")
+        self.assertEqual(self.peer.requests, [])
+
+        room.monitor.wifi = WIFI
+        await room.devices.refresh("home_assistant", WIFI)
+        await send(usage=9, modifier="ctrl", shift=False)
+        self.assertEqual(dial.page, "favorites")
+        await send(gesture="touch 233 411 233 411")
+        self.assertIsNotNone(room.lighting_task)
+        await room.lighting_task
+        self.assertEqual(self.peer.writes(), [("/api/services/scene/turn_on", {"entity_id": SCENE})])
 
     async def test_lighting_shortcut(self):
         await self.link()

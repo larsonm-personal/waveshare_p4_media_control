@@ -1,0 +1,9 @@
+// Generated from the public Settings page by CMake.
+#include "ui/content.h"
+
+namespace puck::ui {
+SettingsLayout::SettingsLayout()
+    : screenSeconds{@screen_seconds@}, sleepMinutes{@sleep_minutes@} {
+    title = "Settings";
+}
+} // namespace puck::ui

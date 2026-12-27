@@ -27,6 +27,8 @@ struct Config : SceneSet {
 };
 // Viewers can load display switches and a theme without a simulated room.
 Settings displayOptions(const Json& doc);
+// Also used by the offline emitter checker on a standalone room.jsonc.
+void validateRemoteSettings(const Json& doc);
 // Read the public wheel without consulting private Home Assistant links.
 Config parseWheel(const Json& doc);
 // The factory image is independent of the working directory and local files.

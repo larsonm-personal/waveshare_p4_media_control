@@ -40,7 +40,13 @@ static void showTransition(puck::Face& face, HomeStatus& d, const SceneRun& run,
     const auto secondsLeft = (step.remaining + 999) / 1000;
     const std::string device = deviceName(step.command, run.switchRoles());
     const auto group = run.groupLabel(step);
-    if (step.phase == Phase::finishing) {
+    if (step.command.device == av::Device::tvInput) {
+        face.notice = tvIssue(run.seen().activeTvSource(now));
+        face.warning = step.phase == Phase::failed;
+        face.detail = face.warning ? "Timed out" : "Waiting";
+        d.status = face.notice;
+        d.note = face.detail + " for " + run.target().equipment.tvInput;
+    } else if (step.phase == Phase::finishing) {
         const auto limit = "Up to " + std::to_string(secondsLeft) + " s";
         d.status = "Finishing prior request";
         d.note = device + "   /   " + limit;
@@ -170,6 +176,8 @@ HomeStatus showHome(puck::Face& face, const SceneRun& run, const std::vector<Sce
     } else if (idle && !run.roomOff(now)) {
         d.status = face.audio = "Room state unknown";
         face.notice = "Check room";
+    } else if (!run.tvRouteMatches(now)) {
+        face.notice = tvIssue(readings.activeTvSource(now));
     } else if (mapped && !face.controls.playback && !run.following()) {
         d.playback = "Unknown";
         face.notice = avr == Power::unknown ? "Reading expired" : "Check input";

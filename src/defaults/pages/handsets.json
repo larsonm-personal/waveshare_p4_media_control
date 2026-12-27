@@ -1,0 +1,21 @@
+{
+  "top_left": { "action": "handset.open", "role": "receiver" },
+  "top_right": { "action": "handset.open", "role": "tv" },
+  "bottom_left": { "action": "handset.open", "role": "disc" },
+  "bottom_right": { "action": "handset.open", "role": "shield" },
+  "center": { "action": "page.back" },
+  "roles": {
+    "receiver": { "label": "Denon", "icon": "volume" },
+    "tv": { "label": "LG TV", "icon": "image" },
+    "disc": { "label": "Blu-ray", "icon": "video" },
+    "shield": { "label": "Shield", "icon": "play" }
+  },
+  "captions": { "back": "Back", "missing": "Not set" },
+  "regions": {
+    "center": { "radius": 76 },
+    "top_left": { "radius": [76, 233], "angle": [270, 0] },
+    "top_right": { "radius": [76, 233], "angle": [0, 90] },
+    "bottom_left": { "radius": [76, 233], "angle": [180, 270] },
+    "bottom_right": { "radius": [76, 233], "angle": [90, 180] }
+  }
+}

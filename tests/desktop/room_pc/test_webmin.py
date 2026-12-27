@@ -32,9 +32,25 @@ class WebminTests(RoomTest):
             self.assertEqual(response.body, b"first()")
             self.assertEqual(response.content_type, "text/javascript")
 
+    @unittest.skipUnless(shutil.which("node"), "Webmin panel tests require Node")
+    def test_panel_monitor(self):
+        subprocess.run(["node", portal.ROOT / "tests/desktop/room_pc/check_panel.mjs"], check=True)
+
     @unittest.skipUnless(shutil.which("node"), "Webmin gesture tests require Node")
     def test_remote_gestures(self):
-        subprocess.run(["node", portal.ROOT / "tests/desktop/remotes/check_viewport.mjs"], check=True)
+        for script in (
+            "modules/local_admin/tests/check_knob.mjs",
+            "tests/desktop/remotes/check_viewport.mjs",
+        ):
+            subprocess.run(["node", portal.ROOT / script], check=True)
+
+    @unittest.skipUnless(shutil.which("node"), "Webmin remote edits require Node")
+    def test_undo_remote_button(self):
+        subprocess.run(["node", portal.ROOT / "tests/desktop/remotes/check_button_edits.mjs"], check=True)
+
+    @unittest.skipUnless(shutil.which("node"), "Webmin route comparisons require Node")
+    def test_route_comparison(self):
+        subprocess.run(["node", portal.ROOT / "tests/desktop/room_pc/check_routes.mjs"], check=True)
 
     def test_page_assets_are_served(self):
         page = portal.FILES["/"].read_text(encoding="ascii")
@@ -92,8 +108,10 @@ class WebminTests(RoomTest):
                 self.assertEqual((await client.get("/api/ready")).status, 404)
                 self.assertEqual((await client.get("/sim")).status, 401)
                 self.assertEqual((await client.get("/api/buttons")).status, 401)
+                self.assertEqual((await client.get("/api/scene-history")).status, 401)
                 self.assertEqual((await client.post("/api/buttons", json={})).status, 401)
                 self.assertEqual((await client.post("/api/remote-view", json={})).status, 401)
+                self.assertEqual((await client.post("/api/remote-position", json={})).status, 401)
                 attempt = {"password": "example only"}
                 self.assertEqual((await client.post("/api/login", json={"password": "wrong"})).status, 400)
                 self.assertEqual((await client.post("/api/login", json=attempt)).status, 400)
@@ -104,7 +122,11 @@ class WebminTests(RoomTest):
                 self.assertTrue(login.cookies[portal.COOKIE]["secure"])
                 status = await (await client.get("/api/state")).json()
                 self.assertNotIn("profile", status)
+                self.assertEqual((await client.get("/api/scene-history")).status, 409)
                 if "dial" in status:
+                    room.dial.history.observe(None, {"scene": {"state": "pending", "run": 1, "slot": 2}})
+                    report = await (await client.get("/api/scene-history")).json()
+                    self.assertEqual(report["events"][0]["slot"], 2)
                     editor = await (await client.get("/api/buttons")).json()
                     self.assertFalse(editor["devices"]["denon"]["configured"])
                     self.assertNotIn("profile", editor)

@@ -33,6 +33,9 @@ with TemporaryDirectory() as tmp:
     pages["menus"] = [pages.pop("menu_" + row["source"]) for row in factory["pages"]["menus"]]
     expected["pages"] = pages
     assert factory == expected
+    # The example adds connection placeholders to the shipped wheel.
+    example_wheel = json.loads(template)
+    assert {key: example_wheel[key] for key in factory} == factory
     assert json.loads(run("export")) == factory
     keypad = Path(example).parent / "docs" / "examples" / "shield-keypad.json"
     compiled = run("compile-dial", keypad)
@@ -116,6 +119,19 @@ with TemporaryDirectory() as tmp:
     changes = json.loads(template)
     changes["denon"]["host"] = "private-other"
     changes["enabled"] = True
+    changes["roku_ir"] = {
+        "destination": "remote.closet",
+        "device": "Streaming box",
+        "commands": {"up": "Up", "select": "OK"},
+    }
+    changes["remotes"]["tv"]["overrides"] = {
+        "heart": {"action": {"action": "receiver.compression", "value": "medium"}},
+        "ai": {"action": {"action": "receiver.input", "value": "BD"}},
+    }
+    changes["remotes"]["shield"]["overrides"] = {
+        "menu": {"action": {"action": "tv.input", "value": "HDMI_2"}}
+    }
+    changes["display"]["remote_min_button_px"] = 64
     changes["display"]["dark_after_seconds"] = 80
     changes["display"].update(elapsed_time=True, volume_ring=False, show_audio=False, show_video=False)
     theme = changes["display"]["theme"]
@@ -131,6 +147,7 @@ with TemporaryDirectory() as tmp:
     theme["fonts"].update(label=20, scene=24, readout=36)
     theme.update(button_radius=0, progress_height=9)
     pages = changes["pages"]
+    heart = {"action": "handset.press", "role": "tv", "button": "heart"}
     pages["shortcuts"] = [
         {
             "mods": ["ctrl"],
@@ -140,17 +157,21 @@ with TemporaryDirectory() as tmp:
         {"mods": ["alt", "shift"], "key": "comma", "bind": "play/pause"},
         {"mods": ["ctrl"], "key": "2", "bind": {"action": "scene.select", "scene": "roku"}},
         {"mods": ["alt"], "key": "left", "bind": {"action": "page.back"}},
+        {"mods": ["ctrl"], "key": "h", "bind": heart},
     ]
     pages["home"].update(
         top=pages["home"]["bottom"],
-        right="play",
+        right=heart,
         bottom="pause",
         left={"action": "scene.select", "scene": "roku"},
+        by_scene={"roku": {"right": "none", "center": "play", "full_remote": "none"}},
     )
     pages["settings"] = {
         **pages["settings"],
         "bottom": {"action": "page.back"},
         "rows": ["video format", "screen timeout"],
+        "screen_seconds": [30, 90, 300],
+        "sleep_minutes": [5, 25],
         "sections": ["pairing.open", "display.rows", "defaults.review"],
     }
     pages["menus"][0].update(row="none", back="menu.close")
@@ -208,6 +229,8 @@ with TemporaryDirectory() as tmp:
     assert saved["display"] == {**changes["display"], "note": "private-note"}
     exported = json.loads(run("export"))
     assert exported["display"] == changes["display"]
+    assert saved["remotes"] == exported["remotes"] == changes["remotes"]
+    assert saved["roku_ir"] == changes["roku_ir"] and "roku_ir" not in exported
     assert saved["pages"] == exported["pages"] == pages
     wheel = folder / "wheel.json"
     wheel.write_text(json.dumps({**factory, "pages": pages}), encoding="ascii")
@@ -216,12 +239,19 @@ with TemporaryDirectory() as tmp:
     assert "content->playback.time = {0, 0, 0}" in compiled
     assert 'content->playback.status = "Monitor"' in compiled
     assert 'content->menus[0].exitLabel = "Done"' in compiled
-    assert compiled.count("d.shortcuts.push_back(") == 4
+    assert compiled.count("d.shortcuts.push_back(") == 5
+    assert compiled.count('page_config::HandsetPress{"tv", "heart"}') == 2
+    assert 'd.setHomeButton(1, page_config::HandsetPress{"tv", "heart"})' in compiled
+    assert 'd.byScene["roku"]' in compiled
+    assert 'home.center = puck::namedAction("play")' in compiled
+    assert 'home.fullRemote = puck::namedAction("none")' in compiled
     assert 'page_config::SceneLink{"roku", puck::namedAction("select scene 3")' in compiled
     assert 'home.ring[3] = puck::namedAction("select scene 3")' in compiled
     assert 'scenes.tiles[1] = puck::namedAction("select scene 3")' in compiled
     assert 'scenes.tiles[2] = puck::namedAction("select scene 4")' in compiled
     assert 'settings.bottom = puck::namedAction("page.back")' in compiled
+    assert "settings.screenSeconds = {30, 90, 300," in compiled
+    assert "settings.sleepMinutes = {5, 25," in compiled
     assert 'settings.sections[0] = puck::namedAction("pairing.open")' in compiled
     assert "menus[0] = {false, puck::Key::closeMenu}" in compiled
     assert 'puck::namedAction("play/pause")' in compiled
@@ -239,6 +269,17 @@ with TemporaryDirectory() as tmp:
     assert "/scenes/3" in added and '"id":"phone"' in added and "(custom input)" in added
     assert "/scenes/-" not in added
     assert '/pages/settings/rows/5   (unset) -> "video format"' in added
+    for bad in (
+        {"destination": "switch.outlet"},
+        {"commands": {"power": "Power"}},
+        {"commands": {"up": ""}},
+        {"commands": {"select": {"service": "anything"}}},
+    ):
+        invalid = {**changes, "roku_ir": {**changes["roku_ir"], **bad}}
+        proposed.write_text(json.dumps(invalid), encoding="utf-8")
+        run("apply", proposed, "--save", ok=False)
+        assert json.loads(active.read_bytes()) == saved and previous.read_bytes() == backup
+
     for scenes in (
         [],
         changes["scenes"] * 2,
@@ -322,6 +363,8 @@ with TemporaryDirectory() as tmp:
     assert restored["home_assistant"] == saved["home_assistant"]
     assert restored["display"] == original["display"]
     assert restored["scenes"] == original["scenes"]
+    assert restored["remotes"] == original["remotes"]
+    assert "roku_ir" not in restored
     assert restored["pages"] == original["pages"]
     assert restored["demo"] == original["demo"] and restored["scene_worker"] == original["scene_worker"]
 
@@ -473,6 +516,7 @@ with TemporaryDirectory() as tmp:
     layout = json.loads(template)
     home = layout["pages"]["home"]
     home.update(left={"label": "Menu", "ir": ref}, right={"label": "private-key", "ir": frame})
+    home["by_scene"] = {"shield": {"top": {"label": "hidden", "ir": frame}}}
     proposed.write_text(json.dumps(layout), encoding="utf-8")
     active.write_text(json.dumps(connection), encoding="utf-8")
     assert "new private IR" in run("apply", proposed)
@@ -484,6 +528,7 @@ with TemporaryDirectory() as tmp:
     public = json.loads(run("export"))
     assert public["pages"]["home"]["left"] == home["left"]
     assert public["pages"]["home"]["right"] == "none"
+    assert public["pages"]["home"]["by_scene"] == {"shield": {"top": "none"}}
     home["right"]["ir"] = dict(frame, timings_us=[671, -599, 711])
     proposed.write_text(json.dumps(layout), encoding="utf-8")
     assert "private IR" in run("apply", proposed, "--save")

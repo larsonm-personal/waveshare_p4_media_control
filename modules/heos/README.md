@@ -25,6 +25,7 @@ Replace `receiver.example.test` with one known HEOS host. A single host may list
 ```
 
 - `--list` prints player IDs, names and models. Names may identify rooms. Use the chosen ID in place of `42`. An ID can be negative. Omit `--player-id` if exactly one player is available.
+- With a numeric host address, `--host-player` selects the one available player reporting that address. A missing match or multiple matches stop selection. Use `--list` and an explicit `--player-id` for a manual check. A selection error exits with code 2.
 - A single read returns the current state. Use `--watch` to see changes and progress events. A playing track can initially have no clock. Stop with Ctrl+C.
 - `--title` includes a song or station name and artist when reported. Without it these output fields stay null. Account details, player names, images, serials and media URLs stay out of the playback output.
 
@@ -33,8 +34,10 @@ Replace `receiver.example.test` with one known HEOS host. A single host may list
 A sample after a progress event looks like this.
 
 ```json
-{"model":"Sample AVR","state":"PLAYING","media_type":"song","source_id":1024,"position_ms":94000,"duration_ms":235000,"title":null,"artist":null}
+{"model":"Sample AVR","state":"PLAYING","media_type":"song","source_id":1024,"position_ms":94000,"duration_ms":235000,"title":null,"artist":null,"media_revision":0}
 ```
+
+During a watch, `media_revision` counts HEOS media change notifications since connection. It starts at zero. A pause, resume or progress report alone leaves the count unchanged. Two consecutive tracks with identical public fields can still advance it.
 
 Use milliseconds for position and duration. A valid position without a usable duration supports elapsed time only. While playing, a progress sample older than six seconds is discarded at the next read. Paused positions hold. New media clears the old clock. `STOPPED` and `UNKNOWN` clear the track fields. Neither indicates receiver power.
 
@@ -60,6 +63,12 @@ asyncio.run(follow("receiver.example.test", 42))
 Use `snapshot(player)` for one reading. A missing or ambiguous selection raises `PlayerSelectionError`. Connection errors can raise `HeosError` or `TimeoutError`.
 
 ## Check phone audio in the room
+
+For a side-by-side comparison, use [Compare HEOS playback](../../desktop/room_pc/README.md#compare-heos-playback) in the PC room. The one-minute recorder passes `--watch --host-player` to this module. It starts after the first active Denon poll and sends no playback keys.
+
+The [HEOS-01 event test](tests/test_heos_status.py) reproduced a stale title with the pinned client. After Pause and Play, the clock cleared but the previous source ID and title remained until the media change event. An updated source without track details then cleared the title and artist. A subsequent position of zero with no duration supported elapsed time only.
+
+During the Bluetooth trial, compare the Denon input change with the first fresh media report and the phone screen. A Play event alone cannot confirm that HEOS follows the phone. Keep the phone clock disabled until the physical comparison succeeds.
 
 Compare a known HEOS session with the receiver's Bluetooth input while the phone remains the audio source. Start the observer first. Check what happens to state, source ID, title and position when you use the phone to pause, resume or change tracks. Repeat with the phone locked. If a previous HEOS title lingers, keep that reading out of the phone view. A HEOS source ID alone cannot identify a Denon input, establish which app is playing or prove that a control will work.
 

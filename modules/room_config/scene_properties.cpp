@@ -1,4 +1,5 @@
 #include "scene_properties.h"
+#include <image_remote.h>
 #include <algorithm>
 #include <map>
 #include <stdexcept>
@@ -9,6 +10,7 @@ namespace sim {
 namespace {
 using Json = nlohmann::json;
 using Names = std::map<std::string, std::string>;
+constexpr auto tvInput = "tv.input";
 constexpr auto input = "receiver.input";
 constexpr auto compression = "receiver.compression";
 
@@ -50,7 +52,8 @@ Names propertyNames(const Json& doc) {
     const auto& switches = doc.contains("switches") ? doc.at("switches") : empty;
     for (const auto& [name, spec] : properties.items()) {
         const auto key = binding(name, spec, switches);
-        if ((name == input || name == compression || switches.contains(name)) && name != key)
+        if ((name == input || name == tvInput || name == compression || switches.contains(name)) &&
+            name != key)
             throw std::runtime_error("Cannot redirect built-in property " + name);
         names.emplace(name, key);
     }
@@ -62,7 +65,7 @@ const std::string& resolve(const Names& names, const std::string& name) {
     return found == names.end() ? name : found->second;
 }
 
-void receiverGoals(Json& scene, const Names& names, const std::string& path) {
+void sceneGoals(Json& scene, SceneChecks& checks, const Names& names, const std::string& path) {
     const auto& goals = scene.at("ensure");
     if (!goals.is_object() || goals.empty())
         throw std::runtime_error("Expected a nonempty object at " + path);
@@ -76,6 +79,12 @@ void receiverGoals(Json& scene, const Names& names, const std::string& path) {
             if (!source)
                 throw std::runtime_error("Expected a Denon input at " + path + "." + name);
             scene["input"] = denon::name(*source);
+        } else if (key == tvInput) {
+            if (!value.is_string() || !image_remote::validTvInputId(value.get_ref<const std::string&>()))
+                throw std::runtime_error("Expected a TV input ID at " + path + "." + name);
+            if (scene.contains("tv") && scene.at("tv") == "off")
+                throw std::runtime_error("Cannot check TV input with TV off at " + path);
+            checks.tvInput = value.get<std::string>();
         } else if (key == compression) {
             if (scene.contains("audio") && !scene.at("audio").is_object())
                 throw std::runtime_error("Expected an audio object for " + path);
@@ -84,7 +93,7 @@ void receiverGoals(Json& scene, const Names& names, const std::string& path) {
                 throw std::runtime_error("Duplicate compression goal at " + path);
             audio["compression"] = value;
         } else {
-            throw std::runtime_error("Expected a receiver property at " + path + "." + name +
+            throw std::runtime_error("Expected a scene property at " + path + "." + name +
                                      ". Use subscenes for switches.");
         }
     }
@@ -140,8 +149,8 @@ CodecRule codecRule(const Json& scene, const Names& names, const std::string& pa
 }
 } // namespace
 
-Json receiverFields(const Json& plan) {
-    Json fields{{input, "input"}, {compression, "compression"}};
+Json sceneFields(const Json& plan) {
+    Json fields{{input, "input"}, {compression, "compression"}, {tvInput, "tvInput"}};
     for (const auto& [name, key] : propertyNames(plan)) {
         if (key == input || key == compression)
             fields[name] = fields.at(key);
@@ -149,8 +158,8 @@ Json receiverFields(const Json& plan) {
     return fields;
 }
 
-CodecRules expandSceneProperties(Json& plan) {
-    CodecRules rules;
+std::vector<SceneChecks> expandSceneProperties(Json& plan) {
+    std::vector<SceneChecks> checks;
     const auto names = propertyNames(plan);
     plan.erase("properties");
     if (!names.empty() && plan.contains("subscenes")) {
@@ -170,17 +179,18 @@ CodecRules expandSceneProperties(Json& plan) {
     }
     if (plan.contains("scenes") && plan.at("scenes").is_array()) {
         auto& scenes = plan.at("scenes");
+        checks.resize(scenes.size());
         for (size_t i = 0; i < scenes.size(); ++i) {
             auto& scene = scenes[i];
             const auto path = "scenes[" + std::to_string(i) + "].";
             if (scene.contains("ensure"))
-                receiverGoals(scene, names, path + "ensure");
+                sceneGoals(scene, checks[i], names, path + "ensure");
             if (scene.contains("rules")) {
-                rules.emplace(i, codecRule(scene, names, path + "rules[0]"));
+                checks[i].codec = codecRule(scene, names, path + "rules[0]");
                 scene.erase("rules");
             }
         }
     }
-    return rules;
+    return checks;
 }
 } // namespace sim

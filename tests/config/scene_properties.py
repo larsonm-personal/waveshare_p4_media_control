@@ -86,6 +86,24 @@ with TemporaryDirectory() as tmp:
     assert trace.count("Request") == 1 and "Compression High" in trace
     assert {f: f.read_bytes() for f in folder.rglob("*") if f.is_file()} == before
 
+    # The first argument supplies the observed port. Changing scenes never
+    # changes that simulated observation to make a goal pass.
+    ports = deepcopy(doc)
+    ports["scenes"][0]["ensure"] = {"tv.input": "HDMI2"}
+    ports["scenes"][1]["ensure"]["tv.input"] = "HDMI3"
+    path.write_text(json.dumps(ports), encoding="utf-8")
+    assert json.loads(run(tool, "export", path)) == ports
+    assert 't.equipment.tvInput = "HDMI3"' in run(tool, "compile-dial", path)
+    preview = run(planner, "--config", path, "--goals", "shield", "shield", "night")
+    assert "tv.input  expected HDMI2  observed HDMI2  [match]" in preview
+    assert "tv.input  expected HDMI3  observed HDMI2  [different]" in preview
+    assert "receiver.compression  expected High  observed unknown" in preview
+    unknown = run(planner, "--config", path, "--goals", "disc", "night")
+    assert "tv.input  expected HDMI3  observed unknown  [unknown]" in unknown
+    assert "wait only" in unknown
+    mismatch = run(planner, "--config", path, "shield", "night", ok=False)
+    assert "TV input differs. Waiting for HDMI3" in mismatch and "Request" not in mismatch
+
     for key, bad in [
         ("source", binding("input", "signal.compression")),
         ("drc", binding("compression", "main_zone.input")),
@@ -94,6 +112,7 @@ with TemporaryDirectory() as tmp:
         ("front", outlet("missing", "missing")),
         ("sub_a", outlet("sub_b", "sub_b")),
         ("receiver.input", binding("compression", "signal.compression")),
+        ("tv.input", binding("input", "main_zone.input")),
     ]:
         broken = deepcopy(doc)
         broken["properties"][key] = bad
@@ -108,6 +127,11 @@ with TemporaryDirectory() as tmp:
         {"ensure": {"source": "private-marker"}},
         {"ensure": {"front": "off"}},
         {"ensure": {"unknown": "on"}},
+        {"ensure": {"tv.input": ""}},
+        {"ensure": {"tv.input": "Living room"}},
+        {"ensure": {"tv.input": "h" * 65}},
+        {"ensure": {"tv.input": 3}},
+        {"ensure": {"tv.input": "HDMI3"}, "tv": "off"},
         {"ensure": {"source": "BD", "receiver.input": "BD"}},
         {"ensure": {}},
         {"ensure": []},

@@ -1,6 +1,7 @@
 {
   "dark_after_seconds": 60, "deep_sleep_after_minutes": 240,
   "elapsed_time": false, "volume_ring": true, "show_audio": true, "show_video": true,
+  "remote_min_button_px": 58,
   "theme": {
     "colors": { "text": "#F0F5F9", "secondary": "#9BAEBA", "accent": "#77F2CE", "warning": "#FF937C" },
     "fonts": { "label": 18, "scene": 22, "readout": 48 },

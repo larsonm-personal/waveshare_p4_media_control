@@ -16,6 +16,8 @@ std::string deviceName(const av::Command& command, const Switches& switches) {
         return "TV";
     case av::Device::input:
         return "Denon input";
+    case av::Device::tvInput:
+        return "TV input";
     case av::Device::outlet:
         return switches.at(command.slot).label;
     default:
@@ -31,7 +33,7 @@ bool staleSwitch(const av::Decision& step, const av::State& readings, Millis now
     return reading.expired(now) || reading.at(now) != av::Power::unknown;
 }
 
-static const char* power(av::Power value) {
+const char* powerName(av::Power value) {
     return value == av::Power::on ? "on" : value == av::Power::off ? "off" : "unknown";
 }
 
@@ -68,7 +70,7 @@ std::string request(const av::Command& cmd, const SceneTarget& target, const Swi
     if (cmd.device == av::Device::input)
         return label + publicRoute(cmd.input);
     if (cmd.device != av::Device::audio)
-        return label + power(cmd.power);
+        return label + powerName(cmd.power);
     const auto setting = audioSetting(target, cmd.setting);
     return setting == target.audio.end() ? cmd.setting : label + audioValue(setting->value);
 }
@@ -131,6 +133,7 @@ void SceneRun::discardEarlierReadings() {
     };
     discard(readings.receiver);
     discard(readings.tv);
+    discard(readings.tvSource);
     discard(readings.input);
     discard(readings.codec);
     for (auto& reading : readings.switches)
@@ -269,7 +272,8 @@ av::AudioStep SceneRun::nextAudio(const denon::Reading& receiver, Millis now) {
 const AudioTarget* SceneRun::advance(const denon::Reading& receiver, const av::Command& inFlight,
                                      bool linkedChange, Millis now) {
     if (linkedChange)
-        output.line(now, std::string("Observed Denon ") + power(readings.receiver.at(now)) + " via HDMI-CEC");
+        output.line(now,
+                    std::string("Observed Denon ") + powerName(readings.receiver.at(now)) + " via HDMI-CEC");
     if (!running)
         return nullptr;
 
@@ -306,6 +310,8 @@ std::string SceneRun::groupLabel(const av::Decision& step) const {
 }
 
 std::string SceneRun::blockedAction(const av::Command& cmd, Millis now) const {
+    if (cmd.device == av::Device::tvInput)
+        return tvIssue(readings.activeTvSource(now));
     if (cmd.device != av::Device::outlet || !cmd.required)
         return {};
     const auto& target = scene.equipment;
@@ -347,6 +353,11 @@ void SceneRun::report(const av::Decision& step, Millis now, unsigned previousAtt
                     prefix + "Sent " + request(cmd, scene, switches) + " via " + channel + timeout + group);
         break;
     case Phase::missing: {
+        if (cmd.device == av::Device::tvInput) {
+            output.line(now, prefix + tvIssue(readings.activeTvSource(now)) + ". Waiting for " +
+                                 scene.equipment.tvInput + " (no write)" + timeout);
+            break;
+        }
         const bool stale = staleSwitch(step, readings, now);
         output.line(now, prefix + "Waiting for " + device + " reading" +
                              (stale ? " (stale, no write)" : " (no write)") + timeout + group);
@@ -398,6 +409,20 @@ bool SceneRun::roomOff(Millis now) const {
            !unconfirmedGuard(readings, now);
 }
 
+std::string_view SceneRun::homeScene(const SceneSet& room, Millis now) const {
+    if (!online || pending() || status().phase != Phase::ready || shuttingDown() || receiverPending ||
+        inputPending || !tvRouteMatches(now) || readings.receiver.at(now) != av::Power::on ||
+        readings.input.predates(readings.receiver.since()))
+        return {};
+    const auto input = readings.input.at(now);
+    if (following())
+        return PlayerRoutes::uniqueScene(room, input);
+    if (!scene.equipment.input.empty() &&
+        PlayerRoutes::key(input) != PlayerRoutes::key(scene.equipment.input))
+        return {};
+    return scene.id;
+}
+
 puck::Scene SceneRun::route(Millis now) {
     const auto on = readings.receiver.at(now);
     const auto input = readings.input.at(now);
@@ -410,9 +435,9 @@ puck::Scene SceneRun::route(Millis now) {
                               (on == av::Power::on && target.receiver == av::Goal::off);
     // A handheld override supersedes a completed choice. A pending switch
     // still owns its route, and a failed one stays available for manual retry.
-    if ((inputChanged || powerChanged) && !running && status().phase == Phase::ready)
+    if ((inputChanged || powerChanged || !tvRouteMatches(now)) && !running && status().phase == Phase::ready)
         scene = {};
-    if (!fresh)
+    if (!fresh || !tvRouteMatches(now))
         return puck::Scene::off;
     if (following())
         return routes.lookup(input);
@@ -422,14 +447,16 @@ puck::Scene SceneRun::route(Millis now) {
 puck::Navigation SceneRun::navigation(Millis now) const {
     if (!online || shuttingDown() || receiverPending || inputPending ||
         readings.receiver.at(now) != av::Power::on || readings.tv.at(now) == av::Power::off ||
-        routes.lookup(readings.input.at(now)) != routed)
+        !tvRouteMatches(now) || routes.lookup(readings.input.at(now)) != routed)
         return {};
-    return puck::navigationFor(routed, player.current(routed, readings, now), rokuIrReady);
+    return puck::navigationFor(routed, player.current(routed, readings, now),
+                               routed == puck::Scene::roku && rokuIrReady);
 }
 
 puck::Controls SceneRun::controls(Millis now) const {
     const bool volume = !shuttingDown() && !receiverPending && readings.receiver.at(now) == av::Power::on;
-    const bool playback = volume && !readings.input.at(now).empty() && player.current(routed, readings, now);
+    const bool playback = volume && !readings.input.at(now).empty() && tvRouteMatches(now) &&
+                          player.current(routed, readings, now);
     return {volume, playback, static_cast<bool>(navigation(now))};
 }
 } // namespace sim

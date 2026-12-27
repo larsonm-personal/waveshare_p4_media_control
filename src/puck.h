@@ -3,6 +3,7 @@
 #include "ui/actions.h"
 #include "ui/theme.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -10,9 +11,13 @@
 #include <vector>
 
 namespace puck {
+namespace ui {
+struct Overlay;
+}
 enum class Screen { awake, dark, asleep };
 enum class View {
     home,
+    favorites,
     scenes,
     settings,
     network,
@@ -40,8 +45,8 @@ struct Settings {
     Millis darkAfter = 60000;
     Millis sleepAfter = 14400000;
     bool elapsed = false, volumeRing = true, showAudio = true, showVideo = true;
+    int remoteMinButtonPx = 58;
     Theme theme;
-    void cycle(Key option);
 };
 
 struct ListWindow {
@@ -79,6 +84,7 @@ struct ValueList {
     ListWindow previous;
     int cursor = -1;
     std::string back = "Back";
+    View origin = View::home;
 };
 
 class Power {
@@ -106,6 +112,12 @@ struct NetworkInfo {
 };
 
 struct Face {
+    std::array<bool, handsetRoles.size()> handsets{};
+    bool hasHandsets() const {
+        return std::any_of(handsets.begin(), handsets.end(), [](bool set) { return set; });
+    }
+    ui::Overlay* overlay = nullptr; // Non-owning. The dial owns the open panel.
+
     Screen screen = Screen::awake;
     View view = View::home;
     std::vector<View> history; // Only local page links, never a modal or an equipment action.
@@ -117,10 +129,16 @@ struct Face {
     bool canTurnOff = false;
     bool canRetryOff = false;
     bool scenePending = false;
+    // Present on scene-aware layouts. An empty ID means the ordinary Home bindings.
+    std::optional<std::string> homeScene;
     Settings settings;
+    struct TimerStarts {
+        Millis screen = 0, sleep = 0;
+    } timerStarts;
     std::optional<NetworkInfo> network;
     DisplaySave displaySave = DisplaySave::hidden;
     Restore restore = Restore::hidden;
+    bool resetStockFiles = false;
     ListWindow list{0, baseSettings};
     Menu menu;
     ValueList choices;
@@ -138,8 +156,8 @@ struct Face {
     void closeChoices() {
         if (view == View::choices) {
             list = choices.previous;
+            view = choices.origin;
             choices = {};
-            view = View::home;
         }
     }
     bool hasShortcuts = false;
@@ -160,7 +178,14 @@ struct Face {
     bool volumeOnly = false;
     bool standaloneKeypad = false; // Dedicated desktop remote has no other pages.
     Controls controls;
+    PlayerKeyFilter playerFilter;
     PageBindings pages;
+    bool onRing() const { return view == View::home || view == View::favorites; }
+    const PageBindings::Ring& activeRing() const {
+        if (view == View::favorites)
+            return pages.favorites;
+        return pages.home;
+    }
     // A null reason enables a configured equipment button.
     std::array<const char*, 4> equipmentBlock{"No link", "No link", "No link", "No link"};
     void setIrButton(std::size_t slot, const std::string& label) {

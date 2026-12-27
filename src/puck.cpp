@@ -3,13 +3,18 @@
 
 namespace puck {
 Key Face::homeAction(Key key) const {
+    if (const auto role = handsetSlot(key); role < handsets.size())
+        return handsets[role] ? key : Key::none;
     switch (key) {
     case Key::mute:
     case Key::quieter:
     case Key::louder:
         return controls.volume ? key : Key::none;
+    case Key::fullRemote:
+        return hasHandsets() ? key : Key::none;
     case Key::screenOff:
     case Key::home:
+    case Key::favorites:
     case Key::pageBack:
     case Key::scenes:
     case Key::settings:
@@ -17,12 +22,12 @@ Key Face::homeAction(Key key) const {
     case Key::navHome:
     case Key::navBack:
     case Key::playerKeypad:
-        return controls.navigation ? key : Key::none;
+        return controls.navigation && playerFilter.allows(key) ? key : Key::none;
     case Key::irTop:
     case Key::irRight:
     case Key::irBottom:
     case Key::irLeft:
-        return pages.home.labels[irSlot(key)].empty() ? Key::none : key;
+        return activeRing().labels[irSlot(key)].empty() ? Key::none : key;
     case Key::equipmentTop:
     case Key::equipmentRight:
     case Key::equipmentBottom:
@@ -38,7 +43,7 @@ Key Face::homeAction(Key key) const {
     case Key::play:
     case Key::previous:
     case Key::next:
-        return controls.playback ? key : Key::none;
+        return controls.playback && playerFilter.allows(key) ? key : Key::none;
     default:
         return Key::none;
     }

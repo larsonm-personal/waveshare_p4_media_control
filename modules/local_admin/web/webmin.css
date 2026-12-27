@@ -83,6 +83,7 @@
 
 .webmin .pageTabs {display:flex;flex-wrap:wrap;gap:8px}
 .webmin .pageTabs button {flex:1;padding:9px;font-size:var(--small)}
+.webmin #settingsEditor:has(.homeLayout) .pageTabs button {flex-basis:max-content}
 .webmin .pageTabs [aria-pressed=true] {border-color:var(--accent);color:var(--accent);background:var(--highlight)}
 .webmin .pageGrid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .webmin .pageGrid.haGrid,.webmin .pageGrid.haLinks {grid-template-columns:minmax(0,1fr)}
@@ -103,7 +104,7 @@
 .webmin .scenePhase select {min-width:0}
 .webmin .sceneFields p {overflow-wrap:anywhere}
 /* Home uses one action picker for the ring and the playback center. */
-.webmin .pageGrid.home {grid-template-columns:minmax(0,1fr)}
+.webmin .pageGrid.home,.webmin .pageGrid.favorites {grid-template-columns:minmax(0,1fr)}
 .webmin .homeLayout {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
 .webmin .homeLayout button {display:block;padding:7px 4px;text-align:center}
 .webmin .homeLayout .browse,.webmin .homeLayout .clear {align-self:center;background:transparent;font-size:var(--small)}
@@ -192,7 +193,7 @@
     outline:2px solid var(--line);font-family:"Puck Symbols",Montserrat,sans-serif;
 }
 /* Keep the pointer on the stable dial, even when its SVG children are redrawn. */
-.webmin .dialKnob svg.interactive {touch-action:none;cursor:pointer}
+.webmin .dialKnob svg.interactive {touch-action:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .webmin .dialKnob svg.interactive > * {pointer-events:none}
 .webmin .dialKnob:has(svg.interactive) {touch-action:none}
 .webmin .dialKnob:has(.dialRim:not([hidden])) {

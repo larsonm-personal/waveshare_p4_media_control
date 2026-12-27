@@ -1,4 +1,4 @@
-/* global byId, decode */
+/* global bindDriveHandsets, byId, decode */
 /* exported bindWheelEditor */
 
 // The emulator supplies the contents and FAT attributes. Keep edits on the
@@ -18,7 +18,10 @@ function bindWheelEditor(refresh) {
     const account = "home_assistant.jsonc",
         token = "home_assistant_token_entry.json";
     const isAccount = (name) => name === account || name === token;
-    const limit = (name) => (name === token ? 2 : 8);
+    const limit = (name) => {
+        if (name.startsWith("remotes/")) return name.endsWith(".svg") ? 128 : 64;
+        return name === token ? 2 : 8;
+    };
     const asset = (id) => new TextDecoder().decode(decode(id));
     const liveName = (name) => name.replace(".template.jsonc", ".jsonc");
     const templateName = (name) => name.replace(".jsonc", ".template.jsonc");
@@ -29,6 +32,12 @@ function bindWheelEditor(refresh) {
     const entries = document.createElement("optgroup");
     entries.label = "One-time entry";
     menu.append(live, templates, entries);
+
+    const picker = bindDriveHandsets(JSON.parse(asset("handset-choices")), text, hint, (value, files) => {
+        for (const [name, body] of files) edits.set(name, body);
+        text.value = value;
+        change(value);
+    });
 
     function describe() {
         const entry = files.get(menu.value);
@@ -63,6 +72,7 @@ function bindWheelEditor(refresh) {
         text.value = edits.get(name) ?? entry.content;
         text.scrollTop = 0;
         load.value = "";
+        picker(name === "room.jsonc");
         pair.hidden = name === token;
         byId("fillHa").hidden = !isAccount(name);
         byId("loadWheel").textContent = name === token ? "Open .json..." : "Open .jsonc...";
@@ -79,6 +89,7 @@ function bindWheelEditor(refresh) {
     }
     function close() {
         edits.clear();
+        picker(false);
         editor.hidden = true;
         text.value = load.value = "";
         download.removeAttribute("href");

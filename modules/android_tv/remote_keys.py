@@ -14,8 +14,13 @@ NAVIGATION = {
     "select": "DPAD_CENTER",
     "back": "BACK",
     "home": "HOME",
+    "settings": "SETTINGS",
 }
-MEDIA = {
+# These keys need a foreground app. It decides how to handle each press.
+WITH_APP = {
+    **NAVIGATION,
+    "app_menu": "MENU",
+    "captions_toggle": "CAPTIONS",
     "toggle": "MEDIA_PLAY_PAUSE",
     "forward": "MEDIA_FAST_FORWARD",
     "rewind": "MEDIA_REWIND",
@@ -33,11 +38,9 @@ class Result(Enum):
     UNAVAILABLE = "Key unavailable"
 
 
-def available_keys(state: "Session", revision: int):
-    current = state.reading()
-    if not current.is_on or state.revision != revision:
-        return ()
-    return tuple(NAVIGATION) + (tuple(MEDIA) if current.app_id else ())
+def available_keys(app_id: str | None):
+    """Logical keys for an awake player's displayed app. Recheck the session at send time."""
+    return tuple(WITH_APP if app_id else NAVIGATION)
 
 
 def press(state: "Session", revision: int, action: str, *, send: bool = False) -> Result:
@@ -45,9 +48,8 @@ def press(state: "Session", revision: int, action: str, *, send: bool = False) -
     current = state.reading()
     if state.revision != revision:
         return Result.CHANGED
-    command = NAVIGATION.get(action)
-    if current.app_id:
-        command = command or MEDIA.get(action)
+    keys = WITH_APP if current.app_id else NAVIGATION
+    command = keys.get(action)
     if not current.is_on or not command:
         return Result.UNAVAILABLE
     if not send:

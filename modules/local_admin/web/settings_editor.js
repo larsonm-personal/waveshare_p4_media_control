@@ -184,11 +184,8 @@ function settingsEditor(root, submit, cancel, preview, direct = false) {
                 return;
             }
             const tab = fields.querySelector('.pageTabs [aria-pressed="true"]');
-            preview.open(
-                pages,
-                true,
-                section === "scenes" ? "Scenes" : fields.hidden ? null : tab?.textContent,
-            );
+            const selected = tab?.textContent === "Home" ? controls.previewPage() : tab?.textContent;
+            preview.open(pages, true, section === "scenes" ? "Scenes" : fields.hidden ? null : selected);
             say(
                 direct
                     ? "Preview only. Apply buttons to save."

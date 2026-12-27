@@ -72,7 +72,7 @@ The release build has its own defaults and configuration under `build-release`. 
 
 ## Flash layout
 
-[partitions.csv](partitions.csv) reserves 80 KiB for NVS at `0x9000`, 8 KiB for boot slot selection and rollback state, 4 KiB for PHY data and two 4 MiB app slots. The first starts at `0x20000` and the second at `0x420000`. An 8 MiB FAT data partition named `update` starts at `0x820000`. All previous offsets are unchanged. Keep settings in place when changing apps.
+[partitions.csv](partitions.csv) reserves 80 KiB for NVS at `0x9000`, 8 KiB for boot slot selection and rollback state, 4 KiB for PHY data and two 4 MiB app slots. The first starts at `0x20000` and the second at `0x420000`. An 8 MiB FAT data partition named `update` starts at `0x820000`. A separate 256 KiB `remotes` data partition (subtype `0x40`) follows at `0x1020000`. All previous offsets are unchanged. The [serial package check](release/README.md#inspect-the-serial-package) verifies the complete table while keeping saved settings and artwork outside the four recovery writes.
 
 The [signed simulator](../desktop/firmware/README.md#signed-firmware-updates) uses that volume for firmware, wheel settings and the [Wi-Fi](../modules/wifi_settings/README.md) and [Home Assistant](../modules/ha_enrollment/README.md#shared-account-settings) entry files. It formats only an entirely erased partition in the test fixture. Enable FAT long filenames for `wifi_password_entry.json` and `home_assistant_token_entry.json`. The standard build leaves the partition alone. Existing boards need a matching partition table before drive mode can work. Uploading an application leaves the partition table unchanged.
 

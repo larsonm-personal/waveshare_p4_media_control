@@ -1,4 +1,5 @@
 #include "config_store.h"
+#include <private_ir.h>
 #include "dial_compiler.h"
 #include <switch_links.h>
 #include <scene_properties.h>
@@ -67,16 +68,13 @@ std::string previewValue(const Json& doc, const Json::json_pointer& path) {
 bool showChanges(const Json& before, const Json& after) {
     // Treat a learned frame as one private change, even for thousands of timings.
     auto old = before, next = after;
-    for (const auto slot : page_config::homeSlots) {
-        auto& a = old["pages"]["home"][slot];
-        auto& b = next["pages"]["home"][slot];
-        if (a == b)
-            continue;
-        if (ir_button::embedsSignal(a))
-            a = "(private IR)";
-        if (ir_button::embedsSignal(b))
-            b = "(new private IR)";
-    }
+    auto& oldHome = old["pages"]["home"];
+    auto& newHome = next["pages"]["home"];
+    for (const auto& path : ir_button::privateSignals(newHome))
+        newHome[path] = oldHome.contains(path) && oldHome.at(path) == newHome.at(path) ? "(private IR)"
+                                                                                       : "(new private IR)";
+    for (const auto& path : ir_button::privateSignals(oldHome))
+        oldHome[path] = "(private IR)";
     const auto changes = Json::diff(old, next);
     std::map<std::string, size_t> appended;
     for (const auto& change : changes) {
@@ -105,9 +103,8 @@ void update(const Json& requested, SettingsAction action, bool save) {
     if (before.is_null()) {
         // A read-only observer may have only its connection details.
         auto preview = sim::shareableSettings(next);
-        for (const auto slot : page_config::homeSlots)
-            if (ir_button::embedsSignal(candidate.at("pages").at("home").at(slot)))
-                preview["pages"]["home"][slot] = "(new private IR)";
+        for (const auto& path : ir_button::privateSignals(candidate.at("pages").at("home")))
+            preview["pages"]["home"][path] = "(new private IR)";
         std::cout << "Set all simulator fields. No usable prior scenes to back up.\n"
                   << preview.dump(2) << '\n';
     } else {

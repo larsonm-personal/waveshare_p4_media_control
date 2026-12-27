@@ -42,14 +42,30 @@ void drawPlayer(const Paint& p, const Face& f, const TapMap& taps) {
         p.text(layout.notice.shifted(compact ? 7 : 0), LV_SYMBOL_LIST "  " + f.preset, lv_font_montserrat_16,
                p.theme.accent);
     drawProgress(p, f, layout);
+    if (taps.shortcut != Key::none) {
+        const auto& r = taps.shortcutArea;
+        p.box(r.x - r.width / 2, r.y - r.height / 2, r.width, r.height, p.corner(18),
+              p.theme.highlight.value_or(0x143c38), p.theme.accent);
+        const auto role = handsetSlot(taps.shortcut);
+        const auto& picker = f.pages.content().handsets;
+        const std::string caption = role >= picker.roles.size() ? "Full"
+                                    : f.handsets[role]          ? picker.roles[role].label
+                                                                : picker.missing;
+        p.text(r.x, r.y - 10, r.width, caption, lv_font_montserrat_16, p.theme.accent);
+        p.text(r.x, r.y + 10, r.width, "remote", lv_font_montserrat_16, p.theme.text);
+    }
 }
 } // namespace
 
 Page playerPage(const Face& face) {
     auto taps = ringTaps(face.pages.home.ring, face);
     taps.ring = face.pages.home.regions;
-    if (face.controls.playback)
-        taps.center = face.pages.home.center;
+    if (face.hasHandsets()) {
+        // Even an unassigned direct link owns its rectangle above the mute button.
+        taps.shortcut = face.pages.home.fullRemote;
+        taps.shortcutArea = face.pages.home.remoteButton;
+    }
+    taps.center = face.homeAction(face.pages.home.center);
     return {drawPlayer, taps};
 }
 } // namespace puck::ui

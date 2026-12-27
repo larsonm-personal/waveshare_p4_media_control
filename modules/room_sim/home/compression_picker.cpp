@@ -33,6 +33,7 @@ void CompressionPicker::openChoices(puck::Face& face, const denon::Reading& read
             face.choices.rows.push_back({name, {}, true, false, name});
         }
     }
+    face.choices.origin = face.view == View::favorites ? View::favorites : View::home;
     face.view = View::choices;
     face.list = {0, int(picker->values.size())};
     refreshChoices(face, &reading);

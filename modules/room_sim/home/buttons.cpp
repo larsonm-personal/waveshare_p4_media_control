@@ -8,7 +8,7 @@ using puck::View;
 ShortcutPress shortcutPress(const puck::Face& face, const page_config::Shortcuts& shortcuts,
                             page_config::Trigger trigger, Millis now, const puck::OutputLog& log) {
     if (face.screen != puck::Screen::awake || face.readOnly() || face.restore == puck::Restore::confirm ||
-        (face.view != View::home && face.view != View::scenes && face.view != View::settings &&
+        (!face.onRing() && face.view != View::scenes && face.view != View::settings &&
          face.view != View::keypad))
         return {};
     const auto match = page_config::findShortcut(shortcuts, trigger);
@@ -27,7 +27,41 @@ ShortcutPress shortcutPress(const puck::Face& face, const page_config::Shortcuts
         log.line(now, "IR preview (shortcut)  " + ir_button::catalogReference(*ir) + "  /  No signal sent");
         return {};
     }
-    return {puck::Key::none, std::get_if<Button>(action)};
+    return {puck::Key::none, std::get_if<Button>(action), std::get_if<page_config::HandsetPress>(action)};
+}
+
+// Always start from ordinary Home. Bind the display and command slots together
+// so an inherited slot cannot retain a previous scene's IR or equipment action.
+void Buttons::bindHome(puck::Face& face, IrPreview& ir, const puck::PageBindings::Home& base,
+                       const page_config::HomeBindings& actions, std::string_view id, bool live) {
+    const auto* changes = actions.findHome(id);
+    auto& home = face.pages.home;
+    home = base;
+    face.homeScene.reset();
+    if (!actions.byScene.empty())
+        face.homeScene = changes ? std::string(id) : "";
+    if (changes) {
+        home.center = changes->center.value_or(base.center);
+        home.fullRemote = changes->fullRemote.value_or(base.fullRemote);
+        for (const auto& [slot, binding] : changes->ring)
+            page_config::setHomeAction(home, slot, binding);
+    }
+    ir = {};
+    bindings = {};
+    favorites = {};
+    const auto bind = [&](size_t i, const page_config::HomeButton& binding, bool favorite) {
+        auto& ring = favorite ? favorites : bindings;
+        if (const auto* button = std::get_if<Button>(&binding))
+            ring.equipment[i] = *button;
+        else if (const auto* key = std::get_if<ir_button::Button>(&binding))
+            ir.bind(face, i, key->label, ir_button::catalogReference(*key), favorite);
+        else if (std::holds_alternative<page_config::HandsetPress>(binding))
+            ring.block[i] = live ? nullptr : "No remote";
+    };
+    for (size_t i = 0; i < actions.buttons.size(); ++i)
+        bind(i, actions.buttonAt(i, changes), false);
+    for (const auto& [slot, binding] : actions.favorites)
+        bind(slot, binding, true);
 }
 
 const char* Buttons::blocked(const Button& button, const ButtonState& state, const LightingButtons& lights,
@@ -56,12 +90,14 @@ const char* Buttons::blocked(const Button& button, const ButtonState& state, con
 void Buttons::show(puck::Face& face, const ButtonState& state, const EquipmentActions& goals,
                    Millis now) const {
     size_t outlet = 0;
-    for (size_t i = 0; i < bindings.size(); ++i)
-        if (bindings[i])
-            face.equipmentBlock[i] = blocked(*bindings[i], state, goals.lights, now, outlet);
     if (face.view == View::choices)
         picker.refreshChoices(face, state.receiver);
-    if (face.view == View::home && face.notice.empty()) {
+    const auto& ring = face.view == View::favorites ? favorites : bindings;
+    face.equipmentBlock = ring.block;
+    for (size_t i = 0; i < ring.equipment.size(); ++i)
+        if (ring.equipment[i])
+            face.equipmentBlock[i] = blocked(*ring.equipment[i], state, goals.lights, now, outlet);
+    if (face.onRing() && face.notice.empty()) {
         if (goals.lights.noticeRemaining(now))
             face.notice = goals.lights.message();
         else if (goals.receiver.noticeRemaining(now))
@@ -79,10 +115,11 @@ Request Buttons::press(puck::Face& face, puck::Key key, const Button* shortcut, 
     const auto* button = shortcut;
     if (!button) {
         const auto slot = puck::equipmentSlot(key);
-        if (slot >= bindings.size() || face.view != View::home || face.pages.home.ring[slot] != key ||
-            !bindings[slot])
+        const auto& equipment = (face.view == View::favorites ? favorites : bindings).equipment;
+        if (!face.onRing() || slot >= equipment.size() || face.activeRing().ring[slot] != key ||
+            !equipment[slot])
             return Request::none;
-        button = &*bindings[slot];
+        button = &*equipment[slot];
     }
     size_t outlet = 0;
     if (const auto* reason = blocked(*button, state, goals.lights, now, outlet)) {

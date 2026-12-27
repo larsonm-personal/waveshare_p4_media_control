@@ -3,46 +3,88 @@
 
 "use strict";
 
-// Local input drives the emulated touch controller and GPIO pins. Display the
-// actual MIPI pixels above the common gesture surface. Webmin uses the P4's SVG.
-let panel, panelVersion;
-function attachPanel(svg) {
-    const wrap = document.createElement("div");
-    wrap.className = "panelWrap";
-    svg.replaceWith(wrap);
-    panel = document.createElement("canvas");
-    panel.id = "panelSurface";
-    panel.width = panel.height = 466;
-    panel.hidden = true;
-    wrap.append(svg, panel);
-}
+// The interactive dial always uses firmware drawing commands. The emulated
+// display is a separate read-only view, available on the local host only.
+function bindPanelMonitor() {
+    const info = el("boardInfo");
+    const canvas = el("panelSurface");
+    const status = el("panelStatus");
+    const visible = () => info.open && !info.hidden;
+    // Reserve the full square as soon as the monitor opens.
+    canvas.hidden = false;
+    status.hidden = false;
+    let reading = false,
+        pending = false;
 
-async function refreshPanel(version) {
-    panelVersion = version;
-    panel.hidden = true;
-    try {
-        const response = await fetch("/api/panel", { headers: { "X-Puck": "1" } });
-        if (!response.ok) return;
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        if (panelVersion !== version || bytes.length !== 466 * 466 * 2) return;
-        const context = panel.getContext("2d", { alpha: false });
-        paintPanel(context, context.createImageData(466, 466), bytes);
-        panel.hidden = false;
-    } catch {
-        /* Keep the firmware's vector view until the next frame. */
+    // The UART also carries input. Collapse updates during a read into one
+    // request for the latest display and never wait for it to operate the dial.
+    async function refresh() {
+        pending = visible();
+        if (!pending || reading) return;
+        reading = true;
+        while (pending) {
+            pending = false;
+            try {
+                const response = await fetch("/api/panel", { headers: { "X-Puck": "1" } });
+                if (!response.ok) throw Error("Panel unavailable");
+                const bytes = new Uint8Array(await response.arrayBuffer());
+                if (!visible()) break;
+                const { width, height } = canvas;
+                if (bytes.length !== width * height * 2) throw Error("Incomplete panel");
+                const context = canvas.getContext("2d", { alpha: false });
+                paintPanel(context, context.createImageData(width, height), bytes);
+                status.textContent = "Emulated display (read-only)";
+                canvas.style.visibility = "visible";
+            } catch {
+                canvas.style.visibility = "hidden";
+                status.textContent = "Emulated display unavailable";
+            }
+        }
+        reading = false;
     }
+
+    info.ontoggle = () => {
+        canvas.style.visibility = "hidden";
+        status.textContent = "Reading emulated display...";
+        return refresh();
+    };
+    return refresh;
 }
 
 let dial,
+    refreshPanel,
     showPlayerKeys,
     sending = false,
     releaseGuide = false;
 
 function localKeyHint(page) {
+    if (page === "favorites") return "Use PC keys and press Esc to go back. Tab stops keyboard control.";
     if (page === "network") return "Use PC keys and press Esc for Settings. Tab stops keyboard control.";
     if (["shortcuts", "choices", "pairing"].includes(page))
         return "Use PC keys for Up, Down, Enter and Esc. Tab stops keyboard control.";
     return "";
+}
+
+function keyboardHint(frame) {
+    const localHint = localKeyHint(frame.page);
+    if (localHint) return localHint;
+    let hint;
+    if (!frame.follow) hint = "Keyboard navigation is off.";
+    else if (frame.page !== "home" && frame.page !== "keypad") hint = "Local menu. Esc returns to the dial.";
+    else if (frame.scene?.state === "pending") hint = "Player keys are paused during the scene change.";
+    else if (frame.navigation === "No player") hint = "No player available for navigation.";
+    else if (frame.navigationKeys.length) {
+        const keys = frame.navigationKeys.map((key) => {
+            if (key === "select") return "Enter (OK)";
+            if (key === "back") return "Esc (Back)";
+            return key[0].toUpperCase() + key.slice(1);
+        });
+        const list = new Intl.ListFormat("en", { type: "disjunction" });
+        hint = frame.navigation + ". Use " + list.format(keys) + ".";
+    } else hint = frame.navigation + ". Arrows move, Enter selects, Esc goes back.";
+    if (frame.shortcuts) hint += " Use PC keys for shortcuts.";
+    if (frame.follow || frame.shortcuts) hint += " Tab stops keyboard control.";
+    return hint;
 }
 
 // A browser acts as a momentary keyboard only while this button has focus.
@@ -185,14 +227,14 @@ function showDial(data) {
         show("dialPreview", false);
         show("boardInfo", false);
         report("feedback", data.dialError || "Reload settings to open the dial.", true);
-        return;
+        return undefined;
     }
     if (current?.dialError) report("feedback", "");
     if (!dial) {
         dial = dialPreview(el("dialPreview"), (version, gesture) => sendInput({ version, gesture }));
         const svg = el("dialPreview").querySelector("svg");
         svg.setAttribute("aria-label", "Live room controls");
-        if (local && frame.board) attachPanel(svg);
+        if (local) refreshPanel = bindPanelMonitor();
         el("pages").onclick = (event) => {
             const page = event.target.dataset.page;
             if (page) sendInput({ page });
@@ -210,14 +252,18 @@ function showDial(data) {
     })) {
         if (color) document.documentElement.style.setProperty("--" + name, color);
     }
-    if (frame.version !== current?.dial?.version || el("dialPreview").hidden) {
+    show("boardInfo", Boolean(frame.board));
+    // Only compare clock frames when the input version alone cannot tell us to repaint.
+    const changed = frame.version !== current?.dial?.version || el("dialPreview").hidden;
+    const clock = data.readings.cast || current?.readings.cast;
+    if (changed || (clock && JSON.stringify(frame.commands) !== JSON.stringify(current?.dial?.commands))) {
         dial.live(frame.commands, frame.version);
-        if (panel) refreshPanel(frame.version);
+        refreshPanel?.();
     }
     const output = frame.output || [];
-    show("equipmentHistory", output.length > 0);
+    show("equipmentHistory", output.length > 0 || frame.hasSceneHistory);
+    show("sceneReport", frame.hasSceneHistory);
     write("equipmentLog", output.slice().reverse().join("\n"));
-    show("boardInfo", Boolean(frame.board));
     if (frame.board) {
         const { frames, touches, pulses } = frame.board;
         write(
@@ -235,25 +281,23 @@ function showDial(data) {
         button.setAttribute("aria-pressed", button.dataset.page === frame.page);
     write("dialPage", frame.page === "scenes" ? "Scenes" : frame.page);
     showPlayerKeys(frame.follow, frame.shortcuts, frame.page);
-    const onPlayer = frame.page === "home" || frame.page === "keypad";
-    write(
-        "keyDestination",
-        localKeyHint(frame.page) ||
-            (!frame.follow
-                ? "Keyboard navigation is off."
-                : onPlayer
-                  ? frame.navigation + ". Arrows move, Enter selects, Esc goes back."
-                  : "Local menu. Esc returns to the dial.") +
-                (frame.shortcuts
-                    ? " Use PC keys for shortcuts. Tab stops keyboard control."
-                    : frame.follow
-                      ? " Tab stops keyboard control."
-                      : ""),
-    );
+    write("keyDestination", keyboardHint(frame));
+    const scene = frame.scene;
+    const switching = scene?.state === "pending";
     const help = {
-        home: "Turn the dial to adjust Denon volume. Use Scenes to control the room. Dimmed compression buttons show why the setting is unavailable. LM means Loudness Management.",
-        scenes: "Scenes can change power, outlets, input and sound. Tap Cancel in the center to stop a running scene.",
-        keypad: "Back and Home control the selected player. Tap Done to close the keypad.",
+        home: switching
+            ? "Open Scenes to cancel the change or pick another scene."
+            : "Turn the dial to adjust Denon volume. Use Scenes to control the room. Dimmed compression buttons show why the setting is unavailable. LM means Loudness Management.",
+        favorites: "Tap a wedge to use its action. Tap the center or press Esc to go back.",
+        handsets: "Choose a remote. Tap Back in the center to return to the scene.",
+        handset:
+            "Turn the dial or drag to scroll. Tap the zoom level to enlarge the keys. Back returns to the scene.",
+        scenes: switching
+            ? "Tap Cancel to stop the change or choose another scene."
+            : "Scenes can change power, outlets, input and sound.",
+        keypad: switching
+            ? "Tap Done to close the keypad. Open Scenes to cancel the change."
+            : "Dimmed keys are unavailable. Back and Home control the player. Tap Done to close the keypad.",
         shortcuts:
             "Choose Listen, then Use PC keys, or choose the keys manually. Save updates pages/shortcuts.jsonc. Hold Ctrl on Home to see assignments.",
         choices: "Turn the dial or drag to scroll. Tap a value to apply it or Back to cancel.",
@@ -262,18 +306,25 @@ function showDial(data) {
         pairing:
             "Choose a device on the dial. For a Shield code, Home Assistant token or manual address, the device form opens on this page.",
     };
-    const scene = frame.scene;
     let instructions = help[frame.page];
     if (scene && (frame.page === "home" || frame.page === "scenes")) {
         const status = scene.hint || scene.reason || scene.step || "Confirmed";
-        const progress =
-            scene.state === "pending" ? "Checking " : scene.state === "blocked" ? "Blocked by " : "";
+        const blocked = scene.state === "blocked";
+        const progress = switching ? "Checking " : blocked ? "Blocked. " : "";
+        if (blocked) {
+            if (data.local && !data.watch.active && Object.values(data.connected).some(Boolean))
+                instructions = "Choose Resume updates before trying again.";
+            else if (frame.page === "home") instructions = "Open Scenes to retry.";
+            else if (scene.slot === 0) instructions = "Tap Retry off to check the room again.";
+            else instructions = "Choose the scene again to retry.";
+        }
         instructions = scene.label + " | " + progress + status + ". " + instructions;
     }
     write("instructions", instructions);
     for (const device of ["tv", "shield"])
         show(device + "Remote", Boolean(data.watch.active) && Boolean(data.readings[device]?.on));
     el("shieldToggle").disabled = !data.readings.shield?.app_id;
+    return dial.handset;
 }
 
 function remote(device) {
@@ -318,7 +369,7 @@ async function sendInput(input) {
         sending = false;
         display(data);
         // Suppress the next queued turn after a timeout or remote takeover.
-        if (input.gesture) dial.inputResult(204, data.inputVersion);
+        if (input.gesture) dial.inputResult(204, data.inputVersion, data.message);
         report(out, data.message);
         if (data.setupDevice) openDeviceForm(data.setupDevice);
         if (data.dial?.page === "pairing" && !local && !data.pairing)

@@ -5,15 +5,14 @@ import struct
 import subprocess
 import sys
 from binascii import crc32
-from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import ZipFile
 
 import espsecure
 from esptool import FatalError
 
 from hardware.release.build import BOARD, OUT, check_keys, package
+from hardware.release.bundle import verify_serial
 from hardware.release.verify import SLOT, verify
 
 
@@ -43,19 +42,12 @@ def boot_test(folder, image, mode, app):
 
 
 def check_serial(folder, recovery, signed, app, public):
-    with ZipFile(recovery) as archive:
-        assert set(archive.namelist()) == {
-            "bootloader/bootloader.bin",
-            "partition_table/partition-table.bin",
-            "ota_data_initial.bin",
-            "media_puck.bin",
-            "flash_args",
-            "SHA256SUMS",
-        }
-        for line in archive.read("SHA256SUMS").decode().splitlines():
-            digest, name = line.split()
-            assert sha256(archive.read(name)).hexdigest() == digest
-        archive.extractall(folder)
+    checked, files = verify_serial(recovery, public)
+    assert checked == app and files["media_puck.bin"] == signed
+    for name, data in files.items():
+        target = folder / name
+        target.parent.mkdir(exist_ok=True)
+        target.write_bytes(data)
     subprocess.run(
         [
             sys.executable,

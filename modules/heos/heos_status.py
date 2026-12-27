@@ -6,9 +6,10 @@ import json
 import sys
 import time
 from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 from pyheos import Heos, HeosError, HeosOptions, HeosPlayer, PlayState
+from pyheos.const import EVENT_PLAYER_NOW_PLAYING_CHANGED
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,7 @@ class Reading:
     duration_ms: int | None = None
     title: str | None = None
     artist: str | None = None
+    media_revision: int = 0
 
 
 class PlayerSelectionError(ValueError):
@@ -40,8 +42,12 @@ async def connected(host: str):
         await client.disconnect()
 
 
-def select(client: Heos, player_id: int | None = None) -> HeosPlayer:
+def select(client: Heos, player_id: int | None = None, *, host: str | None = None) -> HeosPlayer:
     players = [p for p in client.players.values() if p.available]
+    if host is not None:
+        players = [p for p in players if p.ip_address == host]
+        if len(players) != 1:
+            raise PlayerSelectionError("No unique HEOS player at the requested address.")
     if player_id is not None:
         players = [p for p in players if p.player_id == player_id]
     if len(players) != 1:
@@ -83,11 +89,17 @@ def snapshot(player: HeosPlayer, *, include_title: bool = False) -> Reading:
 
 async def observe(client: Heos, player: HeosPlayer, *, include_title: bool = False):
     """Follow player events and verify the state during quiet periods."""
-    selected = player.player_id
+    selected = player.player_id, player.ip_address
     changed = asyncio.Event()
+    revision = 0
 
     # pyheos dispatches synchronous callbacks on a worker thread.
-    async def wake(_event=None):
+    async def wake(event=None):
+        # A Play event alone can retain the previous input's source ID.
+        # Count actual media notifications, even if both tracks look identical.
+        nonlocal revision
+        if event == EVENT_PLAYER_NOW_PLAYING_CHANGED:
+            revision += 1
         changed.set()
 
     remove_player = player.add_on_player_event(wake)
@@ -95,9 +107,10 @@ async def observe(client: Heos, player: HeosPlayer, *, include_title: bool = Fal
     try:
         while True:
             changed.clear()
-            if player.player_id != selected:
+            if (player.player_id, player.ip_address) != selected:
                 raise HeosError("Player identity changed")
-            yield snapshot(player, include_title=include_title)
+            reading = snapshot(player, include_title=include_title)
+            yield replace(reading, media_revision=revision)
             try:
                 await asyncio.wait_for(changed.wait(), timeout=2)
             except TimeoutError:
@@ -118,7 +131,7 @@ async def run(args):
                         )
                     )
             return
-        player = select(client, args.player_id)
+        player = select(client, args.player_id, host=args.host if args.host_player else None)
         previous = None
         async for report in observe(client, player, include_title=args.title):
             if report != previous:
@@ -134,14 +147,17 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--list", action="store_true", help="List player IDs, names and models")
     mode.add_argument("--watch", action="store_true", help="Follow changes until disconnected")
-    parser.add_argument("--player-id", type=int, help="Required when multiple players are present")
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument("--player-id", type=int, help="Select one known player")
+    choice.add_argument("--host-player", action="store_true", help="Match exactly one player at the host IP")
     parser.add_argument("--title", action="store_true", help="Include track or station name and artist")
     try:
         asyncio.run(run(parser.parse_args()))
     except KeyboardInterrupt:
         sys.exit(130)
     except PlayerSelectionError as error:
-        sys.exit(str(error))
+        print(error, file=sys.stderr)
+        sys.exit(2)
     except (HeosError, OSError, KeyError, ValueError):
         sys.exit("HEOS unavailable. Check the player and its network connection.")
 

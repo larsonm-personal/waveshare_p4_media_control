@@ -31,6 +31,8 @@ Key TapMap::at(int x, int y) const {
         return Key::none;
     x -= radius;
     y -= radius;
+    if (shortcut != Key::none && shortcutArea.contains(x, y))
+        return shortcut;
     const int r2 = x * x + y * y;
     if (layout == Layout::whole)
         return center;

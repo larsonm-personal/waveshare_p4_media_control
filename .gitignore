@@ -7,6 +7,7 @@ build/
 .venv/
 __pycache__/
 *.local.json
+remotes.local.bin
 wifi_password_entry.json
 home_assistant_token_entry.json
 home_assistant.jsonc

@@ -18,9 +18,6 @@ enum class Key {
     scene3,
     scene4,
     mute,
-    previous,
-    next,
-    play,
     quieter,
     louder,
     motion,
@@ -53,6 +50,9 @@ enum class Key {
     navBack,
     navHome,
     select,
+    previous,
+    next,
+    play,
     playOnly,
     pauseOnly,
     irTop,
@@ -74,10 +74,31 @@ enum class Key {
     cancelStep,
     pairEquipment,
     networkInfo,
+    fullRemote,
+    receiverHandset,
+    tvHandset,
+    discHandset,
+    shieldHandset,
+    handsetZoom,
     pageBack,
     displayRows,
     closeMenu,
-    cancelScene
+    cancelScene,
+    favorites
+};
+
+// Navigation and playback keys are contiguous. Filter by action so moving
+// a button in JSON keeps its availability on touch, Home and the keyboard.
+class PlayerKeyFilter {
+    static constexpr std::size_t first = static_cast<std::size_t>(Key::navUp);
+    std::array<bool, static_cast<std::size_t>(Key::pauseOnly) - first + 1> blocked{};
+
+public:
+    void block(Key key) { blocked[static_cast<std::size_t>(key) - first] = true; }
+    bool allows(Key key) const {
+        const auto i = static_cast<std::size_t>(key) - first;
+        return i >= blocked.size() || !blocked[i];
+    }
 };
 
 using ButtonSet = std::array<Key, 4>;
@@ -92,6 +113,14 @@ inline constexpr ButtonSet equipmentKeys{Key::equipmentTop, Key::equipmentRight,
 constexpr std::size_t equipmentSlot(Key key) {
     return static_cast<std::size_t>(key) - static_cast<std::size_t>(Key::equipmentTop);
 }
+// The role belongs to the action. Reordering tiles never changes a saved handset view.
+inline constexpr ButtonSet handsetKeys{Key::receiverHandset, Key::tvHandset, Key::discHandset,
+                                       Key::shieldHandset};
+inline constexpr std::array<const char*, 4> handsetRoles{"receiver", "tv", "disc", "shield"};
+constexpr std::size_t handsetSlot(Key key) {
+    return static_cast<std::size_t>(key) - static_cast<std::size_t>(Key::receiverHandset);
+}
+
 inline constexpr ButtonSet sceneKeys{Key::scene1, Key::scene2, Key::scene3, Key::scene4};
 constexpr std::size_t sceneSlot(Key key) {
     return static_cast<std::size_t>(key) - static_cast<std::size_t>(Key::scene1);
@@ -124,12 +153,16 @@ using MenuTemplates = std::array<MenuBindings, menuNames.size()>;
 // Shared across frames. Loading a new configuration replaces the entire layout.
 struct PageContent {
     ui::HomeLayout home;
+    ui::FavoritesLayout favorites;
+    ui::HandsetLayout handsets;
+    ui::ViewerLayout handset;
     ui::PlaybackLayout playback;
     ui::ReceiverLayout receiver;
     ui::ObserverLayout observer;
     ui::RemoteLayout remote;
     ui::StepLayout step;
     ui::SettingsLayout settings;
+    ui::NetworkLayout network;
     std::array<ui::ListLayout, menuNames.size()> menus;
 };
 
@@ -142,12 +175,20 @@ struct PageBindings {
         static const PageContent standard;
         return standard;
     }
-    struct Home {
+    struct Ring {
         ui::RingRegions regions;
-        ButtonSet ring = playerKeys; // Clockwise from the top.
-        Key center = Key::play;
+        ButtonSet ring = playerKeys;         // Clockwise from the top.
         std::array<std::string, 4> labels{}; // IR and equipment captions. Commands stay with the host.
+    };
+    struct Home : Ring {
+        Key center = Key::play;
+        Key fullRemote = Key::fullRemote;
+        ui::Rectangle remoteButton{74, -158, 104, 50};
     } home;
+    struct Favorites : Ring {
+        Favorites() { ring = {Key::settings, Key::next, Key::play, Key::previous}; }
+        Key center = Key::pageBack;
+    } favorites;
     struct Scenes {
         ui::RingRegions regions = ui::tileRegions;
         ui::Rectangle topBar = ui::topBar, bottomBar = ui::bottomBar;
@@ -155,6 +196,14 @@ struct PageBindings {
         ButtonSet tiles = sceneKeys; // Top row then bottom row.
         Key top = Key::home, center = Key::off, bottom = Key::settings;
     } scenes;
+    struct Handsets {
+        ui::RingRegions regions = ui::tileRegions;
+        ButtonSet tiles = handsetKeys;
+        Key center = Key::pageBack;
+    } handsets;
+    struct Handset {
+        Key left = Key::pageBack, right = Key::handsetZoom;
+    } handset;
     bool followPlayer = true;
     struct Keypad {
         ui::KeypadRegions regions;
@@ -181,6 +230,10 @@ struct PageBindings {
         ui::Rectangle bar = ui::bottomBar;
         Key bottom = Key::settings;
     } observer;
+    struct Network {
+        ui::Rectangle bar = ui::bottomBar;
+        Key back = Key::pageBack;
+    } network;
     MenuTemplates menus{};
     struct Settings {
         SettingRows rows = settingsKeys;

@@ -19,9 +19,12 @@ public:
     void configure(const av::Policy& timing);
     bool request(denon::Compression level, const denon::Reading& reading, puck::Millis now,
                  const puck::OutputLog& log);
+    struct Step {
+        std::optional<denon::Compression> change;
+        bool satisfied = false; // The current observation matched the requested level and source.
+    };
     // Supply a completed observation. Refreshes may confirm or cancel, never retry by themselves.
-    std::optional<denon::Compression> poll(const denon::Reading* reading, puck::Millis now,
-                                           const puck::OutputLog& log, bool allowSend);
+    Step poll(const denon::Reading* reading, puck::Millis now, const puck::OutputLog& log, bool allowSend);
     void sent(puck::Millis now, const puck::OutputLog& log, const char* channel, bool lostReply = false);
     void cancel(puck::Millis now, const puck::OutputLog& log, const char* reason);
     bool pending() const { return goal.has_value(); }

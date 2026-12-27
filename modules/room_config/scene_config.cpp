@@ -1,10 +1,13 @@
 #include "scene_config.h"
+#include <private_ir.h>
 #include "scene_properties.h"
 #include <image_remote.h>
 #include "legacy_scenes.h"
 #include <switch_config.h>
 #include "page_config.h"
 #include "theme_config.h"
+#include <ui/navigation.h>
+#include <ui/radial.h>
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -168,6 +171,8 @@ Settings displayOptions(const Json& doc) {
     settings.volumeRing = displayFlag(display, "volume_ring", settings.volumeRing);
     settings.showAudio = displayFlag(display, "show_audio", settings.showAudio);
     settings.showVideo = displayFlag(display, "show_video", settings.showVideo);
+    if (display.contains("remote_min_button_px"))
+        settings.remoteMinButtonPx = bounded(display, "remote_min_button_px", 1, puck::ui::diameter);
     if (display.contains("theme"))
         settings.theme = page_config::readTheme(display.at("theme"));
     return settings;
@@ -185,9 +190,22 @@ static void readWorker(Config& c, const Json& doc) {
     }
 }
 
-static Config readWheelSettings(const Json& doc, Json* saved = nullptr) {
+void validateRemoteSettings(const Json& doc) {
     if (doc.contains("remotes"))
         image_remote::validateSelections(doc.at("remotes"));
+    if (doc.contains("roku_ir")) {
+        const auto& ir = doc.at("roku_ir");
+        image_remote::validateIr(ir);
+        for (const auto& entry : ir.at("commands").items()) {
+            const auto matches = [&](const auto& button) { return entry.key() == button.command; };
+            if (std::none_of(std::begin(puck::playerButtons), std::end(puck::playerButtons), matches))
+                throw std::runtime_error("Unknown Roku navigation key: " + entry.key());
+        }
+    }
+}
+
+static Config readWheelSettings(const Json& doc, Json* saved = nullptr) {
+    validateRemoteSettings(doc);
     const auto version = bounded(doc, "version", 1, 4);
     Config c;
     c.policy = displayOptions(doc);
@@ -220,10 +238,12 @@ static Config readWheelSettings(const Json& doc, Json* saved = nullptr) {
     // settings file can also hold unrelated sections owned by other clients.
     const bool standalone = version == 4 && !doc.contains("display") && !doc.contains("demo");
     auto plan = standalone ? doc : sceneDocument(doc, version);
-    auto rules = version == 4 ? expandSceneProperties(plan) : CodecRules{};
+    auto checks = version == 4 ? expandSceneProperties(plan) : std::vector<SceneChecks>{};
     c.setPlan(switch_plan::resolve(plan));
-    for (auto& [i, rule] : rules)
-        c.targets[i + 1].codecRule = std::move(rule);
+    for (size_t i = 0; i < checks.size(); ++i) {
+        c.targets[i + 1].equipment.tvInput = std::move(checks[i].tvInput);
+        c.targets[i + 1].codecRule = std::move(checks[i].codec);
+    }
     if (doc.contains("pages"))
         c.pages = page_config::read(doc.at("pages"), sceneIds(plan.at("scenes")));
     readLegacyButtons(c, doc, display);
@@ -241,6 +261,11 @@ static Config readWheelSettings(const Json& doc, Json* saved = nullptr) {
     };
     for (size_t i = 0; i < c.pages.buttons.size(); ++i)
         checkTarget(c.pages.buttons[i], std::string("pages.home.") + page_config::homeSlots[i]);
+    for (const auto& [slot, binding] : c.pages.favorites)
+        checkTarget(binding, std::string("pages.favorites.") + page_config::homeSlots[slot]);
+    for (const auto& [id, changes] : c.pages.byScene)
+        for (const auto& [slot, binding] : changes.ring)
+            checkTarget(binding, "pages.home.by_scene." + id + "." + page_config::homeSlots[slot]);
     for (size_t i = 0; i < c.pages.shortcuts.size(); ++i)
         checkTarget(c.pages.shortcuts[i].bind, "pages.shortcuts[" + std::to_string(i) + "].bind");
     const auto& scenes = plan.at("scenes");
@@ -272,7 +297,8 @@ Json displaySettings(const Settings& settings) {
             {"elapsed_time", settings.elapsed},
             {"volume_ring", settings.volumeRing},
             {"show_audio", settings.showAudio},
-            {"show_video", settings.showVideo}};
+            {"show_video", settings.showVideo},
+            {"remote_min_button_px", settings.remoteMinButtonPx}};
 }
 
 // Encode all free text once, including the editor's own name. The dial
@@ -295,8 +321,9 @@ std::string draftPrefix(const SceneSet& room, size_t index, Json scene) {
 Json sceneSettings(const Json& doc, DraftPrefixes* drafts) {
     Json settings;
     const auto cfg = readWheelSettings(doc, &settings);
-    if (doc.contains("remotes"))
-        settings["remotes"] = doc.at("remotes");
+    for (const auto* key : {"remotes", "roku_ir"})
+        if (doc.contains(key))
+            settings[key] = doc.at(key);
     settings["display"] = displaySettings(cfg.policy);
     settings["display"]["theme"] = page_config::writeTheme(cfg.policy.theme);
     settings["pages"] = page_config::write(cfg.pages);
@@ -324,9 +351,12 @@ Json shareableSettings(const Json& doc) {
     auto settings = sceneSettings(doc);
     // A different room needs its own confirmed Denon limit.
     settings["volume_ceiling_db"] = nullptr;
+    // Arrow keys follow the current player automatically. Qualify the emitter in each room.
+    settings.erase("roku_ir");
     // Private captures stay in local settings and recovery copies.
     auto& home = settings["pages"]["home"];
-    std::replace_if(home.begin(), home.end(), ir_button::embedsSignal, Json("none"));
+    for (const auto& path : ir_button::privateSignals(home))
+        home[path] = "none";
     std::map<std::string, std::string> aliases;
     for (auto& item : settings["scenes"]) {
         if (!item.contains("input"))
@@ -348,6 +378,7 @@ Json replaceScenes(Json local, const Json& settings) {
         local.erase(key);
     local.erase("subwoofers");
     local.erase("remotes");
+    local.erase("roku_ir");
     local.merge_patch(
         {{"pages", nullptr},
          {"display", {{"player_buttons", nullptr}, {"scene_buttons", nullptr}, {"theme", nullptr}}},

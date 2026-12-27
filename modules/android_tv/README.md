@@ -93,7 +93,12 @@ Keep the pairing attempt with the requester, host and network that opened it. Se
 
 Keep the session open while the controls are visible. Save `state.revision` with the displayed reading. Pass that saved value back to `press` when the user taps. An app or power change invalidates the old tap even if the same app returns. A reconnect also starts a new revision. `state.changed` signals when to refresh the reading.
 
-`press` and `wake` default to preview. Use `send=True` only for an explicit action. The supported keys are `up`, `down`, `left`, `right`, `select`, `back`, `home`, `toggle`, `play`, `pause`, `previous`, `next`, `forward` and `rewind`. The offline tests decode the keys with the installed library. App support on the physical Shield remains unverified.
+`press` and `wake` default to preview. Use `send=True` only for an explicit action.
+
+- When the player reports that it is awake, the adapter offers `up`, `down`, `left`, `right`, `select`, `back`, `home` and `settings`.
+- A reported foreground app also enables `app_menu`, `captions_toggle`, `toggle`, `play`, `pause`, `previous`, `next`, `forward` and `rewind`. The [Android captions key](https://developer.android.com/reference/android/view/KeyEvent#KEYCODE_CAPTIONS) requests one toggle. The adapter has no subtitle state or explicit On and Off commands.
+
+Import `remote_keys` from `android_tv` and use `remote_keys.available_keys(reading.app_id)` for the displayed app while `reading.is_on` is true. The caller keeps the displayed revision until `press` checks it against the live connection. The offline tests decode the keys with the installed library. App support on the physical Shield remains unverified.
 
 ## Manual wake test
 

@@ -12,6 +12,7 @@ from ha_client import (
     Error,
     activate_scene,
     read_entities,
+    read_ir_commands,
     read_remotes,
     send_ir,
     set_power,
@@ -37,6 +38,12 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
             return web.Response(status=401)
         if request.method == "POST":
             self.body = await request.json()
+            if request.path == "/api/services/puck_ir/list_commands":
+                self.assertIn("return_response", request.query)
+                return web.json_response(
+                    {"changed_states": [{"private": "omit"}], "service_response": self.pack},
+                    status=self.status,
+                )
             if self.body["entity_id"] == "scene.lost":
                 request.transport.close()
             # A service reply is never evidence of a confirmed change.
@@ -65,6 +72,48 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
                 ]
             )
         return web.json_response(item)
+
+    async def test_ir_list_is_one_read_for_one_emitter(self):
+        self.status = 200
+        entity = "infrared.ir_tx"
+        expected = {
+            "entity_id": entity,
+            "ha_version": "2026.11.0",
+            "unavailable": False,
+            "devices": {"disc": ["Play", "Previous chapter"]},
+        }
+        self.pack = {**expected, "private": "omit"}
+        self.assertEqual(await read_ir_commands(self.origin, "fixture", entity), expected)
+        self.assertEqual(self.body, {"entity_id": entity})
+        for other in ("remote.den", "infrared.ir_tx/other"):
+            with self.assertRaises(Error):
+                await read_ir_commands(self.origin, "fixture", other)
+        self.assertEqual(self.calls, [("POST", "/api/services/puck_ir/list_commands")])
+        for invalid in (
+            {"entity_id": "infrared.other"},
+            {"devices": {"disc": {"raw": [300, -300]}}},
+            {"devices": {"disc": ["b64:raw"]}},
+        ):
+            self.pack = {**expected, **invalid}
+            with self.assertRaises(Error):
+                await read_ir_commands(self.origin, "fixture", entity)
+
+    async def test_ir_list_permission_is_specific_to_the_emitter(self):
+        self.status = 200
+        for code, message in (
+            ("denied", "cannot control"),
+            ("no_pack", "key file"),
+            ("not_emitter", "IR emitter"),
+        ):
+            self.pack = {"error": code}
+            with self.assertRaisesRegex(Error, message) as failed:
+                await read_ir_commands(self.origin, "fixture", "infrared.ir_tx")
+            self.assertNotIsInstance(failed.exception, AccessDenied)
+        self.status = 404
+        with self.assertRaisesRegex(Error, "update puck_ir"):
+            await read_ir_commands(self.origin, "fixture", "infrared.ir_tx")
+        with self.assertRaises(AccessDenied):
+            await read_ir_commands(self.origin, "wrong", "infrared.ir_tx")
 
     async def test_named_keys(self):
         targets = await read_remotes(self.origin, "fixture")

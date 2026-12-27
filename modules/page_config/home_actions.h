@@ -7,12 +7,15 @@
 namespace page_config {
 // Shared actions. Shortcuts also offer local Home and Back, and omit "none".
 inline constexpr std::initializer_list<puck::Key> homeKeys{
-    puck::Key::none,     puck::Key::scenes,    puck::Key::settings, puck::Key::playerKeypad,
-    puck::Key::mute,     puck::Key::previous,  puck::Key::next,     puck::Key::play,
-    puck::Key::playOnly, puck::Key::pauseOnly, puck::Key::navHome,  puck::Key::navBack};
+    puck::Key::none,         puck::Key::favorites, puck::Key::scenes,    puck::Key::settings,
+    puck::Key::playerKeypad, puck::Key::mute,      puck::Key::previous,  puck::Key::next,
+    puck::Key::play,         puck::Key::playOnly,  puck::Key::pauseOnly, puck::Key::navHome,
+    puck::Key::navBack};
 
 inline const char* actionTitle(puck::Key key) {
     switch (key) {
+    case puck::Key::favorites:
+        return "Favorites";
     case puck::Key::home:
         return "Puck Home";
     case puck::Key::navHome:

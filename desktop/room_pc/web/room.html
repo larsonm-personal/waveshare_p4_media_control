@@ -10,6 +10,7 @@
         <link rel="stylesheet" href="/room.css" />
         <script defer src="/dial_knob.js"></script>
         <script defer src="/dial_svg.js"></script>
+        <script defer src="/ring_picker.js"></script>
         <script defer src="/pages_editor.js"></script>
         <script defer src="/settings_editor.js"></script>
         <script defer src="/panel_pixels.js"></script>
@@ -17,11 +18,15 @@
         <script defer src="/live.js"></script>
         <script defer src="/recording.js"></script>
         <script defer src="/readings.js"></script>
+        <script defer src="/routes.js"></script>
         <script defer src="/device_choice.js"></script>
         <script defer src="/discovery.js"></script>
         <script defer src="/home_assistant.js"></script>
         <script defer src="/setup.js"></script>
         <script defer src="/remote_face.js"></script>
+        <script defer src="/remote_button_edits.js"></script>
+        <script defer src="/ir_editor.js"></script>
+        <script defer src="/roku_editor.js"></script>
         <script defer src="/remote_editor.js"></script>
         <script defer src="/remote_viewport.js"></script>
         <script defer src="/remote_view.js"></script>
@@ -109,6 +114,13 @@
                     </div>
                     <p>Tap a key to edit its assignment. This preview sends no commands.</p>
                     <form id="remoteForm">
+                        <div class="remoteSize">
+                            <label>
+                                Smallest button at 1x (px)
+                                <input id="remoteButtonSize" type="number" min="1" max="466" required />
+                            </label>
+                            <small>Lower it to see more keys on all puck remotes.</small>
+                        </div>
                         <label>
                             Equipment
                             <select id="remoteRole">
@@ -116,14 +128,36 @@
                                 <option value="tv">LG TV</option>
                                 <option value="disc">Blu-ray player</option>
                                 <option value="shield">NVIDIA Shield</option>
+                                <option value="roku">Roku keypad</option>
                             </select>
                         </label>
-                        <label>
+                        <label class="keypadOnly">
+                            Control
+                            <select id="rokuMode">
+                                <option value="off">Off</option>
+                                <option value="ir_only">IR only</option>
+                            </select>
+                        </label>
+                        <small id="rokuHint" class="keypadOnly"></small>
+                        <label class="handsetOnly">
                             Handset
                             <select id="remoteProfile"></select>
                         </label>
-                        <div id="remoteRouting" hidden>
+                        <div id="restoreHandsetRow" class="handsetOnly" hidden>
                             <label>
+                                <input id="restoreHandset" type="checkbox" />
+                                Restore factory drawing and button map
+                            </label>
+                            <small>
+                                Save layouts replaces this handset's two files. Your assignments stay.
+                            </small>
+                        </div>
+                        <div id="remoteRouting" hidden>
+                            <label id="remoteAppOption" class="handsetOnly" hidden>
+                                <input id="hideAppButtons" type="checkbox" checked />
+                                Hide app buttons like Netflix
+                            </label>
+                            <label class="handsetOnly">
                                 Control
                                 <select id="remoteMode">
                                     <option value="ip_only">IP only</option>
@@ -137,7 +171,11 @@
                                         IR puck
                                         <select id="irDestination"></select>
                                     </label>
-                                    <label>
+                                    <label id="irDevicesRow" hidden>
+                                        Device name
+                                        <select id="irDevices"></select>
+                                    </label>
+                                    <label id="irGroupRow">
                                         Device name
                                         <input
                                             type="text"
@@ -157,22 +195,35 @@
                                         hidden
                                     />
                                     <button type="button" id="findEmitters">Find IR pucks</button>
+                                    <button type="button" id="readIrKeys" hidden>Read IR keys</button>
                                 </div>
                                 <small id="emitterHint" role="status"></small>
+                                <small id="irKeyHint" role="status"></small>
                             </div>
                         </div>
                         <div id="remoteMap">
-                            <div id="remoteScroll">
+                            <div class="keypadOnly" id="rokuPad">
+                                <div id="rokuKeys" role="group" aria-label="Roku keypad"></div>
+                                <div class="row">
+                                    <strong id="rokuSelection"></strong>
+                                    <button id="undoRokuKey" type="button" hidden>Undo key edit</button>
+                                </div>
+                            </div>
+                            <div id="remoteScroll" class="handsetOnly">
                                 <svg id="remoteFace" role="img" aria-label="Handset"></svg>
                             </div>
                             <div class="remoteBinding">
-                                <label>
+                                <label class="handsetOnly">
                                     Button
                                     <select id="remoteButton"></select>
                                 </label>
-                                <label>
+                                <label class="handsetOnly">
                                     Assignment
                                     <select id="remoteBinding"></select>
+                                </label>
+                                <label id="irKeysRow" hidden>
+                                    IR command
+                                    <select id="irKeys"></select>
                                 </label>
                                 <label id="irCommandRow" hidden>
                                     IR command
@@ -185,10 +236,18 @@
                                 </label>
                             </div>
                         </div>
-                        <small id="remoteReason" hidden></small>
-                        <small>
-                            IP uses matching device commands. IR sends only named keys. A lost IP reply never
-                            repeats a press.
+                        <div id="remoteEdit" class="handsetOnly" hidden>
+                            <small id="previousBinding"></small>
+                            <button type="button" id="undoRemoteButton" aria-describedby="previousBinding">
+                                Undo button edit
+                            </button>
+                        </div>
+                        <small id="remoteReason" class="handsetOnly" hidden></small>
+                        <small id="remoteInputHint" class="handsetOnly" hidden>
+                            To assign a TV input, connect the LG while it is on and reopen Remote layouts.
+                        </small>
+                        <small class="handsetOnly">
+                            IR uses named commands only. A lost IP reply never triggers an IR backup.
                         </small>
                         <div class="controls">
                             <button type="submit" class="primary">Save layouts</button>
@@ -250,11 +309,28 @@
                             <details id="boardInfo" hidden>
                                 <summary>ESP32-P4 emulator</summary>
                                 <p id="boardStats"></p>
+                                <p id="panelStatus" hidden>Reading emulated display...</p>
+                                <canvas
+                                    id="panelSurface"
+                                    width="466"
+                                    height="466"
+                                    role="img"
+                                    aria-labelledby="panelStatus"
+                                    hidden
+                                ></canvas>
                             </details>
                             <p id="feedback" role="status" aria-live="polite"></p>
                             <details id="equipmentHistory" hidden>
                                 <summary>Equipment log</summary>
                                 <pre id="equipmentLog"></pre>
+                                <div id="sceneReport" hidden>
+                                    <button type="button" id="saveSceneReport">Save scene report</button>
+                                    <p>
+                                        Download recent requests, replies and readings with elapsed times. The
+                                        JSON uses numbers for scenes and switches.
+                                    </p>
+                                    <p id="sceneReportStatus" role="status"></p>
+                                </div>
                             </details>
                             <p id="instructions">
                                 Turn the dial to adjust Denon volume. Use Scenes to control the room.
@@ -321,9 +397,14 @@
                             <details id="denonRecording" hidden>
                                 <summary>Record receiver readings</summary>
                                 <p>
-                                    Wait up to 10 minutes for the Denon to turn on, then capture one minute of
-                                    readings. This uses the normal room checks. It records no audio.
+                                    Start a one-minute recording of the regular receiver checks. If the Denon
+                                    is in standby, recording waits up to 10 minutes. No audio is saved.
                                 </p>
+                                <label class="controls" id="heosOption">
+                                    <input id="includeHeos" type="checkbox" />
+                                    Compare HEOS playback
+                                </label>
+                                <p id="heosStatus"></p>
                                 <p id="recordingState"></p>
                                 <div class="controls">
                                     <button type="button" class="primary" id="recordStart">Start</button>
@@ -456,6 +537,29 @@
                             </button>
                             <div class="remote" id="tvRemote" hidden></div>
                             <p id="tvFeedback" role="status"></p>
+                            <details class="comparison" id="routeCheck" hidden>
+                                <summary>Compare TV and receiver inputs</summary>
+                                <p id="routeHint"></p>
+                                <div class="controls">
+                                    <button type="button" class="primary" id="routeMark">Mark start</button>
+                                    <button type="button" id="routeReset" hidden>Start over</button>
+                                    <button type="button" id="routeSave" hidden>Save report</button>
+                                </div>
+                                <table aria-label="Room inputs and reading times">
+                                    <thead>
+                                        <tr>
+                                            <th>Device</th>
+                                            <th>Start</th>
+                                            <th>Latest</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="routeRows"></tbody>
+                                </table>
+                                <p>
+                                    Each device reports separately. The Shield can keep its app open when you
+                                    switch away. Saved reports include app IDs.
+                                </p>
+                            </details>
                             <details class="comparison" id="pictureCheck" hidden>
                                 <summary>Check picture settings</summary>
                                 <p>
@@ -580,6 +684,11 @@
                             </button>
                             <div class="remote" id="shieldRemote" hidden></div>
                             <p id="shieldFeedback" role="status"></p>
+                            <div id="castPanel" hidden>
+                                <button type="button" id="watchCast">Watch Cast</button>
+                                <p id="castState"></p>
+                                <p id="castFeedback" role="status"></p>
+                            </div>
                             <details id="shieldSetup" data-pair>
                                 <summary>Pair with Android TV</summary>
                                 <p>

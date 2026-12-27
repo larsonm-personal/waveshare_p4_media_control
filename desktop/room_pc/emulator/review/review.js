@@ -9,6 +9,52 @@ const pixels = context.createImageData(466, 466);
 const notes = new Map();
 cursor.max = events.length - 1;
 
+function clock(ms) {
+    if (ms == null) return "-";
+    const seconds = Math.floor(ms / 1000);
+    return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+}
+
+function showHeos(index) {
+    const { heos, denon } = events[index];
+    byId("heos").hidden = !heos;
+    if (!heos) return;
+    const input = denon.input || (denon.on === false ? "Standby" : "Unknown");
+    const end = events[index + 1] ? "next reading" : "end of recording";
+    byId("interval").textContent = "Denon " + input + " | From this reading to the " + end;
+    const rows = byId("changes");
+    rows.replaceChildren();
+    const issues = {
+        NO_MATCH: "No unique player at the receiver address",
+        UNAVAILABLE: "HEOS unavailable",
+        LIMIT: "HEOS recording limit reached",
+    };
+    function message(row, text, span) {
+        const cell = row.insertCell();
+        cell.colSpan = span;
+        cell.textContent = text;
+    }
+    if (!heos.length) message(rows.insertRow(), "No HEOS changes in this interval.", 5);
+    for (const item of heos) {
+        const row = rows.insertRow();
+        row.insertCell().textContent = (item.at_ms / 1000).toFixed(2) + "s";
+        if (issues[item.state]) {
+            message(row, issues[item.state], 4);
+            continue;
+        }
+        const state = item.state[0] + item.state.slice(1).toLowerCase();
+        const duration = item.duration_ms ? " / " + clock(item.duration_ms) : "";
+        for (const value of [
+            state,
+            item.source_id,
+            item.media_revision,
+            clock(item.position_ms) + duration,
+        ]) {
+            row.insertCell().textContent = value ?? "-";
+        }
+    }
+}
+
 async function select(index) {
     const { at_ms: at, read_ms: duration, denon } = events[index];
     cursor.value = index;
@@ -24,6 +70,7 @@ async function select(index) {
           : denon.on
             ? "On"
             : "Standby";
+    showHeos(index);
     const signal = denon.signal || {};
     const facts = byId("facts");
     facts.replaceChildren();

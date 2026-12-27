@@ -182,7 +182,11 @@ bool rehearse(const Config& cfg, const std::vector<size_t>& scenes, const Switch
                 if (step.phase == Phase::finishing)
                     line(now, "Wait") << "Earlier " << device << " request still in flight  [up to "
                                       << step.remaining << " ms]\n";
-                if (step.phase == Phase::missing && step.remaining) {
+                if (step.phase == Phase::missing && step.command.device == av::Device::tvInput) {
+                    line(now, "Wait") << tvIssue(room.seen().activeTvSource(now)) << ". Waiting for "
+                                      << resolved.equipment.tvInput << "  [" << step.attempt << "/"
+                                      << cfg.timing.maxAttempts << "]\n";
+                } else if (step.phase == Phase::missing && step.remaining) {
                     line(now, "Wait") << device << " reading  [up to " << step.remaining << " ms]\n";
                 } else if (step.phase == Phase::missing) {
                     const bool stale = staleSwitch(step, room.seen(), now);

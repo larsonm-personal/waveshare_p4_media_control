@@ -60,6 +60,25 @@ class PlayerTest(unittest.IsolatedAsyncioTestCase):
         self.writer.close.assert_called_once()
         self.assertEqual(self.requests.count("player/get_players"), 1)
 
+    async def test_select_only_the_player_at_the_requested_address(self):
+        host = "192.0.2.5"
+        self.players[0]["ip"] = host
+        self.players.append({"pid": 4, "name": "Other", "model": "Speaker", "ip": "192.0.2.6"})
+        async with connected(host) as client:
+            player = select(client, host=host)
+            self.assertEqual(player.player_id, -5)
+            with self.assertRaises(PlayerSelectionError):
+                select(client, host="192.0.2.7")
+            client.players[4].ip_address = host
+            with self.assertRaises(PlayerSelectionError):
+                select(client, host=host)
+            async with aclosing(observe(client, player)) as stream:
+                await anext(stream)
+                player.ip_address = None
+                self.message("event/player_state_changed", "pid=-5&state=pause")
+                with self.assertRaises(HeosError):
+                    await asyncio.wait_for(anext(stream), 1)
+
     async def test_progress_pause_new_media_and_stop(self):
         async with connected("heos.invalid") as client:
             player = select(client)
@@ -83,6 +102,36 @@ class PlayerTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(stopped.state, "STOPPED")
                 self.assertIsNone(stopped.title)
                 self.assertIsNone(stopped.source_id)
+
+    async def test_resuming_does_not_prove_the_previous_title_matches_a_new_input(self):
+        async with connected("heos.invalid") as client:
+            player = select(client)
+            async with aclosing(observe(client, player, include_title=True)) as stream:
+                await anext(stream)
+
+                async def event(name, details=""):
+                    self.message("event/player_" + name, "pid=-5" + details)
+                    return await asyncio.wait_for(anext(stream), 1)
+
+                await event("now_playing_progress", "&cur_pos=10000&duration=90000")
+                paused = await event("state_changed", "&state=pause")
+                self.assertEqual(paused.position_ms, 10000)
+                self.media = {"type": "song", "sid": 7}
+                resumed = await event("state_changed", "&state=play")
+                # Play clears the clock. The old source and title can still be cached.
+                self.assertIsNone(resumed.position_ms)
+                self.assertEqual((resumed.source_id, resumed.title), (1024, "Private song"))
+                changed = await event("now_playing_changed")
+                self.assertEqual(changed.source_id, 7)
+                self.assertEqual((resumed.media_revision, changed.media_revision), (0, 1))
+                self.assertEqual((await event("now_playing_changed")).media_revision, 2)
+                self.assertIsNone(changed.title)
+                self.assertIsNone(changed.artist)
+                self.assertIsNone(changed.position_ms)
+                self.assertIsNone(changed.duration_ms)
+                fresh = await event("now_playing_progress", "&cur_pos=0&duration=0")
+                self.assertEqual(fresh.position_ms, 0)
+                self.assertIsNone(fresh.duration_ms)
 
     async def test_expired_clock_and_lost_connection(self):
         async with connected("heos.invalid") as client:

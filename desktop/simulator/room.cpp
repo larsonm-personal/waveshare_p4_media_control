@@ -26,10 +26,8 @@ void Room::startDisplay(Millis start) {
                         loadDefaults ? puck::Restore::ready : puck::Restore::hidden);
     display.hasRemotes = bool(remotes);
     display.syncSettings();
-    buttons.configure(config.pages.equipmentSlots());
-    for (size_t i = 0; i < config.pages.buttons.size(); ++i)
-        if (const auto* button = std::get_if<ir_button::Button>(&config.pages.buttons[i]))
-            ir.bind(display, i, button->label, ir_button::catalogReference(*button));
+    buttons = {};
+    buttons.bindHome(display, ir, config.pages.bindings.home, config.pages, {});
     selection.reset();
     power.accept(start, Key::wake);
     update(start);
@@ -37,6 +35,11 @@ void Room::startDisplay(Millis start) {
 
 void Room::update(Millis now) {
     actions().tick(power, now);
+    if (display.homeScene) {
+        const auto id = worker.homeScene(config, now);
+        if (*display.homeScene != config.pages.layoutId(id))
+            buttons.bindHome(display, ir, config.pages.bindings.home, config.pages, id);
+    }
     // Snapshots render a copy. Invalidate an open list on the input model as well.
     if (display.view == View::choices)
         buttons.show(display, buttonState(worker, receiver(), now), worker.goals, now);
@@ -82,7 +85,7 @@ void Room::browseRemotes(std::unique_ptr<RemoteMenu> browser) {
 
 void Room::linkedButton(size_t slot, const ir_button::Button& button) {
     config.pages.bind(slot, button);
-    ir.bind(display, slot, button.label, ir_button::catalogReference(button));
+    buttons.bindHome(display, ir, config.pages.bindings.home, config.pages, display.homeScene.value_or(""));
     display.view = View::home;
 }
 
@@ -208,7 +211,8 @@ Dashboard Room::snapshot(Millis now) const {
     }
     d.audioSummary = std::move(home.audioSummary);
     if (const auto slot = ir.show(face, now)) {
-        const auto& button = std::get<ir_button::Button>(config.pages.buttons[*slot]);
+        const auto* changes = config.pages.findHome(face.homeScene.value_or(""));
+        const auto& button = std::get<ir_button::Button>(config.pages.buttonAt(*slot, changes));
         if (const auto key = std::get_if<ir_button::CatalogKey>(&button.source)) {
             d.note = key->button;
             d.hint = key->profile + "  /  OpenInfrared " + key->revision.substr(0, 8) + "  /  No signal sent";

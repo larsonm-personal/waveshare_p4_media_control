@@ -17,6 +17,7 @@ public:
     bool load(puck::Settings& settings) override;
     bool save(const puck::Settings& settings) override;
     bool clear() override;
+    bool restoreFailed() const { return resetFailed; }
     bool saveShortcuts(const page_config::Shortcuts& shortcuts);
 
     std::string settingsJson(std::string_view section, wheel_files::ButtonDevices devices) const;
@@ -24,8 +25,10 @@ public:
     wheel_files::Files files(bool templates) const;
     const setup_layout::Layout& setupPages() const { return setup; }
     std::string review(const wheel_files::Files& input, const setup_layout::Layout& next,
-                       std::string& proposal) const;
-    static bool commit(const std::string& record);
+                       std::string& proposal, bool artworkChanged) const;
+    wheel_files::Json handsets() const;
+    int handsetBank() const { return bank; }
+    bool commit(const std::string& record, const std::string& pack = {}) const;
 
 private:
     switch_plan::Roles roles;
@@ -33,6 +36,11 @@ private:
     // Only boot replaces the controls displayed by the local maintenance panel.
     setup_layout::Layout setup = setup_layout::factory;
     std::string active;
+    int bank = -1;
     bool healthy = true;
+    bool resetFailed = false;
+    bool resumeReset();
+    bool restoreDefaults(int target);
+    int nextBank() const { return bank == 1 ? 0 : 1; }
 };
 } // namespace trial

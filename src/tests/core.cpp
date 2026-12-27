@@ -65,24 +65,57 @@ void playback() {
 
 void preferences() {
     Face face;
-    face.settings.cycle(Key::timeDisplay);
+    face.openPage(View::settings);
+    face.displayKey(Key::timeDisplay);
     face.showPlayback({61000, 120000, 1000, false}, 5000);
     CHECK(face.time == "1:01" && face.progress == 50);
-    face.settings.cycle(Key::screenTimeout);
+    face.displayKey(Key::screenTimeout);
     CHECK(face.settings.darkAfter == 120000);
-    face.settings.cycle(Key::sleepTimeout);
+    face.displayKey(Key::sleepTimeout);
     CHECK(face.settings.sleepAfter == 28800000);
     face.settings.sleepAfter = face.settings.darkAfter;
-    face.settings.cycle(Key::screenTimeout);
+    face.displayKey(Key::screenTimeout);
     CHECK(face.settings.darkAfter == 15000);
     face.settings.darkAfter = 3600000;
     face.settings.sleepAfter = 28800000;
-    face.settings.cycle(Key::sleepTimeout);
+    face.displayKey(Key::sleepTimeout);
     CHECK(face.settings.sleepAfter == 3600000);
     face.list.scroll(20);
     CHECK(face.list.first == face.list.last());
     face.list.scroll(-20);
     CHECK(face.list.first == 0);
+}
+
+void timeoutChoices() {
+    Face face;
+    auto content = std::make_shared<PageContent>();
+    content->settings.screenSeconds = {30, 90, 180};
+    content->settings.sleepMinutes = {1, 2, 4};
+    face.pages.layout = content;
+    face.settings.darkAfter = 75000;
+    face.settings.sleepAfter = 120000;
+    face.openPage(View::settings);
+    // The visit includes 75. Sleep at two minutes rules out 180.
+    for (int seconds : {90, 30, 75, 90}) {
+        CHECK(face.displayKey(Key::screenTimeout));
+        CHECK(face.settings.darkAfter == Millis(seconds) * 1000);
+    }
+    CHECK(face.displayKey(Key::sleepTimeout));
+    CHECK(face.settings.sleepAfter == 240000);
+    CHECK(face.displayKey(Key::screenTimeout));
+    CHECK(face.settings.darkAfter == 180000);
+    face.displaySave = DisplaySave::saved;
+    face.displayKey(Key::sleepTimeout); // No other valid choice.
+    CHECK(face.settings.sleepAfter == 240000 && face.displaySave == DisplaySave::saved);
+
+    face.openPage(View::scenes);
+    face.openPage(View::settings);
+    for (int seconds : {30, 90}) {
+        face.displayKey(Key::screenTimeout);
+        CHECK(face.settings.darkAfter == Millis(seconds) * 1000);
+    }
+    face.displayKey(Key::sleepTimeout);
+    CHECK(face.settings.sleepAfter == 120000);
 }
 
 void geometry() {
@@ -131,6 +164,7 @@ int main() {
         geometry();
         playback();
         preferences();
+        timeoutChoices();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

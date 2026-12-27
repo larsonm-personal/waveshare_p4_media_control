@@ -95,6 +95,8 @@ For a single downward step, set `face.view = View::step`. Supply the reported le
 
 Set `face.view = View::keypad` and use `face.source` for the destination or mode. Enable `controls.navigation` for the four arrows (`Key::navUp`, `navRight`, `navDown`, `navLeft`), OK (`Key::select`), Back and Home. Enable `controls.playback` independently for Previous, Next and Play/Pause. Either group can be disabled while the other stays active.
 
+Use `face.playerFilter.block(Key::next)` to disable a player action on Home, Favorites and the keypad, even if a layout moves the button. Start with a fresh `PlayerKeyFilter` when the player changes. A device with separate Play and Pause commands can allow `Key::playOnly` and `Key::pauseOnly` while blocking the toggle (`Key::play`).
+
 The [keypad page](ui/pages/keypad_page.cpp) and touch handler share the [button positions](ui/keypad.h). Gaps are inert. A touch emits one key until release. To show feedback, set `face.highlight` to the pressed key and clear it on the host's next update. The host decides where to send the key and what Back and Home mean.
 
 ## Bluetooth remote during a LAN outage

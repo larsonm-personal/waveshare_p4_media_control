@@ -137,6 +137,7 @@ MockEquipment::MockEquipment(const SceneSet& room, TvLink tvLink, MockPlayer::Cl
         const auto& saved = *existing;
         link = saved.link;
         tv = saved.tvOn ? Power::on : Power::off;
+        tvSource = saved.tvSource;
         avr.zone.power = saved.on ? denon::Power::on : denon::Power::standby;
         avr.zone.listeningMode = saved.sound;
         actual = {saved.db, saved.muted};
@@ -157,6 +158,9 @@ MockEquipment::MockEquipment(const SceneSet& room, TvLink tvLink, MockPlayer::Cl
     }
     const auto& t = room.targets[room.initial].equipment;
     tv = t.tv == av::Goal::on ? Power::on : Power::off;
+    // Only the simulated starting scene describes the initial TV port.
+    // Choosing another scene cannot manufacture matching feedback.
+    tvSource.input = t.tvInput;
     for (const auto* phase : {&t.switches.before, &t.switches.afterRoute})
         for (const auto& task : *phase)
             outlets.at(task.slot) = task.on ? Power::on : Power::off;
@@ -182,7 +186,8 @@ MockEquipment::Snapshot MockEquipment::snapshot(const SceneSet& room) const {
                     link,
                     {},
                     {},
-                    mode};
+                    mode,
+                    tvSource};
     for (std::size_t i = 0; i < room.switches.size(); ++i) {
         const auto& id = room.switches[i].id;
         result.outlets.emplace(id, outlets[i] == Power::on);
@@ -391,6 +396,7 @@ void MockEquipment::read(av::State& seen, av::Millis now) {
     }
     seen.receiver.record(!reports ? Power::unknown : on ? Power::on : Power::off, now, now);
     seen.tv.record(tv, now, now);
+    seen.tvSource.record(tv == Power::on ? tvSource : av::TvSource{}, now, now);
     seen.input.record(reports && on ? avr.zone.input : "", now, now);
     seen.codec.record(reports && on && avr.signal ? avr.signal->codec : "", now, now);
     seen.switches.resize(outlets.size());

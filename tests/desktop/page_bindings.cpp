@@ -427,6 +427,19 @@ void playerKeypad(Display& display, const Json& doc) {
     display.render(frame);
     CHECK(display.tap(cx + 112, cy - 94).key == Key::none);
     CHECK(display.tap(cx - 112, cy + 94).key == Key::navBack);
+
+    // This layout moved both chapter keys to the top row. Availability
+    // follows the assigned action even when the player has no toggle.
+    frame.face.controls.playback = true;
+    frame.face.playerFilter.block(Key::next);
+    frame.face.playerFilter.block(Key::play);
+    display.render(frame);
+    CHECK(display.tap(cx + 112, cy - 94).key == Key::none);
+    CHECK(display.tap(cx - 112, cy - 94).key == Key::previous);
+    CHECK(display.tap(cx, cy + 178).key == Key::none);
+    frame.face.pages.keypad.transport = Key::pauseOnly;
+    display.render(frame);
+    CHECK(display.tap(cx, cy + 178).key == Key::pauseOnly);
 }
 
 void equipmentButtons(Display& display, Json doc) {

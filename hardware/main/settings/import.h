@@ -1,4 +1,5 @@
 #pragma once
+#include "usb/handsets.h"
 #include <string>
 
 namespace trial {
@@ -9,6 +10,8 @@ namespace maintenance {
 struct SettingsImport {
     trial::WheelStore* wheel{};
     std::string proposal, changed;
+    drive::Fingerprints sources;
+    std::string remotePack;
     void discard();
     void approve() const;
     void draw() const;

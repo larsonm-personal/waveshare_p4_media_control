@@ -7,10 +7,14 @@
 #include <cstdio>
 #include <unistd.h>
 
+namespace av {
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(TvSource, input, app)
+} // namespace av
+
 namespace sim {
 // The test adapter owns the wire format. The room model has no JSON dependency.
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(MockEquipment::Snapshot, on, tvOn, input, db, muted, sound, compression,
-                                   dynamicVolume, dynamicEq, loudness, link, outlets, testId, test)
+                                   dynamicVolume, dynamicEq, loudness, link, outlets, testId, test, tvSource)
 } // namespace sim
 
 namespace ota_trial {
@@ -50,6 +54,7 @@ std::optional<sim::MockEquipment::Snapshot> recallRoom(const sim::SceneSet& room
             auto state = sim::MockEquipment(room).snapshot(room);
             state.on = seen.value("on", state.on);
             state.tvOn = seen.value("tvOn", state.tvOn);
+            state.tvSource = seen.value("tvSource", av::TvSource{});
             state.input = seen.value("input", state.input);
             state.db = seen.value("db", state.db);
             state.sound = seen.value("sound", state.sound);

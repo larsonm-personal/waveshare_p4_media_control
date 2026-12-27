@@ -1,4 +1,5 @@
 #include "image_remote.h"
+#include <scene_config.h>
 #include <iostream>
 #include <string_view>
 #include <nlohmann/json.hpp>
@@ -6,11 +7,31 @@
 // Feed the desktop tools plain JSON only after the portable reader accepts it.
 int main(int argc, char* argv[]) {
     try {
+        // Keep potentially private IR assignments off the command line.
+        if (argc == 3 && std::string_view(argv[1]) == "--bind") {
+            std::string line;
+            std::getline(std::cin, line);
+            const auto choice = nlohmann::json::parse(line);
+            image_remote::validateSelections({{argv[2], choice}});
+            auto document = image_remote::readDocument(std::cin);
+            image_remote::bindSelection(document, argv[2], choice);
+            std::cout << document.dump() << '\n';
+            return 0;
+        }
         const auto document = image_remote::readDocument(std::cin);
-        if (argc == 2 && std::string_view(argv[1]) == "--room") {
-            const auto selections = document.value("remotes", nlohmann::json::object());
-            image_remote::validateSelections(selections);
-            std::cout << selections.dump() << '\n';
+        const std::string_view mode = argc == 2 ? argv[1] : "";
+        if (mode == "--room" || mode == "--ir") {
+            sim::validateRemoteSettings(document);
+            auto selections = document.value("remotes", nlohmann::json::object());
+            if (mode == "--ir") {
+                // Keep player keys separate from the handset artwork partition.
+                nlohmann::json bindings = {{"remotes", std::move(selections)}};
+                if (document.contains("roku_ir"))
+                    bindings["roku_ir"] = document.at("roku_ir");
+                std::cout << bindings.dump() << '\n';
+            } else {
+                std::cout << selections.dump() << '\n';
+            }
         } else {
             image_remote::parse(document);
             std::cout << document.dump() << '\n';

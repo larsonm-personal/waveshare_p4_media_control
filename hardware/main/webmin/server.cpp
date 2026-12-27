@@ -4,6 +4,7 @@
 #include "home_assistant.h"
 #include "settings/import.h"
 #include "storage/wheel_store.h"
+#include "usb/volume.h"
 #include <display/dial_vectors.h>
 #include <knob_board.h>
 #include <nlohmann/json.hpp>
@@ -101,14 +102,12 @@ local_admin::SettingsEditor editor{
         const auto draft = wheel_files::dial(nlohmann::json::parse(record));
         // Font measurement uses LVGL, shared with the display task.
         DisplayLock lock;
-        auto face = std::make_unique<puck::Face>(*t.snapshot);
-        sim::Buttons buttons;
-        buttons.configure(draft.equipment);
         const av::State empty;
-        buttons.show(
-            *face, {t.receiver, draft.switches, t.outlets ? *t.outlets : empty, t.outlets != nullptr, false},
-            sim::EquipmentActions(draft.timing), t.now);
-        return puck::dialVectors(*face, &draft);
+        const sim::ButtonState state{t.receiver, draft.switches, t.outlets ? *t.outlets : empty,
+                                     t.outlets != nullptr, false};
+        const sim::EquipmentActions goals(draft.timing);
+        const puck::HomePreview preview{draft, state, goals, t.now, false};
+        return puck::dialVectors(*t.snapshot, preview, &draft);
     },
     {},
     {}};
@@ -174,6 +173,24 @@ Screen finishEdit() {
         account::session.discard();
     edits.changed = std::move(editor.pendingSection);
     edits.proposal = std::move(editor.pending);
+    if (edits.changed == "room") {
+        const auto saved = edits.wheel->handsets();
+        const auto selected =
+            nlohmann::json::parse(edits.proposal).value("remotes", nlohmann::json::object());
+        if (saved != selected) {
+            drive::Volume volume;
+            if (!volume.mount(true)) {
+                job.fail("Drive unavailable");
+                return Screen::failed;
+            }
+            drive::publishHandsets(volume.handle);
+            if (const auto* error = drive::preparePack(volume.handle, edits.wheel->handsetBank(), saved,
+                                                       selected, {}, {}, edits.remotePack)) {
+                job.fail(error);
+                return Screen::failed;
+            }
+        }
+    }
     return Screen::wheelReview;
 }
 } // namespace maintenance::webmin

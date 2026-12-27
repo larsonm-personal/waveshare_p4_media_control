@@ -11,6 +11,9 @@ enum class Fault {
     lostFinish,
     packet,
     extraFile,
+    fullDrive,
+    readOnly,
+    damagedTemplates,
     changedFile
 };
 

@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.24)
+set(IDF_TARGET esp32p4)
+set(ENV{IDF_COMPONENT_MANAGER} "0")
+set(SDKCONFIG "${CMAKE_BINARY_DIR}/sdkconfig")
+set(EXTCONN_COMPONENT "${CMAKE_CURRENT_LIST_DIR}/../../../../hardware/managed_components/espressif__esp-extconn"
+    CACHE PATH "Path to the board build's existing espressif__esp-extconn component")
+file(TO_CMAKE_PATH "$ENV{WAVESHARE_KNOB_DIR}/examples/esp-idf/common/knob_wireless" wireless)
+if(NOT EXISTS "${EXTCONN_COMPONENT}/CMakeLists.txt" OR NOT EXISTS "${wireless}/sdkconfig.defaults.wireless")
+    message(FATAL_ERROR "Prepare the board dependencies first. See hardware/README.md.")
+endif()
+set(EXTRA_COMPONENT_DIRS "${EXTCONN_COMPONENT}")
+set(PUCK_HID_STACK "bluedroid" CACHE STRING "Bluetooth host for this link check")
+if(NOT PUCK_HID_STACK MATCHES "^(bluedroid|nimble)$")
+    message(FATAL_ERROR "Choose bluedroid or nimble in a separate build directory.")
+endif()
+set(SDKCONFIG_DEFAULTS "${wireless}/sdkconfig.defaults.wireless"
+    "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.${PUCK_HID_STACK}")
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+idf_build_set_property(MINIMAL_BUILD ON)
+project(hid_stack)
+if((PUCK_HID_STACK STREQUAL "bluedroid" AND
+    (NOT CONFIG_BT_BLUEDROID_ENABLED OR NOT CONFIG_BT_GATTC_ENABLE OR NOT CONFIG_BT_GATTS_ENABLE))
+   OR (PUCK_HID_STACK STREQUAL "nimble" AND
+    (NOT CONFIG_BT_NIMBLE_ENABLED OR NOT CONFIG_BT_NIMBLE_GATT_CLIENT OR NOT CONFIG_BT_NIMBLE_GATT_SERVER)))
+    message(FATAL_ERROR "Expected both BLE roles on ${PUCK_HID_STACK}. Use a fresh build directory per stack.")
+endif()

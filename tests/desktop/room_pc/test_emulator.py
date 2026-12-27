@@ -288,6 +288,8 @@ class EmulatorTests(RoomTest):
         (folder / "home_assistant_token_entry.json").write_text(
             json.dumps({"version": 1, "token": replacement})
         )
+        for name in FORMS:
+            (folder / name).chmod(stat.S_IREAD)
         boot = app.Room(Profile(self.path))
         self.assertIsNotNone(boot.dial, boot.settings_error)
         saved = boot.profile.data["home_assistant"]
@@ -296,6 +298,7 @@ class EmulatorTests(RoomTest):
         self.assertEqual(unseal(boot.profile.data["wifi_password"], "wifi/home"), secret)
         for name, blank in FORMS.items():
             self.assertEqual((folder / name).read_bytes(), blank.read_bytes())
+            self.assertTrue((folder / name).stat().st_mode & stat.S_IWRITE)
         for text in (secret, token, replacement):
             self.assertNotIn(text, boot.profile.file.read_text())
             self.assertTrue(all(text not in p.read_text() for p in folder.rglob("*") if p.is_file()))

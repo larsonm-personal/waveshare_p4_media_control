@@ -1,75 +1,186 @@
 /* global dialKnob */
 /* exported dialPreview */
 
-// Render the firmware's fitted drawing commands. No page layout or equipment logic here.
+// Move one SVG group for either a list or a remote. The scrollbar follows
+// continuously, independent of the panel's pixel rounding.
+function dialViewport(layer, x, y, [minX, maxX, minY, maxY, step]) {
+    return {
+        x,
+        y,
+        step,
+        shift(from, dx, dy) {
+            return {
+                x: Math.max(minX, Math.min(maxX, from.x + dx)),
+                y: Math.max(minY, Math.min(maxY, from.y + dy)),
+            };
+        },
+        move(to) {
+            const dy = to.y - y;
+            layer.setAttribute("transform", "translate(" + (to.x - x) + "," + dy + ")");
+            if (this.thumb && minY < maxY)
+                this.thumb.setAttribute(
+                    "transform",
+                    "translate(0," + (-dy * this.travel) / (maxY - minY) + ")",
+                );
+        },
+    };
+}
+
+// Keep drawing order and reuse the existing SVG until the layout changes.
+// Discard only the tail after a change of primitive or parent. A scroll reply
+// can then adjust coordinates without reloading images or recreating labels.
 let clipNumber = 0;
-function renderDial(svg, commands) {
-    const frame = document.createDocumentFragment();
-    let parent = frame,
-        list,
-        thumb,
-        travel;
-    const color = (n) => "#" + n.toString(16).padStart(6, "0");
+function dialRenderer(svg) {
+    const clipId = "dialClip" + ++clipNumber;
+    const nodes = [];
+    let cursor, parent, kind;
+    function trim() {
+        while (nodes.length > cursor) nodes.pop().el.remove();
+    }
     function add(tag, attrs, container = parent) {
-        const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
-        for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
-        container.append(el);
+        let slot = nodes[cursor];
+        if (!slot || slot.kind !== kind || slot.el.localName !== tag || slot.el.parentNode !== container) {
+            trim();
+            const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+            container.append(el);
+            slot = { kind, el };
+            nodes.push(slot);
+        }
+        cursor++;
+        const { el } = slot;
+        for (const [key, value] of Object.entries(attrs))
+            if (el.getAttribute(key) !== String(value)) el.setAttribute(key, value);
         return el;
     }
-    for (const [kind, x, y, a, b, c, d, e, f] of commands) {
-        if (kind === "box") {
-            const style = { fill: color(d), stroke: e < 0 ? "none" : color(e) };
-            if (a === b && a === 2 * c) add("circle", { cx: x + c, cy: y + c, r: c, ...style });
-            else add("rect", { x, y, width: a, height: b, rx: c, ...style });
-        } else if (kind === "thumb") {
-            travel = c;
-            thumb = add("rect", { x, y, width: a, height: b, rx: 2, fill: color(d) });
-        } else if (kind === "list") {
-            // The firmware supplies the viewport and all rows, including those just off screen.
-            const id = "dialClip" + ++clipNumber;
-            add("rect", { x, y, width: a, height: b }, add("clipPath", { id }));
-            const rows = add("g", {}, add("g", { "clip-path": "url(#" + id + ")" }));
-            parent = rows;
-            list = {
-                position: c,
-                limit: d,
-                move(position) {
-                    const dy = Math.max(0, Math.min(d, position)) - c;
-                    rows.setAttribute("transform", "translate(0," + -dy + ")");
-                    if (thumb && d) thumb.setAttribute("transform", "translate(0," + (dy * travel) / d + ")");
-                },
-            };
-        } else if (kind === "arc") {
-            // LVGL measures the outside radius. SVG strokes straddle their path.
-            const radius = a - b / 2,
-                sweep = (d - c + 360) % 360;
-            const style = { fill: "none", stroke: color(e), "stroke-width": b };
-            const point = (angle) => {
-                const radians = (angle * Math.PI) / 180;
-                return x + radius * Math.cos(radians) + " " + (y + radius * Math.sin(radians));
-            };
-            if (sweep)
-                add("path", {
-                    d: `M${point(c)} A${radius} ${radius} 0 ${Number(sweep > 180)} 1 ${point(d)}`,
-                    ...style,
+    const color = (n) => "#" + n.toString(16).padStart(6, "0");
+    return (commands) => {
+        cursor = 0;
+        parent = svg;
+        let view, thumb, travel;
+        for (const command of commands) {
+            const [, x, y, a, b, c, d, e, f] = command;
+            kind = command[0];
+            if (kind === "box") {
+                const style = { fill: color(d), stroke: e < 0 ? "none" : color(e) };
+                if (view?.role) style.class = "keyCover";
+                if (a === b && a === 2 * c) add("circle", { cx: x + c, cy: y + c, r: c, ...style });
+                else add("rect", { x, y, width: a, height: b, rx: c, ...style });
+            } else if (kind === "handset") {
+                // The room host mounts the installed image and its SVG keys together.
+                const picture = add("g", { transform: "translate(0,0)" });
+                view = dialViewport(picture, x, y, f);
+                view.role = c;
+                view.width = a;
+                view.art = add("g", { "data-remote": c }, picture);
+                add(
+                    "polygon",
+                    {
+                        points: d.map((p) => p.join(",")).join(" "),
+                        fill: "none",
+                        stroke: color(e),
+                        "stroke-width": 4,
+                        "stroke-linejoin": "round",
+                    },
+                    picture,
+                );
+            } else if (kind === "thumb") {
+                travel = c;
+                thumb = add("rect", {
+                    x,
+                    y,
+                    width: a,
+                    height: b,
+                    rx: 2,
+                    fill: color(d),
+                    transform: "translate(0,0)",
                 });
-            else if (c !== d) add("circle", { cx: x, cy: y, r: radius, ...style });
-        } else if (kind === "text") {
-            const text = add("text", {
-                x: x + (e * a) / 2,
-                y,
-                fill: color(d),
-                "text-anchor": ["start", "middle", "end"][e + 1],
-                "dominant-baseline": "central",
-                "font-size": Math.round(c * 0.82),
-                "letter-spacing": f,
-            });
-            text.textContent = b;
+                if (view?.role) {
+                    // Reserve the whole strip on the track side, including its border.
+                    const left = x < 233;
+                    add("rect", {
+                        x: left ? 0 : x - 2,
+                        y: 0,
+                        width: left ? x + a + 2 : 466 - x + 2,
+                        height: 466,
+                        fill: "transparent",
+                        class: "keyCover",
+                    });
+                }
+            } else if (kind === "list") {
+                add("rect", { x, y, width: a, height: b }, add("clipPath", { id: clipId }));
+                parent = add(
+                    "g",
+                    { transform: "translate(0,0)" },
+                    add("g", { "clip-path": "url(#" + clipId + ")" }),
+                );
+                view = dialViewport(parent, 0, -c, [0, 0, -d, 0]);
+                view.limit = d;
+            } else if (kind === "arc") {
+                // LVGL measures the outside radius. SVG strokes straddle their path.
+                const radius = a - b / 2,
+                    sweep = (d - c + 360) % 360;
+                const style = { fill: "none", stroke: color(e), "stroke-width": b };
+                const point = (angle) => {
+                    const radians = (angle * Math.PI) / 180;
+                    return x + radius * Math.cos(radians) + " " + (y + radius * Math.sin(radians));
+                };
+                if (sweep)
+                    add("path", {
+                        d: `M${point(c)} A${radius} ${radius} 0 ${Number(sweep > 180)} 1 ${point(d)}`,
+                        ...style,
+                    });
+                else if (c !== d) add("circle", { cx: x, cy: y, r: radius, ...style });
+            } else if (kind === "text") {
+                const text = add("text", {
+                    x: x + (e * a) / 2,
+                    y,
+                    fill: color(d),
+                    "text-anchor": ["start", "middle", "end"][e + 1],
+                    "dominant-baseline": "central",
+                    "font-size": Math.round(c * 0.82),
+                    "letter-spacing": f,
+                });
+                if (text.textContent !== b) text.textContent = b;
+            }
         }
+        trim();
+        if (view) {
+            view.thumb = thumb;
+            view.travel = travel;
+        }
+        // Row-at-a-time browsers have a scrollbar but no movable group.
+        return { view, scrollable: Boolean(view?.limit ?? thumb) };
+    };
+}
+
+// A second swipe or several wheel ticks can arrive before the puck replies.
+// Cover the remaining distance with ordinary gestures, always starting inside
+// the circle. Never send a movement short enough to count as a button tap.
+function motionGesture(view, target) {
+    let dx = target.x - view.x,
+        dy = target.y - view.y;
+    if (target.turn && !dx && dy) {
+        const steps = -Math.sign(dy) * Math.ceil(Math.abs(dy) / view.step);
+        // A wheel tick followed by a rim turn can leave a fractional detent.
+        if (view.shift(view, 0, -steps * view.step).y === target.y)
+            return { command: "turn " + Math.max(-6, Math.min(6, steps)), more: Math.abs(steps) > 6 };
     }
-    svg.replaceChildren(frame);
-    // Row-at-a-time browsers draw a scrollbar without a clipped list.
-    return { list, scrollable: Boolean(list ? list.limit : thumb) };
+    const length = Math.hypot(dx, dy);
+    if (length > 400) {
+        dx = Math.round((dx * 400) / length);
+        dy = Math.round((dy * 400) / length);
+    }
+    if (Math.abs(dx) <= 10 && Math.abs(dy) <= 10) {
+        // It is safe to overshoot at a stop. Elsewhere discard sub-tap drift.
+        const edgeX = Math.sign(dx) * 11,
+            edgeY = Math.sign(dy) * 11;
+        if (dy && view.shift(view, 0, edgeY).y === target.y) dy = edgeY;
+        else if (dx && view.shift(view, edgeX, 0).x === target.x) dx = edgeX;
+        else return null;
+    }
+    const x = 233 - Math.trunc(dx / 2),
+        y = 233 - Math.trunc(dy / 2);
+    return { command: "touch " + [x, y, x + dx, y + dy].join(" "), more: length > 400 };
 }
 
 // Saved pages scroll through pre-rendered windows. Live input needs a local grant.
@@ -86,66 +197,86 @@ function dialPreview(root, sendInput, now = () => performance.now()) {
     const position = root.querySelector("output"),
         caption = root.querySelector("p");
     const guide = "Swipe or scroll a list. Drag the rim to turn the knob, or scroll over it.";
+    const render = dialRenderer(svg);
     let frames,
         index,
         version,
         contact,
-        list,
+        view,
+        pan,
         busy,
         sentVersion,
+        restoreGuide,
         nextTag,
         pending = 0,
         pendingKind,
-        scroll,
         lastStep;
     const knob = dialKnob(root.querySelector(".dialKnob"), step, () => {
         if (contact) resetDrag();
     });
     function paint(commands, active) {
-        const rendered = renderDial(svg, commands);
-        list = rendered.list;
+        const previous = view;
+        const rendered = render(commands);
+        view = rendered.view;
+        if (
+            (pan || contact?.moving) &&
+            (!active ||
+                !view ||
+                view.role !== previous.role ||
+                view.width !== previous.width ||
+                view.limit !== previous.limit)
+        ) {
+            pan = undefined;
+            resetDrag();
+        }
         knob.enable(active, rendered.scrollable);
-        if (scroll && active && list?.limit) previewScroll();
+        if (pan || contact?.preview) previewPan();
     }
-    function previewScroll() {
-        // Hide the PC framebuffer while the SVG is ahead of the puck.
-        svg.classList.add("scrolling");
-        list.move(scroll.target);
+    function previewPan() {
+        view?.move(contact?.preview ?? pan ?? view);
     }
-    function endScroll() {
-        if (!scroll) return;
-        scroll = undefined;
-        resetDrag();
+    function panTo(to, turn = false, gesture) {
+        // Keep one destination. Original coordinates only apply to their original frame.
+        clearPress();
+        pan = { ...to, turn, gesture };
+        lastStep = now();
+        previewPan();
+        flush();
     }
     function step(steps, kind) {
-        if (contact || busy === "touch") return;
+        if (contact || busy === "touch" || (busy === "key" && !view?.role)) return;
         if (frames) {
             show(index - steps / 3);
             return;
         }
         if (!version) return;
         // Crossing the rim must never convert queued swipes into knob turns.
-        if (kind !== pendingKind) {
+        if (!view?.role && kind !== pendingKind) {
             pending = 0;
-            endScroll();
+            if (pan) {
+                pan = undefined;
+                previewPan();
+            }
         }
         pendingKind = kind;
-        if (kind === "scroll" && list) {
-            // All rows are already in the SVG. Track one destination, even
-            // when the user reverses direction before the first reply.
-            const from = scroll?.target ?? list.position;
-            const target = Math.max(0, Math.min(list.limit, from - steps * 20));
-            if (target === from) return;
-            scroll ??= { sent: list.position };
-            scroll.target = target;
-            previewScroll();
-        } else pending += steps;
+        if (view?.role || (view && kind === "scroll")) {
+            const from = pan ?? view;
+            const turn = kind === "turn";
+            const wheelStep = view.role ? 40 : 20;
+            const to = view.shift(from, 0, steps * (turn ? -view.step : wheelStep));
+            if (to.y !== from.y) panTo(to, turn);
+            return;
+        }
+        pending += steps;
         lastStep = now();
         flush();
     }
     function cancelSteps() {
         pending = 0;
-        endScroll();
+        if (pan || contact?.moving) {
+            pan = undefined;
+            resetDrag();
+        }
         nextTag = undefined;
         knob.stop();
     }
@@ -154,30 +285,29 @@ function dialPreview(root, sendInput, now = () => performance.now()) {
         return "touch 233 " + start + " 233 " + (start + dy);
     }
     function flush() {
-        if (busy || !version) return;
-        // Acknowledging the last batch ends the preview. Never retry a
-        // swipe just because the returned position was rounded or clipped.
-        if (scroll && (!list || scroll.target === scroll.sent || scroll.target === list.position))
-            endScroll();
-        if (!pending && !scroll) return;
-        if (now() - lastStep > 1200) {
+        if (busy || !version || (!pan && !pending)) return;
+        if (!view?.role && now() - lastStep > 1200) {
             cancelSteps();
             return;
         }
-        let command;
-        if (scroll) {
-            const distance = list.position - scroll.target;
-            // Keep endpoints inside the dial and clear the 10 px tap threshold
-            // even when only a few pixels remain at the edge.
-            const dy = Math.sign(distance) * Math.min(400, Math.max(11, Math.abs(distance)));
-            scroll.sent = Math.abs(distance) > 400 ? list.position - dy : scroll.target;
-            command = swipe(dy);
-        } else {
-            const steps = Math.max(-6, Math.min(6, pending));
-            pending -= steps;
-            command = pendingKind === "scroll" ? swipe(steps * 40) : "turn " + steps;
+        if (pan) {
+            const move = pan.gesture ? { command: pan.gesture } : !pan.sent && motionGesture(view, pan);
+            if (!move) {
+                pan = undefined;
+                previewPan();
+                return;
+            }
+            pan.gesture = undefined;
+            pan.sent = !move.more;
+            sendMotion(move.command);
+            return;
         }
-        busy = "wheel";
+        const steps = Math.max(-6, Math.min(6, pending));
+        pending -= steps;
+        sendMotion(pendingKind === "scroll" ? swipe(steps * 40) : "turn " + steps);
+    }
+    function sendMotion(command) {
+        busy = "motion";
         sentVersion = version;
         sendInput(version, command);
     }
@@ -185,6 +315,8 @@ function dialPreview(root, sendInput, now = () => performance.now()) {
     // the displayed version matches the one produced by our own input.
     function resume() {
         if (!nextTag) return;
+        // A key can leave the frame unchanged. Its queued pan still has to run.
+        const moved = busy === "motion";
         busy = undefined;
         if (nextTag !== version) {
             cancelSteps();
@@ -192,33 +324,69 @@ function dialPreview(root, sendInput, now = () => performance.now()) {
             return;
         }
         nextTag = undefined;
+        if (moved && pan && version === sentVersion) pan.sent = true;
         flush();
     }
-    function point(event) {
-        const box = svg.getBoundingClientRect();
-        // A captured swipe can finish over the bezel, or entirely outside the dial.
-        const pixel = (n) => Math.max(0, Math.min(465, Math.floor(n * 466)));
-        return [pixel((event.clientX - box.left) / box.width), pixel((event.clientY - box.top) / box.height)];
+    function point(event, box) {
+        // A captured swipe may finish entirely outside the dial.
+        const pixel = (n, size) => Math.max(0, Math.min(465, Math.floor((n * 466) / size)));
+        return [pixel(event.clientX - box.left, box.width), pixel(event.clientY - box.top, box.height)];
+    }
+    // The browser identifies the visible key. Only firmware decides what to send.
+    let pressed, pulse;
+    function clearPress() {
+        clearTimeout(pulse);
+        pressed?.classList.remove("pressed");
+        pressed = undefined;
+    }
+    function releasePress() {
+        if (!pressed) return;
+        clearTimeout(pulse);
+        pulse = setTimeout(clearPress, 200);
     }
     function resetDrag() {
+        if (contact) clearPress();
         contact = undefined;
-        list?.move(list.position);
-        svg.classList.remove("scrolling");
+        previewPan();
     }
     svg.onpointerdown = (event) => {
-        if (knob.dragging || busy || contact || event.button !== 0 || !event.isPrimary) return;
-        if (!version && (!frames || !list?.limit)) return;
+        if (contact && contact.id !== event.pointerId) {
+            resetDrag();
+            return;
+        }
+        if (knob.dragging || contact || event.button !== 0 || !event.isPrimary) return;
+        if (!version && (!frames || !view?.limit)) return;
+        const box = svg.getBoundingClientRect();
+        clearPress();
+        if (view?.role && version) {
+            pressed = event.target.closest("polygon.key");
+            pressed?.classList.add("pressed");
+        }
+        // While a key is in flight, allow local scrolling but never queue a tap.
+        if (busy && !pan && busy !== "key") {
+            releasePress();
+            return;
+        }
         svg.setPointerCapture(event.pointerId);
-        contact = { id: event.pointerId, at: version, start: point(event), drag: false };
+        contact = {
+            id: event.pointerId,
+            at: version,
+            box,
+            start: point(event, box),
+            drag: false,
+            origin: pan ?? view,
+            moving: Boolean(busy || pan),
+        };
     };
     svg.onpointermove = (event) => {
         if (contact?.id !== event.pointerId) return;
-        const [x, y] = point(event);
+        const [x, y] = point(event, contact.box);
         const [sx, sy] = contact.start;
         if (Math.abs(sx - x) > 10 || Math.abs(sy - y) > 10) contact.drag = true;
-        if (contact.drag && list) {
-            svg.classList.add("scrolling");
-            list.move(list.position + sy - y);
+        if (contact.drag && view) {
+            if (pressed) clearPress();
+            contact.preview = view.shift(contact.origin, x - sx, y - sy);
+            previewPan();
         }
     };
     svg.onlostpointercapture = svg.onpointercancel = (event) => {
@@ -226,28 +394,41 @@ function dialPreview(root, sendInput, now = () => performance.now()) {
     };
     svg.onpointerup = (event) => {
         if (contact?.id !== event.pointerId) return;
-        const { start, at, drag } = contact;
+        const { start, at, box, drag, origin, moving } = contact;
+        const end = point(event, box),
+            dx = end[0] - start[0],
+            dy = end[1] - start[1];
         contact = undefined;
-        const end = point(event),
-            dy = start[1] - end[1];
-        if (version !== at) {
+        if (version !== at && !moving) {
             resetDrag();
             caption.textContent = "Dial changed. Try again.";
             return;
         }
-        // A drag that doubles back must never become a tap on a setting.
-        if (drag && Math.abs(dy) <= 10) {
+        if (frames) {
+            if (view?.limit) show(((-view.y - dy) * (frames.length - 1)) / view.limit);
+            return;
+        }
+        const gesture = "touch " + [...start, ...end].join(" ");
+        if (view && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
+            clearPress();
+            const to = view.shift(origin, dx, dy);
+            if ((view.role || Math.abs(dy) > 10) && (to.x !== origin.x || to.y !== origin.y)) {
+                pendingKind = "scroll";
+                panTo(to, false, moving ? undefined : gesture);
+            } else resetDrag();
+            return;
+        }
+        // A drag that doubles back, or a tap on an unconfirmed view, cannot send a key.
+        if (moving || (drag && Math.abs(dy) <= 10)) {
+            releasePress();
             resetDrag();
             return;
         }
-        if (frames) {
-            if (list?.limit) show(((list.position + dy) * (frames.length - 1)) / list.limit);
-            return;
-        }
-        if (list && Math.abs(dy) > 10) list.move(list.position + dy);
-        busy = "touch";
+        // A remote key keeps its viewport. Other taps can navigate to another page.
+        busy = pressed ? "key" : "touch";
+        sentVersion = at;
         caption.textContent = "Sending...";
-        sendInput(at, "touch " + [...start, ...end].join(" "));
+        sendInput(at, gesture);
     };
     function show(n) {
         index = Math.max(0, Math.min(n, frames.length - 1));
@@ -255,25 +436,41 @@ function dialPreview(root, sendInput, now = () => performance.now()) {
         // Each saved window starts on a row boundary. Retain the distance in between.
         position.hidden = frames.length < 2;
         paint(frames[Math.floor(index)], !position.hidden);
-        svg.classList.toggle("interactive", Boolean(list?.limit));
-        if (list?.limit && !position.hidden) {
+        svg.classList.toggle("interactive", Boolean(view?.limit));
+        if (view?.limit && !position.hidden) {
             const fraction = index / (frames.length - 1);
-            list.position = Math.round(fraction * list.limit);
-            list.move(list.position);
+            view.y = -Math.round(fraction * view.limit);
+            view.move(view);
             position.textContent = "Swipe or turn the rim | " + Math.round(fraction * 100) + "%";
         }
     }
     return {
-        inputResult(status, tag) {
+        get handset() {
+            return view?.role ? view : undefined;
+        },
+        inputResult(status, tag, message) {
             if (!busy) return;
-            if (busy === "wheel" && status === 204 && tag) {
+            const tapped = busy !== "motion";
+            if (tapped) releasePress();
+            if (busy !== "touch" && status === 204 && tag) {
                 nextTag = tag;
                 if (version === tag || version !== sentVersion) resume();
+                if (!tapped) return;
+            } else {
+                if (status !== 204 || tag === version) resetDrag();
+                busy = undefined;
+                cancelSteps();
+            }
+            if (tapped && status === 204 && message) {
+                // Keep the result next to the dial on small screens. A later
+                // tap or a page change owns the caption as soon as it starts.
+                caption.textContent = message;
+                clearTimeout(restoreGuide);
+                restoreGuide = setTimeout(() => {
+                    if (caption.textContent === message) caption.textContent = guide;
+                }, 2400);
                 return;
             }
-            if (status !== 204 || tag === version) resetDrag();
-            busy = undefined;
-            cancelSteps();
             caption.textContent =
                 status === 204
                     ? guide
@@ -288,10 +485,13 @@ function dialPreview(root, sendInput, now = () => performance.now()) {
             const changed = version !== inputVersion;
             version = inputVersion;
             svg.classList.toggle("interactive", Boolean(version));
-            if (changed && busy !== "wheel") cancelSteps();
-            if (busy !== "touch") caption.textContent = version ? guide : "Live | View only";
+            if (changed) {
+                clearPress();
+                if (!busy || busy === "touch") cancelSteps();
+                if (!pan && !contact?.moving) resetDrag();
+            }
+            if (!busy || busy === "motion") caption.textContent = version ? guide : "Live | View only";
             frames = undefined;
-            if (changed) resetDrag();
             paint(commands, Boolean(version));
             if (changed) resume();
             root.hidden = false;
@@ -308,7 +508,19 @@ function dialPreview(root, sendInput, now = () => performance.now()) {
                 ? "Unsaved draft | Read-only preview"
                 : "Saved layout | Read-only preview";
             tabs.replaceChildren();
-            for (const name of ["Home", "Scenes", "Keypad", "Settings"]) {
+            const homes = Object.keys(pages).filter((name) => name.startsWith("Home / "));
+            for (const name of [
+                "Home",
+                ...homes,
+                "Favorites",
+                "Scenes",
+                "Handsets",
+                "Viewer",
+                "Keypad",
+                "Settings",
+                "Network",
+            ]) {
+                if (!pages[name]) continue;
                 const button = document.createElement("button");
                 button.type = "button";
                 button.textContent = name;
@@ -325,15 +537,16 @@ function dialPreview(root, sendInput, now = () => performance.now()) {
             root.hidden = false;
         },
         close() {
+            clearPress();
             resetDrag();
-            version = list = undefined;
+            version = view = undefined;
             busy = undefined;
             cancelSteps();
             knob.enable(false);
             svg.classList.remove("interactive");
             root.hidden = true;
             tabs.replaceChildren();
-            svg.replaceChildren();
+            render([]);
             frames = undefined;
         },
     };

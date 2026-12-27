@@ -79,7 +79,7 @@ const editor = makeScenes(
     { replaceChildren() {} },
     {
         groups: [],
-        bindings: { source: "input", "receiver.compression": "compression" },
+        bindings: { source: "input", "receiver.compression": "compression", "tv.input": "tvInput" },
     },
 );
 const night = { ...scenes[1], ensure: { source: "MPLAY", "receiver.compression": "high" } };
@@ -107,6 +107,15 @@ fields.get("Compression").value = "high";
 editor.write([scenes[1]]);
 assert.equal(scenes[1].audio.compression, "high");
 assert.equal(scenes[1].ensure, undefined);
+fields.get("Check LG input ID").value = "HDMI_2";
+editor.write([scenes[1]]);
+assert.equal(scenes[1].ensure["tv.input"], "HDMI_2");
+editor.fill([scenes[1]]);
+assert.equal(fields.get("Check LG input ID").value, "HDMI_2");
+fields.get("Check LG input ID").value = "";
+editor.write([scenes[1]]);
+assert.equal(scenes[1].ensure, undefined);
+assert.equal(scenes[1].audio.compression, "high");
 console.log("Scene controls preserved, cleared and restored named targets.");
 
 const conditional = {

@@ -12,6 +12,12 @@ Use only ASCII characters in Markdown and source files, including comments, UI s
 
 Keep open items in `docs/backlog.md` and completed items in `docs/done.md`. Use one unique ID per top-level task. Keep nested steps and verification notes with their parent. After verifying a task, record the result and check its top-level box. Run `python tools/backlog.py` after adding or retiring items to move completed entries and refresh the open, done and total counts in both files. Verify with `python tools/backlog.py --check`.
 
-## Git commits and pushes
+## Git branches, commits and pushes
 
-Leave commits and pushes to the user. Create or amend a commit only when the user explicitly requests that specific commit or amendment. Push only when the user explicitly requests a push. A request to commit does not authorize a push, and a request to push does not authorize a new commit.
+Leave branch creation, commits and pushes to the user by default.
+
+- Work on the current branch. Never create a branch unless the user explicitly asks for that branch.
+- Create or amend a commit only when the user explicitly requests that specific commit or amendment.
+- Never push anything to GitHub or any other remote unless the user explicitly requests that push.
+
+Each action requires its own explicit request. A request to implement changes or complete backlog items authorizes none of these Git actions.

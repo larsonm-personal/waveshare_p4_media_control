@@ -73,7 +73,9 @@ void replaceScene() {
     const auto shield = route("Shield", "Media Player");
     auto roku = route("Roku", "CBL/SAT");
     roku.playback = puck::Scene::roku;
-    room.targets = {shield, roku};
+    auto disc = route("Disc", "Blu-ray");
+    disc.playback = puck::Scene::disc;
+    room.targets = {shield, roku, disc};
     Receiver device;
     sim::SceneRun run(room, {});
     run.select(shield, 0);
@@ -104,6 +106,9 @@ void replaceScene() {
     check(run.attachedPlayer() == puck::Scene::roku && !run.navigation(900), "Assumed a Roku IR link");
     run.rokuIrReady = true;
     check(run.navigation(900).player == puck::Scene::roku, "Missing configured IR route");
+    device.avr.zone.input = "Blu-ray";
+    run.tick(device, 901);
+    check(run.attachedPlayer() == puck::Scene::disc && !run.navigation(901), "Disc inherited Roku keys");
 }
 
 // Reports can arrive late even after the HTTP request has finished.
@@ -338,13 +343,13 @@ void compression() {
 
     // The live transport lost its reply. A fresh reading confirms success before a retry.
     control.request(Compression::medium, reading, 0, run.output);
-    const auto level = control.poll(&reading, 0, run.output, true);
+    const auto level = control.poll(&reading, 0, run.output, true).change;
     check(level == Compression::medium, "Expected Medium");
     control.sent(0, run.output, "Denon HTTP", true);
     std::cout << "Denon compression " << denon::name(*level) << '\n';
     device.avr.signal->compression = *level;
-    check(!control.poll(&reading, 2000, run.output, true) && !control.pending(),
-          "Replayed a confirmed receiver change");
+    const auto step = control.poll(&reading, 2000, run.output, true);
+    check(step.satisfied && !step.change && !control.pending(), "Replayed a confirmed receiver change");
 
     // An unchanged readback uses the same bounded goal through SceneRun.
     control.request(Compression::off, reading, 2100, run.output);

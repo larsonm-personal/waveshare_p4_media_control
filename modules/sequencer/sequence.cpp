@@ -125,6 +125,10 @@ Decision route(const Target& t, const State& s, Millis now, const Policy& policy
         if (input != t.input)
             return {Phase::send, {Device::input, P::unknown, t.input}};
     }
+    // Let HDMI-CEC settle before after-route tasks or audio. Both an
+    // unknown source and a different port consume the same read budget.
+    if (!t.tvInput.empty() && s.activeTvSource(now).input != t.tvInput)
+        return missing(Device::tvInput);
     return switches(t.switches.afterRoute, s, now, onSince, !t.input.empty());
 }
 
@@ -138,6 +142,8 @@ Millis duration(const Target& t, const Policy& p, std::size_t settings) {
     if (tv)
         ++steps;
     if (!t.input.empty())
+        ++steps;
+    if (!t.tvInput.empty())
         ++steps;
     Millis wait = 0;
     if ((receiver || (tv && p.linkedTv)) && !p.guard.empty()) {

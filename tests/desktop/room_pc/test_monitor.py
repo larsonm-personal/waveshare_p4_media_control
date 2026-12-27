@@ -34,6 +34,22 @@ class MonitorTests(RoomTest):
         room.devices.last["tv"] = Sample({"error": "Lost connection"})
         self.assertFalse(room.state(True)["canCopy"])
 
+    def test_route_expires_before_diagnostics_and_omits_private_app(self):
+        equipment = Equipment(self.profile)
+        equipment.last["denon"] = Sample({"on": True, "input": "MPLAY"})
+        equipment.last["tv"] = Sample({"on": True, "app_id": "private.app"})
+        observed = equipment.observed()
+        self.assertEqual(observed["tvSource"], {"input": "", "app": True})
+        self.assertNotIn("private.app", str(observed))
+        shown = equipment.readings()
+        for sample in equipment.last.values():
+            sample.received -= 6
+        readings = equipment.readings()
+        self.assertEqual(readings["expired_inputs"], {"denon": True, "tv": True})
+        self.assertEqual(readings["denon"], shown["denon"])
+        self.assertEqual(readings["tv"], shown["tv"])
+        self.assertNotIn("tvSource", equipment.observed())
+
     def test_volume_does_not_renew_the_format_or_expire_with_it(self):
         zone = {"on": True, "input": "BD", "sound": "Stereo", "db": -45}
         full = Sample({**zone, "signal": {"codec": "PCM"}}, received=time.monotonic() - FRESH_SECONDS + 5)
@@ -83,7 +99,7 @@ class MonitorTests(RoomTest):
         with (
             patch("modules.lg_webos.lg_tv.WebOsClient", return_value=tv) as create,
             patch.object(tv, "connect", return_value=True) as connect,
-            patch.object(tv, "is_connected", return_value=True),
+            patch.object(tv, "is_connected", return_value=True) as connected,
             patch.object(tv, "disconnect") as close,
         ):
             room.monitor.start(WIFI)
@@ -91,16 +107,29 @@ class MonitorTests(RoomTest):
                 await asyncio.sleep(0)
                 shown = room.devices.readings()
                 self.assertEqual(shown["tv"]["input_label"], "Receiver")
-                self.assertEqual(room.devices.observed(), {"tvOn": True})
+                self.assertEqual(
+                    room.devices.observed(), {"tvOn": True, "tvSource": {"input": "HDMI1", "app": False}}
+                )
                 action = {"device": "tv", "key": "select"}
-                await controls.send(room.devices, WIFI, action, shown)
+                await controls.send(room.devices, lambda: WIFI, action, shown)
                 room.monitor.poll()
 
                 # The subscription can enter standby before the room samples it again.
                 await tv.set_power_state({"state": "Active Standby"})
+                self.assertEqual(room.devices.observed(), {"tvOn": False})
                 with self.assertRaises(Problem):
-                    await controls.send(room.devices, WIFI, action, shown)
+                    await controls.send(room.devices, lambda: WIFI, action, shown)
                 tv.input_connection.send_str.assert_awaited_once_with("type:button\nname:ENTER\n\n")
+
+                connected.return_value = False
+                self.assertIn("error", room.devices.readings()["tv"])
+                self.assertEqual(room.devices.observed(), {})
+                connected.return_value = True
+                await tv.set_power_state({"state": "Active"})
+                room.devices.last["tv"].received -= 6
+                self.assertEqual(room.devices.observed(), {"tvOn": True})
+                room.devices.last["tv"].received -= FRESH_SECONDS
+                self.assertEqual(room.devices.readings()["tv"], {"stale": True})
             finally:
                 await room.monitor.stop()
             create.assert_called_once_with(host, "fake-key")
