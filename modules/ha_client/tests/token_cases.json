@@ -1,0 +1,15 @@
+[
+    {"token": "A", "valid": true},
+    {"token": "z19.A_~-", "valid": true},
+    {"token": "T", "repeat": 1024, "valid": true},
+    {"token": "T", "repeat": 1025, "valid": false},
+    {"token": "", "valid": false},
+    {"token": " token", "valid": false},
+    {"token": "token ", "valid": false},
+    {"token": "to+ken", "valid": false},
+    {"token": "to/ken", "valid": false},
+    {"token": "to:ken", "valid": false},
+    {"token": "t\u00e9st", "valid": false},
+    {"token": "a\u0000b", "valid": false},
+    {"token": "a\nb", "valid": false}
+]

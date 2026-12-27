@@ -1,0 +1,18 @@
+{
+  "arm": "arm step",
+  "cancel": "cancel step",
+  "bottom": "quieter",
+  "regions": {
+    "center": { "radius": 137 },
+    "top": { "radius": [137, 233], "angle": [315, 45] },
+    "bottom": { "radius": [137, 233], "angle": [135, 225] }
+  },
+  "readouts": {
+    "audio": [0, 4, 252],
+    "detail": [0, 38, 236],
+    "source": [0, -104, 148],
+    "volume": [0, -56, 180],
+    "zone": [0, 85, 198]
+  },
+  "captions": {"muted": "Muted", "status": "Main zone"}
+}

@@ -1,0 +1,26 @@
+aside{position:relative}
+#remote{position:absolute;right:0;top:24px}
+#remote button{min-height:38px;padding:0 12px;font-size:14px}
+#volumeTests,#inputTests{margin-bottom:10px}
+#volumeTests button,#inputTests button{min-width:0;padding:0 8px}
+.turn{display:flex;align-items:center;justify-content:space-between;margin:10px 0 16px;gap:14px}
+.turn button{font-size:27px;width:52px;height:50px}
+/* The settings page uses scroll arrows in place of the volume signs. */
+.turn button:empty:after{content:"";display:inline-block;border:8px solid transparent;border-bottom:0;border-top-color:currentColor}
+.turn #more:empty:after{transform:rotate(180deg)}
+output{font-variant-numeric:tabular-nums;font-size:30px;letter-spacing:-.6px;font-weight:500}
+#activity{border-top:1px solid var(--line);padding:12px 0 16px}
+#activity .row{gap:8px;flex-wrap:wrap}
+#activity h3{margin:0 auto 0 0;color:var(--accent);font-size:16px;font-weight:600}
+#activity label{display:inline-flex;gap:8px;align-items:center;color:var(--dim);font-size:13px}
+#activity select{max-width:min(32vw,205px);padding:0 6px;border-radius:8px;min-height:32px;color:var(--fg);font:inherit;
+background:#142029;border:1px solid #354651;cursor:pointer}
+#activity select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#activity select:disabled{opacity:.55;cursor:default}
+@media(max-width:780px){#activity h3{flex:1 0 65%}#clearLog{order:1}#activity label,#retryTest{order:2}#retryTest{flex-grow:1}}
+#activity button{font-size:13px;min-height:32px;border-radius:8px;padding:0 12px}
+#events{background:#091218;border:1px solid var(--line);border-radius:10px;overflow-y:auto;overscroll-behavior:contain;
+height:clamp(142px,19vh,235px);resize:vertical;margin:10px 0 0;padding:10px 14px;color:#d4e6ed;font:14px/1.55 Consolas,ui-monospace,monospace;overflow-wrap:anywhere;scrollbar-color:#42616a #091218}
+#events:focus-visible{outline:2px solid var(--accent)}
+@media(min-width:781px){#dial{width:min(100%,570px,max(360px,100svh - 385px))}main{padding:24px 0 32px}header{padding:17px 0}footer{padding:10px 0}}
+@media(min-width:781px) and (max-height:850px){h2{font-size:36px;margin:4px 0}hr{margin:12px 0}#guide{font-size:14px;min-height:42px}main{padding:14px 0 24px}}

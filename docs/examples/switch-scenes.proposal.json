@@ -1,0 +1,55 @@
+{
+  "version": 4,
+  "scene_worker": { "max_attempts": 3, "timeout_ms": 4000 },
+  "switches": {
+    "sub_a": { "label": "Subwoofer A", "via": "home_assistant", "feedback": "state" },
+    "sub_b": { "label": "Subwoofer B", "via": "home_assistant", "feedback": "state" },
+    "lamp":  { "label": "Reading lamp", "via": "home_assistant", "feedback": "state" }
+  },
+  "subscenes": {
+    "audio_on": {
+      "label": "Audio on",
+      "set": { "sub_a": "on", "sub_b": "on" },
+      "receiver_on_ms": 3000
+    },
+    "audio_off": {
+      "label": "Audio off",
+      "set": { "sub_a": "off", "sub_b": "off" }
+    },
+    "lamp_off": {
+      "label": "Lamp off",
+      "set": { "lamp": "off" },
+      "required": false
+    }
+  },
+  "receiver_guard": { "before_power_change": "audio_off", "off_lead_ms": 3000 },
+  "new_scene_defaults": { "after_route": ["audio_on"] },
+  "all_off": { "before": ["audio_off"] },
+  "scenes": [
+    {
+      "id": "disc", "label": "Blu-ray",
+      "before": ["lamp_off"],
+      "receiver": "on", "tv": "on", "input": "Blu-ray", "playback": "disc",
+      "after_route": ["audio_on"],
+      "audio": { "mode": "auto", "loudness": "on", "compression": "medium", "dynamic-volume": "off" }
+    },
+    {
+      "id": "shield", "label": "Shield",
+      "receiver": "on", "tv": "on", "input": "Media Player", "playback": "shield",
+      "after_route": ["audio_on"],
+      "audio": { "mode": "auto", "compression": "off", "dynamic-volume": "off" }
+    },
+    {
+      "id": "roku", "label": "Roku",
+      "receiver": "on", "tv": "on", "input": "CBL/SAT", "playback": "roku",
+      "after_route": ["audio_on"],
+      "audio": { "mode": "auto", "compression": "low", "dynamic-eq": "on", "dynamic-volume": "light" }
+    },
+    {
+      "id": "phone", "label": "Phone",
+      "receiver": "on", "tv": "off", "input": "Bluetooth", "playback": "phone",
+      "after_route": ["audio_on"],
+      "audio": { "mode": "stereo", "dynamic-volume": "off" }
+    }
+  ]
+}

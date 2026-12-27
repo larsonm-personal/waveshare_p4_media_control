@@ -1,12 +1,11 @@
 cmake_minimum_required(VERSION 3.24)
 project(ha_observer LANGUAGES CXX)
 
+if(PROJECT_IS_TOP_LEVEL)
+    include("${CMAKE_CURRENT_LIST_DIR}/../../third_party/cmake/json.cmake" OPTIONAL)
+endif()
 if(NOT TARGET nlohmann_json::nlohmann_json)
-    include(FetchContent)
-    FetchContent_Declare(json
-        URL https://codeload.github.com/nlohmann/json/tar.gz/refs/tags/v3.12.0
-        URL_HASH SHA256=4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187)
-    FetchContent_MakeAvailable(json)
+    find_package(nlohmann_json CONFIG REQUIRED)
 endif()
 
 add_library(ha_observer STATIC ha_observer.cpp)
@@ -19,7 +18,7 @@ if(PROJECT_IS_TOP_LEVEL)
 endif()
 option(HA_OBSERVER_TESTS "Test entity decoding and polling" ${PROJECT_IS_TOP_LEVEL})
 if(HA_OBSERVER_TESTS)
-    add_executable(ha_observer_test test.cpp)
+    add_executable(ha_observer_test tests/observer_test.cpp)
     target_link_libraries(ha_observer_test PRIVATE ha_observer)
     add_test(NAME ha_observer_policy COMMAND ha_observer_test)
 endif()

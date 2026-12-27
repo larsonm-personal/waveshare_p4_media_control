@@ -1,0 +1,14 @@
+{
+  "buttons": [],
+  "readouts": {
+    "audio": [0, 91, 285],
+    "badge": [0, 176, 162],
+    "detail": [0, 57, 328],
+    "observer": [0, -147, 244],
+    "percent": [0, -36, 250],
+    "source": [0, -91, 300],
+    "time": [0, 12, 220],
+    "video": [0, 116, 270]
+  },
+  "captions": {"unavailable": "--", "status": "Read only"}
+}

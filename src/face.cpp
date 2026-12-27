@@ -1,155 +1,200 @@
 #include "face.h"
-#include "paint.h"
-#include <algorithm>
-#include <cmath>
+#include <utility>
+#include <cstdlib>
 
 namespace puck {
-// Metadata arrives as UTF-8 from the JSON adapters. Preserve supported glyphs
-// (including the LVGL icons), replacing each missing glyph once.
-std::string fitLine(const std::string& text, int width, const lv_font_t& font, int spacing) {
-    std::string line;
-    for (size_t i = 0; i < text.size();) {
-        const auto start = i;
-        const unsigned char first = text[i++];
-        if (first < 128) {
-            line += first < 32 || first == 127 ? ' ' : static_cast<char>(first);
-            continue;
-        }
-        uint32_t code = first & (first < 0xe0 ? 0x1f : first < 0xf0 ? 0x0f : 0x07);
-        while (i < text.size() && (text[i] & 0xc0) == 0x80)
-            code = (code << 6) | (text[i++] & 0x3f);
-        lv_font_glyph_dsc_t glyph;
-        if (lv_font_get_glyph_dsc(&font, &glyph, code, 0) && !glyph.is_placeholder)
-            line.append(text, start, i - start);
-        else
-            line += '?';
+ui::Page ui::pageFor(const Face& face) {
+    if (face.screen == Screen::asleep)
+        return {};
+    if (face.screen == Screen::dark) {
+        TapMap wake;
+        wake.layout = TapMap::Layout::whole;
+        if (!face.readOnly() || face.observerSettings)
+            wake.center = Key::wake;
+        return {nullptr, wake};
     }
-    auto fits = [&](const std::string& value) {
-        lv_point_t size;
-        lv_text_get_size(&size, value.c_str(), &font, spacing, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        return size.x <= width;
-    };
-    if (fits(line)) return line;
-    // Find the longest prefix that fits together with the dots.
-    size_t low = 0, high = line.size();
-    while (low < high) {
-        const auto middle = (low + high + 1) / 2;
-        size_t end = middle;
-        while (end < line.size() && (line[end] & 0xc0) == 0x80) ++end;
-        if (fits(line.substr(0, end) + "...")) low = end;
-        else high = middle - 1;
+    if (face.view == View::network && face.network)
+        return networkPage(face);
+    if (face.choiceList())
+        return choicesPage(face);
+    if (face.readOnly()) {
+        if (face.view == View::settings && face.observerSettings)
+            return settingsPage(face);
+        return face.view == View::playback ? playbackPage() : observerPage(face);
     }
-    if (!low && !fits("...")) return "";
-    return line.substr(0, low) + "...";
+    if (face.view == View::scenes)
+        return scenesPage(face);
+    if (face.view == View::settings)
+        return settingsPage(face);
+    if (face.view == View::browser || face.view == View::switches)
+        return browserPage(face);
+    if (face.view == View::step)
+        return stepPage(face);
+    if (face.view == View::remote)
+        return remotePage(face);
+    if (face.view == View::keypad)
+        return keypadPage(face);
+    if (face.volumeOnly)
+        return denonPage(face);
+    return playerPage(face);
+}
+
+FaceView::FaceView(lv_obj_t* parent, int x, int y, OnPress callback)
+    : widget(lv_obj_create(parent)), onPress(std::move(callback)) {
+    lv_obj_remove_style_all(widget);
+    lv_obj_set_pos(widget, x, y);
+    lv_obj_set_size(widget, ui::diameter, ui::diameter);
+    lv_obj_remove_flag(widget, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(widget, handle, LV_EVENT_PRESSED, this);
+    lv_obj_add_event_cb(widget, handle, LV_EVENT_PRESSING, this);
+    lv_obj_add_event_cb(widget, handle, LV_EVENT_RELEASED, this);
+    lv_obj_add_event_cb(widget, handle, LV_EVENT_DRAW_MAIN, this);
 }
 
 namespace {
-constexpr Ink disabled = 0x586b79;
-void scenes(const Paint& p, const Face& f) {
-    const bool on = f.canTurnOff;
-    struct Tile {
-        int x, y, angle;
-        const char* symbol;
-        Scene scene;
-        Ink color;
-    };
-    const Tile tiles[] = {
-        {-103,-103,180, LV_SYMBOL_VIDEO,     Scene::disc,   0x8fc9ff},
-        { 103,-103,270, LV_SYMBOL_PLAY,      Scene::shield, mint},
-        {-103, 103, 90, LV_SYMBOL_IMAGE,     Scene::roku,   0xd1b0ff},
-        { 103, 103,  0, LV_SYMBOL_BLUETOOTH, Scene::phone,  0xffc886}
-    };
-    for (auto& t : tiles) {
-        p.arc(0,0,227,147,t.angle+1,t.angle+89,0x16212b);
-        p.arc(0,0,227,4,t.angle+1,t.angle+89,t.color);
-        p.text(t.x,t.y-18,90,t.symbol,lv_font_montserrat_36,t.color);
-        p.text(t.x,t.y+28,130,name(t.scene),lv_font_montserrat_22,white);
-    }
-    p.circle(0,0,menuHub,0x0b1117,0x293743);
-    if (!on && !f.notice.empty()) {
-        const Ink ink = f.warning ? coral : mint;
-        p.text(0,-30,80,f.warning ? LV_SYMBOL_WARNING : LV_SYMBOL_REFRESH,lv_font_montserrat_22,ink);
-        p.text(0,3,132,f.notice,lv_font_montserrat_18,white);
-        p.text(0,29,118,f.detail,lv_font_montserrat_16,ink);
-        return;
-    }
-    p.text(0,-17,80,on ? LV_SYMBOL_POWER : LV_SYMBOL_LIST,lv_font_montserrat_28,on ? coral : mint);
-    p.text(0,21,120,on ? "All off" : "Scenes",lv_font_montserrat_18,white);
-}
-
-void controls(const Paint& p, const Face& f) {
-    const Ink volume = f.controls.volume ? white : disabled;
-    const Ink transport = f.controls.playback ? white : disabled;
-    for (int a : {46,136,226,316}) {
-        Ink bg = 0x18232d;
-        if (a == 226 && f.muted) bg = 0x462624;
-        if (a == 46 && (f.controls.playback || f.volumeOnly)) bg = 0x133332;
-        p.arc(0,0,212,212-hub-3,a,(a+88)%360,bg);
-    }
-    p.text(0,-178,100,f.muted ? LV_SYMBOL_MUTE : LV_SYMBOL_VOLUME_MAX,
-           lv_font_montserrat_32,f.muted ? coral : volume);
-    if (f.volumeOnly) {
-        p.text(-178,0,68,LV_SYMBOL_MINUS,lv_font_montserrat_28,volume);
-        p.text(178,0,68,LV_SYMBOL_PLUS,lv_font_montserrat_28,volume);
-        p.text(0,177,156,"DENON",lv_font_montserrat_16,mint,LV_TEXT_ALIGN_CENTER,2);
-        return;
-    }
-    p.text(-178,0,68,LV_SYMBOL_PREV,lv_font_montserrat_28,transport);
-    p.text( 178,0,68,LV_SYMBOL_NEXT,lv_font_montserrat_28,transport);
-    p.text(0,177,96,f.playing ? LV_SYMBOL_PAUSE : LV_SYMBOL_PLAY,lv_font_montserrat_36,f.controls.playback ? mint : disabled);
-}
-
-void meter(const Paint& p, int level, bool muted) {
-    const int ticks = std::clamp(level,0,100) * 60 / 100;
-    for (int i = 0; i < 60; ++i) {
-        int angle = (122 + 5*i) % 360;
-        p.arc(0,0,227,(i % 5 == 0 ? 11 : 8),angle,(angle+3)%360,
-              i < ticks ? (muted ? coral : mint) : 0x30414a);
-    }
-}
-
-void center(const Paint& p, const Face& f) {
-    p.text(0,-104,148,f.source,lv_font_montserrat_18,mint,LV_TEXT_ALIGN_CENTER,1);
-    if (f.muted) {
-        p.text(0,-56,230,"Muted",lv_font_montserrat_36,coral);
-    } else {
-        lv_point_t size;
-        lv_text_get_size(&size,f.volume.c_str(),&lv_font_montserrat_48,0,0,LV_COORD_MAX,LV_TEXT_FLAG_NONE);
-        p.text(f.units.empty() ? 0 : -16,-56,180,f.volume,lv_font_montserrat_48,white);
-        p.text(size.x/2+10,-48,50,f.units,lv_font_montserrat_18,soft);
-    }
-    const bool compact = !f.notice.empty() && f.progress >= 0;
-    p.text(0,compact ? -13 : -5,248,f.audio,lv_font_montserrat_20,white);
-    p.text(0,compact ? 10 : 23,240,f.detail,lv_font_montserrat_16,soft);
-    if (!f.notice.empty())
-        p.text(0,compact ? 33 : 56,225,f.notice,lv_font_montserrat_16,f.warning ? coral : mint);
-    if (f.progress >= 0) {
-        p.box(-95,55,116,4,2,0x2b3b46);
-        if (f.progress) p.box(-95,55,std::max(2,116*f.progress/100),4,2,mint);
-        p.text(63,56,76,f.time,lv_font_montserrat_16,white);
-    }
-    p.box(-62,79,124,34,17,0x1b2a33);
-    p.text(0,96,114,f.volumeOnly ? "Simulated" : f.readOnly() ? "Read only" : LV_SYMBOL_LIST "   Scenes",lv_font_montserrat_14,white);
+bool sameItem(const Face& before, const Face& after, Key key) {
+    if (key < Key::row1 || key > Key::row5)
+        return true;
+    const int slot = int(key) - int(Key::row1);
+    const auto* a = before.visibleRow(slot);
+    const auto* b = after.visibleRow(slot);
+    if (!a || !b || a->opens != b->opens || a->localOnly != b->localOnly)
+        return false;
+    if (!a->id.empty() || !b->id.empty())
+        return a->id == b->id;
+    return a->title == b->title && a->note == b->note;
 }
 } // namespace
 
-void drawFace(lv_layer_t* layer, int x, int y, const Face& f) {
-    const Paint p{layer,x+radius,y+radius};
-    p.circle(0,0,radius,0x000000);
-    if (f.screen != Screen::awake) return;
-    if (f.menu) {
-        scenes(p,f);
+void FaceView::show(const Face& face) {
+    // A timed menu can close while the finger is down. Never activate the
+    // row that replaced it just because it has the same screen coordinates.
+    if (listContact && (current.view != face.view || current.menu.source != face.menu.source ||
+                        current.menu.title != face.menu.title ||
+                        current.choices.title != face.choices.title || current.restore != face.restore ||
+                        current.listRevision != face.listRevision || !sameItem(current, face, pending)))
+        listContact = false;
+    if (!listContact || current.list.position() != face.list.position())
+        pending = Key::none;
+    current = face;
+    page = ui::pageFor(current);
+    if (page.taps.layout != ui::TapMap::Layout::list)
+        listContact = false;
+    lv_obj_invalidate(widget);
+}
+
+void FaceView::pointer(lv_event_code_t code, int x, int y) {
+    const Key key = page.taps.at(x, y);
+    if (code == LV_EVENT_PRESSED) {
+        listContact = page.taps.layout == ui::TapMap::Layout::list && ui::insideDial(x, y);
+        if (!listContact) {
+            if (key != Key::none)
+                onPress(key);
+            return;
+        }
+        dragging = false;
+        startX = x;
+        dragRemainder = 0;
+        anchorY = y;
+        pending = key;
         return;
     }
-    p.circle(0,0,hub,0x090f14,0x23333e);
-    if (f.readOnly()) {
-        p.arc(0,0,212,65,0,360,0x101a21);
-        p.text(0,-179,208,f.observer,lv_font_montserrat_14,soft,LV_TEXT_ALIGN_CENTER,2);
-        p.text(0,177,165,LV_SYMBOL_EYE_OPEN,lv_font_montserrat_24,mint);
-    } else {
-        controls(p,f);
+    if (!listContact)
+        return;
+    if (code == LV_EVENT_RELEASED)
+        listContact = false;
+    const int dy = y - anchorY;
+    if (std::abs(x - startX) > 10 || std::abs(dy) > 10)
+        pending = Key::none;
+    if (scrollSettings && current.smoothList() && current.restore != Restore::confirm) {
+        if (std::abs(dy) > 10)
+            dragging = true;
+        if (dragging) {
+            anchorY = y;
+            // Keep the fractional part when the page uses shorter or taller rows.
+            const int height = page.taps.list.height;
+            const int delta = dragRemainder - dy * ListWindow::rowHeight;
+            dragRemainder = delta % height;
+            if (delta / height)
+                scrollSettings(delta / height);
+        } else if (code == LV_EVENT_RELEASED && pending != Key::none && key == pending) {
+            onPress(key);
+        }
+        return;
     }
-    meter(p,f.level,f.muted);
-    center(p,f);
+    const int step = page.taps.list.height * 2 / 3;
+    // Fast drags can cross several rows between reports. Keep the fractional
+    // distance for the next move, including when the finger reverses.
+    const int rows = dy / step;
+    if (rows) {
+        anchorY += rows * step;
+        for (int i = 0; i < std::abs(rows); ++i)
+            onPress(rows > 0 ? Key::scrollUp : Key::scrollDown);
+    } else if (code == LV_EVENT_RELEASED && pending != Key::none && key == pending) {
+        onPress(key);
+    }
+}
+
+bool FaceView::gesture(int x, int y, int endX, int endY) {
+    if (contact || !ui::insideDial(x, y))
+        return false;
+    const bool drag = std::abs(x - endX) > 10 || std::abs(y - endY) > 10;
+    if (drag && page.taps.layout != ui::TapMap::Layout::list)
+        return false;
+    if (!drag) {
+        const auto key = page.taps.at(x, y);
+        if (key == Key::none || page.taps.at(endX, endY) != key)
+            return false;
+        switch (key) {
+        case Key::confirmDefaults:
+        case Key::saveDisplay:
+        case Key::connectRemote:
+        case Key::useRemote:
+        case Key::armStep:
+            return false;
+        case Key::row1:
+        case Key::row2:
+        case Key::row3:
+        case Key::row4:
+        case Key::row5: {
+            const auto* row = current.visibleRow(int(key) - int(Key::row1));
+            if (!row || row->localOnly)
+                return false;
+            break;
+        }
+        default:
+            break;
+        }
+    }
+    pointer(LV_EVENT_PRESSED, x, y);
+    pointer(LV_EVENT_RELEASED, endX, endY);
+    return true;
+}
+
+void FaceView::handle(lv_event_t* event) {
+    auto& view = *static_cast<FaceView*>(lv_event_get_user_data(event));
+    lv_area_t area;
+    lv_obj_get_coords(view.widget, &area);
+    switch (lv_event_get_code(event)) {
+    case LV_EVENT_PRESSED:
+    case LV_EVENT_PRESSING:
+    case LV_EVENT_RELEASED: {
+        view.contact = lv_event_get_code(event) != LV_EVENT_RELEASED;
+        lv_point_t point;
+        lv_indev_get_point(lv_event_get_indev(event), &point);
+        view.pointer(lv_event_get_code(event), point.x - area.x1, point.y - area.y1);
+        break;
+    }
+    case LV_EVENT_DRAW_MAIN: {
+        const Paint p{lv_event_get_layer(event), area.x1 + ui::radius, area.y1 + ui::radius,
+                      view.current.settings.theme};
+        p.circle(0, 0, ui::radius, 0x000000);
+        if (view.page.draw)
+            view.page.draw(p, view.current, view.page.taps);
+        break;
+    }
+    default:
+        break;
+    }
 }
 } // namespace puck

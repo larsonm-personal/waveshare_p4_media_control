@@ -1,0 +1,31 @@
+// Stand-ins for generated SDK settings and the LVGL string macros used beside literals.
+// This file is included by Cppcheck only. Firmware gets these from the board SDK.
+#define CONFIG_ESP_BOARD_ESP32_P4_KNOB_TOUCH_AMOLED_1_75 1
+#define CONFIG_SECURE_SIGNED_ON_UPDATE 1
+#define CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE 1
+#define CONFIG_NVS_ENCRYPTION 1
+#define LV_SYMBOL_BLUETOOTH "BLUETOOTH"
+#define LV_SYMBOL_DOWN "DOWN"
+#define LV_SYMBOL_EYE_OPEN "EYE_OPEN"
+#define LV_SYMBOL_HOME "HOME"
+#define LV_SYMBOL_IMAGE "IMAGE"
+#define LV_SYMBOL_LEFT "LEFT"
+#define LV_SYMBOL_LIST "LIST"
+#define LV_SYMBOL_MINUS "MINUS"
+#define LV_SYMBOL_MUTE "MUTE"
+#define LV_SYMBOL_NEXT "NEXT"
+#define LV_SYMBOL_OK "OK"
+#define LV_SYMBOL_PAUSE "PAUSE"
+#define LV_SYMBOL_PLAY "PLAY"
+#define LV_SYMBOL_PLUS "PLUS"
+#define LV_SYMBOL_POWER "POWER"
+#define LV_SYMBOL_PREV "PREV"
+#define LV_SYMBOL_REFRESH "REFRESH"
+#define LV_SYMBOL_RIGHT "RIGHT"
+#define LV_SYMBOL_SAVE "SAVE"
+#define LV_SYMBOL_SETTINGS "SETTINGS"
+#define LV_SYMBOL_UP "UP"
+#define LV_SYMBOL_VIDEO "VIDEO"
+#define LV_SYMBOL_VOLUME_MAX "VOLUME_MAX"
+#define LV_SYMBOL_WARNING "WARNING"
+#define LV_SYMBOL_WIFI "WIFI"

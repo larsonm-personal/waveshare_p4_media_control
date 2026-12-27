@@ -1,0 +1,25 @@
+{
+  "top": "mute",
+  "right": "next",
+  "bottom": { "action": "page.open", "page": "scenes" },
+  "left": "previous",
+  "center": "play/pause",
+  "regions": {
+    "center": { "radius": 137 },
+    "top": { "radius": [137, 233], "angle": [315, 45] },
+    "right": { "radius": [137, 233], "angle": [45, 135] },
+    "bottom": { "radius": [137, 233], "angle": [135, 225] },
+    "left": { "radius": [137, 233], "angle": [225, 315] }
+  },
+  "readouts": {
+    "audio": [0, 36, 248],
+    "notice": [0, 59, 222],
+    "percent": [-37, 104, 64],
+    "progress": [0, 86, 154],
+    "source": [0, -104, 148],
+    "time": [30, 104, 78],
+    "video": [0, 59, 224],
+    "volume": [0, -56, 180]
+  },
+  "captions": {"muted": "Muted", "pause": "Pause", "play": "Play"}
+}

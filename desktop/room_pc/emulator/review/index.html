@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Denon review | Media puck</title>
+        <link rel="icon" href="data:," />
+        <style>
+            /* styles */
+        </style>
+    </head>
+    <body>
+        <div class="shell">
+            <header>
+                <h1>
+                    <span class="mark"></span>
+                    Denon review
+                </h1>
+                <span class="tag">Offline</span>
+            </header>
+            <main>
+                <div class="bench">
+                    <div id="dial">
+                        <div id="rim"></div>
+                        <canvas
+                            width="466"
+                            height="466"
+                            role="img"
+                            aria-label="Recorded ESP32-P4 display"
+                        ></canvas>
+                    </div>
+                </div>
+                <aside aria-label="Denon main zone">
+                    <div class="row">
+                        <span class="tag" id="count"></span>
+                        <span id="elapsed"></span>
+                    </div>
+                    <h2 id="power" aria-live="polite">Reading</h2>
+                    <div class="pair">
+                        <button type="button" id="previous">Previous</button>
+                        <input type="range" id="cursor" min="0" value="0" aria-label="Reading number" />
+                        <button type="button" id="next">Next</button>
+                    </div>
+                    <dl id="facts"></dl>
+                    <label for="note">INFO screen notes</label>
+                    <div class="row">
+                        <input
+                            id="note"
+                            type="text"
+                            placeholder="What looked different?"
+                            autocomplete="off"
+                        />
+                        <button type="button" id="save" disabled>Save notes</button>
+                    </div>
+                    <p id="notesStatus">Notes stay in this tab until downloaded.</p>
+                </aside>
+            </main>
+            <footer>
+                ESP32-P4 emulator / Factory layout
+                <span>Read only</span>
+            </footer>
+        </div>
+        <script type="application/json" id="recording">
+            <!-- recording -->
+        </script>
+        <script>
+            /* scripts */
+        </script>
+    </body>
+</html>

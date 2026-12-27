@@ -1,0 +1,5 @@
+# Generated from third_party/versions.json by third_party/deps.py
+esp-bmgr-assist==0.8.5
+fonttools==4.60.1
+esptool==5.7.0
+cryptography==48.0.1

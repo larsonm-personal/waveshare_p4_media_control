@@ -1,0 +1,85 @@
+{
+  "version": 4,
+  "switches": {
+    "sub_a": { "label": "Plug A", "via": "home_assistant", "feedback": "state" },
+    "sub_b": { "label": "Plug B", "via": "home_assistant", "feedback": "state" }
+  },
+  "subscenes": {
+    "audio_on": {
+      "label": "Audio on",
+      "set": { "sub_a": "on", "sub_b": "on" },
+      "receiver_on_ms": 3000
+    },
+    "audio_off": {
+      "label": "Audio off",
+      "set": { "sub_a": "off", "sub_b": "off" }
+    }
+  },
+  "receiver_guard": { "before_power_change": "audio_off", "off_lead_ms": 3000 },
+  "new_scene_defaults": { "after_route": ["audio_on"] },
+  "all_off": { "before": ["audio_off"] },
+  "scenes": [
+    {
+      "id": "movie", "label": "Cinema",
+      "receiver": "on", "tv": "on", "input": "Media Player",
+      "after_route": ["audio_on"], "playback": "shield",
+      "audio": { "mode": "auto", "compression": "off" }
+    },
+    {
+      "id": "late-night", "label": "Late night",
+      "receiver": "on", "tv": "on", "input": "Media Player",
+      "before": ["audio_off"], "playback": "shield",
+      "audio": { "mode": "auto", "compression": "high" }
+    },
+    {
+      "id": "disc", "label": "Blu-ray",
+      "receiver": "on", "tv": "on", "input": "Blu-ray",
+      "after_route": ["audio_on"], "playback": "disc",
+      "audio": { "mode": "auto", "compression": "medium" }
+    },
+    {
+      "id": "music", "label": "Music",
+      "receiver": "on", "tv": "off", "input": "Bluetooth",
+      "after_route": ["audio_on"], "playback": "phone",
+      "audio": { "mode": "stereo" }
+    }
+  ],
+  "pages": {
+    "home": {
+      "top": {
+        "label": "AVR info",
+        "ir": {
+          "database": "OpenInfrared",
+          "revision": "31929ce275a9addc79d13ef3ca559974ff89e4ec",
+          "profile": "AV Receiver/Denon/DNK-04-01",
+          "button": "INFO / OSD"
+        }
+      },
+      "left": {
+        "label": "Menu",
+        "ir": {
+          "database": "OpenInfrared",
+          "revision": "31929ce275a9addc79d13ef3ca559974ff89e4ec",
+          "profile": "DVD/Panasonic/PAN-B0-00",
+          "button": "TOP MENU/DIRECT NAV"
+        }
+      },
+      "right": {
+        "label": "Sample",
+        "ir": { "carrier_hz": 38000, "timings_us": [560, -560, 560] }
+      },
+      "bottom": { "action": "page.open", "page": "scenes" }, "center": "play/pause"
+    },
+    "scenes": {
+      "top": { "action": "page.open", "page": "settings" }, "bottom": { "action": "page.open", "page": "home" }, "center": "all off",
+      "top_left": "select scene 3", "top_right": "select scene 1",
+      "bottom_left": "select scene 4", "bottom_right": "select scene 2"
+    },
+    "settings": {
+      "rows": ["volume ring", "playback time", "video format", "audio format"],
+      "bottom": { "action": "page.open", "page": "home" }
+    }
+  },
+  "demo": { "initial_scene": "movie" },
+  "display": { "dark_after_seconds": 60, "deep_sleep_after_minutes": 240 }
+}

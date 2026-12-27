@@ -6,19 +6,39 @@
 
 namespace denon {
 enum class Power { standby, on };
-enum class Input { bluRay, mediaPlayer, cableSat, bluetooth, tvAudio, network,
-                   game, aux1, aux2, cd, phono, tuner };
+enum class Input {
+    bluRay,
+    mediaPlayer,
+    cableSat,
+    bluetooth,
+    tvAudio,
+    network,
+    game,
+    aux1,
+    aux2,
+    cd,
+    phono,
+    tuner
+};
 enum class Compression { off, low, medium, high, automatic };
 enum class DynamicVolume { off, light, medium, heavy };
 enum class SoundMode { automatic, stereo, direct, pureDirect };
-struct SetVolume { double db; };
-struct SetMute { bool muted; };
-struct SetLoudness { bool enabled; };
-struct SetDynamicEq { bool enabled; };
+struct SetVolume {
+    double db;
+};
+struct SetMute {
+    bool muted;
+};
+struct SetLoudness {
+    bool enabled;
+};
+struct SetDynamicEq {
+    bool enabled;
+};
 
 // One absolute main-zone command, shared by the simulator and transport.
-using Command = std::variant<Power, Input, SoundMode, Compression, DynamicVolume,
-                             SetVolume, SetMute, SetLoudness, SetDynamicEq>;
+using Command = std::variant<Power, Input, SoundMode, Compression, DynamicVolume, SetVolume, SetMute,
+                             SetLoudness, SetDynamicEq>;
 
 const char* name(Input input);
 const char* name(SoundMode mode);

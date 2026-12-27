@@ -1,30 +1,12 @@
 """Saved media remote buttons. No network calls and no ESPHome dependencies."""
+
 import json
 import re
 from pathlib import Path
 
+from .waveform import checked_capture, checked_signal
+
 DEFAULT_PATH = Path(__file__).with_name("commands.local.json")
-
-
-def checked_signal(signal):
-    """Check the one-frame format used by ESPHome IR proxy and ir_replay."""
-    if not isinstance(signal, dict):
-        raise ValueError("Invalid command entry")
-    carrier = signal.get("carrier_hz")
-    if type(carrier) is not int or not 20000 <= carrier <= 60000:
-        raise ValueError("Expected a carrier from 20000 to 60000 Hz")
-    timings = signal.get("timings_us")
-    if not isinstance(timings, list) or not 3 <= len(timings) <= 7168:
-        raise ValueError("Invalid timing count")
-    for i, t in enumerate(timings):
-        if type(t) is not int or not 0 < abs(t) <= 100000 or (t > 0) != (i % 2 == 0):
-            raise ValueError("Expected alternating positive marks and negative spaces")
-    # Receiver captures may include the terminal idle interval.
-    if timings[-1] < 0:
-        timings = timings[:-1]
-    if sum(map(abs, timings)) > 1000000:
-        raise ValueError("Capture longer than one second. Learn a short button press.")
-    return {"carrier_hz": carrier, "timings_us": timings}
 
 
 def load(path=DEFAULT_PATH):
@@ -36,25 +18,20 @@ def load(path=DEFAULT_PATH):
     return data["commands"]
 
 
-def checked_capture(frame, boot_id, capture_id, carrier_hz):
-    """A capture ID is meaningful only within the boot that produced it."""
-    if "error" in frame:
-        raise ValueError(frame["error"])
-    if frame["boot"] != boot_id or frame["id"] != capture_id:
-        raise ValueError("Boot or capture ID changed. Check history again.")
-    if frame["length"] != len(frame["timings_us"]):
-        raise ValueError("Incomplete capture")
-    return checked_signal({"carrier_hz": carrier_hz, "timings_us": frame["timings_us"]})
-
-
 def save(name, boot_id, capture_id, frame, carrier_hz, path=DEFAULT_PATH):
+    signal = checked_capture(frame, boot_id, capture_id, carrier_hz)
+    return save_signal(name, signal, path)
+
+
+def save_signal(name, signal, path=DEFAULT_PATH, *, origin=None):
+    """Save one new entry. Source metadata stays out of the transmitter payload."""
     if not re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", name):
         raise ValueError("Use a name such as panasonic.info")
-    signal = checked_capture(frame, boot_id, capture_id, carrier_hz)
+    signal = checked_signal(signal)
     commands = load(path)
     if name in commands:
         raise ValueError(f"{name} already exists. Pick a new name or review the library.")
-    commands[name] = signal
+    commands[name] = {**signal, "origin": origin} if origin else signal
     data = {"version": 1, "commands": commands}
     temp = path.with_suffix(".json.tmp")
     temp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
@@ -62,8 +39,12 @@ def save(name, boot_id, capture_id, frame, carrier_hz, path=DEFAULT_PATH):
     return signal
 
 
-def lookup(name, path=DEFAULT_PATH):
+def entry(name, path=DEFAULT_PATH):
     commands = load(path)
     if name not in commands:
         raise ValueError(f"Unknown IR command {name}")
-    return checked_signal(commands[name])
+    return commands[name]
+
+
+def lookup(name, path=DEFAULT_PATH):
+    return checked_signal(entry(name, path))

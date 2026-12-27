@@ -7,4 +7,13 @@ build/
 .venv/
 __pycache__/
 *.local.json
+wifi_password_entry.json
+home_assistant_token_entry.json
+home_assistant.jsonc
+*.local.jsonl
 *.local.json.tmp
+*.local.sqlite3*
+*.local.h
+*.local.h.tmp
+/pc_usb/
+node_modules/

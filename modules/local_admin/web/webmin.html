@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>Media puck | LAN admin</title>
+        <link rel="stylesheet" href="/webmin.css" />
+        <script src="/knob.js" defer></script>
+        <script src="/dial.js" defer></script>
+        <script src="/display.js" defer></script>
+        <script src="/pages.js" defer></script>
+        <script src="/scenes.js" defer></script>
+        <script src="/room.js" defer></script>
+        <script src="/device_choice.js" defer></script>
+        <script src="/ha.js" defer></script>
+        <script src="/settings.js" defer></script>
+        <script src="/webmin.js" defer></script>
+    </head>
+    <body class="portal" data-seconds="@seconds@">
+        <main class="webmin">
+            <header>
+                <span class="knob" aria-hidden="true"></span>
+                Media puck
+            </header>
+            <div class="session">
+                <div class="timer">
+                    <svg viewBox="0 0 244 244" aria-hidden="true">
+                        <circle cx="122" cy="122" r="116" />
+                        <circle
+                            id="remaining"
+                            cx="122"
+                            cy="122"
+                            r="116"
+                            transform="rotate(-90 122 122)"
+                            pathLength="3600"
+                            stroke-dasharray="3600"
+                        />
+                    </svg>
+                    <span>Time remaining</span>
+                    <output id="expires" aria-live="off">--:--</output>
+                </div>
+                <section>
+                    <h1>LAN admin</h1>
+                    <form id="login">
+                        <input type="hidden" autocomplete="username" value="admin" />
+                        <label for="password">Admin password</label>
+                        <input
+                            type="password"
+                            id="password"
+                            autocomplete="current-password"
+                            maxlength="128"
+                            required
+                        />
+                        <button type="submit" class="primary" disabled>Sign in</button>
+                    </form>
+                    <div id="editChoices" hidden>
+                        <button id="watchDial" type="button">Watch dial</button>
+                        <button id="previewDial" type="button">Preview dial</button>
+                        <button id="editDisplay" type="button">Edit display</button>
+                        <button id="editPages" type="button">Edit buttons</button>
+                        <button id="editScenes" type="button">Edit scenes</button>
+                        <button id="editRoom" type="button">Edit room</button>
+                        <button id="editHa" type="button">Home Assistant</button>
+                    </div>
+                    <form id="transfer" hidden>
+                        <label for="file">Signed firmware</label>
+                        <input id="file" type="file" accept=".bin" required />
+                        <button type="submit" class="primary">Upload</button>
+                        <progress aria-label="Uploading firmware" hidden></progress>
+                    </form>
+                    <p role="status" id="message">Use the admin password set for this puck.</p>
+                </section>
+            </div>
+            <div class="dialWorkspace">
+                <section id="settingsEditor" hidden></section>
+                <section id="dialPreview" hidden></section>
+            </div>
+            <section id="review" hidden>
+                <h2>Firmware review</h2>
+                <div class="versions">
+                    <div>
+                        <small>Current</small>
+                        <strong id="current"></strong>
+                        <code id="currentId"></code>
+                    </div>
+                    <div>
+                        <small>Proposed</small>
+                        <strong id="next"></strong>
+                        <code id="nextId"></code>
+                    </div>
+                </div>
+                <p id="change"></p>
+                <details>
+                    <summary>File details</summary>
+                    <p id="identity"></p>
+                    <code id="digest"></code>
+                </details>
+            </section>
+            <footer>
+                Turn off LAN admin on the dial to close access.
+                <a href="/OFL.txt">Montserrat license</a>
+                <a href="/FontAwesome-LICENSE.txt">Icon license</a>
+            </footer>
+        </main>
+    </body>
+</html>

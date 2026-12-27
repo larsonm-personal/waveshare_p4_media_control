@@ -1,0 +1,140 @@
+"""Build and sign the factory board application. Never flashes a board."""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from datetime import UTC, datetime
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from esptool import FatalError
+
+from .bundle import serial_parts, write_serial
+from .verify import STAMP, describe, inspect_app, validate_text, verify
+
+BOARD = Path(__file__).resolve().parents[1]
+OUT = BOARD / "build-release"
+
+
+def build_app(out, version, note, *, trial=False):
+    validate_text(version, note)
+    out.mkdir(exist_ok=True)
+    # The same version may be rebuilt without CMake reconfiguration.
+    stamp = datetime.now(UTC).strftime(STAMP)
+    header = f'#define PUCK_BUILD_UTC "{stamp}"\n#define PUCK_BUILD_NOTE {json.dumps(note)}\n'
+    (out / "release_info.h").write_text(header, encoding="ascii")
+    idf = Path(os.environ["IDF_PATH"]) / "tools/idf.py"
+    profile = "PUCK_OTA_DEMO" if trial else "PUCK_BOARD_RELEASE"
+    subprocess.run(
+        [
+            sys.executable,
+            idf,
+            "-B",
+            out.name,
+            "-D",
+            f"{profile}=ON",
+            "-D",
+            f"PUCK_OTA_VERSION={version}",
+            "build",
+        ],
+        cwd=BOARD,
+        check=True,
+    )
+    data = (out / "media_puck.bin").read_bytes()
+    app = inspect_app(data, signed=False, trial=trial)
+    if (app.version, app.built, app.note) != (version, stamp, note):
+        raise ValueError("Embedded release details do not match this build")
+    if app.elf != sha256((out / "media_puck.elf").read_bytes()).digest():
+        raise ValueError("App does not match the build ELF")
+    return app, data
+
+
+def check_config(out):
+    config = json.loads((out / "config/sdkconfig.json").read_text())
+    required = {
+        "IDF_TARGET": "esp32p4",
+        "ESP_BOARD_NAME": "esp32_p4_knob_touch_amoled_1_75",
+        "ESPTOOLPY_FLASHSIZE": "32MB",
+        "SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT": True,
+        "SECURE_SIGNED_APPS_RSA_SCHEME": True,
+        "BOOTLOADER_APP_ROLLBACK_ENABLE": True,
+        "SECURE_BOOT_BUILD_SIGNED_BINARIES": False,
+        "SECURE_BOOT": False,
+        "SECURE_FLASH_ENC_ENABLED": False,
+    }
+    for name, value in required.items():
+        if config.get(name) != value:
+            raise ValueError(f"Unexpected board configuration for {name}")
+
+
+def check_keys(key, public_key):
+    if key.resolve(strict=True).is_relative_to(BOARD.parent):
+        raise ValueError("Keep the private signing key outside the repository")
+    trusted = serialization.load_pem_public_key(public_key.read_bytes())
+    if not isinstance(trusted, rsa.RSAPublicKey) or trusted.key_size != 3072:
+        raise ValueError("Expected an RSA-3072 public key")
+    private = serialization.load_pem_private_key(key.read_bytes(), password=None)
+    if private.public_key().public_numbers() != trusted.public_numbers():
+        raise ValueError("Signing key does not match the trusted public key")
+
+
+def package(version, note, key, public_key, dest):
+    check_keys(key, public_key)
+    app, data = build_app(OUT, version, note)
+    check_config(OUT)
+    parts = serial_parts(OUT)
+
+    # Sign exactly the bytes inspected, even if another build starts.
+    with TemporaryDirectory() as tmp:
+        raw, result = Path(tmp) / "app.bin", Path(tmp) / "signed.bin"
+        raw.write_bytes(data)
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "espsecure",
+                "sign-data",
+                "--version",
+                "2",
+                "--keyfile",
+                key,
+                "--output",
+                result,
+                raw,
+            ],
+            check=True,
+        )
+        signed = result.read_bytes()
+    if verify(signed, public_key) != app or not signed.startswith(data):
+        raise ValueError("Signed app differs from the build")
+
+    prefix = f"media-puck-{version}-{app.build}"
+    dest.mkdir(parents=True, exist_ok=True)
+    image, recovery = dest / (prefix + ".bin"), dest / (prefix + "-serial.zip")
+    if image.exists() or recovery.exists():
+        raise ValueError(f"Release {prefix} already exists")
+    write_serial(recovery, parts, signed)
+    with image.open("xb") as file:
+        file.write(signed)
+    describe(app, signed)
+    print("Application", image)
+    print("Initial installation and serial recovery", recovery)
+    return image, recovery
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("version")
+    parser.add_argument("--note", default="")
+    parser.add_argument("--key", type=Path, required=True, help="External private PEM")
+    parser.add_argument("--public-key", type=Path, required=True, help="Trusted public PEM")
+    args = parser.parse_args()
+    try:
+        package(args.version, args.note, args.key, args.public_key, OUT / "releases")
+    except (OSError, ValueError, TypeError, FatalError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"Release failed. {error}\n")

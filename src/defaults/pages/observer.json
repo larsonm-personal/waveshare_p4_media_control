@@ -1,0 +1,23 @@
+{
+  "bottom": { "action": "page.open", "page": "settings" },
+  "regions": {
+    "bottom": { "center": [0, 178], "size": [184, 54] }
+  },
+  "readouts": {
+    "audio": [0, -5, 248],
+    "badge": [0, 96, 114],
+    "detail": [0, 23, 240],
+    "format": [0, 164, 230],
+    "mode": [0, 177, 165],
+    "notice": [0, 56, 225],
+    "observer": [0, -179, 208],
+    "percent": [-37, 104, 64],
+    "progress": [0, 86, 154],
+    "source": [0, -104, 148],
+    "time": [30, 104, 78],
+    "video": [0, 52, 222],
+    "volume": [0, -56, 180],
+    "header": [0, -163, 230]
+  },
+  "captions": {"muted": "Muted", "status": "Read only"}
+}

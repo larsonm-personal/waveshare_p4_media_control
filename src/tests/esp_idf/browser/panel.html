@@ -1,0 +1,24 @@
+<div class="row">
+    <small id="label">Volume</small>
+    <small id="unit">0.5 dB per step</small>
+</div>
+<div class="turn">
+    <button type="button" id="less" aria-label="Turn counterclockwise">-</button>
+    <output id="reading">-</output>
+    <button type="button" id="more" aria-label="Turn clockwise">+</button>
+</div>
+<div id="remote" hidden><button type="button" id="pad">Player keypad</button></div>
+<div class="pair" id="inputTests">
+    <button type="button" id="connection" title="Disconnect just the dial from the simulated room">
+        Disconnect
+    </button>
+    <button type="button" id="remoteInput" title="Change the mock receiver input using the handheld remote">
+        Next input
+    </button>
+</div>
+<div class="pair" id="volumeTests">
+    <button type="button" id="handheld" title="Lower the mock receiver volume with a second remote">
+        Remote -2 dB
+    </button>
+    <button type="button" id="dropLevel" title="Lose the next volume or mute reply">Drop reply</button>
+</div>

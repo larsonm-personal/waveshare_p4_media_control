@@ -1,29 +1,346 @@
 {
-  "version": 2,
-  "display": { "dark_after_seconds": 60, "deep_sleep_after_minutes": 240 },
-  "subwoofers": { "on_delay_ms": 3000, "off_lead_ms": 3000 },
+  "version": 4,
+  "volume_ceiling_db": null,
+  "switches": {
+    "sub_a": { "label": "Plug A", "via": "home_assistant", "feedback": "state" },
+    "sub_b": { "label": "Plug B", "via": "home_assistant", "feedback": "state" }
+  },
+  "subscenes": {
+    "audio_on": {
+      "label": "Audio on",
+      "set": { "sub_a": "on", "sub_b": "on" },
+      "receiver_on_ms": 3000
+    },
+    "audio_off": {
+      "label": "Audio off",
+      "set": { "sub_a": "off", "sub_b": "off" }
+    }
+  },
+  "receiver_guard": { "before_power_change": "audio_off", "off_lead_ms": 3000 },
+  "new_scene_defaults": { "after_route": ["audio_on"] },
+  "all_off": { "before": ["audio_off"] },
+  "scenes": [
+    {
+      "id": "disc", "label": "Blu-ray",
+      "receiver": "on", "tv": "on", "input": "Blu-ray", "after_route": ["audio_on"], "playback": "disc",
+      "audio": { "mode": "auto", "loudness": "on", "compression": "medium", "dynamic-volume": "off" }
+    },
+    {
+      "id": "shield", "label": "Shield",
+      "receiver": "on", "tv": "on", "input": "Media Player", "after_route": ["audio_on"], "playback": "shield",
+      "audio": { "mode": "auto", "compression": "off", "dynamic-volume": "off" }
+    },
+    {
+      "id": "roku", "label": "Roku",
+      "receiver": "on", "tv": "on", "input": "CBL/SAT", "after_route": ["audio_on"], "playback": "roku",
+      "audio": { "mode": "auto", "compression": "low", "dynamic-eq": "on", "dynamic-volume": "light" }
+    },
+    {
+      "id": "phone", "label": "Phone",
+      "receiver": "on", "tv": "off", "input": "Bluetooth", "after_route": ["audio_on"], "playback": "phone",
+      "audio": { "mode": "stereo", "dynamic-volume": "off" }
+    }
+  ],
+  "pages": {
+    "shortcuts": [],
+    "home": {
+      "top": "mute",
+      "right": "next",
+      "bottom": { "action": "page.open", "page": "scenes" },
+      "left": "previous",
+      "center": "play/pause",
+      "regions": {
+        "center": { "radius": 137 },
+        "top": { "radius": [137, 233], "angle": [315, 45] },
+        "right": { "radius": [137, 233], "angle": [45, 135] },
+        "bottom": { "radius": [137, 233], "angle": [135, 225] },
+        "left": { "radius": [137, 233], "angle": [225, 315] }
+      },
+      "readouts": {
+        "audio": [0, 36, 248],
+        "notice": [0, 59, 222],
+        "percent": [-37, 104, 64],
+        "progress": [0, 86, 154],
+        "source": [0, -104, 148],
+        "time": [30, 104, 78],
+        "video": [0, 59, 224],
+        "volume": [0, -56, 180]
+      },
+      "captions": {"muted": "Muted", "pause": "Pause", "play": "Play"}
+    },
+    "scenes": {
+      "top": { "action": "page.open", "page": "home" },
+      "bottom": { "action": "page.open", "page": "settings" },
+      "center": "all off",
+      "top_left": "select scene 1",
+      "top_right": "select scene 2",
+      "bottom_left": "select scene 3",
+      "bottom_right": "select scene 4",
+      "retry": "retry off",
+      "cancel": "cancel scene",
+      "regions": {
+        "center": { "radius": 76 },
+        "top_left": { "radius": [76, 233], "angle": [270, 0] },
+        "top_right": { "radius": [76, 233], "angle": [0, 90] },
+        "bottom_left": { "radius": [76, 233], "angle": [180, 270] },
+        "bottom_right": { "radius": [76, 233], "angle": [90, 180] },
+        "top": { "center": [0, -178], "size": [184, 54] },
+        "bottom": { "center": [0, 178], "size": [184, 54] }
+      }
+    },
+    "keypad": {
+      "keyboard": "follow player",
+      "done": { "action": "page.open", "page": "home" },
+      "top_left": { "action": "player.back" },
+      "up": { "action": "player.up" },
+      "top_right": { "action": "player.home" },
+      "left": { "action": "player.left" },
+      "center": { "action": "player.select" },
+      "right": { "action": "player.right" },
+      "bottom_left": "previous",
+      "down": { "action": "player.down" },
+      "bottom_right": "next",
+      "transport": "play/pause",
+      "regions": {
+        "top_left": { "center": [-112, -94], "radius": 41 },
+        "up": { "center": [0, -94], "radius": 42 },
+        "top_right": { "center": [112, -94], "radius": 41 },
+        "left": { "center": [-112, 0], "radius": 45 },
+        "center": { "center": [0, 0], "radius": 46 },
+        "right": { "center": [112, 0], "radius": 45 },
+        "bottom_left": { "center": [-112, 94], "radius": 41 },
+        "down": { "center": [0, 94], "radius": 42 },
+        "bottom_right": { "center": [112, 94], "radius": 41 },
+        "done": { "center": [0, -178], "size": [184, 54] },
+        "transport": { "center": [0, 178], "size": [184, 54] }
+      }
+    },
+    "settings": {
+      "rows": ["screen timeout", "deep sleep", "playback time", "volume ring", "audio format", "video format"],
+      "sections": [
+        "display.rows", "switches.open", "shortcuts.open", "pairing.open",
+        "ir.open", "display.save", "defaults.review"
+      ],
+      "bottom": { "action": "page.open", "page": "scenes" },
+      "captions": {
+        "audio": "Audio format",
+        "browse": "Browse",
+        "ir": "IR remotes",
+        "pairing": "Pair equipment",
+        "playback": "Playback time",
+        "restore": "Restore defaults",
+        "save": "Save display",
+        "screen": "Screen off",
+        "shortcuts": "Shortcuts",
+        "sleep": "Deep sleep",
+        "switches": "Switches",
+        "video": "Video format",
+        "volume": "Volume ring"
+      },
+      "list": {
+        "exit": {"center": [0, 178], "size": [184, 54]},
+        "exit_label": "",
+        "height": 60,
+        "title": "Settings",
+        "width": 332,
+        "y": 0
+      }
+    },
+    "menus": [
+      {
+        "source": "switches",
+        "row": "menu.select",
+        "back": "menu.back",
+        "list": {
+          "exit": {"center": [0, 178], "size": [184, 54]},
+          "exit_label": "",
+          "height": 60,
+          "title": "",
+          "width": 332,
+          "y": 0
+        }
+      },
+      {
+        "source": "ir",
+        "row": "menu.select",
+        "back": "menu.back",
+        "list": {
+          "exit": {"center": [0, 178], "size": [184, 54]},
+          "exit_label": "",
+          "height": 60,
+          "title": "",
+          "width": 332,
+          "y": 0
+        }
+      },
+      {
+        "source": "compression",
+        "row": "menu.select",
+        "back": "menu.back",
+        "list": {
+          "exit": {"center": [0, 178], "size": [184, 54]},
+          "exit_label": "",
+          "height": 60,
+          "title": "",
+          "width": 332,
+          "y": 0
+        }
+      },
+      {
+        "source": "shortcuts",
+        "row": "menu.select",
+        "back": "menu.back",
+        "list": {
+          "exit": {"center": [0, 178], "size": [184, 54]},
+          "exit_label": "",
+          "height": 60,
+          "title": "",
+          "width": 332,
+          "y": 0
+        }
+      },
+      {
+        "source": "pairing",
+        "row": "menu.select",
+        "back": "menu.back",
+        "list": {
+          "exit": {"center": [0, 178], "size": [184, 54]},
+          "exit_label": "",
+          "height": 60,
+          "title": "",
+          "width": 332,
+          "y": 0
+        }
+      },
+      {
+        "source": "bluetooth",
+        "row": "menu.select",
+        "back": "menu.back",
+        "list": {
+          "exit": {"center": [0, 178], "size": [184, 54]},
+          "exit_label": "",
+          "height": 60,
+          "title": "",
+          "width": 332,
+          "y": 0
+        }
+      }
+    ],
+    "receiver": {
+      "top": "mute",
+      "right": "louder",
+      "bottom": "screen off",
+      "left": "quieter",
+      "regions": {
+        "center": { "radius": 137 },
+        "top": { "radius": [137, 233], "angle": [315, 45] },
+        "right": { "radius": [137, 233], "angle": [45, 135] },
+        "bottom": { "radius": [137, 233], "angle": [135, 225] },
+        "left": { "radius": [137, 233], "angle": [225, 315] }
+      },
+      "readouts": {
+        "audio": [0, -5, 248],
+        "badge": [0, 96, 114],
+        "detail": [0, 23, 240],
+        "notice": [0, 56, 225],
+        "percent": [-37, 104, 64],
+        "progress": [0, 86, 154],
+        "source": [0, -104, 148],
+        "time": [30, 104, 78],
+        "video": [0, 52, 222],
+        "volume": [0, -56, 180]
+      },
+      "captions": {"muted": "Muted", "status": "Simulated"}
+    },
+    "remote": {
+      "top": "control shield",
+      "left": "previous",
+      "right": "next",
+      "bottom": { "action": "page.open", "page": "settings" },
+      "exit": "exit remote",
+      "unpaired": { "action": "page.open", "page": "settings" },
+      "saved": "connect remote",
+      "ready": "use remote",
+      "active": "play/pause",
+      "regions": {
+        "center": { "radius": 137 },
+        "top": { "radius": [137, 233], "angle": [315, 45] },
+        "right": { "radius": [137, 233], "angle": [45, 135] },
+        "bottom": { "radius": [137, 233], "angle": [135, 225] },
+        "left": { "radius": [137, 233], "angle": [225, 315] }
+      },
+      "readouts": {"heading": [0, -88, 180], "notice": [0, 77, 212], "source": [0, -44, 222]},
+      "captions": {"title": "Bluetooth"}
+    },
+    "step": {
+      "arm": "arm step",
+      "cancel": "cancel step",
+      "bottom": "quieter",
+      "regions": {
+        "center": { "radius": 137 },
+        "top": { "radius": [137, 233], "angle": [315, 45] },
+        "bottom": { "radius": [137, 233], "angle": [135, 225] }
+      },
+      "readouts": {
+        "audio": [0, 4, 252],
+        "detail": [0, 38, 236],
+        "source": [0, -104, 148],
+        "volume": [0, -56, 180],
+        "zone": [0, 85, 198]
+      },
+      "captions": {"muted": "Muted", "status": "Main zone"}
+    },
+    "observer": {
+      "bottom": { "action": "page.open", "page": "settings" },
+      "regions": {
+        "bottom": { "center": [0, 178], "size": [184, 54] }
+      },
+      "readouts": {
+        "audio": [0, -5, 248],
+        "badge": [0, 96, 114],
+        "detail": [0, 23, 240],
+        "format": [0, 164, 230],
+        "mode": [0, 177, 165],
+        "notice": [0, 56, 225],
+        "observer": [0, -179, 208],
+        "percent": [-37, 104, 64],
+        "progress": [0, 86, 154],
+        "source": [0, -104, 148],
+        "time": [30, 104, 78],
+        "video": [0, 52, 222],
+        "volume": [0, -56, 180],
+        "header": [0, -163, 230]
+      },
+      "captions": {"muted": "Muted", "status": "Read only"}
+    },
+    "playback": {
+      "buttons": [],
+      "readouts": {
+        "audio": [0, 91, 285],
+        "badge": [0, 176, 162],
+        "detail": [0, 57, 328],
+        "observer": [0, -147, 244],
+        "percent": [0, -36, 250],
+        "source": [0, -91, 300],
+        "time": [0, 12, 220],
+        "video": [0, 116, 270]
+      },
+      "captions": {"unavailable": "--", "status": "Read only"}
+    }
+  },
+  "display": {
+    "dark_after_seconds": 60, "deep_sleep_after_minutes": 240,
+    "elapsed_time": false, "volume_ring": true, "show_audio": true, "show_video": true,
+    "theme": {
+      "colors": { "text": "#F0F5F9", "secondary": "#9BAEBA", "accent": "#77F2CE", "warning": "#FF937C" },
+      "fonts": { "label": 18, "scene": 22, "readout": 48 },
+      "button_radius": 27, "progress_height": 5
+    }
+  },
   "scene_worker": { "max_attempts": 3, "timeout_ms": 4000 },
   "demo": {
     "initial_scene": "shield",
-    "targets": {
-      "off":    { "receiver": "off", "tv": "off", "sound": false, "playback": "none" },
-      "disc": {
-        "receiver": "on", "tv": "on", "input": "Blu-ray", "sound": true, "playback": "disc",
-        "audio": { "mode": "auto", "loudness": "on", "compression": "medium", "dynamic-volume": "off" }
-      },
-      "shield": {
-        "receiver": "on", "tv": "on", "input": "Media Player", "sound": true, "playback": "shield",
-        "audio": { "mode": "auto", "compression": "off", "dynamic-volume": "off" }
-      },
-      "roku": {
-        "receiver": "on", "tv": "on", "input": "CBL/SAT", "sound": true, "playback": "roku",
-        "audio": { "mode": "auto", "compression": "low", "dynamic-eq": "on", "dynamic-volume": "light" }
-      },
-      "phone": {
-        "receiver": "on", "tv": "off", "input": "Bluetooth", "sound": true, "playback": "phone",
-        "audio": { "mode": "stereo", "dynamic-volume": "off" }
-      }
-    }
+    "volume": { "min_db": -80, "max_db": 0 }
   },
   "denon": { "host": "", "model": "AVR-X3900H" },
   "home_assistant": {

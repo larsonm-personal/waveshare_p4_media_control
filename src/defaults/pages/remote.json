@@ -1,0 +1,20 @@
+{
+  "top": "control shield",
+  "left": "previous",
+  "right": "next",
+  "bottom": { "action": "page.open", "page": "settings" },
+  "exit": "exit remote",
+  "unpaired": { "action": "page.open", "page": "settings" },
+  "saved": "connect remote",
+  "ready": "use remote",
+  "active": "play/pause",
+  "regions": {
+    "center": { "radius": 137 },
+    "top": { "radius": [137, 233], "angle": [315, 45] },
+    "right": { "radius": [137, 233], "angle": [45, 135] },
+    "bottom": { "radius": [137, 233], "angle": [135, 225] },
+    "left": { "radius": [137, 233], "angle": [225, 315] }
+  },
+  "readouts": {"heading": [0, -88, 180], "notice": [0, 77, 212], "source": [0, -44, 222]},
+  "captions": {"title": "Bluetooth"}
+}

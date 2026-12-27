@@ -1,0 +1,66 @@
+# HEOS playback observer
+
+Read one player through a known HEOS host on the LAN. The observer reports the player's state and available timing. It needs no Home Assistant connection, HEOS login, network search or background service. It never requests playback, changes an input or adjusts the receiver.
+
+## Setup and offline checks
+
+Use Python 3.11 or newer. Run these commands from this module's folder.
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests -v
+```
+
+On Linux or macOS, use `.venv/bin/python`. [pyheos 1.0.6](https://pypi.org/project/pyheos/1.0.6/) is an optional [Apache-2.0 dependency](https://github.com/andrewsayre/pyheos). The tests run the installed client against synthetic streams in memory. In the full project, CMake also accepts `-DHEOS_PYTHON=path-to-python` for this test. The Windows executable and firmware have no dependency on Python.
+
+## Select a player
+
+Replace `receiver.example.test` with one known HEOS host. A single host may list several players. The library connects to that host and reads the players it reports. It checks account status and subscribes to change events on the connection. It also reads the initial state, media, volume, mute and play mode of available players. The observer only publishes playback information for the selected player.
+
+```powershell
+.\.venv\Scripts\python.exe -B heos_status.py receiver.example.test --list
+.\.venv\Scripts\python.exe -B heos_status.py receiver.example.test --player-id 42
+.\.venv\Scripts\python.exe -B heos_status.py receiver.example.test --player-id 42 --watch --title
+```
+
+- `--list` prints player IDs, names and models. Names may identify rooms. Use the chosen ID in place of `42`. An ID can be negative. Omit `--player-id` if exactly one player is available.
+- A single read returns the current state. Use `--watch` to see changes and progress events. A playing track can initially have no clock. Stop with Ctrl+C.
+- `--title` includes a song or station name and artist when reported. Without it these output fields stay null. Account details, player names, images, serials and media URLs stay out of the playback output.
+
+## Interpret the readings
+
+A sample after a progress event looks like this.
+
+```json
+{"model":"Sample AVR","state":"PLAYING","media_type":"song","source_id":1024,"position_ms":94000,"duration_ms":235000,"title":null,"artist":null}
+```
+
+Use milliseconds for position and duration. A valid position without a usable duration supports elapsed time only. While playing, a progress sample older than six seconds is discarded at the next read. Paused positions hold. New media clears the old clock. `STOPPED` and `UNKNOWN` clear the track fields. Neither indicates receiver power.
+
+The initial connection and player list have a ten-second budget. Each client request has a three-second timeout. After two quiet seconds the observer asks for play state. Loss of the player or connection ends the session. Restart explicitly after checking the host and player ID. The client does not switch to another host or retry indefinitely.
+
+## Reuse
+
+```python
+import asyncio
+from heos_status import connected, observe, select
+
+
+async def follow(host, player_id=None):
+    async with connected(host) as client:
+        player = select(client, player_id)
+        async for report in observe(client, player):
+            print(report.state, report.position_ms, report.duration_ms)
+
+
+asyncio.run(follow("receiver.example.test", 42))
+```
+
+Use `snapshot(player)` for one reading. A missing or ambiguous selection raises `PlayerSelectionError`. Connection errors can raise `HeosError` or `TimeoutError`.
+
+## Check phone audio in the room
+
+Compare a known HEOS session with the receiver's Bluetooth input while the phone remains the audio source. Start the observer first. Check what happens to state, source ID, title and position when you use the phone to pause, resume or change tracks. Repeat with the phone locked. If a previous HEOS title lingers, keep that reading out of the phone view. A HEOS source ID alone cannot identify a Denon input, establish which app is playing or prove that a control will work.
+
+In the full Windows project, run `python -B desktop\players\heos_view.py --demo` to see synthetic readings. For live observation use the module's Python interpreter with `desktop\players\heos_view.py --host HOST` from the project root. The viewer accepts the same player ID and title options. Add `--denon-input "INPUT"` to show readings alongside an exact main-zone input using the project's existing Denon connection. This mode only correlates the two readers. Neither reader selects the input.

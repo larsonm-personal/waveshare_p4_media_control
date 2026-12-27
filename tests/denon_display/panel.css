@@ -1,0 +1,18 @@
+.samples{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 10px}
+.samples button,.faults button{font-size:15px;padding:0 7px}
+.samples button[aria-pressed=true]{background:#143735;color:var(--accent);border-color:#397568}
+.faults{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:10px}
+.faults button{font-size:14px}
+.faults button[aria-pressed=true]{background:#372a1a;border-color:#88673b;color:#ffd198}
+#linkState{color:var(--accent)}
+#linkState[data-wait=true]{color:#ffd198}
+aside:has(#memory[open]) :is(#hint,#guide,hr:last-of-type){display:none}
+#memory{margin:12px 0 0;border:1px solid var(--line);border-radius:12px;padding:0 15px;color:var(--dim);font-size:14px}
+#memory summary{cursor:pointer;line-height:42px;color:var(--fg)}
+#memory summary:hover{color:var(--accent)}
+#memory span,#memory output{font-variant-numeric:tabular-nums}
+#free{float:right;color:var(--accent)}
+#memory .row{margin:4px 0}
+#memory output{color:var(--fg)}
+#memory p{margin:10px 0}
+#memory button{width:100%;margin-bottom:14px}

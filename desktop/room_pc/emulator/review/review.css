@@ -1,0 +1,17 @@
+#dial,#dial:active,canvas{cursor:default}
+#rim:after{display:none}
+aside{font-variant-numeric:tabular-nums}
+aside .row{gap:12px}
+#elapsed{font-size:14px;color:var(--dim)}
+h2{font-size:36px;margin:10px 0 20px}
+button{font-size:14px;min-height:40px;padding:0 14px;flex-shrink:0}
+button:disabled{opacity:.5}
+input{flex:1;min-width:0;accent-color:var(--accent)}
+input[type=range]{width:100%;cursor:pointer}
+dl{margin:20px 0;border-block:1px solid var(--line);padding:16px 0;display:grid;grid-template-columns:auto 1fr;gap:6px 16px;font-size:15px}
+dt,#notesStatus{color:var(--dim)}
+dd{margin:0;text-align:right;overflow-wrap:anywhere}
+label{display:block;margin-bottom:8px;font-size:14px;font-weight:600}
+#note{font:inherit;background:#0d161f;color:var(--fg);padding:8px 10px;border:1px solid var(--line);border-radius:10px}
+#notesStatus{font-size:13px;margin-top:6px}
+@media(max-width:780px){#dial{width:min(70vw,38vh)}.pair{margin-top:12px}main{gap:28px}h2{font-size:28px;margin:6px 0}dl{font-size:14px;margin:14px 0;padding:12px 0}footer{flex-wrap:wrap}}

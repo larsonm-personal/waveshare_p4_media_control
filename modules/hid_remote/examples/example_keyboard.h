@@ -1,0 +1,19 @@
+#pragma once
+#include <cstdint>
+
+// Synthetic Report Maps shared by native tests and the simulated P4 peer.
+namespace example_keyboard {
+// One modifier byte, one reserved byte and six key slots. No report ID.
+inline constexpr std::uint8_t array[] = {
+    0x05, 1,    0x09, 6,    0xa1, 1, 0x05, 7, // Keyboard application, Keyboard/Keypad page
+    0x19, 0xe0, 0x29, 0xe7, 0x15, 0, 0x25, 1, 0x75, 1,   0x95, 8,   0x81, 2, 0x95, 1,
+    0x75, 8,    0x81, 1,    0x95, 6, 0x19, 0, 0x29, 101, 0x25, 101, 0x81, 0, 0xc0};
+
+// Report 3 has one modifier byte and 104 key bits. Report 7 is Consumer Control.
+inline constexpr std::uint8_t bitmapId = 3;
+inline constexpr std::uint8_t bitmap[] = {
+    0x05, 1,    0x09, 6,    0xa1, 1,    0x85, bitmapId, 0x05, 7,    0x19, 0xe0, 0x29, 0xe7,
+    0x15, 0,    0x25, 1,    0x75, 1,    0x95, 8,        0x81, 2,    0x19, 0,    0x29, 103,
+    0x95, 104,  0x81, 2,    0xc0, 0x05, 0x0c, 0x09,     1,    0xa1, 1,    0x85, 7,    0x09,
+    0xcd, 0x75, 1,    0x95, 1,    0x81, 2,    0x95,     7,    0x81, 1,    0xc0};
+} // namespace example_keyboard

@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "wifi": {
+    "ssid": "Puck test network",
+    "password": "sample-passphrase-only"
+  }
+}

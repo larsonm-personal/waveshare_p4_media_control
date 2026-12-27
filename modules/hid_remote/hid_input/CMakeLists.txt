@@ -1,0 +1,12 @@
+if(ESP_PLATFORM)
+    idf_component_register(SRCS "clicker.cpp" "keyboard.cpp" INCLUDE_DIRS "." REQUIRES hid_remote)
+    set(input_target ${COMPONENT_LIB})
+else()
+    add_library(hid_input STATIC clicker.cpp keyboard.cpp)
+    target_include_directories(hid_input PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(hid_input PUBLIC hid_remote)
+    set(input_target hid_input)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/../../../third_party/cmake/hid_report_parser.cmake")
+target_compile_features(${input_target} PRIVATE cxx_std_20)

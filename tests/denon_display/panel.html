@@ -1,0 +1,34 @@
+<div class="row">
+    <small>Receiver sample</small>
+    <small id="linkState" role="status"></small>
+</div>
+<div class="samples">
+    <button type="button" data-request="disc">Blu-ray</button>
+    <button type="button" data-request="player">Media player</button>
+    <button type="button" data-request="standby">Standby</button>
+    <button type="button" data-request="lost">Disconnect</button>
+</div>
+<div class="faults">
+    <button type="button" id="hold">Hold reply</button>
+    <button type="button" id="expire">Expire data</button>
+    <button type="button" data-request="timeout">Timeout</button>
+</div>
+<details id="memory" hidden>
+    <summary>
+        Internal RAM
+        <span id="free"></span>
+    </summary>
+    <div class="row">
+        Lowest free since boot
+        <output id="low"></output>
+    </div>
+    <div class="row">
+        Largest free block
+        <output id="largest"></output>
+    </div>
+    <p>
+        The larger Blu-ray reply adds 240 XML fields. These readings include the client and test server.
+        Restart resets the minimum.
+    </p>
+    <button type="button" data-request="large">Read 32 KiB sample</button>
+</details>

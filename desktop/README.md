@@ -1,0 +1,35 @@
+# Desktop host
+
+Run `./run.ps1` from the repository root to open the Windows simulator. Use `./run.ps1 -Test` for the configured offline suite. The [main guide](../README.md) covers setup, viewer modes and optional dependencies.
+
+Use `./run.ps1 -Firmware` for the [Waveshare simulator](firmware/README.md). It runs the ESP-IDF hardware image in a browser worker and receives the panel pixels. Keep changes to page behavior and equipment commands in the shared C++ modules.
+
+## Where to make a change
+
+| Directory | Responsibility |
+|---|---|
+| [windows](windows/) | [Launch options](windows/launch.cpp), Win32 events, window setup and the output pane |
+| [panel](panel/) | Dashboard data, LVGL display, pointer input and the controls around the dial |
+| [simulator](simulator/) | Simulated room and the `puck_plan` command-line entry point |
+| [room_pc](room_pc/README.md) | Live ESP32-P4 emulator, equipment adapters, persistent JSONC settings and LAN Webmin |
+| [firmware](firmware/README.md#source-layout) | P4 emulator, browser monitor, offline packager and board checks |
+| [config](config/) | Local file storage and the `puck_config` CLI. The [public parser and embedded defaults](../modules/room_config/) also build on the P4. |
+| [denon](denon/) | Receiver dashboard, offline demo, trace replay and the single-step trial |
+| [home_assistant](home_assistant/) | Observer settings, [private switch links](../modules/ha_enrollment/switch_links.h), read-only HTTP transport and presentation |
+| [players](players/) | Feed readers, Python launchers, TV and player views, input following and the Shield remote |
+| [hid](hid/) | Windows controls for the [shared Bluetooth simulation](../modules/hid_sim/hid_dial.h) |
+| [ir](ir/) | Remote browser, Beamhound picker, menu generators and capture listener |
+| [remotes](remotes/) | [Illustrated handset gallery](../modules/image_remote/README.md), image checks and Labelme import |
+
+Keep the dial's [shared pages](../src/ui/pages/) and [factory settings](../src/defaults/) in `src`. Place reusable protocol and equipment logic in [modules](../modules/). For example, the [scene sequencer](../modules/sequencer/) decides what to request, [room_sim](../modules/room_sim/) supplies synthetic feedback and [Room](simulator/room.cpp) connects those to the desktop controls.
+
+## Build and tests
+
+- [CMakeLists.txt](CMakeLists.txt) lists the desktop sources. Include a sibling header by filename and a header in another desktop folder by its path from here, such as `"panel/dashboard.h"`.
+- [lv_conf.h](lv_conf.h) configures the desktop LVGL build. App and tool executables still share `build/Release` on Windows.
+- Run Python launchers from the repository root, for example `python -B desktop/players/cast_view.py --demo`. Keep the directory structure when packaging scripts alongside `puck.exe`.
+- [Desktop tests](../tests/desktop/) keep standalone C++ checks at the top level. [Simulator cases](../tests/desktop/simulator/) share one LVGL display. [Integration tests](../tests/desktop/integration/) exercise commands, launchers and loopback connections. [Test registration](../tests/CMakeLists.txt) also covers the portable core, CLI tools and dial traces.
+
+The [switch adapter](../adapters/home_assistant/ha_switches.h) connects the scene worker to switch requests and observations without Windows or display dependencies. Only the [switch test](../tests/desktop/integration/mock_switches.py) and [All off test](../tests/desktop/integration/scene_shutdown.py) link `ha_switch_writer` for explicit on/off commands over WinHTTP. The viewer stays read-only and the simulator uses mock equipment. See the [adapter example](../docs/switch-subscenes.md#using-the-switch-adapter).
+
+The [launch tests](../tests/desktop/launch.cpp) check which settings and connections each mode uses without opening a window. The [simulator test runner](../tests/desktop/simulator/simulator.cpp) owns one LVGL display for the suite and calls the scene, page, IR, Denon, Home Assistant, player and HID tests in the same folder. Add assertions to the relevant feature file. The shared `capture` helper always checks the rendered frame. Use `puck_tests --capture` from the repository root to also save images. The P4 comparison uses its own `dial_trace` RGB565 output and needs no screenshot option.

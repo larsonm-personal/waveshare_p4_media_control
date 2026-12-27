@@ -1,0 +1,14 @@
+menu "Media puck USB"
+    config PUCK_USB_VID
+        hex "Assigned USB vendor ID (zero disables USB maintenance)"
+        range 0x0 0xffff
+        default 0x0
+    config PUCK_USB_TOOL_PID
+        hex "Assigned vendor upload product ID"
+        range 0x0 0xffff
+        default 0x0
+    config PUCK_USB_DRIVE_PID
+        hex "Assigned mass storage product ID"
+        range 0x0 0xffff
+        default 0x0
+endmenu

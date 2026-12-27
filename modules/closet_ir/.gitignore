@@ -2,6 +2,9 @@ __pycache__/
 .venv/
 *.local.json
 *.local.json.tmp
+*.local.sqlite3*
+*.local.h
+*.local.h.tmp
 esphome/.esphome/
 esphome/secrets.yaml
 esphome/secrets.yml

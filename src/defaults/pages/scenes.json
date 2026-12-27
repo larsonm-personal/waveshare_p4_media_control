@@ -1,0 +1,20 @@
+{
+  "top": { "action": "page.open", "page": "home" },
+  "bottom": { "action": "page.open", "page": "settings" },
+  "center": "all off",
+  "top_left": "select scene 1",
+  "top_right": "select scene 2",
+  "bottom_left": "select scene 3",
+  "bottom_right": "select scene 4",
+  "retry": "retry off",
+  "cancel": "cancel scene",
+  "regions": {
+    "center": { "radius": 76 },
+    "top_left": { "radius": [76, 233], "angle": [270, 0] },
+    "top_right": { "radius": [76, 233], "angle": [0, 90] },
+    "bottom_left": { "radius": [76, 233], "angle": [180, 270] },
+    "bottom_right": { "radius": [76, 233], "angle": [90, 180] },
+    "top": { "center": [0, -178], "size": [184, 54] },
+    "bottom": { "center": [0, 178], "size": [184, 54] }
+  }
+}

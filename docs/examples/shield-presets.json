@@ -1,0 +1,39 @@
+{
+  "version": 4,
+  "switches": {
+    "sub_a": { "label": "Plug A", "via": "home_assistant", "feedback": "state" },
+    "sub_b": { "label": "Plug B", "via": "home_assistant", "feedback": "state" }
+  },
+  "subscenes": {
+    "audio_on": {
+      "label": "Audio on",
+      "set": { "sub_a": "on", "sub_b": "on" },
+      "receiver_on_ms": 3000
+    },
+    "audio_off": {
+      "label": "Audio off",
+      "set": { "sub_a": "off", "sub_b": "off" }
+    }
+  },
+  "receiver_guard": { "before_power_change": "audio_off", "off_lead_ms": 3000 },
+  "new_scene_defaults": { "after_route": ["audio_on"] },
+  "all_off": { "before": ["audio_off"] },
+  "demo": { "initial_scene": "movie" },
+  "scenes": [
+    {
+      "id": "late-night", "label": "Late night", "playback": "shield",
+      "receiver": "on", "tv": "on", "input": "Media Player", "before": ["audio_off"],
+      "audio": { "mode": "auto", "compression": "high", "dynamic-volume": "off" }
+    },
+    {
+      "id": "movie", "label": "Cinema", "playback": "shield",
+      "receiver": "on", "tv": "on", "input": "Media Player", "after_route": ["audio_on"],
+      "audio": { "mode": "auto", "compression": "off", "dynamic-volume": "off" }
+    },
+    {
+      "id": "disc", "label": "Blu-ray", "playback": "disc",
+      "receiver": "on", "tv": "on", "input": "Blu-ray", "after_route": ["audio_on"],
+      "audio": { "mode": "auto", "compression": "medium", "dynamic-volume": "off" }
+    }
+  ]
+}

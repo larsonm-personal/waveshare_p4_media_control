@@ -1,0 +1,570 @@
+#include "wheel_files.h"
+#include <scene_config.h>
+#include <page_config.h>
+#include <ui/touch.h>
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <stdexcept>
+#include <iostream>
+
+namespace {
+using namespace wheel_files;
+void require(bool ok) {
+    if (!ok)
+        throw std::runtime_error("Unexpected wheel file result");
+}
+void reject(Files files, size_t index, const std::string& value, const std::string& path = {}) {
+    files[index] = value;
+    try {
+        read(files);
+    } catch (const std::exception& e) {
+        if (std::string(e.what()).find(path) == std::string::npos)
+            throw;
+        return;
+    }
+    throw std::runtime_error("Accepted invalid file");
+}
+
+void rejectPages(const Files& files, const std::string& value, const std::string& path = {}) {
+    const auto wheel = read(files);
+    try {
+        withSection(wheel, "pages", value);
+    } catch (const std::exception& e) {
+        if (std::string(e.what()).find(path) == std::string::npos)
+            throw;
+        return;
+    }
+    throw std::runtime_error("Accepted invalid page edit");
+}
+
+void homeRegions(Json wheel) {
+    const auto files = render(wheel);
+    auto& pages = wheel["pages"];
+    auto& regions = pages["home"]["regions"];
+    const auto defaults = regions;
+    regions = {{"top", {{"angle", {320, 30}}}}};
+    auto expected = defaults;
+    expected["top"]["angle"] = {320, 30};
+    require(page_config::write(page_config::read(pages))["home"]["regions"] == expected);
+
+    regions = defaults;
+    regions["center"]["radius"] = 145;
+    for (const auto* slot : puck::homeSlots)
+        regions[slot]["radius"] = {145, 218};
+    require(page_config::write(page_config::read(pages)) == pages);
+    require(dial(read(render(wheel))).pages.home.regions.center == 145);
+
+    for (const auto& bad : Json::parse(R"([
+        null, {"side":{}}, {"center":{"radius":120}}, {"center":{"radius":145}},
+        {"top":{"angle":[315,46]}}, {"right":{"angle":[0,100]}}, {"left":{"angle":[225,316]}},
+        {"top":{"angle":[0,0]}}, {"top":{"angle":[-10,30]}}, {"top":{"angle":[315,360]}},
+        {"top":{"angle":[350,10]}}, {"top":{"angle":[330,20.5]}}, {"top":{"angles":[320,30]}},
+        {"top":{"radius":[137]}}, {"top":{"radius":[137,234]}}, {"top":{"radius":[200,220]}}
+    ])")) {
+        regions = bad;
+        rejectPages(files, pages.dump(), "pages.home.regions");
+    }
+}
+
+void menuLayouts(Json wheel) {
+    using puck::Key;
+    const auto files = render(wheel);
+    auto& pages = wheel["pages"];
+    auto trimmed = pages;
+    trimmed.erase("menus");
+    trimmed["settings"].erase("sections");
+    require(page_config::write(page_config::read(trimmed)) == pages);
+
+    pages["settings"]["sections"] = {"pairing.open", "display.rows", "network.open", "defaults.review"};
+    pages["settings"]["captions"]["network"] = "Wi-Fi info";
+    pages["menus"][1]["back"] = "menu.close";
+    pages["menus"][1]["row"] = "none";
+    const auto expected = pages;
+    std::swap(pages["menus"][1], pages["menus"][4]);
+    require(page_config::write(page_config::read(pages)) == expected);
+    const auto model = dial(read(render(wheel)));
+    const auto& ir = model.pages.menus[static_cast<size_t>(puck::MenuSource::ir)];
+    require(!ir.select && ir.back == Key::closeMenu);
+    require(model.pages.settings.sections[0] == Key::pairEquipment &&
+            model.pages.settings.sections[2] == Key::networkInfo &&
+            model.pages.settings.sections[4] == Key::none);
+
+    for (const char* section : {"pairing.open", "volume ring", "unknown"}) {
+        auto bad = pages;
+        bad["settings"]["sections"][1] = section;
+        rejectPages(files, bad.dump(), "pages.settings.sections[1]");
+    }
+    const auto invalid = [&](const char* field, const char* action) {
+        auto bad = pages;
+        bad["menus"][2][field] = action;
+        rejectPages(files, bad.dump(), std::string("pages.menus[2].") + field);
+    };
+    invalid("source", "switches");
+    invalid("source", "unknown");
+    invalid("row", "display.save");
+    invalid("row", "approve");
+    rejectPages(files, R"({"maintenance":{"review":[]}})", "Unknown page");
+    rejectPages(files, R"({"shortcuts":[{"mods":["ctrl"],"key":"a","bind":"approve"}]})");
+    invalid("back", "none");
+}
+
+void fixedPages(Json wheel) {
+    const auto files = render(wheel);
+    auto& pages = wheel["pages"];
+    auto& tiles = pages["scenes"]["regions"];
+    tiles["top_left"] = {{"radius", {88, 220}}, {"angle", {255, 313}}};
+    tiles["bottom_left"]["angle"] = {196, 250};
+    tiles["bottom"]["size"] = {160, 54};
+    pages["scenes"]["retry"] = "none";
+    pages["scenes"]["cancel"] = "none";
+    auto& receiver = pages["receiver"];
+    std::swap(receiver["left"], receiver["bottom"]);
+    receiver["regions"]["right"]["angle"] = {50, 120};
+    std::swap(pages["remote"]["left"], pages["remote"]["right"]);
+    pages["remote"]["active"] = "none";
+    pages["step"]["arm"] = "none";
+    pages["observer"]["regions"]["bottom"]["center"] = {0, 172};
+    pages["observer"]["bottom"] = "none";
+    require(page_config::write(page_config::read(pages)) == pages);
+    const auto roundTrip = read(render(wheel));
+    require(roundTrip == wheel && withSection(wheel, "pages", pages.dump()) == wheel);
+    const auto b = dial(roundTrip).pages;
+    using puck::Key;
+    require(b.scenes.retry == Key::none && b.scenes.cancel == Key::none &&
+            b.scenes.regions.sectors[0].start == 255 && b.scenes.bottomBar.width == 160);
+    require(b.receiver.ring[3] == Key::screenOff && b.receiver.regions.sectors[1].end == 120);
+    require(b.remote.left == Key::next && b.remote.active == Key::none && b.step.arm == Key::none);
+    require(b.observer.bar.y == 172 && b.observer.bottom == Key::none);
+
+    auto invalid = [&](const char* page, const Json& change) {
+        auto candidate = pages;
+        candidate[page].merge_patch(change);
+        rejectPages(files, candidate.dump(), std::string("pages.") + page);
+    };
+    invalid("scenes", {{"retry", "all off"}});
+    invalid("scenes", {{"cancel", "all off"}});
+    invalid("scenes", {{"regions", {{"center", {{"radius", 75}}}}}});
+    invalid("scenes", {{"regions", {{"top", {{"center", {0, -90}}}}}}});
+    invalid("scenes", {{"regions", {{"top_right", {{"angle", {312, 90}}}}}}});
+    invalid("scenes", {{"regions", {{"top_right", {{"angle", {315, 45}}}}}}});
+    invalid("receiver", {{"left", "none"}});
+    invalid("receiver", {{"top", "louder"}});
+    invalid("remote", {{"left", "previous"}});
+    invalid("remote", {{"exit", "none"}});
+    invalid("remote", {{"active", "use remote"}});
+    invalid("step", {{"bottom", "louder"}});
+    invalid("step", {{"cancel", "arm step"}});
+    invalid("step", {{"regions", {{"right", Json::object()}}}});
+    invalid("observer", {{"bottom", "mute"}});
+    invalid("observer", {{"regions", {{"bottom", {{"center", {0, 0}}}}}}});
+    invalid("playback", {{"buttons", Json::array({"mute"})}});
+    // Keep a heavily customized wheel editable without changing the 8 KiB file limit.
+    for (char c = 'a'; c <= 'z'; ++c)
+        pages["shortcuts"].push_back({{"mods", {"ctrl"}},
+                                      {"key", std::string(1, c)},
+                                      {"bind", {{"action", "scene.select"}, {"scene", "shield"}}}});
+    require(pages.dump(1).size() > maxFile);
+    require(withSection(wheel, "pages", pages.dump(1)) == wheel);
+    require(read(render(wheel)) == wheel);
+}
+
+void hiddenButtons(Json wheel) {
+    using puck::Key;
+    auto& pages = wheel["pages"];
+    auto& scenes = pages["scenes"];
+    scenes["top_left"] = scenes["bottom_right"] = "none";
+    scenes["regions"]["bottom_left"]["angle"] = {180, 0};
+    scenes["regions"]["top_right"]["angle"] = {0, 180};
+    pages["home"]["top"] = "none";
+    pages["home"]["regions"]["right"]["angle"] = {315, 135};
+    auto& pad = pages["keypad"];
+    pad["top_left"] = "none";
+    pad["regions"]["up"]["center"] = {-112, -94};
+    const auto files = render(wheel);
+    const auto saved = read(files);
+    require(saved == wheel && withSection(wheel, "pages", pages.dump()) == wheel);
+    const auto b = dial(saved).pages;
+
+    // Earlier hidden slots must not intercept the active shape, even after export.
+    puck::ui::TapMap taps;
+    taps.layout = puck::ui::TapMap::Layout::tiles;
+    taps.ring = b.scenes.regions;
+    taps.tiles = b.scenes.tiles;
+    taps.top = b.scenes.top;
+    taps.bottom = b.scenes.bottom;
+    taps.center = b.scenes.center;
+    require(taps.at(130, 130) == Key::scene3 && taps.at(130, 336) == Key::scene3);
+    require(taps.at(336, 130) == Key::scene2 && taps.at(336, 336) == Key::scene2);
+    require(taps.at(233, 55) == Key::home && taps.at(233, 411) == Key::settings);
+    require(taps.at(233, 233) == Key::off);
+    taps = {};
+    taps.ring = b.home.regions;
+    taps.right = b.home.ring[1];
+    require(taps.at(233, 55) == Key::next);
+    taps.layout = puck::ui::TapMap::Layout::keypad;
+    taps.keypad = b.keypad;
+    require(taps.at(121, 139) == Key::none); // Navigation unavailable.
+    taps.navigation = true;
+    require(taps.at(121, 139) == Key::navUp && taps.at(233, 139) == Key::none);
+
+    auto rejectOverlap = [&](const char* page, const char* slot, const Json& action) {
+        auto candidate = pages;
+        candidate[page][slot] = action;
+        rejectPages(files, candidate.dump(), std::string("pages.") + page + ".regions");
+    };
+    rejectOverlap("scenes", "top_left", "select scene 1");
+    rejectOverlap("scenes", "bottom_right", "select scene 4");
+    rejectOverlap("home", "top", "mute");
+    rejectOverlap("keypad", "top_left", {{"action", "player.back"}});
+}
+
+void contentLayout(Json wheel) {
+    using namespace puck;
+    auto& pages = wheel["pages"];
+    const auto files = render(wheel);
+    pages["playback"]["readouts"]["source"] = {-25, -86, 272};
+    pages["playback"]["readouts"]["video"] = false;
+    pages["playback"]["captions"]["status"] = "Listening";
+    auto& list = pages["settings"]["list"];
+    list["height"] = 54;
+    list["width"] = 320;
+    list["y"] = -8;
+    list["exit"] = {{"center", {-48, 148}}, {"size", {144, 44}}};
+    auto& pairing = pages["menus"].at(static_cast<size_t>(MenuSource::pairing));
+    pairing["list"] = list;
+    pairing["list"]["exit_label"] = "Leave";
+    const auto saved = read(render(wheel));
+    require(saved == wheel);
+    const auto restored = dial(saved);
+    const auto& playback = restored.pages.content().playback;
+    require(playback.source.x == -25 && !playback.video.width && playback.status == "Listening");
+
+    Face face;
+    face.pages = restored.pages;
+    face.view = View::pairing;
+    face.choices.rows.resize(6);
+    for (auto& row : face.choices.rows)
+        row.opens = true;
+    face.list = {0, 6, 30};
+    const auto taps = ui::menuTaps(face);
+    require(face.listLayout().exitLabel == "Leave");
+    require(taps.at(233, 411) == Key::none && taps.at(185, 381) == Key::back);
+    require(taps.at(233, 116) == Key::none && taps.at(233, 117) == Key::row1);
+    require(taps.at(233, 143) == Key::row1 && taps.at(233, 144) == Key::row2);
+    require(taps.at(233, 332) == Key::row5 && taps.at(233, 333) == Key::none);
+    require(taps.at(393, 190) == Key::none && taps.at(392, 190) == Key::row2);
+    require(face.pages.content().menus.front().geometry.height == 60);
+
+    rejectPages(files, R"({"home":{"readouts":{"bad":[0,0,100]}}})", "pages.home.readouts");
+    rejectPages(files, R"({"playback":{"readouts":{"source":[0,244,120]}}})", "pages.playback.readouts");
+    rejectPages(files, R"({"home":{"readouts":{"audio":[0,0.1,120]}}})", "pages.home.readouts");
+    rejectPages(files, R"({"home":{"readouts":{"volume":true}}})", "pages.home.readouts");
+    rejectPages(files, R"({"settings":{"captions":{"screen":""}}})", "pages.settings.captions");
+    rejectPages(files, R"({"settings":{"list":{"height":53}}})", "pages.settings");
+    rejectPages(files, R"({"settings":{"list":{"exit":{"center":[0,122]}}}})", "pages.settings");
+    rejectPages(files, R"({"settings":{"list":{"exit":{"center":[100,180]}}}})", "pages.settings");
+    rejectPages(files, R"({"settings":{"list":{"typo":0}}})", "pages.settings");
+    require(withSection(wheel, "pages", pages.dump(1)) == wheel);
+    rejectPages(files, std::string(maxRecord + 1, ' '), "too large");
+}
+
+void keypadRegions(Json wheel) {
+    const auto files = render(wheel);
+    auto& pages = wheel["pages"];
+    auto& pad = pages["keypad"];
+    auto& regions = pad["regions"];
+    std::swap(pad["up"], pad["left"]);
+    regions["top_right"] = {{"radius", 35}, {"center", {159, -94}}};
+    regions["done"]["size"] = {160, 50};
+    pad["transport"] = "pause";
+    require(page_config::write(page_config::read(pages)) == pages);
+    const auto saved = dial(read(render(wheel))).pages.keypad;
+    require(saved.regions.done.width == 160 && saved.regions.circles[2].x == 159);
+    require(saved.keys[1] == puck::Key::navLeft && saved.transport == puck::Key::pauseOnly);
+    for (const auto& bad : Json::parse(R"([
+        {"up":{"center":[0,0]}}, {"up":{"center":[0,-130]}}, {"top_right":{"center":[205,-120]}},
+        {"top_left":{"radius":20}}, {"up":{"size":[32,50]}}, {"done":{"center":[0,178]}},
+        {"done":{"size":[155,50]}}, {"transport":{"center":[0,210]}},{"typo":{}}
+    ])")) {
+        regions = bad;
+        rejectPages(files, pages.dump(), "pages.keypad.regions");
+    }
+}
+
+void pageLinks(Json wheel) {
+    using puck::Key;
+    auto& pages = wheel["pages"];
+    const Json shield = {{"action", "scene.select"}, {"scene", "shield"}};
+    pages["home"]["top"] = shield;
+    auto& tiles = pages["scenes"];
+    tiles["top_right"] = shield;
+    tiles["bottom_left"] = {{"action", "scene.select"}, {"scene", "roku"}};
+    pages["settings"]["bottom"] = {{"action", "page.back"}};
+    pages["keypad"]["done"] = {{"action", "page.back"}};
+    pages["shortcuts"] = Json::array({{{"mods", {"ctrl"}}, {"key", "1"}, {"bind", shield}}});
+    for (Key expected : {Key::scene2, Key::scene3}) {
+        const auto saved = read(render(wheel));
+        const auto model = dial(saved);
+        require(saved.at("pages") == pages);
+        require(model.pages.home.ring[0] == expected);
+        require(model.pages.scenes.tiles[1] == expected);
+        require(model.pages.scenes.tiles[0] == Key::scene1); // A numbered tile still follows list order.
+        require(std::get<page_config::SceneLink>(model.shortcuts.front().bind).key == expected);
+        require(model.pages.keypad.done == Key::pageBack && model.pages.settings.bottom == Key::pageBack);
+        std::reverse(wheel["scenes"].begin(), wheel["scenes"].end());
+    }
+    const auto files = render(wheel);
+    const auto choices = page_config::choices(sim::sceneIds(wheel.at("scenes")));
+    for (const auto* name : puck::ui::tileSlots) {
+        const auto& options = choices.at("scenes").at(name);
+        require(std::count(options.begin(), options.end(), shield) == 1);
+    }
+    const auto original = tiles;
+    tiles["top_right"]["scene"] = "gone";
+    rejectPages(files, pages.dump(), "pages.scenes.top_right.scene");
+    tiles["top_right"] = {{"action", "page.open"}, {"page", "settings"}};
+    rejectPages(files, pages.dump(), "pages.scenes.top_right.action");
+    tiles["top_right"] = {{"action", "scene.select"}, {"scene", "shield"}, {"extra", 1}};
+    rejectPages(files, pages.dump(), "pages.scenes.top_right.scene");
+    tiles["top_right"] = shield;
+    tiles["bottom_left"] = shield;
+    rejectPages(files, pages.dump(), "pages.scenes.bottom_left and pages.scenes.top_right");
+    tiles["bottom_left"] = "select scene 2";
+    rejectPages(files, pages.dump(), "pages.scenes.bottom_left and pages.scenes.top_right");
+    tiles = original;
+    pages["home"]["top"]["scene"] = "gone";
+    rejectPages(files, pages.dump(), "pages.home.top.scene");
+    pages["home"]["top"] = {{"action", "page.open"}, {"page", "unknown"}};
+    rejectPages(files, pages.dump(), "pages.home.top.page");
+    pages["home"]["top"] = "mute";
+    pages["shortcuts"][0]["bind"]["scene"] = "gone";
+    rejectPages(files, pages.dump(), "pages.shortcuts[0].bind.scene");
+    pages["shortcuts"] = Json::array();
+    pages["keypad"]["done"] = {{"action", "player.home"}};
+    rejectPages(files, pages.dump(), "pages.keypad.done");
+    pages["keypad"]["done"] = {{"action", "page.back"}, {"page", "home"}};
+    rejectPages(files, pages.dump(), "pages.keypad.done");
+}
+
+void shortcuts(Json wheel) {
+    auto& pages = wheel["pages"];
+    require(pages.at("shortcuts").empty());
+    pages.erase("shortcuts");
+    require(page_config::read(pages).shortcuts.empty());
+    auto& items = pages["shortcuts"];
+    items = Json::parse(R"([
+        {"mods":["ctrl"],"key":"1","bind":{"device":"denon","action":"compression","value":"medium"}},
+        {"mods":["ctrl"],"key":"pad_1","bind":"play/pause"},
+        {"mods":["alt","shift"],"key":"comma","bind":{"action":"page.open","page":"scenes"}}
+    ])");
+    const auto files = render(wheel);
+    const auto saved = read(files);
+    require(saved == wheel && read(render(saved)) == saved);
+    const auto model = dial(saved);
+    require(model.shortcuts.size() == 3);
+    const auto pad = page_config::findShortcut(model.shortcuts, {0x59, true, false});
+    require(pad != model.shortcuts.end() && std::get<puck::Key>(pad->bind) == model.pages.home.center);
+    require(page_config::findShortcut(model.shortcuts, {0x59, true, true}) == model.shortcuts.end());
+    auto invalid = [&](const char* field, const Json& value, const std::string& path) {
+        auto candidate = pages;
+        candidate["shortcuts"][0][field] = value;
+        rejectPages(files, candidate.dump(), "pages.shortcuts[0]" + path);
+    };
+    invalid("mods", Json::array(), ".mods");
+    invalid("mods", {"shift"}, ".mods");
+    invalid("mods", {"ctrl", "alt"}, ".mods");
+    invalid("mods", {"ctrl", "CTRL"}, ".mods");
+    invalid("mods", {"meta"}, ".mods");
+    invalid("key", "ctrl", ".key");
+    invalid("key", "ctrl+1", ".key");
+    invalid("bind", "none", ".bind");
+    invalid("bind", {{"device", "denon"}, {"action", "compression"}, {"value", "max"}}, ".bind.value");
+    invalid("bind",
+            {{"device", "home_assistant"}, {"action", "switch"}, {"target", "sub_a"}, {"value", "off"}},
+            ".bind.target");
+    items.push_back({{"mods", {"SHIFT", "Alt"}}, {"key", "Comma"}, {"bind", "mute"}});
+    rejectPages(files, pages.dump(), "pages.shortcuts[2] and pages.shortcuts[3]");
+}
+
+void accessoryButtons(Json wheel) {
+    wheel["switches"]["lamp"] = {{"label", "Reading lamp"}, {"via", "home_assistant"}};
+    auto& button = wheel["pages"]["home"]["right"];
+    button = {{"device", "home_assistant"}, {"action", "switch"}, {"target", "lamp"}, {"value", "on"}};
+    const auto files = render(wheel);
+    const auto model = dial(read(files));
+    const auto& action = std::get<equipment_button::Accessory>(model.equipment[1]->command);
+    require(action.target == "lamp" && action.on && model.pages.home.labels[1] == "lamp On");
+    require(page_config::write(page_config::read(wheel.at("pages"))) == wheel.at("pages"));
+
+    button["value"] = "toggle";
+    rejectPages(files, wheel.at("pages").dump(), "pages.home.right.value");
+    button["value"] = "on";
+    button["entity_id"] = "light.private";
+    rejectPages(files, wheel.at("pages").dump(), "pages.home.right.entity_id");
+    // Adding a startup delay later must invalidate an existing button, even
+    // when the outlet is absent from the explicit shutdown guard.
+    button.erase("entity_id");
+    wheel["subscenes"]["audio_on"]["set"]["lamp"] = "on";
+    reject(files, 2, render(wheel)[2], "pages.home.right.target");
+}
+
+void lightingButtons(Json wheel) {
+    wheel["lighting_scenes"]["movie_lights"] = {{"label", "Movie lights"}};
+    auto& button = wheel["pages"]["home"]["right"];
+    button = {{"device", "home_assistant"}, {"action", "activate_scene"}, {"target", "movie_lights"}};
+    const auto files = render(wheel);
+    const auto model = dial(read(files));
+    require(std::get<equipment_button::LightingScene>(model.equipment[1]->command).target == "movie_lights");
+    require(page_config::write(page_config::read(wheel.at("pages"))) == wheel.at("pages"));
+    for (const auto value : {"off", "on"}) {
+        button["value"] = value;
+        rejectPages(files, wheel.at("pages").dump(), "pages.home.right.value");
+    }
+    button.erase("value");
+    for (const auto target : {"missing", "sub_a", "scene.private"}) {
+        button["target"] = target;
+        rejectPages(files, wheel.at("pages").dump(), "pages.home.right.target");
+    }
+    wheel["lighting_scenes"]["sub_a"] = {{"label", "Alias"}};
+    reject(files, 2, render(wheel)[2], "lighting_scenes.sub_a");
+}
+
+void equipmentButtons(const Json& defaults, const Json& choices) {
+    const Json medium = {{"device", "denon"}, {"action", "compression"}, {"value", "medium"}};
+    auto pages = defaults.at("pages");
+    auto& home = pages["home"];
+    home["top"] = {{"device", "denon"}, {"action", "compression"}, {"choose", true}};
+    home["right"] = medium;
+    home["left"] = medium;
+    home["left"].update({{"value", "off"}, {"label", "Normal"}});
+    const auto definition = page_config::read(pages);
+    require(page_config::homeLabel(definition, 1) == "Medium");
+    require(page_config::homeLabel(definition, 3) == "Normal");
+    require(page_config::write(definition) == pages);
+
+    for (const auto* position : puck::homeSlots) {
+        const auto& options = choices.at("home").at(position);
+        size_t count = 0;
+        for (const auto& option : options) {
+            if (!option.contains("device"))
+                continue;
+            ++count;
+            auto layout = pages;
+            layout["home"]["top"] = {{"action", "page.open"}, {"page", "scenes"}};
+            layout["home"][position] = option;
+            require(page_config::write(page_config::read(layout)) == layout);
+        }
+        require(count == 6);
+    }
+
+    const auto saved = withSection(defaults, "pages", "// No paired receiver required\n" + pages.dump());
+    const auto files = render(saved);
+    require(saved.at("pages") == pages && read(render(saved)) == saved);
+    const auto model = dial(saved);
+    require(std::holds_alternative<equipment_button::ChooseCompression>(model.equipment[0]->command));
+    require(model.pages.home.labels[0] == "DRC");
+    require(std::get<denon::Compression>(model.equipment[1]->command) == denon::Compression::medium);
+    require(std::get<denon::Compression>(model.equipment[3]->command) == denon::Compression::off);
+    require(model.pages.home.labels[1] == "Medium" && model.pages.home.labels[3] == "Normal");
+
+    auto bad = [&](const Json& fields, const char* path) {
+        auto candidate = pages;
+        candidate["home"]["right"].update(fields);
+        rejectPages(files, candidate.dump(), std::string("pages.home.right.") + path);
+    };
+    bad({{"device", "receiver.example"}}, "device");
+    bad({{"action", "compresson"}}, "action");
+    bad({{"value", "light"}}, "value");
+    bad({{"value", true}}, "value");
+    bad({{"label", "  "}}, "label");
+    bad({{"target", "other"}}, "target");
+    bad({{"choose", true}}, "choose");
+    for (const auto& invalid : {Json(false), Json("true"), Json(1)}) {
+        auto candidate = pages;
+        candidate["home"]["top"]["choose"] = invalid;
+        rejectPages(files, candidate.dump(), "pages.home.top.choose");
+    }
+    for (const auto* position : {"bottom", "center"}) {
+        auto candidate = pages;
+        candidate["home"][position] = medium;
+        rejectPages(files, candidate.dump(), "pages.home");
+    }
+    home["right"]["ir"] = Json::object();
+    rejectPages(files, pages.dump(), "pages.home.right");
+}
+} // namespace
+
+int main() try {
+    const auto& defaults = sim::factorySettings();
+    const auto choices = page_config::choices();
+    equipmentButtons(defaults, choices);
+    fixedPages(defaults);
+    hiddenButtons(defaults);
+    menuLayouts(defaults);
+    keypadRegions(defaults);
+    pageLinks(defaults);
+    homeRegions(defaults);
+    contentLayout(defaults);
+    shortcuts(defaults);
+    accessoryButtons(defaults);
+    lightingButtons(defaults);
+    require(choices.at("settings").at("rows") == defaults.at("pages").at("settings").at("rows"));
+    require(choices.at("home").at("center") == Json::array({"play/pause", "play", "pause", "none"}));
+    require(choices.at("scenes").at("top") ==
+            Json::array({defaults["pages"]["scenes"]["top"], defaults["pages"]["scenes"]["bottom"]}));
+    require(choices.at("keypad").at("keyboard") == Json::array({"follow player", "off"}));
+    auto files = render(defaults);
+    const auto templates = render(defaults, true);
+    require(read(files) == defaults && read(templates) == defaults);
+    for (size_t i = 0; i < files.size(); ++i) {
+        require(files[i].find("//") == 0 && templates[i].find(pairs[i].live) != std::string::npos);
+        reject(files, i, "{");
+        reject(files, i, std::string(maxFile + 1, ' '));
+    }
+    const auto findFile = [](std::string_view name) {
+        const auto it = std::find_if(std::begin(pairs), std::end(pairs),
+                                     [&](const auto& pair) { return pair.live == name; });
+        require(it != std::end(pairs));
+        return static_cast<size_t>(it - std::begin(pairs));
+    };
+    const auto home = findFile("pages/home.jsonc");
+    const auto picker = findFile("pages/scenes.jsonc");
+    require(picker != findFile("scenes.jsonc"));
+    reject(files, home, R"({"top":"dance"})", "pages.home.top");
+    reject(files, findFile("pages/menu_ir.jsonc"), templates[findFile("pages/menu_pairing.jsonc")]);
+    // Copy, edit and validate cross-file references together.
+    auto input = defaults;
+    input["pages"]["home"]["center"] = "pause";
+    input["pages"]["keypad"]["keyboard"] = "off";
+    input["display"]["theme"]["colors"]["accent"] = "#FF7799";
+    input["scenes"][0]["id"] = "movie";
+    input["scenes"][0]["label"] = "Movie // /* A */";
+    input["demo"]["initial_scene"] = "movie";
+    files = render(input, true);
+    files[0] = "\xef\xbb\xbf/* Edited */\r\n" + files[0];
+    auto saved = read(files);
+    auto model = dial(saved);
+    require(model.initial == 1 && model.targets[1].label == "Movie // /* A */");
+    require(!model.pages.followPlayer);
+    require(model.pages.home.center == puck::Key::pauseOnly && model.settings.theme.accent == 0xff7799);
+    require(changes(defaults, saved) == "display, pages, scenes, room");
+    require(changes(saved, read(render(saved))).empty());
+    files[home] = templates[home];
+    auto partial = read(files);
+    require(partial["pages"]["home"] == defaults["pages"]["home"]);
+    require(partial["pages"]["keypad"]["keyboard"] == "off");
+    require(partial["scenes"][0]["id"] == "movie");
+    reject(files, 1, templates[1]); // movie no longer exists
+    reject(files, 0, R"({"volume_ring":true,"volume_ring":false})");
+    reject(files, 0, R"({"dark_after_seconds":500,"deep_sleep_after_minutes":2})");
+    reject(files, 0, R"({"dark_after_seconds":60,"deep_sleep_after_minutes":2,"unknown":1})");
+    rejectPages(files, R"({"home":{"center":"dance"}})");
+    reject(files, 1,
+           R"({"home":{"top":{"label":"signal","ir":{"carrier_hz":38000,"timings_us":[1,-2,3]}}}})");
+    reject(files, 2, R"({"version":4,"home_assistant":{"token":"private"}})");
+    reject(files, 2, R"({"version":4,"wifi":{}})");
+    std::cout << "JSONC round trips, copy, combined edits and rejection passed.\n";
+} catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+}

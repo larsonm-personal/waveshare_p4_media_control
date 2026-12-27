@@ -1,0 +1,57 @@
+<section id="receiver" aria-label="Simulated equipment">
+    <strong id="zoneReplies">Receiver</strong>
+    <div role="group" aria-labelledby="zoneReplies">
+        <button type="button" data-reply="disc">Blu-ray</button>
+        <button type="button" data-reply="player">Media player</button>
+        <button type="button" data-reply="standby">Standby</button>
+        <button
+            type="button"
+            data-reply="slow"
+            title="Hold the main zone reply for 1.5 seconds, then report the media player"
+        >
+            Slow input
+        </button>
+        <button
+            type="button"
+            data-reply="signal"
+            title="Show Blu-ray volume and input while the signal reply waits 1.5 seconds"
+        >
+            Slow signal
+        </button>
+        <button
+            type="button"
+            data-reply="change"
+            title="Switch from Blu-ray to the media player while checking the signal"
+        >
+            Input switch
+        </button>
+        <button type="button" data-reply="lost">Unavailable</button>
+        <button type="button" data-reply="timeout">Timeout</button>
+    </div>
+    <strong id="playerReplies">Player reports</strong>
+    <div role="group" aria-labelledby="playerReplies">
+        <button
+            type="button"
+            data-reply="movie"
+            title="BD only. Disc at 44 of 110 minutes with no playback rate"
+        >
+            Disc position
+        </button>
+        <button type="button" data-reply="cast" title="MPLAY only. One Cast sample at normal speed">
+            Cast playing
+        </button>
+        <button type="button" data-reply="paused" title="MPLAY only. Paused Cast sample at 45 percent">
+            Cast paused
+        </button>
+        <button type="button" data-reply="live" title="MPLAY only. Live stream with no duration">
+            Cast live
+        </button>
+        <button
+            type="button"
+            data-reply="inactive"
+            title="MPLAY only. Cast reports that its HDMI input is inactive"
+        >
+            HDMI inactive
+        </button>
+    </div>
+</section>

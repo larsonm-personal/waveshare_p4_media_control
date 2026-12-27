@@ -1,0 +1,15 @@
+{
+  "home_assistant": {
+    "switch_options": [
+      { "label": "Left sub", "entity_id": "switch.example_subwoofer_a" },
+      { "label": "Right sub", "entity_id": "switch.example_subwoofer_b" },
+      { "label": "Reading lamp", "entity_id": "switch.example_reading_lamp" },
+      { "label": "Spare outlet", "entity_id": "switch.example_spare" }
+    ],
+    "switches": {
+      "sub_a": { "entity_id": "switch.example_subwoofer_a" },
+      "sub_b": { "entity_id": "switch.example_subwoofer_b" },
+      "lamp":  { "entity_id": "switch.example_reading_lamp" }
+    }
+  }
+}

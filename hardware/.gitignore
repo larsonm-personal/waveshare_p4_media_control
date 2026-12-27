@@ -1,0 +1,11 @@
+/managed_components/
+/build-denon/
+/build-step/
+/build-hid/
+/build-ota/
+/build-live/
+/build-release/
+/build-preview/
+/components/gen_bmgr_codes/
+/sdkconfig
+/sdkconfig.old

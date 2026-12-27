@@ -1,0 +1,32 @@
+{
+  "version": 4,
+  "volume_ceiling_db": null,
+  "remotes": {
+    "receiver": { "profile": "denon-rc1262", "revision": 1, "mode": "ip_only" },
+    "tv": { "profile": "lg-ai-mr26ga-us", "revision": 1, "mode": "ip_only" },
+    "shield": { "profile": "shield-2019", "revision": 1, "mode": "ip_only" }
+  },
+  "switches": {
+    "sub_a": { "label": "Plug A", "via": "home_assistant", "feedback": "state" },
+    "sub_b": { "label": "Plug B", "via": "home_assistant", "feedback": "state" }
+  },
+  "subscenes": {
+    "audio_on": {
+      "label": "Audio on",
+      "set": { "sub_a": "on", "sub_b": "on" },
+      "receiver_on_ms": 3000
+    },
+    "audio_off": {
+      "label": "Audio off",
+      "set": { "sub_a": "off", "sub_b": "off" }
+    }
+  },
+  "receiver_guard": { "before_power_change": "audio_off", "off_lead_ms": 3000 },
+  "new_scene_defaults": { "after_route": ["audio_on"] },
+  "all_off": { "before": ["audio_off"] },
+  "scene_worker": { "max_attempts": 3, "timeout_ms": 4000 },
+  "demo": {
+    "initial_scene": "shield",
+    "volume": { "min_db": -80, "max_db": 0 }
+  }
+}

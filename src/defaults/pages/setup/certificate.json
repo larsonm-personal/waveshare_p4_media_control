@@ -1,0 +1,4 @@
+[
+  { "action": "details", "label": "Back", "center": [0, 63], "size": [156, 50] },
+  { "action": "cancel", "label": "Turn off", "center": [0, 121], "size": [174, 50] }
+]

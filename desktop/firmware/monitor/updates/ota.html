@@ -1,0 +1,254 @@
+<section id="ota" class="webmin" aria-label="Virtual PC">
+    <div class="row">
+        <strong id="transport">Virtual PC</strong>
+        <output id="running">Starting</output>
+    </div>
+    <div id="admin" hidden>
+        <div id="identityChoice">
+            <select id="client" aria-label="Simulated sign-in">
+                <option value="pc">Admin PC | test account</option>
+                <option value="typed">Type a test password</option>
+                <option value="wrong">Wrong password</option>
+                <option value="guest4">Guest | IPv4</option>
+                <option value="guest6">Guest | IPv6</option>
+                <option value="mapped">Guest | IPv4 mapped to IPv6</option>
+            </select>
+            <input
+                id="testPassword"
+                type="password"
+                aria-label="Simulator test password"
+                maxlength="128"
+                autocomplete="new-password"
+                placeholder="Test password"
+                hidden
+            />
+            <button type="button" class="primary" id="login">Sign in</button>
+            <span id="passwordHint" hidden>
+                Demo only. Use
+                <code>offline-trial-only</code>
+                or a made-up password.
+            </span>
+        </div>
+        <span id="signedIn" hidden>Signed in | Admin PC</span>
+        <div id="editChoices" hidden>
+            <button id="previewDial" type="button">Preview dial</button>
+            <button id="editDisplay" type="button">Edit display</button>
+            <button id="editPages" type="button">Edit buttons</button>
+            <button id="editScenes" type="button">Edit scenes</button>
+            <button id="editRoom" type="button">Edit room</button>
+            <button id="editHa" type="button">Home Assistant</button>
+        </div>
+        <button type="button" id="stopSharing" hidden>Stop sharing</button>
+        <div id="windowClock">
+            <span>
+                Time remaining
+                <output id="expires" aria-live="off"></output>
+            </span>
+            <select id="switchWifi" aria-label="Simulate a network change">
+                <option value="">Network test...</option>
+                <option value="noip">Lose IP address</option>
+                <option value="subnet">Change subnet</option>
+                <option value="switchwifi">Change Wi-Fi</option>
+            </select>
+            <button
+                type="button"
+                id="lastSeconds"
+                title="Jump the simulated admin clock to its last five seconds"
+            >
+                Skip to last 5 s
+            </button>
+        </div>
+        <details id="peerCertificate" hidden>
+            <summary>View server certificate</summary>
+            <div>
+                <output id="peerSha256" aria-label="SHA-256 fingerprint received over TLS"></output>
+                <p>
+                    Tap
+                    <b>Certificate</b>
+                    on the puck. Compare all four rows of the SHA-256 fingerprint before signing in. This test
+                    certificate is for the simulator only.
+                </p>
+            </div>
+        </details>
+    </div>
+    <div class="dialWorkspace">
+        <template id="haNetwork">
+            <select aria-label="Simulated Home Assistant replies">
+                <option value="one">One HTTPS server</option>
+                <option value="two">HTTPS and HTTP servers</option>
+                <option value="none">No replies</option>
+            </select>
+        </template>
+        <section id="settingsEditor" hidden></section>
+        <section id="dialPreview" hidden></section>
+    </div>
+    <div id="wheelFiles" hidden>
+        <div class="entryRow">
+            <div>
+                <strong>Wheel settings</strong>
+                <p id="fileCount"></p>
+            </div>
+            <button type="button" id="editWheel" aria-expanded="false" aria-controls="wheelEditor">
+                Edit settings
+            </button>
+        </div>
+        <div id="wheelEditor" hidden>
+            <div class="entryRow">
+                <select id="wheelFile" aria-label="Settings file"></select>
+                <button type="button" id="showPair">View template</button>
+                <a id="saveWheel">Download</a>
+            </div>
+            <textarea
+                id="wheelText"
+                aria-label="Current settings"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                rows="12"
+                wrap="soft"
+            ></textarea>
+            <div class="entryRow">
+                <button type="button" id="copyTemplate">Copy to live file</button>
+                <button type="button" id="fillHa" hidden>Fill HA sample</button>
+                <button type="button" id="loadWheel">Open .jsonc...</button>
+                <input hidden id="wheelInput" type="file" accept=".jsonc,.json" />
+                <span id="wheelHint" role="status"></span>
+            </div>
+        </div>
+    </div>
+    <div id="wifiEntry" hidden>
+        <div class="entryRow">
+            <code>wifi_password_entry.json</code>
+            <button type="button" id="editWifi" aria-controls="wifiEditor" aria-expanded="false">
+                Edit Wi-Fi
+            </button>
+            <button type="button" id="ejectEmpty">Eject drive</button>
+        </div>
+        <div id="wifiEditor" hidden>
+            <textarea
+                id="entryText"
+                aria-label="wifi_password_entry.json"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                rows="8"
+                wrap="soft"
+            ></textarea>
+            <div class="entryRow">
+                <button type="button" id="fillWifi">Fill sample</button>
+                <button type="button" id="loadWifi">Open .json...</button>
+                <input hidden id="entryFile" type="file" accept=".json" />
+                <a id="blankWifi">Download blank</a>
+            </div>
+            <p id="entryHint">Use test credentials only. Anyone with the simulator can inspect its flash.</p>
+        </div>
+    </div>
+    <div id="transfer">
+        <select id="package" aria-label="File on virtual PC">
+            <option value="1.1.0" selected>Trial 1.1.0</option>
+            <option value="1.0.0">Trial 1.0.0</option>
+            <option value="1.0.0-rebuild">Rebuild 1.0.0</option>
+            <option value="9999.9999.9999">Trial 9999.9999.9999</option>
+            <option value="local">Choose a .bin...</option>
+        </select>
+        <input hidden id="localFile" aria-label="Local application image" type="file" accept=".bin" />
+        <a id="saveFile">Save .bin</a>
+        <select id="faultMode" aria-label="Test condition">
+            <option value="normal">Normal transfer</option>
+            <option value="midwrite">Power cut at 50% of app write</option>
+            <option value="cut">Power cut before confirmation</option>
+            <option value="touch">No touch controller on first boot</option>
+            <option value="damaged">Damaged image</option>
+            <option value="lost" data-path="0" disabled>Lose HTTPS reply</option>
+            <option value="offline" data-path="0" disabled>Network down after upload</option>
+            <option value="origin" data-path="0" disabled>Wrong origin</option>
+            <option value="nogrant" data-path="0" disabled>Omit upload grant</option>
+            <option value="nosession" data-path="0" disabled>Omit session</option>
+            <option value="replay" data-path="0" disabled>Reuse upload grant</option>
+            <option value="short" data-path="1" disabled>Short transfer</option>
+            <option value="packet" data-path="1" disabled>Corrupt USB frame</option>
+            <option value="finish" data-path="1" disabled>Lose final USB reply</option>
+            <option value="extra" data-path="2" disabled>Two .bin files</option>
+            <option value="changed" data-path="2" disabled>Changed sector after review</option>
+        </select>
+        <button type="button" class="primary" id="upload" disabled>Send file</button>
+        <button type="button" id="unplug" disabled>Disconnect</button>
+    </div>
+    <progress id="otaProgress" value="0" max="100" aria-label="Update progress"></progress>
+    <p id="offer" role="status">Waiting for the first frame...</p>
+    <div id="comparison" hidden>
+        <div class="row">
+            <strong id="identity"></strong>
+            <span id="verification" class="warning">Signature check pending</span>
+        </div>
+        <div class="versions">
+            <div>
+                <small>Running</small>
+                <b id="currentVersion"></b>
+                <code id="currentId"></code>
+                <span id="currentNote"></span>
+            </div>
+            <div>
+                <small>Proposed</small>
+                <b id="nextVersion"></b>
+                <code id="nextId"></code>
+                <span id="changeNote"></span>
+            </div>
+        </div>
+        <details id="fileDetails">
+            <summary id="receipt"></summary>
+            <p id="compatibility"></p>
+            <div>
+                SHA-256
+                <code id="digest"></code>
+            </div>
+        </details>
+    </div>
+    <details id="rescue" hidden>
+        <summary>Serial recovery rehearsal</summary>
+        <div class="row">
+            <p id="rescueNote"></p>
+            <button type="button" id="damageCurrent">Damage running app</button>
+            <button type="button" id="simulateFailure">Damage both apps</button>
+            <button type="button" class="primary" id="restoreSerial" hidden>
+                Restore from serial package
+            </button>
+        </div>
+    </details>
+</section>
+<div id="roomNetwork" hidden>
+    <span id="stationState" role="status"></span>
+    <button
+        type="button"
+        id="tryLinks"
+        hidden
+        title="Use the saved switch assignments on the HTTPS test server until restart"
+    >
+        Test HA links
+    </button>
+    <button
+        type="button"
+        id="dropSwitch"
+        hidden
+        title="Apply the next switch command, then lose the server reply"
+    >
+        Drop HA reply
+    </button>
+    <button
+        type="button"
+        id="delaySwitch"
+        hidden
+        title="Report the previous state once after the next switch command"
+    >
+        Delay HA state
+    </button>
+    <button type="button" id="denyToken" hidden title="Return HTTP 401 until restart">
+        Reject test token
+    </button>
+    <button type="button" id="rejoin" title="Interrupt the station and wait three seconds of board time">
+        Rejoin in 3 s
+    </button>
+    <button type="button" id="toggleHA" title="Interrupt only the simulated switch service">
+        Disconnect HA
+    </button>
+</div>

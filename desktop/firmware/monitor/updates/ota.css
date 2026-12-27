@@ -1,0 +1,103 @@
+#ota {border:1px solid var(--line);border-radius:var(--radius);padding:18px 22px;margin-bottom:18px}
+#ota:not([style]) {visibility:hidden}
+#running {font:var(--small)/1.5 Consolas,monospace}
+#admin,#identityChoice,#windowClock{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+#admin{justify-content:space-between;margin:16px 0;border-top:1px solid var(--line);padding-top:16px}
+#identityChoice{flex:1 1 360px;min-width:0}
+#windowClock{font-size:var(--small);color:var(--dim)}
+#windowClock span{display:grid;gap:2px}
+#windowClock output{font:500 var(--readout)/1 Montserrat,system-ui,sans-serif;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+#client,#testPassword{flex:1 1 210px;max-width:340px}
+#passwordHint{font-size:var(--small);color:var(--dim);flex-basis:100%}
+#passwordHint code{color:var(--fg)}
+#signedIn{color:var(--accent)}
+#peerCertificate{flex-basis:100%;min-width:0;font-size:var(--small)}
+#peerCertificate div{display:flex;align-items:center;flex-wrap:wrap;gap:12px 24px;margin-top:10px}
+#peerCertificate p{flex:1 1 240px;max-width:50ch;margin:0}
+#peerCertificate b{font:inherit;color:var(--fg)}
+#peerSha256{font:clamp(15px,4vw,20px)/1.5 Consolas,monospace;white-space:pre;letter-spacing:.03em;
+    background:var(--button);border-radius:var(--radius);padding:10px 16px;color:var(--fg);user-select:all}
+#admin.denied ~ #offer,#admin.denied #expires {color:var(--warning)}
+#ota:has(#settingsEditor:not([hidden])) :is(#transfer,progress),
+#ota:is([data-stage=loadingSettings],[data-stage=checkingSettings],[data-stage=opening],[data-stage=login],[data-stage=signingIn],[data-stage=closing]) :is(#transfer,progress){display:none}
+#wheelFiles{margin:16px 0 0;padding-top:14px;border-top:1px solid var(--line)}
+#wheelFiles .entryRow>div{margin-right:auto}
+#fileCount{margin:3px 0 0}
+#editWheel,#copyTemplate{color:var(--accent)}
+#wheelEditor .entryRow{margin-top:12px}
+#wheelFile{flex:1 1 205px;font:var(--small) Consolas,monospace}
+#wheelText[readonly]{background:var(--button);color:var(--fg)}
+#wheelHint{flex:1 1 200px;font-size:var(--small);color:var(--dim)}
+#wifiEntry{margin:16px 0;padding-block:12px;border-block:1px solid var(--line)}
+.entryRow{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.entryRow code{margin-right:auto}
+#ota .entryRow :is(button,a){font-size:var(--small)}
+#editWifi{color:var(--accent)}
+#entryText,#wheelText{display:block;width:100%;border-radius:min(var(--radius),14px);padding:12px;font:var(--small)/1.35 Consolas,monospace;margin:12px 0;overflow-wrap:anywhere;resize:vertical}
+#wheelText{tab-size:2;line-height:1.5}
+#entryHint{margin:10px 0 0}
+#ota:is([data-editing=true],[data-stage=copied]) #transfer :is(input,select,a){display:none}
+#ota:is([data-stage=live],[data-stage=wifiReview],[data-stage=saving],[data-stage=wheelReview],[data-stage=applying],[data-stage=restarting]) :is(#transfer,progress){display:none}
+#transfer {display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0}
+#transfer :is(select,input){flex:1 1 190px}
+#transfer #faultMode{flex-basis:240px}
+#transfer input{max-width:265px}
+#transfer a{font-size:var(--small)}
+#offer {margin-top:12px}
+#ota[data-stage=failed] #offer,#ota[data-stage=offline] #offer{color:var(--warning)}
+#ota[data-stage=review] #transfer {margin:0;float:right}
+#ota[data-stage=review] #transfer :is(select,input,a,#upload),#ota[data-stage=review] #unplug:disabled,
+#ota[data-stage=review] progress{display:none}
+#ota[data-stage=review] #offer{margin:10px 0 14px}
+#comparison{clear:both;border-top:1px solid var(--line);padding-top:14px}
+#verification,.versions span,#fileDetails,#rescue{font-size:var(--small)}
+.versions span{display:block;margin-top:5px}
+#fileDetails{overflow-wrap:anywhere}
+#fileDetails summary,#rescue summary{padding:5px 0}
+#fileDetails p{margin:6px 0}
+#rescue{border-top:1px solid var(--line);margin-top:14px;padding-top:10px}
+#rescue .row{gap:10px;margin-top:8px;flex-wrap:wrap;justify-content:flex-start}
+#rescue p{flex:1 1 320px;max-width:62ch;margin:4px auto 4px 0}
+#ota[data-stage=offline] :is(#transfer,progress){display:none}
+@media(max-width:690px){
+    #ota{padding:14px}
+    #ota[data-stage=review] #transfer{float:none}
+    #ota[data-stage=review] #unplug:enabled{margin-top:10px}
+    #client,#windowClock span{flex-basis:100%}
+}
+body:has(#ota) main {padding-block:22px}
+body:has(#ota) #dial {width:min(100%,500px,max(370px,54vh))}
+body:has(#ota) .turn {display:none}
+body:has(#ota:is([data-stage=room],[data-stage=live])) .turn {display:flex}
+/* Compare the actual panel and the browser's rendering without scrolling. */
+@media(min-width:950px) {
+    .shell:has(#ota[data-stage=live]) {
+        display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:30px;align-content:start
+    }
+    .shell:has(#ota[data-stage=live]) > :is(header,#activity,footer) {grid-column:1/-1}
+    body:has(#ota[data-stage=live]) main {display:flex;flex-direction:column;gap:28px}
+    body:has(#ota[data-stage=live]) main :is(.bench,aside) {width:100%}
+    body:has(#ota[data-stage=live]) aside :is(h2,.tag,dl) {display:none}
+    body:has(#ota[data-stage=live]) .turn {margin-bottom:12px}
+    #ota[data-stage=live] {display:flex;flex-direction:column;margin-top:12px;padding-top:10px}
+    #ota[data-stage=live] #admin {order:1;margin-bottom:0}
+    #ota[data-stage=live] #offer {order:2}
+    #ota[data-stage=live] #windowClock {gap:8px}
+    #ota[data-stage=live] #dialPreview {padding:0;margin:0;border:none}
+    #ota[data-stage=live] #dialPreview svg {width:min(100%,425px,max(314px,46vh));margin:10px auto}
+}
+@media(max-width:780px){
+    body:has(#ota) #dial{width:min(100%,45vh)}
+    body:has(#ota) main{gap:18px}
+    body:has(#ota) aside dl,body:has(#ota) .tag{display:none}
+    body:has(#ota) h2{font-size:25px;margin:0 0 12px}
+    #ota .row{align-items:start;flex-direction:column;gap:6px}
+    #rescue p{flex:auto}
+}
+#roomNetwork:not([hidden]){display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+#roomNetwork button{min-height:36px;padding:6px 14px;font-size:14px}
+#stationState{flex:1 1 195px;font-size:14px;color:var(--dim)}
+#stationState[data-offline=true]{color:#efc170}
+.bench{position:relative}
+#powerKey{position:absolute;top:0;right:0;padding:0 10px;min-height:34px;
+    font:13px Consolas,monospace;letter-spacing:.06em;border-radius:10px}

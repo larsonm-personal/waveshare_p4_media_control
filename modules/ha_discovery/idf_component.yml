@@ -1,0 +1,3 @@
+# Generated from third_party/versions.json by third_party/deps.py
+dependencies:
+  espressif/mdns: "==1.16.1"

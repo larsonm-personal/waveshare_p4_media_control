@@ -1,0 +1,5 @@
+[
+  { "action": "details", "label": "Details", "center": [-77, 109], "size": [140, 50] },
+  { "action": "cancel", "label": "Cancel", "center": [77, 109], "size": [140, 50] },
+  { "action": "approve", "label": "Verify & install", "center": [0, 168], "size": [209, 50] }
+]

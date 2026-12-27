@@ -1,0 +1,217 @@
+/* Shared by the puck's HTTPS page and the signed simulator's virtual PC. */
+@font-face {
+    font-family: Montserrat;
+    src: url("/Montserrat-Medium.ttf") format("truetype");
+    font-weight: 500;
+    font-display: swap;
+}
+@font-face {
+    font-family: "Puck Symbols";
+    src: url("/dial-icons.woff") format("woff");
+    font-weight: 500;
+    unicode-range: U+E000-F8FF;
+}
+.webmin {
+    color-scheme: dark;
+    color: var(--fg);
+    background: var(--background);
+    font: 500 var(--label)/1.45 Montserrat, system-ui, sans-serif;
+    accent-color: var(--accent);
+    --small: max(14px, calc(var(--label) - 3px));
+}
+.webmin, .webmin * {box-sizing:border-box}
+.webmin [hidden] {display:none !important}
+.webmin :is(h1,h2,strong,b) {font-size:var(--scene);font-weight:500;letter-spacing:-.02em}
+.webmin :is(button,select,input,textarea) {
+    background:var(--button);color:var(--fg);border:1px solid var(--line);
+    border-radius:var(--radius);padding:10px 16px;min-width:0;max-width:100%;
+    font:inherit;
+}
+.webmin :is(input,textarea) {background:var(--background)}
+.webmin :is(button,select,summary) {cursor:pointer}
+.webmin :is(button,select):enabled:hover {background:var(--highlight);border-color:var(--accent);color:var(--fg)}
+.webmin .primary:enabled {background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.webmin button.primary:enabled:hover {background:var(--accent);color:var(--on-accent);outline:1px solid var(--accent);outline-offset:3px}
+.webmin :focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+.webmin :disabled {opacity:.6;cursor:default}
+.webmin :is(p,small,footer) {color:var(--dim);font-size:var(--small)}
+.webmin :is(a,summary,output) {color:var(--accent)}
+.webmin .warning {color:var(--warning)}
+.webmin progress {
+    appearance:none;display:block;width:100%;height:var(--meter);
+    border:none;border-radius:var(--radius);overflow:hidden;background:var(--track)
+}
+.webmin progress::-webkit-progress-bar {background:var(--track)}
+.webmin progress::-webkit-progress-value {background:var(--accent)}
+.webmin progress::-moz-progress-bar {background:var(--accent)}
+.webmin progress:indeterminate {background:linear-gradient(90deg,var(--track),var(--accent),var(--track))}
+.webmin .versions {display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:14px 0}
+.webmin .versions div {background:var(--button);border-radius:var(--radius);padding:16px;min-width:0;overflow-wrap:anywhere}
+.webmin .versions div:last-child {background:var(--highlight)}
+.webmin .versions small {display:block;font-family:inherit;letter-spacing:0;text-transform:none}
+.webmin .versions :is(strong,b) {display:inline-block;margin-right:12px}
+.webmin .versions div:last-child :is(strong,b) {color:var(--accent)}
+.webmin code {font-size:var(--small);overflow-wrap:anywhere}
+@media(max-width:600px) { .webmin .versions {grid-template-columns:1fr} }
+
+/* One editor for the virtual PC and temporary HTTPS access. */
+.webmin #editChoices {display:flex;flex-wrap:wrap;gap:10px}
+.webmin #editChoices button {color:var(--accent);flex:auto}
+.portal #editChoices {margin-bottom:20px}
+.webmin #settingsEditor {border-top:1px solid var(--line);padding:18px 0;margin:12px 0}
+.webmin .settingsHead,.webmin .settingsActions {display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+.webmin .settingsHead {justify-content:space-between;margin-bottom:18px}
+.webmin #buttonDefaults {width:11em}
+.webmin #settingsForm {display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.webmin #settingsForm fieldset {margin:0;padding:0;border:0;min-width:0}
+.webmin .displayGrid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.webmin .displayGrid label {display:flex;align-items:center;gap:10px;font-size:var(--small)}
+.webmin .displayGrid:first-child label {display:grid;gap:6px}
+.webmin #settingsForm input[type=number] {width:100%;font-size:var(--label)}
+.webmin .displayGrid input[type=checkbox] {width:20px;height:20px;cursor:pointer;margin:0}
+.webmin .displayGrid input[type=color] {width:38px;height:36px;cursor:pointer;padding:2px 4px;border-radius:9px}
+.webmin .switches,.webmin .palette {padding:16px 0 0;margin-top:16px;border-top:1px solid var(--line)}
+.webmin :is(.switches,.palette) label {cursor:pointer;min-height:34px}
+.webmin #settingsHint {margin:0}
+.webmin #settingsJson {width:100%;resize:vertical;font:var(--small)/1.5 Consolas,monospace;border-radius:12px}
+@media(min-width:800px) {
+    .webmin .palette,.webmin .switches {grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media(max-width:415px) {
+    .webmin .displayGrid:first-child {grid-template-columns:1fr}
+}
+
+.webmin .pageTabs {display:flex;flex-wrap:wrap;gap:8px}
+.webmin .pageTabs button {flex:1;padding:9px;font-size:var(--small)}
+.webmin .pageTabs [aria-pressed=true] {border-color:var(--accent);color:var(--accent);background:var(--highlight)}
+.webmin .pageGrid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.webmin .pageGrid.haGrid,.webmin .pageGrid.haLinks {grid-template-columns:minmax(0,1fr)}
+.webmin .pageGrid.haLinks {margin:12px 0}
+.webmin .haGuide {font-size:var(--small);overflow-wrap:anywhere}
+.webmin .haSearch {display:flex;flex-wrap:wrap;gap:8px}
+.webmin .haSearch select {min-width:0;max-width:100%;font-size:var(--small)}
+.webmin #haChoices {display:grid;gap:8px;margin:12px 0;font-size:var(--small);color:var(--dim)}
+.webmin #haChoices button {display:grid;gap:3px;text-align:left;min-width:0;overflow-wrap:anywhere}
+.webmin #haChoices .match {font-size:var(--small);color:var(--accent)}
+.webmin #haChoices :disabled {opacity:1}
+.webmin #haChoices :disabled .match {color:var(--warning)}
+.webmin .pageGrid p {margin:14px 0 2px;grid-column:1/-1}
+.webmin .pageGrid label {display:grid;gap:5px;font-size:var(--small);color:var(--dim);min-width:0}
+.webmin .pageGrid :is(select,input) {font-size:var(--label);width:100%;text-overflow:ellipsis}
+.webmin .sceneTabs button {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.webmin .scenePhase {display:grid;gap:7px;min-width:0;align-content:start}
+.webmin .scenePhase select {min-width:0}
+.webmin .sceneFields p {overflow-wrap:anywhere}
+/* Home uses one action picker for the ring and the playback center. */
+.webmin .pageGrid.home {grid-template-columns:minmax(0,1fr)}
+.webmin .homeLayout {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.webmin .homeLayout button {display:block;padding:7px 4px;text-align:center}
+.webmin .homeLayout .browse,.webmin .homeLayout .clear {align-self:center;background:transparent;font-size:var(--small)}
+.webmin .homeLayout .clear {grid-column:3;grid-row:1}
+.webmin .homeLayout .browse {grid-column:1;grid-row:1}
+.webmin .homeLayout .top,.webmin .homeLayout .bottom {grid-column:2}
+.webmin .homeLayout .left {grid-column:1}
+.webmin .homeLayout :is(span,b) {display:block;font-size:var(--small);text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.webmin .homeLayout button:not(.browse) span {font-size:12px;color:var(--dim)}
+.webmin .homeLayout [aria-pressed=true] {background:var(--highlight);border-color:var(--accent);color:var(--accent)}
+.webmin .buttonPicker {border-top:1px solid var(--line);padding-top:14px;align-items:end}
+.webmin .buttonPicker p {margin:0;color:var(--accent)}
+.webmin .buttonPicker .destination {grid-column:1/-1}
+@media(min-width:740px) {
+    .webmin .pageGrid.scenes .center {grid-column:1/-1}
+}
+@media(max-width:540px) {
+    .webmin .pageGrid {grid-template-columns:minmax(0,1fr);gap:9px}
+    .webmin .pageTabs {display:grid;grid-template-columns:1fr 1fr}
+    .webmin .pageGrid label {grid-template-columns:32% minmax(0,1fr);align-items:center}
+    .webmin #settingsEditor:has(.homeLayout) #settingsForm {gap:10px;margin:0}
+    .webmin .settingsHead:has(#buttonDefaults:not([hidden])) {gap:5px;margin-bottom:10px}
+    .webmin .settingsHead:has(#buttonDefaults:not([hidden])) strong {font-size:var(--label)}
+    .webmin #settingsEditor:has(.homeLayout) .settingsActions {gap:5px;justify-content:space-between}
+    .webmin #settingsEditor:has(.homeLayout) :is(.settingsHead,.settingsActions) :is(button,select) {font-size:var(--small);padding:10px 6px}
+    .webmin #settingsEditor:has(.homeLayout) .pageTabs {display:flex;gap:4px}
+    .webmin #settingsEditor:has(.homeLayout) .pageTabs button {padding:8px 4px}
+    .webmin .homeLayout button {padding:5px 3px}
+    .webmin .pageGrid.home > p {margin:8px 0 0}
+    .webmin .buttonPicker {padding-top:9px}
+    .webmin .buttonPicker label {grid-template-columns:23% minmax(0,1fr)}
+    .webmin .pageGrid :is(select,input) {padding-inline:10px;font-size:var(--small)}
+}
+
+/* The standalone page needs no external fonts, scripts or network services. */
+.portal {margin:0;background:var(--background);display:grid;place-items:center;min-height:100svh}
+.portal main {width:min(92vw,800px);padding:28px 0}
+.portal header,.portal footer {display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.portal header {border-bottom:1px solid var(--line);padding-bottom:22px;font-size:var(--scene)}
+.portal .knob {width:30px;height:30px;border:3px solid var(--accent);border-radius:50%;position:relative}
+.portal .knob::before {content:"";position:absolute;top:0;left:10px;width:4px;height:8px;background:var(--accent)}
+.portal .session {display:flex;align-items:center;gap:clamp(24px,7vw,72px);margin:48px auto}
+.portal .timer {
+    position:relative;flex:none;width:244px;aspect-ratio:1;display:grid;place-content:center;text-align:center;
+    border-radius:50%;
+    box-shadow:0 0 0 8px var(--background),0 0 0 9px var(--line);
+    color:var(--dim);font-size:var(--small);margin:12px;
+}
+.portal .timer svg {position:absolute;inset:0;width:100%;height:100%;fill:none;stroke:var(--track);stroke-width:var(--meter)}
+.portal #remaining {stroke:var(--accent);stroke-linecap:round}
+.portal output {font-size:var(--readout);font-variant-numeric:tabular-nums;letter-spacing:-.04em}
+.portal section {flex:1;min-width:0}
+.portal h1 {margin:0 0 20px}
+.portal form {display:grid;gap:12px}
+.portal input[type=file]::file-selector-button {background:var(--button);color:var(--fg);border:none;border-radius:var(--radius);padding:8px 12px;cursor:pointer;font:inherit}
+.portal p {margin:16px 0 0}
+.portal details {margin-block:20px}
+.portal details code {display:block;margin-top:8px}
+.portal footer {border-top:1px solid var(--line);justify-content:space-between;padding-top:20px}
+@media(max-width:700px) {
+    .portal .session {display:block;margin:28px auto}
+    .portal .timer svg {display:none}
+    .portal .timer {display:flex;justify-content:space-between;border:0;box-shadow:none;width:100%;aspect-ratio:auto;align-items:center;margin:0 0 24px}
+    .portal output {font-size:calc(var(--readout) * .8)}
+}
+
+/* Keep small screens stacked. The simulator shares its width with the board. */
+.portal main,#ota {container-type:inline-size}
+.portal main:has(#settingsEditor:not([hidden]) + #dialPreview:not([hidden])) {width:min(92vw,1140px)}
+@container (min-width:860px) {
+    .webmin .dialWorkspace:has(#settingsEditor:not([hidden]) + #dialPreview:not([hidden])) {
+        display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:24px;align-items:start
+    }
+    .webmin #settingsEditor:not([hidden]) + #dialPreview {width:100%;position:sticky;top:0}
+    .webmin #settingsEditor .displayGrid {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.webmin #dialPreview {border-top:1px solid var(--line);padding:20px 0;text-align:center;margin:16px auto}
+.webmin #dialPreview .pageTabs {max-width:580px;margin:auto}
+.webmin #dialPreview output {font-size:var(--small);color:var(--dim)}
+.webmin .dialKnob {
+    position:relative;width:min(100%,466px);margin:20px auto;border-radius:50%;
+    isolation:isolate;user-select:none;-webkit-user-select:none;
+}
+.webmin .dialKnob svg {
+    position:relative;display:block;width:100%;background:black;border-radius:50%;
+    outline:2px solid var(--line);font-family:"Puck Symbols",Montserrat,sans-serif;
+}
+/* Keep the pointer on the stable dial, even when its SVG children are redrawn. */
+.webmin .dialKnob svg.interactive {touch-action:none;cursor:pointer}
+.webmin .dialKnob svg.interactive > * {pointer-events:none}
+.webmin .dialKnob:has(svg.interactive) {touch-action:none}
+.webmin .dialKnob:has(.dialRim:not([hidden])) {
+    width:min(100%,534px);padding:clamp(24px,6.5cqi,34px);
+}
+.webmin .dialRim {
+    position:absolute;inset:0;border-radius:50%;overflow:clip;cursor:grab;touch-action:none;
+    background:linear-gradient(145deg,#91a1ae,#26303b 37%,#627582 67%,#141d26);
+    box-shadow:0 2px 0 #ffffff55 inset,0 4px 0 #131b23,0 8px 16px #0005;
+}
+.webmin .dialRim::before,.webmin .dialRim::after {
+    content:"";position:absolute;inset:1%;border-radius:50%;transform:rotate(var(--rotation,0deg));
+}
+.webmin .dialRim::before {
+    background:repeating-conic-gradient(#151e28 0deg 1.1deg,#63727c 1.1deg 1.8deg,#2d3945 1.8deg 3deg);
+}
+.webmin .dialRim::after {
+    background:linear-gradient(var(--accent),var(--accent)) center top / 5px 9% no-repeat;
+    box-shadow:0 0 0 2px #0a1015 inset;
+}
+.webmin .dialRim.turning {cursor:grabbing}
+.webmin .dialRim:is(:hover,:focus-visible,.turning)::after {box-shadow:0 0 0 2px var(--accent) inset}

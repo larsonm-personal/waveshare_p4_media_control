@@ -1,0 +1,13 @@
+# Each Python client has its own environment. An explicit interpreter takes precedence.
+function(puck_python output folder)
+    get_filename_component(client "${folder}" NAME)
+    string(TOUPPER "${client}_PYTHON" override)
+    if(${override})
+        set(python "${${override}}")
+    elseif(WIN32)
+        set(python "${folder}/.venv/Scripts/python.exe")
+    else()
+        set(python "${folder}/.venv/bin/python")
+    endif()
+    set(${output} "${python}" PARENT_SCOPE)
+endfunction()

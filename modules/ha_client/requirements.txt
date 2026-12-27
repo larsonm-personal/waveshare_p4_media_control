@@ -1,0 +1,2 @@
+# Generated from third_party/versions.json by third_party/deps.py
+aiohttp==3.14.5

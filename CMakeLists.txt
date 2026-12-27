@@ -8,105 +8,63 @@ option(PUCK_PLAN_ONLY "Build the offline console tools and portable tests with J
 enable_testing()
 set(VOLUME_BUILD_TESTS ON)
 add_subdirectory(modules/ui_volume)
+set(HID_REMOTE_BUILD_TESTS ON)
+if(NOT PUCK_CORE_ONLY AND NOT PUCK_PLAN_ONLY)
+    set(HID_REMOTE_INPUT ON)
+endif()
+add_subdirectory(modules/hid_remote)
 set(DENON_BUILD_TESTS ON)
+option(DENON_BUILD_EXAMPLES "Build Windows Denon command-line tools" ON)
 set(SEQUENCER_BUILD_TESTS ON)
 add_subdirectory(modules/sequencer)
-add_library(puck_core src/puck.cpp)
-target_include_directories(puck_core PUBLIC src)
-add_executable(core_tests tests/core.cpp)
-target_link_libraries(core_tests PRIVATE puck_core)
-add_test(NAME puck_core_logic COMMAND core_tests)
-
-if(PUCK_CORE_ONLY)
-    set(DENON_CONTROLS_ONLY ON)
-    add_subdirectory(modules/denon)
-    return()
-endif()
-
-include(FetchContent)
-
-if(PUCK_PLAN_ONLY)
+if(PUCK_CORE_ONLY OR PUCK_PLAN_ONLY)
     set(DENON_CONTROLS_ONLY ON)
 else()
-    set(CONFIG_LV_BUILD_DEMOS OFF CACHE BOOL "")
-    set(CONFIG_LV_BUILD_EXAMPLES OFF CACHE BOOL "")
-    set(CONFIG_LV_USE_THORVG_INTERNAL OFF CACHE BOOL "")
-    set(LV_BUILD_CONF_PATH "${CMAKE_CURRENT_SOURCE_DIR}/desktop/lv_conf.h" CACHE FILEPATH "")
-    FetchContent_Declare(lvgl
-        URL https://codeload.github.com/lvgl/lvgl/tar.gz/refs/tags/v9.5.0
-        URL_HASH SHA256=34a955cdf3a2d005507b704e87357af669a114523b6d3f77b5344fdc68717bc6)
-    FetchContent_MakeAvailable(lvgl)
-    if(MSVC)
-        target_compile_options(lvgl PRIVATE /MP /utf-8)
-    endif()
+    include(third_party/cmake/lvgl.cmake)
+    include(third_party/cmake/tinyxml2.cmake)
 endif()
-
-FetchContent_Declare(json
-    URL https://codeload.github.com/nlohmann/json/tar.gz/refs/tags/v3.12.0
-    URL_HASH SHA256=4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187)
-FetchContent_MakeAvailable(json)
 
 if(MSVC)
     add_compile_options(/W4 /utf-8)
 endif()
+add_subdirectory(src)
 
-find_package(Python3 COMPONENTS Interpreter QUIET)
 add_subdirectory(modules/denon)
 
-add_library(scene_config desktop/config.cpp)
-target_include_directories(scene_config PUBLIC desktop)
-target_link_libraries(scene_config PUBLIC puck_core nlohmann_json::nlohmann_json denon av_sequence)
-add_executable(puck_config desktop/config_tool.cpp)
-target_link_libraries(puck_config PRIVATE scene_config)
+if(NOT PUCK_CORE_ONLY)
+    include(third_party/cmake/json.cmake)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
 
-# The console and dial share a room with no live transports.
-add_library(simulated_room desktop/room.cpp desktop/mock_equipment.cpp)
-target_link_libraries(simulated_room PUBLIC scene_config)
-add_executable(puck_plan desktop/plan.cpp)
-target_link_libraries(puck_plan PRIVATE simulated_room)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME scene_settings COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/settings.py" "$<TARGET_FILE:puck_config>"
-        "$<TARGET_FILE:puck_plan>" "${CMAKE_CURRENT_SOURCE_DIR}/config.example.json")
-    add_test(NAME scene_preview COMMAND "${Python3_EXECUTABLE}" -B
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/plan.py" "$<TARGET_FILE:puck_plan>"
-        "${CMAKE_CURRENT_SOURCE_DIR}/config.example.json")
+    add_subdirectory(modules/page_config)
+    add_subdirectory(modules/image_remote)
 endif()
 
-if(PUCK_PLAN_ONLY)
-    return()
+add_subdirectory(modules/switch_plan)
+add_subdirectory(modules/room_sim)
+if(NOT PUCK_CORE_ONLY)
+    add_subdirectory(modules/room_config)
+    add_subdirectory(modules/ha_enrollment)
+    add_subdirectory(modules/wheel_files)
 endif()
 
-set(HA_OBSERVER_TESTS ON)
-add_subdirectory(modules/ha_observer)
-add_library(puck_face src/face.cpp)
-target_link_libraries(puck_face PUBLIC puck_core lvgl::lvgl)
-add_library(simulator desktop/panel.cpp desktop/display.cpp desktop/observe.cpp desktop/ha_config.cpp
-    desktop/denon_view.cpp
-    desktop/denon_demo.cpp)
-target_include_directories(simulator PUBLIC desktop)
-target_link_libraries(simulator PUBLIC simulated_room puck_face ha_observer volume_dial)
+if(NOT PUCK_CORE_ONLY AND NOT PUCK_PLAN_ONLY)
+    option(PUCK_BEAMHOUND "Enable the guided, receive-only IR picker in the simulator" ON)
+    if(PUCK_BEAMHOUND)
+        set(IR_PICKER_TESTS ON)
+        add_subdirectory(modules/ir_picker)
+    endif()
 
-if(WIN32)
-    target_sources(simulator PRIVATE desktop/home_assistant.cpp)
-    target_compile_definitions(simulator PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(simulator PRIVATE winhttp)
-    add_executable(puck WIN32 desktop/main.cpp)
-    target_compile_definitions(puck PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-    target_link_libraries(puck PRIVATE simulator denon_windows)
+    set(HA_OBSERVER_TESTS ON)
+    add_subdirectory(modules/ha_observer)
+    add_subdirectory(modules/closet_ir)
 endif()
 
-add_executable(puck_tests tests/test.cpp)
-target_link_libraries(puck_tests PRIVATE simulator)
-target_compile_definitions(puck_tests PRIVATE PUCK_CAPTURE_DIR="${CMAKE_CURRENT_BINARY_DIR}")
-add_test(NAME puck_tests COMMAND puck_tests WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
-
-add_subdirectory(modules/closet_ir)
-add_subdirectory(modules/lg_webos)
-add_subdirectory(modules/android_tv)
-add_subdirectory(modules/cast_status)
-
-if(WIN32 AND Python3_Interpreter_FOUND)
-    add_test(NAME local_ha COMMAND "${Python3_EXECUTABLE}"
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests/mock_ha.py" "$<TARGET_FILE:puck_tests>")
+# Keep the app, CLI tools and test programs together for run.ps1 and the launchers.
+if(NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
 endif()
+if(NOT PUCK_CORE_ONLY)
+    add_subdirectory(adapters)
+    add_subdirectory(desktop)
+endif()
+add_subdirectory(tests)

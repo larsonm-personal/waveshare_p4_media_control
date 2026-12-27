@@ -7,15 +7,21 @@
 namespace ha {
 using Millis = std::uint64_t;
 
+struct Media {
+    Millis position{}, duration{};
+    std::string updatedAt; // HA's media_position_updated_at, if supplied.
+};
+
 struct State {
     std::string state, source, soundMode, title;
     std::optional<double> volume; // Normalized Home Assistant level, 0..1.
     std::optional<bool> muted;
+    std::optional<Media> media;
 };
 
 enum class Outcome { pending, ok, retry, stopEntity, stopSession };
 struct Reply {
-    Outcome outcome;
+    Outcome outcome{};
     std::string reason{};
     State value{};
 };

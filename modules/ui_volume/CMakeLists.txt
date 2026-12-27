@@ -1,3 +1,9 @@
+if(ESP_PLATFORM)
+    idf_component_register(SRCS "volume.cpp" INCLUDE_DIRS ".")
+    target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_17)
+    return()
+endif()
+
 cmake_minimum_required(VERSION 3.24)
 project(volume LANGUAGES CXX)
 
@@ -9,7 +15,7 @@ if(PROJECT_IS_TOP_LEVEL)
 endif()
 option(VOLUME_BUILD_TESTS "Build offline dial tests" ${PROJECT_IS_TOP_LEVEL})
 if(VOLUME_BUILD_TESTS)
-    add_executable(volume_tests test.cpp)
+    add_executable(volume_tests tests/volume_test.cpp)
     target_link_libraries(volume_tests PRIVATE volume_dial)
     add_test(NAME volume_policy COMMAND volume_tests)
 endif()

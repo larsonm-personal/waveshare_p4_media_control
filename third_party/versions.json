@@ -1,0 +1,98 @@
+{
+  "github": {
+    "lvgl": {
+      "repo": "lvgl/lvgl",
+      "ref": "v9.5.0",
+      "archive": "tar.gz",
+      "sha256": "34a955cdf3a2d005507b704e87357af669a114523b6d3f77b5344fdc68717bc6"
+    },
+    "json": {
+      "repo": "nlohmann/json",
+      "ref": "v3.12.0",
+      "archive": "tar.gz",
+      "sha256": "4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187"
+    },
+    "tinyxml2": {
+      "repo": "leethomason/tinyxml2",
+      "ref": "11.0.0",
+      "archive": "tar.gz",
+      "sha256": "5556deb5081fb246ee92afae73efd943c889cef0cafea92b0b82422d6a18f289"
+    },
+    "hid_report_parser": {
+      "repo": "pasztorpisti/hid-report-parser",
+      "ref": "2ec9b054decd44a7560d1554e56593e18b4df29b",
+      "archive": "tar.gz",
+      "sha256": "ecfdf960ae3012dd7b5fbd1cdb54b69731dbbe1d4e2202cdacb4caa9ff777175"
+    },
+    "beamhound": {
+      "repo": "bfeller/beamhound",
+      "ref": "6a2fa740cb998aaaec4eb7a0ed90ceaf05dce6e7",
+      "archive": "zip",
+      "sha256": "897da11a78f089c532f5e7a09c5c16cce607bd5d4e6d75da11198afce2f38dc6"
+    },
+    "flipper_irdb": {
+      "repo": "flipperdevices/IRDB",
+      "ref": "f7b15366521cc81ba11b341538f0097bddbb748b",
+      "archive": "zip",
+      "sha256": "cfddb22d972952f601d6be1e9c191d3e4efcb7e44c1d60ce82b07912e1a5556a"
+    },
+    "openinfrared": {
+      "repo": "openinfrared/database",
+      "ref": "31929ce275a9addc79d13ef3ca559974ff89e4ec",
+      "archive": "zip",
+      "sha256": "6044f6a5e6f0c4c1e1bde1de934edd6581baab04b603fc1718c245dfa79e9291"
+    },
+    "waveshare": {
+      "repo": "waveshareteam/ESP32-P4-Knob-Touch-AMOLED-1.75",
+      "ref": "626e5d78981c0c9f37ade9d3d12fad768be9a9f2"
+    },
+    "esp_emu": {
+      "repo": "espressif/esp-emulator",
+      "ref": "v1.5.0",
+      "sha256": "d7605172e846f932c46b78438ad28cff0af6dc89cf2d8ab7f0dfd56bc891140e"
+    },
+    "esp_idf": {
+      "repo": "espressif/esp-idf",
+      "ref": "v6.1"
+    },
+    "esp_idf_ram": {
+      "repo": "espressif/esp-idf",
+      "ref": "v5.5.4"
+    }
+  },
+  "idf": {
+    "waveshare/waveshare_boards": "0.3.9",
+    "espressif/esp_board_manager": "0.7.5",
+    "espp/usb_device": "1.6.0",
+    "espressif/esp_tinyusb": "3.0.1",
+    "espressif/cjson": "1.7.19~2",
+    "espressif/mdns": "1.16.1",
+    "espressif/zlib": "1.4.0",
+    "espp/ota": "1.6.0"
+  },
+  "python": {
+    "aiohttp": "3.14.5",
+    "zeroconf": "0.154.1",
+    "androidtvremote2": "0.3.3",
+    "PyChromecast": "14.1.1",
+    "aioesphomeapi": "46.35.1",
+    "pyheos": "1.0.6",
+    "aiowebostv": "2.0.3",
+    "panacotta": "0.2",
+    "esp-bmgr-assist": "0.8.5",
+    "fonttools": "4.60.1",
+    "esptool": "5.7.0",
+    "cryptography": "48.0.1",
+    "clang-format": "23.1.8",
+    "cppcheck": "1.5.3",
+    "ruff": "0.17.8"
+  },
+  "npm": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "globals": "17.15.1",
+    "html-validate": "11.30.0",
+    "prettier": "3.10.3",
+    "npm": "11.6.2"
+  }
+}

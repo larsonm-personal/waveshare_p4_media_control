@@ -1,0 +1,41 @@
+<fieldset id="keyboard" disabled>
+    <legend class="visuallyHidden">Virtual keyboard</legend>
+    <div class="keyboardRow">
+        <strong>Virtual keyboard</strong>
+        <select id="keyLayout" aria-label="Keyboard report layout">
+            <option value="array">6-key array</option>
+            <option value="bitmap">Bitmap / ID 3</option>
+        </select>
+        <button type="button" id="keyLink">Disconnect</button>
+        <output id="keyResult">Waiting for the puck</output>
+    </div>
+    <!-- navigation -->
+    <div id="keyCaps" class="keyboardRow" role="group" aria-label="Simulated keys">
+        <button type="button" data-usage="224" data-code="ControlLeft">Ctrl</button>
+        <button type="button" data-usage="228" data-code="ControlRight">Right Ctrl</button>
+        <button type="button" data-usage="226" data-code="AltLeft">Alt</button>
+        <button type="button" data-usage="225" data-code="ShiftLeft">Shift</button>
+        <button type="button" data-usage="30" data-code="Digit1">1</button>
+        <button type="button" data-usage="15" data-code="KeyL">L</button>
+        <button type="button" data-usage="54" data-code="Comma">Comma</button>
+        <button type="button" data-usage="44" data-code="Space">Space</button>
+        <button type="button" data-usage="82" data-code="ArrowUp">Up</button>
+        <button type="button" data-usage="81" data-code="ArrowDown">Down</button>
+        <button type="button" data-usage="80" data-code="ArrowLeft">Left</button>
+        <button type="button" data-usage="79" data-code="ArrowRight">Right</button>
+        <button type="button" data-usage="40" data-code="Enter">Enter</button>
+        <button type="button" data-usage="88" data-code="NumpadEnter">Pad Enter</button>
+        <button type="button" data-usage="74" data-code="Home">Home</button>
+        <button type="button" data-usage="41" data-code="Escape">Esc</button>
+    </div>
+    <div class="keyboardRow">
+        <label>
+            <input id="holdKeys" type="checkbox" />
+            Hold keys
+        </label>
+        <button type="button" id="keyRepeat">Repeat report</button>
+        <button type="button" id="keyClear">Release all</button>
+        <button type="button" id="keyFocus" aria-pressed="false">Use PC keys</button>
+    </div>
+    <p id="keyTip"><!-- hint --></p>
+</fieldset>

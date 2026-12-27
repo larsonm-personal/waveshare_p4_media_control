@@ -1,101 +1,97 @@
 #include "puck.h"
 #include <algorithm>
-#include <cstdio>
-#include <cstdlib>
 
 namespace puck {
-const char* name(Scene scene) {
-    switch (scene) {
-    case Scene::disc: return "Blu-ray";
-    case Scene::shield: return "Shield";
-    case Scene::roku: return "Roku";
-    case Scene::phone: return "Phone";
-    default: return "Off";
+Key Face::homeAction(Key key) const {
+    switch (key) {
+    case Key::mute:
+    case Key::quieter:
+    case Key::louder:
+        return controls.volume ? key : Key::none;
+    case Key::screenOff:
+    case Key::home:
+    case Key::pageBack:
+    case Key::scenes:
+    case Key::settings:
+        return key;
+    case Key::navHome:
+    case Key::navBack:
+    case Key::playerKeypad:
+        return controls.navigation ? key : Key::none;
+    case Key::irTop:
+    case Key::irRight:
+    case Key::irBottom:
+    case Key::irLeft:
+        return pages.home.labels[irSlot(key)].empty() ? Key::none : key;
+    case Key::equipmentTop:
+    case Key::equipmentRight:
+    case Key::equipmentBottom:
+    case Key::equipmentLeft:
+        return equipmentBlock[equipmentSlot(key)] ? Key::none : key;
+    case Key::scene1:
+    case Key::scene2:
+    case Key::scene3:
+    case Key::scene4:
+        return sceneAction(key);
+    case Key::playOnly:
+    case Key::pauseOnly:
+    case Key::play:
+    case Key::previous:
+    case Key::next:
+        return controls.playback ? key : Key::none;
+    default:
+        return Key::none;
     }
 }
 
-Key hit(int x, int y, bool menu, bool canTurnOff) {
-    if (x < 0 || y < 0 || x >= diameter || y >= diameter) return Key::none;
-    x -= radius;
-    y -= radius;
-    const int r2 = x*x + y*y;
-    if (r2 >= radius*radius) return Key::none;
-    if (menu) {
-        if (r2 < menuHub*menuHub) return canTurnOff ? Key::off : Key::none;
-        if (y < 0) return x < 0 ? Key::disc : Key::shield;
-        return x < 0 ? Key::roku : Key::phone;
-    }
-    if (r2 < hub*hub) return Key::scenes;
-    if (std::abs(y) > std::abs(x)) return y < 0 ? Key::mute : Key::play;
-    return x < 0 ? Key::previous : Key::next;
-}
-
-Key hit(int x, int y, const Face& f) {
-    if (f.readOnly() || f.screen != Screen::awake) return Key::none;
-    const auto key = hit(x, y, f.menu, f.canTurnOff);
-    if (f.volumeOnly && (key == Key::scenes || key == Key::play)) return Key::none;
-    if (key == Key::mute && !f.controls.volume) return Key::none;
-    if (key == Key::previous || key == Key::next || key == Key::play) {
-        // The Denon demo uses the two side sectors for level changes.
-        if (!(f.volumeOnly ? f.controls.volume : f.controls.playback)) return Key::none;
-    }
-    return key;
-}
-
-Millis Playback::positionAt(Millis now) const {
-    const auto elapsed = playing && now > sampledAt ? now - sampledAt : 0;
-    return duration ? std::min(duration, position + elapsed) : position + elapsed;
-}
-
-void Playback::toggle(Millis now) {
-    position = positionAt(now);
-    sampledAt = now;
-    if (duration && position == duration) {
-        position = 0;
-        playing = true;
-    } else {
-        playing = !playing;
-    }
-}
-
-std::string dbText(double db) {
-    char text[24];
-    std::snprintf(text, sizeof text, "%.1f", db);
-    return text;
-}
-
-void Face::showDb(double db, double maximum) {
+void Face::showDb(double db, double maximum, double minimum) {
     volume = dbText(db);
     units = "dB";
-    level = std::clamp(static_cast<int>((db + 80) * 100 / (maximum + 80)), 0, 100);
+    const double percent = maximum > minimum ? (db - minimum) * 100 / (maximum - minimum) : 0;
+    level = static_cast<int>(std::clamp(percent, 0.0, 100.0));
 }
 
 void Face::showPlayback(const Playback& sample, Millis now) {
+    playbackKnown = true;
     const auto position = sample.positionAt(now);
     playing = sample.playing && (!sample.duration || position < sample.duration);
     if (!sample.duration) {
+        elapsedSeconds = remainingSeconds = 0;
         time.clear();
         progress = -1;
         return;
     }
-    const auto seconds = (sample.duration - position + 999) / 1000;
-    time = "-" + std::to_string(seconds / 60) + (seconds % 60 < 10 ? ":0" : ":") +
-           std::to_string(seconds % 60);
+    elapsedSeconds = position / 1000;
+    remainingSeconds = (sample.duration - position + 999) / 1000;
     progress = static_cast<int>(100.0 * position / sample.duration);
+    refreshPlaybackTime();
+}
+
+void Face::refreshPlaybackTime() {
+    if (progress < 0)
+        return;
+    const auto seconds = settings.elapsed ? elapsedSeconds : remainingSeconds;
+    time = (settings.elapsed ? "" : "-") + std::to_string(seconds / 60) + (seconds % 60 < 10 ? ":0" : ":") +
+           std::to_string(seconds % 60);
 }
 
 void Power::update(Millis now, bool roomActive, const Settings& cfg) {
-    if (screen == Screen::asleep) return;
-    if (roomActive) lastActivity = now;
-    if (now - lastActivity >= cfg.sleepAfter) screen = Screen::asleep;
-    else if (now - lastInput >= cfg.darkAfter) screen = Screen::dark;
+    if (screen == Screen::asleep)
+        return;
+    if (roomActive)
+        lastActivity = now;
+    if (allowSleep && now - lastActivity >= cfg.sleepAfter)
+        screen = Screen::asleep;
+    else if (now - lastInput >= cfg.darkAfter)
+        screen = Screen::dark;
 }
 
 bool Power::accept(Millis now, Key key, bool detent) {
-    if (screen == Screen::asleep && key != Key::power) return false;
+    if (screen == Screen::asleep && key != Key::power)
+        return false;
     const bool lit = screen == Screen::awake;
     screen = Screen::awake;
     lastInput = lastActivity = now;
-    return detent || (lit && key != Key::power && key != Key::motion);
+    return detent || (lit && key != Key::power && key != Key::motion && key != Key::wake);
 }
 } // namespace puck

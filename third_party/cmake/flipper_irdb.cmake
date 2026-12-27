@@ -1,0 +1,5 @@
+include("${CMAKE_CURRENT_LIST_DIR}/archive.cmake")
+puck_declare_archive(flipper_irdb)
+FetchContent_MakeAvailable(flipper_irdb)
+set(ir_dir "${CMAKE_BINARY_DIR}/ir")
+configure_file("${flipper_irdb_SOURCE_DIR}/LICENSE" "${ir_dir}/Flipper-IRDB-LICENSE.txt" COPYONLY)

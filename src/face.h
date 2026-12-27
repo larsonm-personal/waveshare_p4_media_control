@@ -1,8 +1,41 @@
 #pragma once
-#include "puck.h"
-#include <lvgl.h>
+#include "ui/pages.h"
+#include <functional>
+#include <utility>
 
 namespace puck {
-// Origin is the top left of the 466 x 466 panel, independent of the simulator.
-void drawFace(lv_layer_t* layer, int x, int y, const Face& face);
-}
+// The LVGL parent owns the widget. Keep this binding alive until the parent is deleted.
+class FaceView {
+public:
+    using OnPress = std::function<void(Key)>;
+    FaceView(lv_obj_t* parent, int x, int y, OnPress callback);
+    FaceView(const FaceView&) = delete;
+    FaceView& operator=(const FaceView&) = delete;
+
+    void show(const Face& face);
+    // Hosts with continuous Settings scrolling apply the pixel delta and show the new face.
+    void onSettingsScroll(std::function<void(int)> scroll) { scrollSettings = std::move(scroll); }
+    bool touching() const { return contact; }
+    // Replay a completed gesture only when no physical touch is in progress.
+    bool gesture(int x, int y, int endX, int endY);
+    // Discard a list gesture before releasing a canceled LVGL pointer.
+    void cancelTouch() {
+        contact = listContact = false;
+        pending = Key::none;
+    }
+
+private:
+    lv_obj_t* widget;
+    OnPress onPress;
+    std::function<void(int)> scrollSettings;
+    Face current;
+    ui::Page page;
+    // A settings tap waits for release, since the same contact can scroll.
+    bool contact = false, listContact = false, dragging = false;
+    Key pending = Key::none;
+    int startX = 0, anchorY = 0, dragRemainder = 0;
+    void pointer(lv_event_code_t code, int x, int y);
+
+    static void handle(lv_event_t* event);
+};
+} // namespace puck

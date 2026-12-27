@@ -1,0 +1,17 @@
+{
+  "display": {
+    "elapsed_time": true,
+    "volume_ring": false,
+    "show_audio": true,
+    "show_video": false,
+    "theme": {
+      "colors": {
+        "text": "#FFF5DF", "secondary": "#CEBDA9", "accent": "#FFBB65", "warning": "#FF8077",
+        "background": "#160F12", "button": "#2D2225", "highlight": "#482B22",
+        "track": "#59464B", "on_accent": "#281610", "border": "#815039"
+      },
+      "fonts": { "label": 20, "scene": 20, "readout": 36 },
+      "button_radius": 9, "progress_height": 8
+    }
+  }
+}

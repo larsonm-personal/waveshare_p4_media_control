@@ -1,7 +1,8 @@
 """Exercise the compiled WinHTTP reader against a loopback AVR."""
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
 import subprocess
 import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from xml.etree import ElementTree as ET
 
@@ -10,17 +11,31 @@ class AVR(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.requests.append(self.path)
         if self.path.startswith("/goform/formiPhoneAppDirect.xml?"):
-            changes = {"SIMPLAY": ("source", "MPLAY"),
-                       "PSDRC%20MID": ("dyncomp", "2"),
-                       "PSDYNVOL%20HEV": ("dynamicvol", "3")}
+            changes = {
+                "SIMPLAY": ("source", "MPLAY"),
+                "MSDIRECT": ("mode", "Direct"),
+                "PSDRC%20MID": ("dyncomp", "2"),
+                "PSDYNVOL%20HEV": ("dynamicvol", "3"),
+                "PSLOM%20OFF": ("loudness", "0"),
+                "PSDYNEQ%20ON": ("dynamiceq", "1"),
+            }
             change = changes.get(self.path.split("?")[1])
             if not change:
                 return self.send_error(400)
             setattr(self.server, *change)
+            if self.server.case == "switch_after":
+                self.server.source = "MPLAY"  # The replacement source also reports the requested value.
+            if self.server.case == "codec_after":
+                self.server.codec = "DTS-HD MA"
+            if self.server.case == "mode_after":
+                self.server.mode = "Direct"
             return self.reply("<ok/>")
         if self.path != "/goform/Deviceinfo.xml":
             return self.send_error(404)
+        if self.server.case == "switch_before" and self.server.requests.count(self.path) == 2:
+            self.server.source = "MPLAY"
         self.reply("<Device_Info><ModelName>AVR-X3900H</ModelName></Device_Info>")
+        return None
 
     def do_POST(self):
         self.server.requests.append(self.path)
@@ -28,22 +43,37 @@ class AVR(BaseHTTPRequestHandler):
         case = self.server.case
         if self.path == "/goform/AppCommand0300.xml":
             if [c.findtext("name") for c in tx] != [
-                    "GetAudioInfo", "GetVideoInfo", "GetSurroundParameter", "GetAudyssey"]:
+                "GetAudioInfo",
+                "GetVideoInfo",
+                "GetSurroundParameter",
+                "GetAudyssey",
+                "GetInputSignal",
+            ] or tx[-1].find("list/param").get("name") != "inputsigall":
                 return self.send_error(400)
             # Simulate a remote changing the input while the earlier signal is in flight.
             if case == "switch_input":
                 self.server.source = "MPLAY"
             if case == "no_diagnostics":
                 return self.send_error(404)
-            return self.reply('<rx><cmd><name>GetAudioInfo</name><list>'
-                              '<param name="signal">PCM</param></list></cmd>'
-                              '<cmd><name>GetSurroundParameter</name><list>'
-                              f'<param name="dyncomp" control="1">{self.server.dyncomp}</param></list></cmd>'
-                              '<cmd><name>GetAudyssey</name><list>'
-                              f'<param name="dynamicvol">{self.server.dynamicvol}</param></list></cmd></rx>')
+            return self.reply(
+                "<rx><cmd><name>GetAudioInfo</name><list>"
+                f'<param name="signal">{self.server.codec}</param></list></cmd>'
+                '<cmd><name>GetInputSignal</name><list><param name="inputsigb2" control="2">FL</param>'
+                '<param name="inputsigd2" control="2">FR</param></list></cmd>'
+                '<cmd><name>GetVideoInfo</name><list><param name="hdmisigin">2160p HDR10</param></list></cmd>'
+                "<cmd><name>GetSurroundParameter</name><list>"
+                f'<param name="dyncomp" control="1">{self.server.dyncomp}</param>'
+                f'<param name="loudness">{self.server.loudness}</param></list></cmd>'
+                "<cmd><name>GetAudyssey</name><list>"
+                f'<param name="dynamicvol">{self.server.dynamicvol}</param>'
+                f'<param name="dynamiceq">{self.server.dynamiceq}</param></list></cmd></rx>'
+            )
         if self.path != "/goform/AppCommand.xml" or [c.text for c in tx] != [
-            "GetAllZonePowerStatus", "GetAllZoneSource", "GetAllZoneVolume",
-            "GetAllZoneMuteStatus", "GetSurroundModeStatus"
+            "GetAllZonePowerStatus",
+            "GetAllZoneSource",
+            "GetAllZoneVolume",
+            "GetAllZoneMuteStatus",
+            "GetSurroundModeStatus",
         ]:
             return self.send_error(400)
         if case == "redirect":
@@ -55,9 +85,12 @@ class AVR(BaseHTTPRequestHandler):
         if case == "oversize":
             return self.reply("x" * 262145)
         power = "OFF" if case == "off" else "ON"
-        self.reply(f"<rx><cmd><zone1>{power}</zone1></cmd><cmd><zone1><source>{self.server.source}</source>"
-                   "</zone1></cmd><cmd><zone1><volume>-32.5</volume></zone1></cmd>"
-                   "<cmd><zone1>off</zone1></cmd><cmd><surround>Stereo</surround></cmd></rx>")
+        self.reply(
+            f"<rx><cmd><zone1>{power}</zone1></cmd><cmd><zone1><source>{self.server.source}</source>"
+            "</zone1></cmd><cmd><zone1><volume>-32.5</volume></zone1></cmd>"
+            f"<cmd><zone1>off</zone1></cmd><cmd><surround>{self.server.mode}</surround></cmd></rx>"
+        )
+        return None
 
     def reply(self, text):
         data = text.encode()
@@ -70,18 +103,34 @@ class AVR(BaseHTTPRequestHandler):
 
 with ThreadingHTTPServer(("127.0.0.1", 0), AVR) as server:
     server.dyncomp, server.dynamicvol = "0", "0"
+    server.mode, server.codec = "Stereo", "PCM"
+    server.loudness, server.dynamiceq = "1", "0"
     Thread(target=server.serve_forever, daemon=True).start()
     try:
         zone = "/goform/AppCommand.xml"
         diagnostics = "/goform/AppCommand0300.xml"
-        for case in ("on", "off", "zone_only", "switch_input", "wrong_model", "malformed",
-                     "oversize", "redirect", "no_diagnostics"):
+        for case in (
+            "on",
+            "off",
+            "zone_only",
+            "switch_input",
+            "wrong_model",
+            "malformed",
+            "oversize",
+            "redirect",
+            "no_diagnostics",
+        ):
             server.source = "BD"
             server.case, server.requests = case, []
             model = "AVR-X3900H" if case != "wrong_model" else "OTHER"
             flags = ["--zone"] if case == "zone_only" else []
-            run = subprocess.run([sys.argv[1], *flags, "127.0.0.1", model, str(server.server_port)],
-                                 timeout=10, capture_output=True, text=True)
+            run = subprocess.run(
+                [sys.argv[1], *flags, "127.0.0.1", model, str(server.server_port)],
+                check=False,
+                timeout=10,
+                capture_output=True,
+                text=True,
+            )
             expected = ["/goform/Deviceinfo.xml"]
             if case != "wrong_model":
                 expected.append(zone)
@@ -94,29 +143,49 @@ with ThreadingHTTPServer(("127.0.0.1", 0), AVR) as server:
                 raise AssertionError((case, run.stderr))
             if success and ("-32.5 dB" not in run.stdout or ("standby" in run.stdout) != (case == "off")):
                 raise AssertionError((case, run.stdout))
-            if ("Signal PCM" in run.stdout) != (case == "on"):
-                raise AssertionError((case, run.stdout))
+            for fact in ("Signal PCM", "Input channels FL FR", "Range in HDR10"):
+                if (fact in run.stdout) != (case == "on"):
+                    raise AssertionError((case, run.stdout))
             if case == "switch_input" and ("Input MPLAY" not in run.stdout or "Compression" in run.stdout):
                 raise AssertionError(run.stdout)
-        server.source = "BD"
         for case, key, value, expected in [
             ("on", "input", "Media Player", "SIMPLAY"),
-            ("on", "input", "MPLAY", None),
+            ("on", "input", "BD", None),
             ("on", "mode", "stereo", None),
+            ("on", "mode", "direct", "MSDIRECT"),
+            ("pcm", "compression", "medium", None),
+            ("lm_off", "compression", "medium", None),
+            ("dts", "compression", "auto", None),
             ("on", "compression", "medium", "PSDRC%20MID"),
+            ("on", "loudness", "off", "PSLOM%20OFF"),
+            ("on", "dynamic-eq", "on", "PSDYNEQ%20ON"),
             ("on", "dynamic-volume", "heavy", "PSDYNVOL%20HEV"),
             ("off", "input", "BD", None),
-            ("no_diagnostics", "compression", "low", None)
+            ("no_diagnostics", "compression", "low", None),
+            ("switch_before", "compression", "medium", None),
+            ("switch_after", "compression", "medium", "PSDRC%20MID"),
+            ("mode_after", "compression", "medium", "PSDRC%20MID"),
+            ("codec_after", "compression", "medium", "PSDRC%20MID"),
+            ("switch_after", "mode", "direct", "MSDIRECT"),
         ]:
             server.case, server.requests = case, []
-            run = subprocess.run([sys.argv[2], "127.0.0.1", key, value, str(server.server_port)],
-                                 timeout=10, capture_output=True, text=True)
+            server.source = "BD"
+            server.mode, server.dyncomp = "Stereo", "0"
+            server.codec = {"pcm": "PCM", "dts": "DTS:X"}.get(case, "Dolby TrueHD")
+            server.loudness = "0" if case == "lm_off" else "1"
+            run = subprocess.run(
+                [sys.argv[2], "127.0.0.1", key, value, str(server.server_port)],
+                check=False,
+                timeout=10,
+                capture_output=True,
+                text=True,
+            )
             writes = [p.split("?")[1] for p in server.requests if "?" in p]
             if writes != ([expected] if expected else []) or (run.returncode == 0) != (case == "on"):
                 raise AssertionError((key, value, writes, run.stderr))
             if key in ("input", "mode") and diagnostics in server.requests:
                 raise AssertionError((key, server.requests))
-            if expected and "Confirmed" not in run.stdout:
+            if expected and ("Confirmed" in run.stdout) != (case == "on"):
                 raise AssertionError(run.stdout)
     finally:
         server.shutdown()

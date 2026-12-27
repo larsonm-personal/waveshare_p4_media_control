@@ -1,0 +1,6 @@
+[
+  { "action": "lan", "label": "LAN admin", "center": [0, -50], "size": [234, 50] },
+  { "action": "usb", "label": "USB tool", "center": [0, 12], "size": [234, 50] },
+  { "action": "drive", "label": "USB drive", "center": [0, 74], "size": [234, 50] },
+  { "action": "room", "label": "Open dial", "center": [0, 147], "size": [182, 50] }
+]

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>Media puck | @@TITLE@@</title>
+        <style>
+            @@STYLES@@
+        </style>
+    </head>
+    <body>
+        <div class="shell">
+            <header>
+                <h1>
+                    <span class="mark"></span>
+                    Media puck
+                </h1>
+                <span class="state" id="status" role="status">Booting P4</span>
+            </header>
+            <main>
+                <div class="bench">
+                    <div id="dial">
+                        <div id="rim"></div>
+                        <canvas
+                            id="screen"
+                            width="466"
+                            height="466"
+                            tabindex="0"
+                            aria-label="Touch the dial or use the arrow keys and space bar"
+                        ></canvas>
+                    </div>
+                    <button
+                        type="button"
+                        hidden
+                        id="powerKey"
+                        aria-label="Press PWR to wake the display"
+                        title="PWR | Wake display on GPIO 2"
+                    >
+                        PWR
+                    </button>
+                </div>
+                <aside>
+                    <div class="tag">Waveshare / ESP32-P4</div>
+                    <h2>@@TITLE@@</h2>
+                    <div class="turn">
+                        <button type="button" id="less" aria-label="Turn counterclockwise" disabled>-</button>
+                        <div>
+                            <strong id="wheel">Turn knob</strong>
+                            <small id="position">Mouse wheel or rim</small>
+                        </div>
+                        <button type="button" id="more" aria-label="Turn clockwise" disabled>+</button>
+                    </div>
+                    <dl>
+                        <div>
+                            <dt>
+                                Display
+                                <small>MIPI</small>
+                            </dt>
+                            <dd id="frames">Starting</dd>
+                        </div>
+                        <div>
+                            <dt>
+                                Touch
+                                <small>I2C</small>
+                            </dt>
+                            <dd id="touch">Waiting</dd>
+                        </div>
+                        <div>
+                            <dt>
+                                Knob
+                                <small>GPIO</small>
+                            </dt>
+                            <dd id="pulses">0 pulses</dd>
+                        </div>
+                    </dl>
+                    <div class="row clock">
+                        <small>Board time</small>
+                        <output id="time">0.0 s</output>
+                    </div>
+                    <div class="pair">
+                        <button type="button" id="pause" disabled>Pause</button>
+                        <button type="button" id="step" disabled>+125 ms</button>
+                        <button type="button" id="restart" title="Software reset with flash retained">
+                            Restart
+                        </button>
+                        <button
+                            type="button"
+                            id="powerCycle"
+                            disabled
+                            title="Pulse EN to interrupt the P4 and boot from its current flash"
+                        >
+                            Power cycle
+                        </button>
+                    </div>
+                    <p id="guide">Loading the board firmware from this file...</p>
+                </aside>
+            </main>
+            @@CONTROLS@@
+            <section id="activity" aria-label="Board logs">
+                <div class="row">
+                    <div class="tabs">
+                        <button type="button" id="actions" aria-pressed="true">Equipment</button>
+                        <button type="button" id="boots" aria-pressed="false">Boots</button>
+                        <button type="button" id="serial" aria-pressed="false">Serial</button>
+                    </div>
+                    <button type="button" id="clearLog">Clear</button>
+                </div>
+                <ol id="bootRows" hidden aria-label="Recent boots, newest first" tabindex="0"></ol>
+                <pre id="events" tabindex="0" role="log" aria-label="Running log"></pre>
+            </section>
+            <footer>
+                <span>
+                    media_puck.bin |
+                    <span id="build">@@BUILD@@</span>
+                </span>
+                <button type="button" id="about">About &amp; licenses</button>
+            </footer>
+        </div>
+        <dialog id="info" aria-labelledby="infoTitle">
+            <div class="row">
+                <strong id="infoTitle">Waveshare firmware simulator</strong>
+                <button type="button" id="close">Close</button>
+            </div>
+            <p>
+                The board boots the hardware application in ESP-EMU. The screen shows pixels sent to the 466 x
+                466 panel. Taps and drags feed a CST9217 touch model. Each turn pulses a direction switch on
+                GPIO 20 or 21.
+            </p>
+            <p>
+                Turn the rim, use the mouse wheel or press the Up and Down arrow keys. Space taps the center
+                when the dial has focus. Pause freezes the CPU. Queue an input and press +125 ms to advance
+                it. Restart requests a software reset. Power cycle pulses EN, even during a write. Both keep
+                flash. Boots shows recent ROM reset causes and application reports. Reloading the page starts
+                with a fresh image.
+            </p>
+            <p>
+                The Equipment log and screen timeout follow the P4 clock. Tap a blank screen once to wake it.
+                A turn wakes the screen and acts on the current page.
+            </p>
+            <p>@@ROOM@@</p>
+            <details>
+                <summary>Dependencies and licenses</summary>
+                <pre>@@NOTICES@@</pre>
+            </details>
+        </dialog>
+        <script id="engine" type="application/octet-stream">
+            @@ENGINE@@
+        </script>
+        <script id="wasm" type="application/octet-stream">
+            @@WASM@@
+        </script>
+        <script id="firmware" type="application/octet-stream">
+            @@FIRMWARE@@
+        </script>
+        <script>
+            @@CLIENT@@
+        </script>
+    </body>
+</html>

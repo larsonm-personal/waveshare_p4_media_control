@@ -1,0 +1,63 @@
+{
+  "version": 4,
+  "switches": {},
+  "subscenes": {},
+  "all_off": {},
+  "demo": { "initial_scene": "shield" },
+  "scenes": [
+    {
+      "id": "shield", "label": "Shield", "playback": "shield",
+      "receiver": "on", "tv": "on", "input": "Media Player"
+    },
+    {
+      "id": "disc", "label": "Blu-ray", "playback": "disc",
+      "receiver": "on", "tv": "on", "input": "Blu-ray"
+    }
+  ],
+  "pages": {
+    "home": {
+      "top": { "action": "page.open", "page": "keypad" },
+      "bottom": { "action": "page.open", "page": "scenes" }
+    },
+    "scenes": {
+      "top_left": { "action": "scene.select", "scene": "disc" },
+      "top_right": { "action": "scene.select", "scene": "shield" },
+      "bottom_left": "none",
+      "bottom_right": "none",
+      "regions": {
+        "top_left":  { "angle": [180, 0] },
+        "top_right": { "angle": [0, 180] }
+      },
+      "top": { "action": "page.open", "page": "home" },
+      "bottom": { "action": "page.open", "page": "settings" }
+    },
+    "settings": { "bottom": { "action": "page.back" } },
+    "keypad": {
+      "keyboard": "follow player",
+      "done": { "action": "page.open", "page": "home" },
+      "top_left": "previous",
+      "up": { "action": "player.up" },
+      "top_right": "next",
+      "left": { "action": "player.left" },
+      "center": { "action": "player.select" },
+      "right": { "action": "player.right" },
+      "bottom_left": { "action": "player.back" },
+      "down": { "action": "player.down" },
+      "bottom_right": { "action": "player.home" },
+      "transport": "play/pause",
+      "regions": {
+        "top_left": { "center": [-112, -94], "radius": 41 },
+        "up": { "center": [0, -94], "radius": 42 },
+        "top_right": { "center": [112, -94], "radius": 41 },
+        "left": { "center": [-112, 0], "radius": 45 },
+        "center": { "center": [0, 0], "radius": 46 },
+        "right": { "center": [112, 0], "radius": 45 },
+        "bottom_left": { "center": [-112, 94], "radius": 41 },
+        "down": { "center": [0, 94], "radius": 42 },
+        "bottom_right": { "center": [112, 94], "radius": 41 },
+        "done": { "center": [0, -178], "size": [184, 54] },
+        "transport": { "center": [0, 178], "size": [184, 54] }
+      }
+    }
+  }
+}

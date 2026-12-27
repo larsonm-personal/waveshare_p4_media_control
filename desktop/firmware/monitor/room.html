@@ -1,0 +1,48 @@
+<div id="draft" role="status" hidden>
+    <div>
+        <small>Last export</small>
+        <strong id="draftLabel"></strong>
+    </div>
+    <a id="downloadDraft">Download draft JSON</a>
+</div>
+<fieldset id="room" disabled>
+    <legend class="visuallyHidden">Simulated room</legend>
+    <div class="tools">
+        <strong id="link" role="status">Simulated room</strong>
+        <button type="button" id="connection">Disconnect</button>
+        <button type="button" id="remoteInput" title="Change receiver input with the simulated remote">
+            Next input
+        </button>
+        <button type="button" id="handheld" title="Turn down the simulated receiver with its remote">
+            Remote -2 dB
+        </button>
+        <button
+            type="button"
+            id="dropLevel"
+            title="Lose the next volume or mute reply after the receiver acts"
+        >
+            Drop reply
+        </button>
+        <button type="button" id="switchTest" aria-controls="fault" aria-expanded="false" hidden>
+            Switch test
+        </button>
+        <select id="tvLink" aria-label="Simulated HDMI-CEC, when the Denon follows TV power">
+            <option value="independent">HDMI-CEC off</option>
+            <option value="standby">CEC standby</option>
+            <option value="both">CEC on + off</option>
+        </select>
+    </div>
+    <div id="fault" hidden>
+        <select id="outlet" aria-label="Simulated switch"></select>
+        <select id="response" aria-label="Switch behavior">
+            <option value="normal">Normal</option>
+            <option value="slow">Slow response</option>
+            <option value="lost">No reading</option>
+            <option value="stale">Frozen reading</option>
+            <option value="stuck">Stuck on</option>
+        </select>
+        <button type="button" id="applyFault">Apply</button>
+        <span>One switch at a time. Choose Normal to clear the test.</span>
+    </div>
+    <div role="group" aria-label="Reported equipment state"><dl id="readings" hidden></dl></div>
+</fieldset>

@@ -1,22 +1,40 @@
-"""Small read-only view of a paired LG TV using aiowebostv."""
+"""Explicit webOS pairing and controls on one subscribed connection."""
 
-import argparse
 import asyncio
-import json
-import sys
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass
-from pathlib import Path
+from dataclasses import dataclass, field
 
 from aiowebostv import WebOsClient, WebOsTvConnectionError, WebOsTvPairError
 
-PAIRING = Path(__file__).with_name("tv.local.json")
+from . import picture
+
+_KEYS = {
+    "up": "UP",
+    "down": "DOWN",
+    "left": "LEFT",
+    "right": "RIGHT",
+    "select": "ENTER",
+    "home": "HOME",
+    "back": "BACK",
+    "settings": "QMENU",
+    "channel_up": "CHANNELUP",
+    "channel_down": "CHANNELDOWN",
+    "guide": "GUIDE",
+    "home_hub": "INPUT_HUB",
+    "netflix": "NETFLIX",
+    "prime": "AMAZON",
+    "more": "SCREEN_REMOTE",
+    **{color: color.upper() for color in ("red", "green", "yellow", "blue")},
+    **{str(i): str(i) for i in range(10)},
+}
 
 
 @dataclass(frozen=True)
 class Reading:
     model: str | None
     power: str | None
+    on: bool | None
     app_id: str | None = None
     app_title: str | None = None
     input_id: str | None = None
@@ -24,92 +42,110 @@ class Reading:
     sound_output: str | None = None
 
 
-def snapshot(tv: WebOsClient) -> Reading:
-    """Use the TV's input table. An app ID by itself doesn't identify a port."""
-    state = tv.tv_state
-    model = tv.tv_info.system.get("modelName")
-    power = state.power_state.get("state")
-    if not state.is_on:
-        return Reading(model, power)  # Ignore retained input details on standby.
-    app_id = state.current_app_id
-    app = state.apps.get(app_id, {})
-    port = state.inputs.get(app_id, {})
-    return Reading(model, power, app_id, app.get("title"), port.get("id"),
-                   port.get("label"), state.sound_output)
+@dataclass(frozen=True)
+class Pairing:
+    reading: Reading
+    client_key: str = field(repr=False)
+
+
+@dataclass(frozen=True)
+class PictureReport:
+    source: dict[str, str | None]
+    settings: dict
+
+
+class PictureError(Exception):
+    """An invalid request or a change that makes a picture reading unusable."""
+
+
+class Session:
+    """Read local subscription state and send explicit requests to one TV."""
+
+    def __init__(self, tv: WebOsClient):
+        self._tv = tv
+
+    @property
+    def connected(self) -> bool:
+        return self._tv.is_connected()
+
+    def snapshot(self) -> Reading:
+        """Match the foreground app to the input table. Ignore retained inputs in standby."""
+        state = self._tv.tv_state
+        model = self._tv.tv_info.system.get("modelName")
+        power = state.power_state.get("state")
+        if not state.is_on:
+            return Reading(model, power, False if power else None)
+        app_id = state.current_app_id
+        app = state.apps.get(app_id, {})
+        port = state.inputs.get(app_id, {})
+        return Reading(
+            model,
+            power,
+            True,
+            app_id,
+            app.get("title"),
+            port.get("id"),
+            port.get("label"),
+            state.sound_output,
+        )
+
+    @property
+    def available_keys(self):
+        return tuple(_KEYS) if self.connected and self._tv.tv_state.is_on else ()
+
+    async def press(self, key: str) -> bool:
+        """True means submitted once. Never wake, reconnect or replay a key."""
+        button = _KEYS.get(key)
+        if not button or not self.connected or not self._tv.tv_state.is_on:
+            return False
+        async with asyncio.timeout(4):
+            await self._tv.button(button)
+        return True
+
+    def _picture_source(self) -> dict[str, str | None]:
+        if not self.connected or not self._tv.tv_state.is_on or not self._tv.tv_state.is_screen_on:
+            raise PictureError("Turn on the LG and wait for a live input or app.")
+        view = self.snapshot()
+        if not (view.input_id or view.app_id):
+            raise PictureError("Wait for the LG to report a source before taking a reading.")
+        return {"model": view.model, "input": view.input_id, "app": view.app_id, "sound": view.sound_output}
+
+    async def picture(self, group: str) -> PictureReport:
+        """Only accept settings from the same active source before and after the read."""
+        if not isinstance(group, str) or group not in picture.GROUPS:
+            raise PictureError("Choose a picture setting group.")
+        source = self._picture_source()
+        settings = await picture.read(self._tv, group)
+        if self._picture_source() != source:
+            raise PictureError("The LG source changed during this reading. Check the input and try again.")
+        return PictureReport(source, settings)
 
 
 @asynccontextmanager
-async def session(host: str, client_key: str | None):
-    """One direct connection. Only explicit pairing supplies a null key."""
-    tv = WebOsClient(host, client_key)
+async def _connection(host: str, key: str | None) -> AsyncIterator[WebOsClient]:
+    tv = WebOsClient(host, key)
     try:
-        async with asyncio.timeout(150 if client_key is None else 12):
+        async with asyncio.timeout(150 if key is None else 12):
             if not await tv.connect():
                 raise WebOsTvConnectionError("Connection stopped")
         yield tv
     finally:
+        # The library shares a background connection task even if connect() was cancelled.
         await tv.disconnect()
 
 
-async def pair(host: str, path: Path) -> None:
-    async with session(host, None) as tv:
+async def pair(host: str) -> Pairing:
+    """Request TV approval once. Return the proposed key and reading without saving either."""
+    async with _connection(host, None) as tv:
         if not tv.client_key:
             raise WebOsTvPairError("No client key")
-        data = {"host": host, "client_key": tv.client_key}
-        temporary = path.with_suffix(".json.tmp")
-        temporary.write_text(json.dumps(data), encoding="utf-8")
-        temporary.replace(path)
+        return Pairing(Session(tv).snapshot(), tv.client_key)
 
 
-async def observe(path: Path, watch: bool) -> None:
-    if not path.exists():
-        raise ValueError("No TV paired. Run lg_tv.py pair HOST first.")
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or not all(
-        isinstance(data.get(k), str) and data[k].strip() for k in ("host", "client_key")
-    ):
-        raise ValueError("Invalid TV pairing file. Run lg_tv.py pair HOST again.")
-
-    async with session(data["host"], data["client_key"]) as tv:
-        # The library subscribes on connect. Only sample its local state here.
-        last = None
-        while tv.is_connected():
-            reading = snapshot(tv)
-            if reading != last:
-                print(json.dumps(asdict(reading)), flush=True)
-                last = reading
-            if not watch:
-                return
-            await asyncio.sleep(0.25)
-        raise WebOsTvConnectionError("Connection closed")
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    actions = parser.add_subparsers(dest="action", required=True)
-    actions.add_parser("pair", help="Request approval on the TV").add_argument("host")
-    actions.add_parser("status", help="Read the paired TV once")
-    actions.add_parser("watch", help="Show source changes until Ctrl+C or disconnect")
-    args = parser.parse_args()
-    try:
-        if args.action == "pair":
-            print("Accept the pairing request on the TV.", file=sys.stderr)
-            asyncio.run(pair(args.host, PAIRING))
-            print("TV paired. Run lg_tv.py status to read it.")
-        else:
-            asyncio.run(observe(PAIRING, args.action == "watch"))
-        return 0
-    except KeyboardInterrupt:
-        return 130
-    except WebOsTvPairError:
-        message = "Pairing rejected or expired. Run lg_tv.py pair HOST to try again."
-    except (TimeoutError, WebOsTvConnectionError):
-        message = "TV connection unavailable. Power is unknown."
-    except (OSError, ValueError) as error:
-        message = str(error)
-    print(message, file=sys.stderr)
-    return 1
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+@asynccontextmanager
+async def session(host: str, client_key: str) -> AsyncIterator[Session]:
+    """Open a saved connection. Only pair() may start a new registration."""
+    if not client_key or not client_key.strip():
+        raise ValueError("A saved TV key is required.")
+    async with _connection(host, client_key) as tv:
+        yield Session(tv)

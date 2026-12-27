@@ -1,0 +1,9 @@
+// Simulator only. Save as home_assistant.jsonc and use the test token entry.
+// Keys match room.jsonc roles. Leave an entity_id blank to unlink it.
+{
+  "origin": "https://192.0.2.163:8444",
+  "switches": {
+    "sub_a": { "entity_id": "switch.rack_left" },
+    "sub_b": { "entity_id": "switch.rack_right" }
+  }
+}

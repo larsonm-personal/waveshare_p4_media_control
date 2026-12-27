@@ -1,0 +1,22 @@
+[
+  {
+    "id": "disc", "label": "Blu-ray",
+    "receiver": "on", "tv": "on", "input": "Blu-ray", "after_route": ["audio_on"], "playback": "disc",
+    "audio": { "mode": "auto", "loudness": "on", "compression": "medium", "dynamic-volume": "off" }
+  },
+  {
+    "id": "shield", "label": "Shield",
+    "receiver": "on", "tv": "on", "input": "Media Player", "after_route": ["audio_on"], "playback": "shield",
+    "audio": { "mode": "auto", "compression": "off", "dynamic-volume": "off" }
+  },
+  {
+    "id": "roku", "label": "Roku",
+    "receiver": "on", "tv": "on", "input": "CBL/SAT", "after_route": ["audio_on"], "playback": "roku",
+    "audio": { "mode": "auto", "compression": "low", "dynamic-eq": "on", "dynamic-volume": "light" }
+  },
+  {
+    "id": "phone", "label": "Phone",
+    "receiver": "on", "tv": "off", "input": "Bluetooth", "after_route": ["audio_on"], "playback": "phone",
+    "audio": { "mode": "stereo", "dynamic-volume": "off" }
+  }
+]

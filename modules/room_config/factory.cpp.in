@@ -1,0 +1,22 @@
+// CMake embeds only the public JSON files from src/defaults.
+#include <scene_config.h>
+#include <switch_config.h>
+#include <sstream>
+#include <nlohmann/json.hpp>
+
+namespace sim {
+const Json& factorySettings() {
+    static const Json settings = [] {
+        auto read = [](const char* text) {
+            std::istringstream input(text);
+            return switch_plan::readDocument(input);
+        };
+        Json doc = read(R"wheel(@room_json@)wheel");
+        doc["scenes"] = read(R"wheel(@scenes_json@)wheel");
+        doc["pages"] = read(R"wheel(@pages_json@)wheel");
+        doc["display"] = read(R"wheel(@display_json@)wheel");
+        return sceneSettings(doc); // Validate and keep only wheel settings.
+    }();
+    return settings;
+}
+} // namespace sim

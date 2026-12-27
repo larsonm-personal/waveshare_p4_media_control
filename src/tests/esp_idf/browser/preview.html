@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>Media puck | P4 emulator</title>
+        <style>
+            @@STYLES@@
+        </style>
+    </head>
+    <body>
+        <div class="shell">
+            <header>
+                <h1>
+                    <span class="mark"></span>
+                    Media puck
+                </h1>
+                <span class="state" id="status" role="status">Booting P4</span>
+            </header>
+            <main>
+                <div class="bench">
+                    <div id="dial">
+                        <div id="rim"></div>
+                        <canvas
+                            id="screen"
+                            width="466"
+                            height="466"
+                            tabindex="0"
+                            aria-label="Touch the dial or use the arrow keys and space bar"
+                        ></canvas>
+                    </div>
+                </div>
+                <aside>
+                    <div class="tag" id="tag">ESP32-P4 / LVGL</div>
+                    <h2 id="title">Starting...</h2>
+                    <p id="subtitle">Loading the firmware locally</p>
+                    <hr />
+                    @@PANEL@@
+                    <div class="pair">
+                        <button type="button" id="blank">
+                            <svg viewBox="0 0 24 24">
+                                <path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z" />
+                            </svg>
+                            <span id="power">Screen off</span>
+                        </button>
+                        <button type="button" id="reset">
+                            <svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7" /></svg>
+                            Restart
+                        </button>
+                    </div>
+                    <hr />
+                    <small id="hint">Try the dial</small>
+                    <p id="guide">Waiting for the first screen.</p>
+                </aside>
+            </main>
+            <section id="activity" aria-label="Output log" hidden>
+                <div class="row">
+                    <h3>Output log</h3>
+                    <label>
+                        Switch
+                        <select id="testSwitch" disabled></select>
+                    </label>
+                    <label>
+                        Mode
+                        <select id="testMode" disabled>
+                            <option value="normal">Normal</option>
+                            <option value="slow">Slow</option>
+                            <option value="lost">Lost</option>
+                            <option value="stale">Stale</option>
+                            <option value="stuck" selected>Stuck on</option>
+                        </select>
+                    </label>
+                    <button
+                        type="button"
+                        id="retryTest"
+                        title="Run a scene on a copy of the simulated room"
+                        disabled
+                    >
+                        Test retries
+                    </button>
+                    <button type="button" id="clearLog">Clear</button>
+                </div>
+                <pre id="events" role="log" tabindex="0" aria-label="Device output, newest last"></pre>
+            </section>
+            <footer>
+                <span>466 x 466 | RGB565 | Sample data</span>
+                <button type="button" id="about">About &amp; licenses</button>
+            </footer>
+        </div>
+        <dialog id="info" aria-labelledby="infoTitle">
+            <div class="row">
+                <strong id="infoTitle">About this emulator</strong>
+                <button type="button" id="close">Close</button>
+            </div>
+            <p>
+                The ESP32-P4 firmware renders this dial with LVGL. The browser sends touch coordinates, knob
+                steps and clock ticks to ESP-EMU and displays the chip's pixels. Choose another scene during a
+                transition to replace it. All equipment readings are samples. Everything runs locally. The
+                emulator never contacts your equipment.
+            </p>
+            <p>
+                Use the up and down arrows to turn the dial. Space taps the center. Press Screen off to try a
+                wake tap. Restart reloads the firmware and resets the samples.
+            </p>
+            <p id="testHelp" hidden>
+                Test retries runs a scene on a separate copy of the room. Slow takes two seconds to respond.
+                Lost stops reporting immediately. Stale freezes the last reading until it expires. Stuck on
+                ignores off requests. The current scene is unchanged.
+            </p>
+            <details>
+                <summary>Dependencies and licenses</summary>
+                <pre>@@NOTICES@@</pre>
+            </details>
+        </dialog>
+        <script id="engine" type="application/octet-stream">
+            @@ENGINE@@
+        </script>
+        <script id="wasm" type="application/octet-stream">
+            @@WASM@@
+        </script>
+        <script id="firmware" type="application/octet-stream">
+            @@FIRMWARE@@
+        </script>
+        <script>
+            @@CLIENT@@
+        </script>
+    </body>
+</html>

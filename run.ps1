@@ -1,7 +1,40 @@
 [CmdletBinding()]
-param([switch]$Test, [switch]$TestAll, [switch]$Observe, [switch]$Denon, [switch]$DenonDemo)
-if (([int]$Test.IsPresent + [int]$TestAll.IsPresent + [int]$Observe.IsPresent + [int]$Denon.IsPresent + [int]$DenonDemo.IsPresent) -gt 1) {
-    throw 'Choose a single mode with -Test, -TestAll, -Observe, -Denon or -DenonDemo.'
+param([switch]$Test, [switch]$TestAll, [switch]$Observe, [switch]$Denon, [switch]$DenonDemo, [switch]$HidDemo,
+      [switch]$Firmware, [switch]$LiveRoom, [switch]$DenonLoopback, [switch]$DenonStepDemo, [switch]$Ota)
+$modes = @($Test, $TestAll, $Observe, $Denon, $DenonDemo, $Firmware)
+if (-not $Firmware) { $modes += @($HidDemo, $DenonStepDemo) }
+if (@($modes | Where-Object { $_.IsPresent }).Count -gt 1) {
+    throw 'Choose a single mode with -Test, -TestAll, -Observe, -Denon, -DenonDemo, -HidDemo, -DenonStepDemo or -Firmware.'
+}
+
+if ($Ota -and -not $Firmware) { throw 'Use -Firmware -Ota for the signed update simulator.' }
+if ($DenonLoopback -and -not $Firmware) {
+    throw 'Use -Firmware -DenonLoopback to test the receiver on the emulated board.'
+}
+if ($LiveRoom -and -not $Firmware) { throw 'Use -Firmware -LiveRoom for the emulated puck with real equipment.' }
+if ($Firmware) {
+    $variants = @($DenonLoopback, $HidDemo, $DenonStepDemo, $Ota, $LiveRoom) | Where-Object { $_.IsPresent }
+    if (@($variants).Count -gt 1) { throw 'Choose only one firmware demo.' }
+    if ($LiveRoom) {
+        if (-not (Test-Path -LiteralPath "$PSScriptRoot\hardware\build-live\board-merged.bin")) {
+            & "$PSScriptRoot\desktop\firmware\build.ps1" -LiveRoom
+        }
+        $python = "$PSScriptRoot\desktop\room_pc\.venv\Scripts\pythonw.exe"
+        $entry = "$PSScriptRoot\desktop\room_pc\server.py"
+        Start-Process -FilePath $python -ArgumentList ('-B "{0}"' -f $entry) -WorkingDirectory $PSScriptRoot -WindowStyle Hidden
+        return
+    }
+    $file = if ($Ota) { 'Media-puck-updates.html' }
+            elseif ($DenonStepDemo) { 'Media-puck-step.html' }
+            elseif ($HidDemo) { 'Media-puck-hid.html' }
+            elseif ($DenonLoopback) { 'Media-puck-denon.html' }
+            else { 'Media-puck-board.html' }
+    $bundle = Join-Path $PSScriptRoot "build\$file"
+    if (-not (Test-Path -LiteralPath $bundle)) {
+        & "$PSScriptRoot\desktop\firmware\build.ps1" -DenonLoopback:$DenonLoopback -HidDemo:$HidDemo -DenonStepDemo:$DenonStepDemo -Ota:$Ota
+    }
+    Start-Process -FilePath $bundle
+    return
 }
 
 function Confirm-ClientTests([string]$CTest) {
@@ -14,8 +47,18 @@ function Confirm-ClientTests([string]$CTest) {
         lg_webos = 'lg_webos'
         android_tv = 'android_tv'
         cast_status = 'cast_status'
+        heos = 'heos'
+        ha_client = 'ha_client'
+        panasonic_bluray = 'panasonic_bluray'
     }
-    foreach ($name in @('scene_settings', 'scene_preview', 'denon_http', 'local_ha') + @($clients.Keys)) {
+    $required = @(
+        'room_pc', 'scene_settings', 'scene_preview', 'switch_preview', 'switch_settings', 'switch_links',
+        'cast_display', 'disc_display', 'heos_display', 'tv_display',
+        'denon_http', 'denon_step', 'local_ha', 'local_ha_switches', 'local_scene_shutdown', 'ir_finder',
+        'closet_ir_catalog', 'closet_ir_review', 'closet_ir_match', 'closet_ir_trial',
+        'closet_ir_pack', 'closet_ir_pack_lookup', 'ir_home'
+    )
+    foreach ($name in $required + @($clients.Keys)) {
         $test = $tests | Where-Object { $_.name -eq $name }
         if (-not $test) {
             throw "Missing test $name. See the full test setup in README.md and reconfigure."
@@ -23,7 +66,7 @@ function Confirm-ClientTests([string]$CTest) {
         if ($clients.Contains($name)) {
             $module = $clients[$name]
             $python = $test.command[0]
-            & $python -B .\tests\check_client.py "modules\$module"
+            & $python -B .\third_party\python\check_client.py "modules\$module"
             if ($LASTEXITCODE) { throw "Check modules\$module\requirements.txt for $python." }
         }
     }
@@ -56,6 +99,10 @@ try {
         if ($TestAll) { Confirm-ClientTests $ctest }
         & $ctest --test-dir build -C Release --output-on-failure
         if ($LASTEXITCODE) { throw 'Tests failed.' }
+    } elseif ($HidDemo) {
+        & .\build\Release\puck.exe --hid-demo
+    } elseif ($DenonStepDemo) {
+        & .\build\Release\puck.exe --denon-step-demo
     } elseif ($DenonDemo) {
         & .\build\Release\puck.exe --denon-demo
     } elseif ($Denon) {

@@ -1,0 +1,28 @@
+<fieldset id="hid" disabled>
+    <legend class="visuallyHidden">Simulated Bluetooth devices</legend>
+    <div id="hidState" role="status">
+        <strong id="peerStatus">Simulated peers</strong>
+        <span id="peerNote">Waiting for the puck</span>
+    </div>
+    <div id="requests" role="group" aria-label="Player pairing" hidden>
+        <button type="button" data-event="match">Choose puck</button>
+        <button type="button" data-event="wrong">Wrong code</button>
+    </div>
+    <output id="peerCode" hidden></output>
+    <div id="reports" role="group" aria-label="Test a clicker button" hidden>
+        <button type="button" data-event="play">Play / Pause</button>
+        <button type="button" data-event="next">Next</button>
+        <button type="button" data-event="prev">Previous</button>
+        <button type="button" data-event="volume">Volume +</button>
+    </div>
+    <div id="links" role="group" aria-label="Peer and network events" hidden>
+        <button type="button" data-event="tap">Clicker tap</button>
+        <button type="button" data-event="hold">Hold key</button>
+        <button type="button" data-event="clicker">Drop clicker</button>
+        <button type="button" data-event="player">Drop player</button>
+        <button type="button" data-event="lan">Drop LAN</button>
+        <button type="button" data-event="receiver">Drop Denon</button>
+        <button type="button" data-event="handheld">Next receiver input</button>
+        <button type="button" data-event="keypad">Open keypad</button>
+    </div>
+</fieldset>

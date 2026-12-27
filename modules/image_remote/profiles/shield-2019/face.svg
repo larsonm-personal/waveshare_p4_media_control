@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="2270" viewBox="0 0 480 2270">
+  <title>NVIDIA Shield TV | 2019 - illustrated layout</title>
+  <defs>
+    <linearGradient id="body"><stop stop-color="#101217"/><stop offset=".025" stop-color="#494e53"/><stop offset=".06" stop-color="#212326"/><stop offset=".36" stop-color="#212326"/><stop offset=".93" stop-color="#16191e"/><stop offset=".97" stop-color="#34393f"/><stop offset="1" stop-color="#0a0c10"/></linearGradient>
+    <linearGradient id="cap" x2="0" y2="1"><stop stop-color="#454a51"/><stop offset=".16" stop-color="#30343a"/><stop offset="1" stop-color="#171a20"/></linearGradient>
+    <linearGradient id="dark" x2="0" y2="1"><stop stop-color="#313539"/><stop offset=".5" stop-color="#1a1d21"/><stop offset="1" stop-color="#101216"/></linearGradient>
+    <linearGradient id="bright" x2="0" y2="1"><stop stop-color="#fcfcfc"/><stop offset="1" stop-color="#bcc3c5"/></linearGradient>
+    <linearGradient id="red" x2="0" y2="1"><stop stop-color="#f05750"/><stop offset="1" stop-color="#9e161f"/></linearGradient>
+    <style>text {font-family:Arial,sans-serif;text-anchor:middle;font-weight:bold} polygon {stroke:#080a0c;stroke-width:4;stroke-linejoin:round}</style>
+  </defs>
+  <path d="M25 6H455Q474 6 474 25V2245Q474 2264 455 2264H25Q6 2264 6 2245V25Q6 6 25 6Z" fill="url(#body)" stroke="#07090b" stroke-width="6"/>
+  <rect x="217" y="70" width="46" height="18" rx="9" fill="#090a0c" stroke="#3e4346" stroke-width="3"/>
+  <polygon id="key-power" points="136,162 159,166 179,176 195,192 205,212 209,235 205,258 195,278 179,294 159,304 136,308 113,304 93,294 77,278 67,258 63,235 67,212 77,192 93,176 113,166" fill="url(#dark)"/>
+  <path d="M0 -19V-3 M-10 -13A17 17 0 1 0 10 -13" transform="translate(136 235) rotate(0) scale(1.583)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polygon id="key-menu" points="344,162 367,166 387,176 403,192 413,212 417,235 413,258 403,278 387,294 367,304 344,308 321,304 301,294 285,278 275,258 271,235 275,212 285,192 301,176 321,166" fill="url(#dark)"/>
+  <path d="M-14 -10H14M-14 0H14M-14 10H14" transform="translate(344 235) rotate(0) scale(1.625)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="240" cy="523" r="202" stroke="#464b51" stroke-width="2" fill="#0d1014"/>
+  <polygon id="key-up" points="106,379 129,360 154,346 182,335 211,328 240,326 269,328 298,335 326,346 351,360 374,379 312,446 299,436 286,428 271,423 256,419 240,418 224,419 209,423 194,428 181,436 168,446" fill="url(#dark)"/>
+  <polygon id="key-right" points="384,389 403,412 417,437 428,465 435,494 437,523 435,552 428,581 417,609 403,634 384,657 317,595 327,582 335,569 340,554 344,539 345,523 344,507 340,492 335,477 327,464 317,451" fill="url(#dark)"/>
+  <polygon id="key-down" points="374,667 351,686 326,700 298,711 269,718 240,720 211,718 182,711 154,700 129,686 106,667 168,600 181,610 194,618 209,623 224,627 240,628 256,627 271,623 286,618 299,610 312,600" fill="url(#dark)"/>
+  <polygon id="key-left" points="96,657 77,634 63,609 52,581 45,552 43,523 45,494 52,465 63,437 77,412 96,389 163,451 153,464 145,477 140,492 136,507 135,523 136,539 140,554 145,569 153,582 163,595" fill="url(#dark)"/>
+  <polygon id="key-select" points="240,428 270,432 296,446 317,467 331,493 336,523 331,553 317,579 296,600 270,614 240,618 210,614 184,600 163,579 149,553 144,523 149,493 163,467 184,446 210,432" fill="url(#cap)"/>
+  <polygon id="key-back" points="136,739 159,743 179,753 195,769 205,789 209,812 205,835 195,855 179,871 159,881 136,885 113,881 93,871 77,855 67,835 63,812 67,789 77,769 93,753 113,743" fill="url(#dark)"/>
+  <path d="M0 -13L16 12H-16Z" transform="translate(136 812) rotate(270) scale(1.583)" fill="#f7f9fb"/>
+  <polygon id="key-home" points="344,739 367,743 387,753 403,769 413,789 417,812 413,835 403,855 387,871 367,881 344,885 321,881 301,871 285,855 275,835 271,812 275,789 285,769 301,753 321,743" fill="url(#dark)"/>
+  <path d="M-14 0A14 14 0 1 1 14 0A14 14 0 1 1 -14 0" transform="translate(344 812) rotate(0) scale(1.583)" fill="#f7f9fb"/>
+  <polygon id="key-forward" points="136,911 159,915 179,925 195,941 205,961 209,984 205,1007 195,1027 179,1043 159,1053 136,1057 113,1053 93,1043 77,1027 67,1007 63,984 67,961 77,941 93,925 113,915" fill="url(#dark)"/>
+  <path d="M-19 -13L0 0L-19 13ZM0 -13L19 0L0 13Z" transform="translate(136 984) rotate(0) scale(1.729)" fill="#f7f9fb"/>
+  <polygon id="key-voice" points="344,911 367,915 387,925 403,941 413,961 417,984 413,1007 403,1027 387,1043 367,1053 344,1057 321,1053 301,1043 285,1027 275,1007 271,984 275,961 285,941 301,925 321,915" fill="url(#dark)"/>
+  <path d="M-6 -4V-13A6 6 0 0 1 6 -13V-4A6 6 0 0 1 -6 -4M-14 -5A14 14 0 0 0 14 -5M0 9V19" transform="translate(344 984) rotate(0) scale(1.521)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polygon id="key-toggle" points="136,1083 159,1087 179,1097 195,1113 205,1133 209,1156 205,1179 195,1199 179,1215 159,1225 136,1229 113,1225 93,1215 77,1199 67,1179 63,1156 67,1133 77,1113 93,1097 113,1087" fill="url(#dark)"/>
+  <path d="M-19 -13L2 0L-19 13ZM5 -13H10V13H5ZM14 -13H19V13H14Z" transform="translate(136 1156) rotate(0) scale(1.750)" fill="#f7f9fb"/>
+  <polygon id="key-volume_up" points="344,1083 367,1087 387,1097 403,1113 413,1133 417,1156 413,1179 403,1199 387,1215 367,1225 344,1229 321,1225 301,1215 285,1199 275,1179 271,1156 275,1133 285,1113 301,1097 321,1087" fill="url(#dark)"/>
+  <path d="M-19 -7H-11L0 -16V16L-11 7H-19Z" transform="translate(344 1156) rotate(0) scale(1.667)" fill="#f7f9fb"/>
+  <path d="M7 -7Q13 0 7 7M14 -13Q24 0 14 13" transform="translate(344 1156) rotate(0) scale(1.667)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polygon id="key-rewind" points="136,1255 159,1259 179,1269 195,1285 205,1305 209,1328 205,1351 195,1371 179,1387 159,1397 136,1401 113,1397 93,1387 77,1371 67,1351 63,1328 67,1305 77,1285 93,1269 113,1259" fill="url(#dark)"/>
+  <path d="M-19 -13L0 0L-19 13ZM0 -13L19 0L0 13Z" transform="translate(136 1328) rotate(180) scale(1.729)" fill="#f7f9fb"/>
+  <polygon id="key-volume_down" points="344,1255 367,1259 387,1269 403,1285 413,1305 417,1328 413,1351 403,1371 387,1387 367,1397 344,1401 321,1397 301,1387 285,1371 275,1351 271,1328 275,1305 285,1285 301,1269 321,1259" fill="url(#dark)"/>
+  <path d="M-19 -7H-11L0 -16V16L-11 7H-19Z" transform="translate(344 1328) rotate(0) scale(1.667)" fill="#f7f9fb"/>
+  <path d="M7 -7Q13 0 7 7" transform="translate(344 1328) rotate(0) scale(1.667)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polygon id="key-netflix" points="346,1428 368,1432 388,1442 403,1458 414,1478 417,1500 414,1522 403,1542 388,1558 368,1568 346,1572 134,1572 112,1568 92,1558 77,1542 66,1522 63,1500 66,1478 77,1458 92,1442 112,1432 134,1428" fill="url(#dark)"/>
+  <text x="240" y="1520" fill="#dd3234" font-size="57">NETFLIX</text>
+  <text x="240" y="2024" fill="#c0c6ca" font-size="40" letter-spacing="4">SHIELD</text>
+  <text x="240" y="2071" fill="#959ca5" font-size="19" letter-spacing="2">2019</text>
+  </svg>

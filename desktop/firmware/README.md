@@ -1,0 +1,575 @@
+# Waveshare firmware simulator
+
+For **real equipment**, use [Media Puck](../room_pc/README.md) or `.\run.ps1 -Firmware -LiveRoom`. Build it with `.\desktop\firmware\build.ps1 -LiveRoom`. It runs one emulated P4 with the host providing the network and storage adapters.
+
+## Offline room
+
+Open `build\Media-puck-board.html` in Edge or Chrome, or run `.\run.ps1 -Firmware` from the repository root. The [ESP-EMU 1.5.0](https://github.com/espressif/esp-emulator/releases/tag/v1.5.0) engine, board model and firmware travel together in one offline file. An existing file opens without a compiler, server or attached device. The launcher builds it only when missing.
+
+## Try it
+
+1. Wait for **Running offline**. Watch the remaining time count down, then tap the middle to pause the sample movie. Scroll over the screen, drag the rim, press Up or Down, or click - and +. Watch the direction pin and pulse count. **Equipment** shows the command and the subsequent receiver report.
+2. Choose **Scenes > Phone**. Tap the center and then the right side quickly. The phone stays paused and the next sample title appears. Choose **Scenes > Roku** and check that the video format replaces the title. Turn the knob in Scenes to return to Home and see the new volume.
+3. Tap **Scenes > Settings** at the bottom twice. Drag up three rows or turn nine steps counterclockwise and tap **Switches > Plug A**. Tap **Link outlet > #2 Media rack > Confirm link**. Tap the linked outlet to select a different one or choose **Unlink outlet** and confirm. Turn two more steps and tap **Shield** to see the required action and delay. Tap **Back** three times. Settings should still be scrolled and **Equipment** should have no new commands. Drag the list back to the top. Demo outlet links last for this boot.
+4. Return to Scenes. Try **All off** and select **Roku** during the delay. The scene worker changes its goal. Open **Serial** for the boot and UART logs. Draft downloads stay out of both logs. Each log retains 200 lines.
+5. **Pause** on the board monitor freezes the processor. Queue a tap or turn, then use **+125 ms** to advance the chip or **Resume** to continue. **Restart** reboots the P4 with its current flash contents. Board time, equipment timestamps, screen idle and playback advance together. A slow computer can take longer than one second to run one second of board time.
+6. The screen blanks after a minute without input. For a quicker test, change **Settings > Screen off** to **15 s**. Return to Home. A tap on the dark screen only wakes it. A turn wakes it and applies the adjustment once the receiver reports its volume. The monitor displays a wake hint when the panel sends a black frame.
+
+For a [quiet Shield trial](../../docs/switch-subscenes.md#try-a-scene-draft), select **New scene > Shield** in Switches. Remove **Audio on** from **After route** and add **Audio off** to **Before**. Leave the editor and use **Resume draft** to check the changes. Open **Review draft**.
+
+- **Save draft JSON** sends one [scene object](../../docs/switch-subscenes.md#save-a-scene-object) to the monitor. Click **Download draft JSON** under the dial before restarting. The link holds the last export until you save again, restart or reload. Saving leaves all four tiles alone.
+- **Try draft** runs it. Only the trial adds commands to **Equipment**. Restart clears the draft.
+
+The room is simulated in firmware. The board keeps running with a blank screen. Physical sleep and wake sources still need testing on the puck. The missing radio coprocessor causes SDIO retries and a wireless timeout in Serial. The UI continues to run. This mode has no live equipment connections. Use the [native Windows app](../README.md) for local settings, IR browsing and the separate live readers. The [RAM test image](../../src/tests/esp_idf/README.md) also provides deterministic replay and isolated retry trials.
+
+## Boot history
+
+Open **Boots** in any board simulator. The newest of the last 12 boots is at the top. Each entry follows the ROM reset report through the bootloader and app startup. Hover for the ROM boot mode. A signed app adds its slot, build ID and confirmation result when it reaches the local checks. Use **Serial** for the underlying messages. **Clear** affects only the selected log.
+
+| Action | What to check |
+| --- | --- |
+| **Restart** | The emulator requests a software system reset (`SW_SYS_RESET`). An app requesting its own restart can report `SW_CPU_RESET`. |
+| **Power cycle** | The board model drives EN low and releases it. The ROM reports `POWERON`. Try pausing the board, queuing a turn, then cycling power. The new boot starts with zero pulses. |
+| Reload the browser tab | Start again with the embedded flash image and an empty history. |
+
+Both reset controls preserve the current virtual flash and discard queued input. EN models a chip reset. It does not reproduce a falling supply voltage, battery behavior or a partly programmed flash cell. The standard room demo resets its equipment as well. The signed simulator keeps the equipment state as described below.
+
+## Restart during shutdown
+
+Run `.\run.ps1 -Firmware -Ota` and choose **Open dial**. The same [room controls](monitor/room.js) appear after you stop live screen sharing. To get back to setup, choose **Restart**.
+
+1. Select **Switch test > Plug B > Stuck on > Apply**. Click **Remote -2 dB**.
+2. On the dial, tap **Scenes > All off**. Wait for Plug A to read Off while Plug B stays On. Click **Power cycle** while the puck is still waiting.
+3. Choose **Open dial**. The two plug readings and changed volume should return. The puck has no shutdown to retry. In **Equipment** check that no standby command appears.
+4. Set Plug B to **Normal** and click **Apply**. Choose **Scenes > Shield**. Only Plug A needs turning on. Reload the browser tab to reset the whole trial.
+
+The [firmware fixture](../../tests/board/equipment/room_memory.cpp) sends only changed equipment records over the simulated UART. The [host](emulator/room_memory.mjs) keeps the last complete record in memory across a software reset or EN pulse. It supplies the record before the next initial poll. The [same C++ mock](../../modules/room_sim/mock_equipment.cpp) owns device behavior. Settings and approved edits stay in virtual flash.
+
+The record covers receiver and TV power, receiver input, actual volume and mute, audio settings, HDMI-CEC behavior and switch states and faults by role ID. The configured initial scene seeds a fresh room. A restart leaves these devices as observed, even after a change to the wheel. Player clocks and network tests restart. Unfinished device writes, pending turns, cached readings, scene requests, retry counters and approvals are discarded. This is a snapshot between boots. It does not advance a player or complete a delayed device write while the P4 is down.
+
+## Try network failures
+
+In the signed simulator use **Open dial** for the room tests and **LAN admin** for the address tests. Times below use the emulated P4 clock.
+
+| Try | What to watch |
+| --- | --- |
+| **Rejoin in 3 s** | The puck loses its address. Open Scenes or Settings during the delay. Readings go to Unknown. **Remote -2 dB** still changes the receiver. The next turn after reconnection starts from the fresh level. |
+| **Disconnect HA** | Switch readings become Unknown while direct volume still works. Try **All off** with the default room. The receiver waits for fresh outlet confirmations. Choose **Restore HA** during the wait or retry after timeout. |
+| **Network test > Lose IP address** while sharing | The P4 closes HTTPS and returns to the local dial. Use **Rejoin in 3 s**. Rejoining leaves Webmin closed. |
+| **Network test > Change subnet** | The station moves from `192.0.2.161/27` to `192.0.2.65/27` on the same SSID. Access closes. Reopening LAN admin locally starts another trial on the configured test network. |
+
+The ESP-EMU 1.5.0 package includes `www/sdio-bridge.js`. It relays SDIO commands and replies, interrupts and a reset pin between two emulators. Its `hosted-demo.html` pairs a P4 ESP-Hosted host with a C5 running companion firmware. This board build uses `esp-extconn` on SDIO slot 1 with enable GPIO 54. The simulator package supplies no matching Waveshare companion image. The [station fixture](../../tests/board/peripherals/station.cpp) substitutes the station interface, SSID and IPv4 lease at the existing Webmin boundary. HTTPS still runs on loopback. Room tests use the in-firmware receiver and switch models. Real association, DHCP, BLE coexistence and recovery timing need board measurements.
+
+## Wake the display
+
+In the signed simulator choose **Open dial**, tap the middle to pause and wait for the screen to go black. The default is 60 seconds. For a shorter test, set `dark_after_seconds` to `5` in [USB drive > Edit settings > display.jsonc](#usb-wheel-settings) before opening the dial.
+
+- Click **PWR** beside the dial. Playback stays paused. Pressing PWR while lit resets the idle timer. **Power cycle** reboots the puck.
+- Let the display blank again. Tap the middle once. The screen wakes and stays paused.
+- While dark, click **Remote -2 dB**, then turn down one step. In **Equipment**, look for a fresh Denon reading followed by a single 0.5 dB adjustment.
+- Setup and update screens stay lit. The [wake test](tests/updates/check_wake.mjs) injects PWR during a USB transfer and checks that the offer still requires a decision.
+
+The simulator draws a black frame and keeps the P4 running. In an isolated ESP-IDF 6.1 probe on ESP-EMU 1.5.0, the awake P4 read GPIO 2 correctly. With a 150 ms timer and low-level GPIO wake enabled, `esp_light_sleep_start()` never returned. Leaving the pin high or pulling it low after 50 ms both produced an MWDT1 reset after about 0.9 s. [Board trials](../../docs/backlog.md#physical-puck) still need to establish sleep modes, power use and wake latency.
+
+## USB wheel settings
+
+Run `.\run.ps1 -Firmware -Ota` or open `build\Media-puck-updates.html`. The P4 prepares one FAT drive. It reads each file back from the volume for the simulator editor. The editable copies show the current configuration, including display choices saved on the dial. The read-only wheel templates come from the [factory wheel](../../src/defaults/README.md). The Home Assistant template follows your current switch roles.
+
+| Editable file | Read-only template | What to change |
+| --- | --- | --- |
+| `display.jsonc` | `display.template.jsonc` | Timers, playback clock, visibility and the dial and webmin theme |
+| `pages/<name>.jsonc` | `pages/<name>.template.jsonc` | [Button actions](../../modules/page_config/README.md), scene tiles, Settings sections and menus |
+| `pages/setup/<name>.jsonc` | `pages/setup/<name>.template.jsonc` | [Local setup buttons](../../src/defaults/README.md#maintenance-buttons), including review and recovery |
+| `scenes.jsonc` | `scenes.template.jsonc` | Scene order, labels, playback, routing and sound |
+| `room.jsonc` | `room.template.jsonc` | Startup scene, simulated volume limits, retries, switch groups and delays |
+| `home_assistant.jsonc` | `home_assistant.template.jsonc` | [Home Assistant](#enroll-home-assistant) HTTPS server and switch assignments, with a separate token entry |
+
+1. Tap **USB drive** on the puck, then **Edit settings** on the virtual PC. Pick a file. For an easy first change, set `accent` in `display.jsonc` to `"#FFB566"`.
+2. Edit directly or choose **View template > Copy to live file**. The copy replaces that file's draft. Edit it further or save it unchanged to restore that file. **Open .jsonc...** loads a local copy into the selected live draft. **Download** saves the currently displayed text to your PC.
+3. Switch between files to make related edits together. [Home](../../src/defaults/README.md#edit-one-page) is `pages/home.jsonc`. Edit `pages/scenes.jsonc` for the picker layout. Save Home Assistant separately. For example, when renaming the initial scene's ID, update both `scenes.jsonc` and `demo.initial_scene` in `room.jsonc`.
+4. Choose **Save files > Eject drive**. Check the changed groups on the dial. **Apply** saves one validated wheel in private flash and restarts the P4. **Cancel**, a rejected edit or a restart before approval keeps the old wheel. A comment-only edit needs no approval.
+5. Reopen the drive to check the saved values or choose **Open dial**. **Restart** retains virtual flash. Reloading the browser tab creates a fresh board. A confirmed **Restore defaults** on the dial clears the wheel and setup layouts and leaves Wi-Fi alone.
+
+Use UTF-8 JSON with `//` or `/* ... */` comments and no trailing commas. Each file can occupy up to 8 KiB. The compact wheel, including customized setup pages, must fit in 16 KiB. The next connection regenerates the files from active and factory values, with standard comments and formatting. Use **Download** to keep custom notes or save a draft before ejecting. A missing or damaged template is repaired at the next handoff. Home Assistant assignments appear only in the account file. The portable wheel files exclude assignments, credentials and personal IR captures.
+
+The [file adapter](../../modules/wheel_files/wheel_files.cpp) uses the existing wheel, page, theme and switch validators. The [P4 store](../../hardware/main/storage/wheel_store.cpp) also reads display preferences from earlier builds. A USB save captures the complete public configuration, so later firmware defaults stay available through the templates. The [drive fixture](../../hardware/main/usb/wheel_drive.cpp) uses ESP-IDF FatFs with a simulated USB host. Explorer and a physical cable still need a board test.
+
+## USB Wi-Fi setup
+
+Run `.\run.ps1 -Firmware -Ota` or open `build\Media-puck-updates.html`. Use made-up credentials in the simulator. It runs real P4 code with a virtual USB host and no radio.
+
+1. Tap **USB drive** on the dial. The same 8 MiB volume holds `wifi_password_entry.json` and accepts firmware images.
+2. Click **Edit Wi-Fi** on the virtual PC. Enter a test network and password in the blank JSON, choose **Fill sample** or use **Open .json...** to load a test copy. **Download blank** saves the empty [template](../../modules/wifi_settings/wifi_password_entry.template.json) to your PC.
+3. Choose **Save file**, then **Eject drive**. The P4 reads that named file and replaces its contents with the blank template. Compare the proposed network name on the dial. **Save Wi-Fi** stores the [encrypted password](../../modules/wifi_settings/README.md#saved-settings) in private storage. **Cancel** keeps the previous network.
+4. Use **Restart** to check the saved configuration. The Activity log shows `OTA WiFi restored` when the puck can unlock it. Open **USB drive > Edit Wi-Fi** again to check the empty fields. Reloading the browser tab creates a fresh virtual puck.
+
+An untouched template leaves Wi-Fi alone. A Wi-Fi edit takes priority over any `.bin` left on the drive. For a firmware update, use **USB drive** again and copy the app. The simulator reads only `wifi_password_entry.json` for Wi-Fi. It never changes the source file selected on your PC.
+
+The test administrator trusts `Puck test network`. Importing a different name closes that route until you restore the [sample](../../wifi.example.json). The radio and the PC cable are simulated. Saving a file cannot verify that a real access point would accept its password.
+
+## Signed firmware updates
+
+The [setup and review buttons](../../src/defaults/README.md#maintenance-buttons) are built into this firmware. The [settings check](tests/updates/check_settings.mjs) damages a page record in virtual flash, boots into setup and reapplies the public settings over USB. The [update check](tests/updates/check_ota.mjs) exercises local review, including a tap at the install position while viewing details.
+
+Open `build\Media-puck-updates.html` or run `.\run.ps1 -Firmware -Ota`. The signed P4 application boots from `ota_0` at 1.0.0. The simulator includes four signed apps. Keep these files off physical boards.
+
+1. Tap **USB tool** on the dial. On the virtual PC select **Rebuild 1.0.0** and press **Send file**. Both sides show 1.0.0 with different build IDs. Sending **Trial 1.0.0** to this fresh board produces **Already installed**.
+2. Check the proposed build time, channel and summary. Turn clockwise or tap **Details** for the file size, SHA-256 and compatibility information. Turn back or press **Back**. Try **Trial 9999.9999.9999** to check the longest version on the round display.
+3. Choose **Cancel** or **Verify & install** on the dial. The comparison is provisional. After signature verification, watch the P4 reboot from the other slot and confirm the new build after local checks. Compare the running build ID. **Restart** boots from the same virtual flash. Reloading the HTML starts over.
+4. Try the other paths with **Trial 1.1.0**, then send 1.0.0 to try a downgrade. **Save .bin** downloads the selected file. **Choose a .bin...** reads a local file on your PC. Each simulator build signs its four files with one disposable key. Use files from the same build.
+5. **Open dial** starts the simulated room. Save a display setting, restart and check it survives both installation and rollback.
+
+| Dial | Virtual PC | What runs on the P4 |
+| --- | --- | --- |
+| LAN admin | Sign in, then Upload | The ESP-IDF HTTPS server accepts one authorized upload on loopback. HTTP 202 carries the pending comparison. No port opens on the PC or LAN. |
+| USB tool | Send file | The espp parsers receive split frames in both directions. The tool gets a pending review frame. A successful FINISH reply waits for approval and signature verification. |
+| USB drive | Copy to drive, then Eject drive | The simulated PC writes to the same FAT volume as the [Wi-Fi template](#usb-wi-fi-setup). With no Wi-Fi or wheel edit, the P4 scans for one `.bin` on eject, measures it and reads it again during installation. The board monitor shows the local review over serial. The drive has no return channel after eject. |
+
+**Rehearse a failure.** Select the test condition before sending. The available conditions follow the method selected on the dial.
+
+- **Power cut at 50% of app write** pulses EN after the first progress report at or above halfway. LAN admin and USB tool stream to the inactive slot before review. For USB drive, eject and tap **Verify & install** first. Copying to FAT alone never triggers this fault. Check **Boots** for the same running slot after restart.
+- **Power cut before confirmation** lets the new app start, then pulses EN while its first boot is pending. The bootloader rolls back to the previous slot. Compare the two entries in **Boots**.
+- **No touch controller on first boot** makes the simulated CST9217 stop acknowledging I2C requests for the new app's first boot. Approve the install. The Waveshare driver fails during initialization, before the app can confirm itself. Look for **Touch missing** in **Boots** and the driver error in **Serial**. Touch returns on the next reset. Tap **USB tool** again to check the old app works.
+- **Damaged image** changes a byte before transfer so verification fails. Try **Disconnect** during transfer or **Power cycle** during a write.
+- **Lose HTTPS reply** triggers one authenticated status check. **Network down after upload** leaves the comparison on the dial only. [Try the access checks](#temporary-lan-administration).
+- **Short transfer** declares 16 extra bytes. **Corrupt USB frame** damages one DATA frame. Both stop before installation. Select **Lose final USB reply** and approve an update. The installer can succeed even when the PC misses the answer. Compare the build ID reported by the board monitor before retrying.
+- **Two .bin files** makes the choice ambiguous. **Changed sector after review** changes what the P4 reads after approval. The second digest must match the reviewed file.
+
+[The virtual PC](emulator/ota_host.mjs) supplies file bytes through ESP-EMU's read-only SDMMC model. [The installer](../../modules/firmware_update/README.md) runs on the P4. The test uses loopback HTTPS with public example certificates, in-memory USB endpoints and simulated drive ownership. A physical board is needed to verify real network access, browser login, cable behavior, Windows drivers, write caching and transfer timing.
+
+## Temporary LAN administration
+
+The virtual PC uses the [same styles as webmin](../../modules/local_admin/README.md#display-theme). Its appearance follows the booted dial, including after an upgrade or rollback. To try the [amber palette](../../display.example.json), open [USB drive > Edit settings](#usb-wheel-settings) and replace `theme` in `display.jsonc` with the example's `display.theme` object. Apply it and reopen LAN admin. The package includes the font. The private admin file contains no appearance settings.
+
+1. Tap **LAN admin** on the dial. The P4 opens HTTPS for up to one hour. [Compare the server certificate](#compare-the-server-certificate) before signing in. **Turn off** closes access during setup.
+2. Choose **Type a test password** on the virtual PC. Try a made-up password and watch the countdown. After the wait, enter `offline-trial-only` and choose **Sign in**. The **Admin PC | test account** shortcut supplies the same public password. Never enter a real password here. Choose one operation per sign-in. You can [edit the display](#edit-the-display-in-webmin), [change page buttons](#edit-buttons-in-webmin), [edit scenes](#edit-scenes-in-webmin), [edit the room](#edit-room-in-webmin) or upload firmware.
+3. To try firmware, select **Trial 1.1.0**, choose **Lose HTTPS reply** and press **Upload**. Look for one staging operation in Serial followed by `OTA HTTPS status 200`. The PC recovers both build IDs without resending the file. The listener closes before the dial asks for approval.
+4. Check the versions and choose **Cancel** or **Verify & install** on the dial. Open LAN admin again for each new attempt.
+
+| Try | Expected result |
+| --- | --- |
+| Select a guest before signing in | The P4 denies access. Switch back to the admin PC to continue. |
+| Enter a wrong password repeatedly | The dial and Sign in button show waits of 1, 2, 4, 8 and then 10 seconds. Reopening cannot skip the wait. |
+| Choose **Network test > Change Wi-Fi** before or after sign-in | The P4 closes the listener and discards the session. Reopening restores the test network. |
+| Choose **Skip to last 5 s** before or after sign-in | The simulated clock advances. At zero access closes even if the PC signed in. |
+| Upload with **Wrong origin**, **Omit session** or **Omit upload grant** | The P4 rejects the request before writing. |
+| Upload with **Reuse upload grant** | The original offer stays on the dial. The second request gets HTTP 403. |
+| Choose **Network down after upload** | The PC cannot check status. Review the pending file on the dial. |
+
+The [virtual PC](../../tests/board/clients/browser.cpp) and [HTTPS server](../../modules/local_admin/portal.cpp) run inside ESP-EMU. Typed test passwords travel via the emulated SD bus. The firmware verifies the [public fixture](../../tests/board/peripherals/webmin.test.json) with a reduced work factor. Guest addresses and network changes are simulated. The trial never connects to your router or reads [private webmin settings](../../modules/local_admin/README.md#private-settings).
+
+## Compare the server certificate
+
+1. In the signed simulator, tap **LAN admin > Certificate** on the round screen. The puck shows its HTTPS address and the SHA-256 fingerprint of its server certificate.
+2. Expand **View server certificate** on the virtual PC. Compare all four rows. If any group differs or the certificate is unavailable, choose **Turn off** on the puck and leave the password field empty.
+3. Choose **Back** on the puck to return to sign-in. The admin window and any login cooldown keep counting down during inspection. Try **Network test > Change Wi-Fi** or **Skip to last 5 s** with the certificate visible. The listener closes and the puck returns to Setup & updates.
+
+The virtual PC reads the public example certificate from a verified TLS connection inside ESP-EMU. Its address is internal to that emulated chip. The comparison rehearses the workflow with a shared test key. A physical puck still needs a unique certificate and private key. On a real PC, compare the fingerprint in the browser's own certificate viewer.
+
+## Edit the display in webmin
+
+1. In the [signed simulator](#signed-firmware-updates), tap **LAN admin**. Leave the virtual PC on **Admin PC | test account** and select **Sign in > Edit display**.
+2. Set **Screen off** to 90 seconds, turn on **Elapsed time** or pick an **Accent** color. **Edit JSON** shows the whole display object, including font sizes, button radius and progress height. **Show form** keeps changes to those extra fields.
+3. Select **Review on puck**. For a validation example, set screen off to 90 seconds and deep sleep to one minute. The puck will reject that combination. Correct the timers and try again in the same session.
+4. Once the dial shows **Apply settings?**, LAN admin has closed. **Cancel** discards the change. **Apply** saves the wheel and restarts the puck. Reopen LAN admin or [USB drive > Edit settings](#usb-wheel-settings) to check the saved values.
+
+For [display settings](../../modules/local_admin/web/display_editor.js), the [shared editor](../../modules/local_admin/web/settings_editor.js) sends only the display object. In JSON view, omit the outer `"display"` key. The P4 uses the [USB validator](../../modules/wheel_files/wheel_files.cpp). A rejected or unchanged submission keeps your draft and leaves the session open. To restore the original display, copy `display.template.jsonc` to the live file in USB drive. Restart keeps saved settings in virtual flash. Reloading the browser tab starts a fresh simulation.
+
+## Watch the running dial
+
+1. Tap **LAN admin** on the round screen and select **Sign in** on the virtual PC. Use the preset Admin PC test account.
+2. On the round screen, choose **View only** to watch the dial or **Allow control** to operate it from Webmin. Either choice closes the editor and replaces setup for this session. The virtual PC connects automatically. On a wide screen the panel and the SVG appear side by side.
+3. In control mode tap the center of the SVG to pause playback. Drag the ribbed rim clockwise or counterclockwise. Keep going across multiple revolutions. The accent mark follows your pointer. Scroll over the rim or focus it and use the arrow keys to turn one step. The mouse wheel over the screen scrolls a long menu without turning the rim. On pages without a scrollable menu it turns the knob. Try **Scenes > Settings** and drag a list up to reveal **Switches**. The Settings rows follow your finger. Webmin sends the final displacement on release, even if your finger is outside the screen. Only a drag starting on the rim turns the knob. Fast spins follow the same volume limits as local knob turns.
+4. Try a local knob turn while holding a browser gesture. The puck gives local input priority and drops the stale gesture. Display saves, reset confirmation, outlet link confirmation and draft saves or discard confirmations require the puck.
+5. Tap **Stop** on the indicator at the top of the puck or choose **Stop sharing** on the virtual PC. The listener closes and the dial keeps running. **Network test > Change Wi-Fi** and **Skip to last 5 s** exercise forced disconnects. Use **Restart** to return to setup.
+
+The P4 sends [the current page](../../adapters/display/dial_vectors.cpp) through [authenticated HTTPS](../../modules/local_admin/README.md#live-view). The client waits 250 ms between reads and skips unchanged frames. Quick transitions may be skipped. [The live check](tests/updates/check_live.mjs) checks both local and remote inputs, stale gestures, local priority, confirmation refusal and closure. This test uses loopback and simulated equipment. The physical release still leaves LAN admin disabled.
+
+## Preview the dial as SVG
+
+Open the signed simulator. Choose **LAN admin > Sign in > Preview dial**. Select Home, Scenes, Keypad or Settings. Swipe inside Settings or turn the rim to browse the saved rows. Previewing leaves the session available for an edit or firmware upload. To see a saved change, approve it on the dial, wait for restart and open a new session.
+
+Choose **Edit display**, **Edit buttons** or **Edit scenes**, change a field or the JSON and select **Preview draft**. Try toggling elapsed time or swapping the top two Scenes tiles. The preview opens on the page being edited. After further changes, choose **Preview draft** again to refresh it. If validation fails, the last preview stays visible. **Cancel** discards the edit and reloads the saved preview. **Review on puck** still requires approval on the dial.
+
+Both previews use playback data captured at startup. The tabs show each layout even if its shortcut is hidden. The puck still displays the setup menu during administration. Previewing cannot operate equipment or save settings.
+
+The [P4 drawing adapter](../../adapters/display/dial_vectors.cpp) runs the same page drawing functions as the LVGL display. Authenticated `GET /api/dial` supplies lists of drawing commands. Both webmin and the virtual PC use the [SVG renderer](../../modules/local_admin/web/dial_svg.js). The firmware fits the text. The browser uses the dial's Montserrat and LVGL symbol artwork. Font metrics and antialiasing can differ slightly. Use the simulated panel to check the actual pixels.
+
+## Edit buttons in webmin
+
+1. In the [signed simulator](#signed-firmware-updates), tap **LAN admin**. Use the **Admin PC | test account** and choose **Sign in > Edit buttons**.
+2. On **Home**, select **Bottom** and choose **Move to > Top**. Scenes moves up and Mute takes its old position. Keep a Scenes button on the ring. **Clear button** removes an optional tap.
+3. On **Scenes**, choose **2 | Shield** for the top left tile. With factory settings, Blu-ray moves to the top right. These numbers follow the saved scene order. For a [fixed layout](../../modules/page_config/README.md#scene-picker), choose **Fixed | Shield (shield)** and **Fixed | Blu-ray (disc)**. Moving a tile leaves the equipment and shortcuts unchanged.
+4. Use **Keypad** to swap or hide the nine circle actions and choose the transport button. Set Done to Home or Back on puck. Use **Edit JSON** to move or resize [keypad controls](../../modules/page_config/README.md#player-keypad). Under **Settings**, move or hide sections and display rows. Keep at least one of each. Under [Menus](../../modules/page_config/README.md#settings-and-generated-menus), choose Select item or View only, then Back or Close for each list.
+5. **Edit JSON** shows the [page definitions](../../modules/page_config/README.md#buttons) for all four tabs together. **Show form** returns to the controls. A saved catalog IR button is available by label on the ring. Moving it keeps the complete reference. The simulator only previews IR.
+6. Choose **Review on puck**. The P4 checks the pages as a group. You can correct rejected changes in the same session. On the dial, check that **pages** is listed and choose **Apply**. After restart, choose **Open dial** and tap the new Scenes position.
+
+To try [equipment buttons](../../modules/page_config/README.md#equipment-buttons), choose **By device > Denon > Dynamic Compression > Medium**, then **Bind to > Right**. Tap **Left** and choose **Denon > Dynamic Compression > Off**. Type `Movie` in **Label**. **Preview draft** shows both labels. Previewing sends nothing. **Restore defaults > Home** puts the original Home buttons in the draft without undoing your edits on other pages. Pairings and scenes stay in place.
+
+After applying, choose **Open dial** with the simulated Shield playing. Tap **Medium** twice and look for one compression write and a confirmation in the output log. Tap **Movie** to request Off. The simulated receiver works with Home Assistant disconnected. Selecting a scene again applies that scene's saved audio preferences.
+
+To put all supported levels on one button, choose **Right > Denon > Dynamic Compression > Choose on tap**. Apply the pages and choose **Open dial**. Tap **DRC**, turn the wheel or drag up to reveal **Auto**, then tap **Back**. Check that the output log has no volume or compression command. Reopen **DRC**, tap **Medium** and look for one write and confirmation. Repeating the selection should report that Medium is already set.
+
+Try **Edit JSON** and change `settings.list.height` to `54`, then choose **Preview draft > Settings**. Four shorter rows now fit between y = 125 and y = 341. Touch and drag use the same positions after applying the change. See [readouts and list layout](../../modules/page_config/README.md#readouts-and-list-layout) to move or hide a status field.
+
+The [live PC view](../room_pc/README.md#edit-buttons) uses the same picker. Open **Edit buttons** beside the dial. **Apply buttons** saves directly to the working USB folder.
+
+One approval saves the complete layout, including [Scenes geometry](../../modules/page_config/README.md#scene-picker) and [Modes](../../modules/page_config/README.md#special-modes). **Cancel** on the dial discards them all. Choose **Restore defaults > All pages and shortcuts** to reset the entire layout, then review and apply. To restore a single page or menu, choose it by name in the form. For a USB reset of just Home, use [USB drive > Edit settings](#usb-wheel-settings) and copy `pages/home.template.jsonc` to `pages/home.jsonc`. Scene definitions remain in `scenes.jsonc`.
+
+## Enroll Home Assistant
+
+Run `.\run.ps1 -Firmware -Ota`. **Use only the built-in test credentials.** The virtual HA server listens on loopback. Enrollment only reads the list of switches and lights. [Test HA links](#run-scenes-with-the-saved-ha-links) enables switch actions on that server for one dial session. Webmin and USB read and update one account. You can start with either.
+
+### Using USB
+
+1. Choose **USB drive > Edit settings > home_assistant.jsonc**. **Fill HA sample** fills both the [server and switch assignments](../../docs/examples/home_assistant.example.jsonc) and `home_assistant_token_entry.json`. Pick the latter in the file list to see the test credential.
+2. Choose **Save files > Eject drive**. The P4 restores the [blank token form](../../modules/ha_enrollment/home_assistant_token_entry.template.json) before checking the edit. Verify the server and links on the dial, then tap **Apply**.
+3. After reboot, choose **LAN admin > Sign in > Home Assistant > Check saved links**. The sample starts with Plug A on and Plug B off. Changes approved in Webmin appear the next time you open the drive.
+
+Leave the token entry blank to change assignments on the same server. To change servers, supply a new token with the edit. A blank `entity_id` unlinks that role. To remove the account locally, copy `home_assistant.template.jsonc` over the live file, eject and choose **Forget**. Revoke the token separately in HA.
+
+### Using Webmin
+
+1. Tap **LAN admin** on the dial. On the virtual PC choose **Sign in > Home Assistant**.
+2. Choose **Find Home Assistant**, then **Cinema**. The [P4 firmware](../../modules/ha_discovery/README.md) searches the virtual network. Only selecting a result fills the address. Try these options in the list beside the search button and search again.
+   - **One HTTPS server** offers Cinema at `https://192.0.2.163:8444`.
+   - **HTTPS and HTTP servers** also shows Workshop. Its HTTP address is disabled because the firmware requires HTTPS.
+   - **No replies** leaves manual entry available. Enter Cinema's address above to continue. A new search preserves typed and saved addresses.
+   - Choose **Cancel** during a search to close the form. To test a lost connection, choose **Network test > Lose IP address** while searching. Reopen LAN admin on the dial to begin again.
+3. Choose **Valid test token > Find switches and lights**. Both Media rack entries have the same name. Use their full IDs `switch.rack_left` and `switch.rack_right`. Check that the unavailable cabinet cannot be chosen. Selecting the same switch twice disables review.
+4. Assign the outlets to **Plug A** and **Plug B**. Choose **Review on puck**. Check the server and role assignments on the dial. **Cancel** discards the proposal. **Apply** saves the encrypted token and links, then reboots. These assignments replace the entire active mapping.
+5. After restart, choose **LAN admin > Sign in > Home Assistant > Check saved links**. The P4 reads the saved switches and lights once. Compare each label and entity ID with the outlet you intended. Initially `switch.rack_left` is on and `switch.rack_right` is off. Check again to refresh. The snapshot ignores unsaved edits and leaves the dial in its ordinary mode.
+6. To change assignments, choose **Reuse saved token > Find switches and lights**. **Rejected test token** tests an authorization failure without changing the saved record. To remove the saved account, choose **Forget on puck > Review on puck > Forget**.
+7. Use **Restart** or **Power cycle** to keep the virtual flash. Reloading the browser tab discards it. The ordinary room keeps its own simulated switches until you choose **Test HA links**.
+
+See [the account module](../../modules/ha_enrollment/README.md) for credential scope, HTTPS requirements and what remains before deployment.
+
+## Test a lamp button
+
+1. In **Edit room > Edit JSON**, add the [lamp role](../../docs/button-actions.md#bind-a-lamp) under `switches`. Review and apply. Leave the factory sub-scenes unchanged.
+2. Open **LAN admin > Sign in > Home Assistant**. Use **Valid test token > Find switches and lights**. Link Reading lamp to `light.ceiling` and leave the two plugs assigned as desired. Review and apply.
+3. In **Edit buttons**, put **Home Assistant > Power > Reading lamp > On** on the right and **Off** on the left. The lamp can appear unavailable in setup. Apply the buttons and choose **Open dial > Test HA links** after restart.
+4. Wait for the lamp to show Off. Choose **Drop HA reply** and tap the right button twice. The log should show a single write, a confirming read and then an already-set result. The left button turns the lamp off.
+5. To try another device, reopen setup and choose **Reuse saved token**. Change only the lamp assignment to `switch.reading_lamp`. After restart, choose **Test HA links** again. The same buttons now operate that switch.
+
+## Test a lighting scene
+
+1. In **Edit room > Edit JSON**, add [the lighting_scenes member](../../docs/button-actions.md#bind-a-lighting-scene) alongside `switches`. Review and apply.
+2. Under **LAN admin > Sign in > Home Assistant**, choose **Valid test token > Find switches, lights and scenes**. Select `scene.movie_lights` for **Movie lights** and keep the plug links. Check the ID on the dial, then apply.
+3. Use **Edit buttons > Home > Right > Home Assistant > Activate lighting scene > Movie lights**. Label it `Lights`, review and apply. After restart choose **Open dial > Test HA links**.
+4. Choose **Drop HA reply**, then tap **Lights**. The simulated preset turns the ceiling light off. Look for `uncertain. No retry` in the equipment log. Wait a few seconds and tap again. This separate request should say `accepted`. The receiver and plug readings stay unchanged.
+
+## Run scenes with the saved HA links
+
+1. [Enroll through USB or Webmin](#enroll-home-assistant) using the test account. For this example use **Fill HA sample** on USB. After **Apply** and reboot, tap **Open dial**. Click **Test HA links** beside the network controls. The test stays on this P4's loopback network.
+2. Wait for **Plug A On** and **Plug B Off**. Both outlets have the same friendly name. The role assignments select the left and right entities. A role without a link stays Unknown.
+3. Click **Drop HA reply** and tap **Scenes > Shield**. The server turns on Plug B and closes the socket. In **Equipment**, look for a single Plug B command, then a new read confirming On. Choose **Scenes > Roku**. Both outlets stay on.
+4. Click **Delay HA state** and choose **Scenes > All off**. The next switch changes immediately, but its first read still reports On. Watch **Equipment** for a read retry and one Off command per plug. Both outlets must report Off before the three-second wait starts. The P4 checks both again before Denon standby.
+5. For a failure test, disconnect HA before selecting All off. Restore HA during the wait or retry after timeout.
+6. With the receiver on, choose **Reject test token**. The next request gets a 401. The session stops, readings clear and direct volume still works. **Restart** ends this simulated rejection. Use **LAN admin > Sign in > Home Assistant** to check, replace or forget the account.
+
+The test server remembers the states of three switches and one light across resets independently of the ordinary room. **Restart** returns to ordinary switches and keeps the approved settings. Select **Test HA links** again to resume testing. Reloading the browser tab clears both sets of equipment and the test account.
+
+The [P4 trial](../../tests/board/equipment/ha_room.cpp) runs HTTPS off the display task. The existing scene worker decides which switches to request, which steps are required, when to retry and when to abandon a scene. The observer and the Denon, TV and playback models are unchanged. Switch faults from the ordinary **Switch test** menu are disabled during the HTTPS test.
+
+## Edit scenes in webmin
+
+1. Open **LAN admin > Sign in > Edit scenes** in the [signed simulator](#signed-firmware-updates). Choose **Shield**, rename the tile to **Cinema**, and try **Medium** compression. Leave the receiver on when a scene specifies an input or audio options.
+2. Under **Before setup** and **After routing**, use **+ Add group** to append or select **Remove this group** in a row. For a quiet scene, add **Audio off** before setup and remove **Audio on** after routing. A guarded switch still needs confirmed receiver power before turning on. Choose **Preview draft**. The Scenes page shows the new label. Changing **Player** also changes the icon. The preview uses the startup playback snapshot and sends no equipment commands.
+3. **Edit JSON** shows the full scene array. Use it to add or remove scenes, change their order or edit the ordered group IDs. Keep one to four unique IDs and retain the startup ID from `room.jsonc`. Numbered tiles follow positions in this array. Fixed tiles, Home and shortcuts keep their scene IDs. Use [Edit buttons](#edit-buttons-in-webmin) to resolve missing or duplicate tile targets before reordering.
+4. **Review on puck** submits the whole list. On the puck, check that **scenes** is listed, then choose **Apply** or **Cancel**. After restart, the button editor uses the saved labels and the USB drive exposes the same list in `scenes.jsonc`.
+
+## Edit room in webmin
+
+1. In the [signed simulator](#signed-firmware-updates), choose **LAN admin > Sign in > Edit room**. The startup list follows the saved scene names and also offers **All off**. Startup and the half-decibel volume limits apply to the simulator.
+2. Set **Total attempts** to 4 for one initial attempt and up to three retries. Try changing **Audio on** to 2200 ms and **Audio off** to 1800 ms. The first delay starts when the receiver is on. The second gives the switches time to turn off before receiver power changes. These controls follow your existing sub-scenes and receiver guard.
+3. **Edit JSON** shows the public contents of `room.jsonc`. Use it to change groups or switch targets. Keep Home Assistant credentials and entity assignments separate. Changing a switch label leaves its role and assignments intact.
+4. Choose **Check draft**. For a rejection, set both volume limits to the same number. Fix the range and check again. This validates the room against your saved scenes and buttons without running a scene or saving to flash.
+5. Choose **Review on puck** and check that the dial lists **room**. Choose **Cancel** to discard or **Apply** to save and restart. Open **USB drive** to compare `room.jsonc` with the unchanged `room.template.jsonc`. Reloading the browser tab resets the simulator flash.
+
+## Serial recovery rehearsal
+
+Run `.\run.ps1 -Firmware -Ota`. For a visible change, install 1.1.0 first. To check persistence, choose **Open dial**, [save a display setting](#save-display-settings) and choose **Restart**. On the Setup & updates menu, expand **Serial recovery rehearsal** beneath the file controls.
+
+1. Choose **Damage running app**. The simulator erases the first sector of the active app and cycles EN. The bootloader tries the other slot. With 1.1.0 installed over 1.0.0, **Boots** should show 1.0.0 running again and the rejected slot. If the other slot was empty, continue at step 3.
+2. Choose **Damage both apps**. Both headers are erased. Watch **Boots** for the two rejected slots and **Serial** for `No bootable app partitions`. The dark screen is expected.
+3. **Restore from serial package** writes the bootloader, partition table, initial slot data and original signed 1.0.0 app into the existing virtual flash. Compare the running build ID and check the saved setting.
+4. **Restart** uses the repaired flash. Reloading the HTML discards the whole trial.
+
+This models the flash writes listed in `flash_args`. The browser uses the simulator's own matching files. The [factory test](../../hardware/release/README.md#rehearse-without-a-signing-key) uses the separate signed board ZIP. ESP-EMU 1.5.0 still reported `SPI_FAST_FLASH_BOOT` when we drove the board's BOOT input (GPIO 35) low across EN release and restarted the P4. The simulator therefore models the writes directly. The serial bridge, USB driver, ROM download handshake and physical flash timing still need a board test.
+
+The [USB uploader test](usb/README.md) runs a separate Python client against the same P4 receiver. It uses a virtual cable and is part of `build.ps1 -Ota -Check`. The standalone HTML needs no Python process.
+
+## Save display settings
+
+1. Open **Scenes > Settings**. Change the playback clock or one of the two timers. The volume ring, audio format and video format switches also belong to this group.
+2. Scroll to **Save display**. Wait for **Display saved** and the matching entry in **Equipment**. Edits take effect immediately. Save writes the six choices to [P4 flash](../../hardware/main/storage/display_nvs.cpp) or updates the active [USB wheel](#usb-wheel-settings).
+3. Press **Restart** on the monitor and reopen Settings. The saved values return even if you made more changes without saving. The firmware starts the simulated room from its initial state.
+4. Choose **Restore defaults** and confirm. Restart again to check the values from the embedded JSON. A custom preview returns to the values compiled into that preview.
+
+Flash lasts for the open tab. Reloading or reopening the HTML starts from the packaged image. The simulator keeps no browser copy of the preferences. The read-only Denon test and the separate RAM fixture have no Save button.
+
+## Change the simulated room
+
+These controls work on the standard board monitor and on preview wheels. The P4 reports which controls are available. The browser sends events to the simulated equipment over UART. You still operate the dial through touch and the knob. The read-only Denon build has separate controls.
+
+Read the row above **Equipment** to see what the puck knows. **Denon** shows the receiver input or power state. **LG TV** reports power only. **Player** can show **Waiting** between the input change and the first player report. **Receiver audio** shows the listening mode and any available compression and Dynamic Volume settings. A dash means the dial has no audio summary to show, for example while switching scenes.
+
+Each configured switch has its own reading. **Unknown** means feedback is missing. **Stale** means the last report is too old, including when shutdown needs a newer sample after the guard interval. You can watch the [blocked shutdown](#rehearse-a-blocked-shutdown) below to compare a command with the actual response.
+
+| Control | Try it with the factory wheel |
+| --- | --- |
+| **Disconnect** | The dial forgets its pending goal and readings. Try **Next input** and **Remote -2 dB** while disconnected. Home stays unknown until **Reconnect**. The puck then follows Roku at -34 dB without selecting a scene. |
+| **Next input** | The handheld cycles through the distinct inputs in the wheel. The previous player's clock and formats clear while the new player reports. |
+| **Remote -2 dB** | The handheld changes the receiver directly. For a wake test, wait until the panel blanks, lower the volume, then turn down one step. The dial checks the new level first. |
+| **Drop reply** | Turn one step. The simulated receiver accepts the change and loses its response. Extra turns during the wait are discarded on timeout. After 1.2 seconds the dial reads the level again. Check for one send in **Equipment**. |
+| **Switch test** | Choose a switch, select its behavior and click **Apply**. The test affects the current room until you choose **Normal**, replace it with another test, or restart. Wheels with no switches hide this control. |
+| **HDMI-CEC off** | Choose [how the Denon follows TV power](#try-hdmi-cec). The default leaves them independent. |
+
+### Try HDMI-CEC
+
+Choose a mode in the monitor, then use the dial to start a scene. The selector changes the simulated wiring without sending a power command. **Restart** returns it to **HDMI-CEC off**.
+
+1. Start on Shield. Choose **CEC standby** and tap **Scenes > Phone**. Look for `Protected switches off` and the three-second countdown before TV standby. In **Equipment**, `Observed Denon off via HDMI-CEC` shows the effect of the TV command. The puck then sends one Denon wake, selects Bluetooth and waits before restoring the plugs.
+2. Tap **Scenes > All off**. Once the room is off, choose **CEC on + off** and tap **Shield**. This time `Observed Denon on via HDMI-CEC` follows TV power on. There should be no `Sent Denon on`.
+3. To block the first transition, start on Shield with **CEC standby** and use **Switch test > Plug B > Stuck on > Apply**. Select **Phone**. After the last retry, look for `Linked TV standby blocked`. Switch back to **Normal**, click **Apply** and select **Phone** again.
+
+The selector is available when the room is connected and the scene is ready. A failed scene keeps its original behavior until you retry or choose a new scene. Disconnecting during a write leaves the old behavior in effect until the equipment reports back. The [native app and planner](../../README.md#rehearse-tv-power-over-hdmi-cec) use the same model. Actual HDMI-CEC behavior still needs a room test.
+
+### Rehearse a blocked shutdown
+
+1. Open **Switch test**. Choose **Plug B > Stuck on > Apply**. Tap **Scenes > All off**.
+2. Check that Plug A shows **Off** and Plug B stays **On**. Watch **Equipment** for the first write, **Write retry 1/2** and **Write retry 2/2**. With the factory four-second timeout, the worker stops after about twelve seconds of board time. The dial names the switch and offers **Retry off**. The Denon stays on.
+3. Choose **Normal > Apply**. There is no automatic retry. Tap **Retry off** in the center. The worker requests the remaining change, waits for both outlets to report off and checks again after the three-second guard. You can also choose another scene.
+
+To try **Cancel**, start All off with Plug B stuck on and tap the center before the timeout. The puck stops the remaining steps. Plug A can stay off if its request already went out. Choose **Normal > Apply** and select **Shield** to restore the listening setup.
+
+**Slow response** delays a switch write by two seconds. **No reading** reports an unknown state. **Frozen reading** holds the previous value and timestamp until the reading expires. **Stuck on** puts the outlet on and ignores subsequent writes. These tests change only simulated equipment. None of the controls contact Home Assistant.
+
+## Preview one wheel
+
+Use [one example file](../../docs/examples/shield-presets.json) in both simulators. From the repo root with the [build tools](#build-and-check) set up, run either command.
+
+```powershell
+.\build\Release\puck.exe --config .\docs\examples\shield-presets.json
+.\desktop\firmware\build.ps1 -Preview .\docs\examples\shield-presets.json
+```
+
+The second command builds `hardware\build-preview` and writes **`build\Media-puck-preview.html`**. Open it in Chrome or Edge. Each preview replaces that file. The factory image, read-only receiver build and local Windows settings stay separate. A preview embeds the selected wheel at build time. Rebuild after editing its JSON.
+
+Pause Shield on Home. Open **Scenes** and try the two top tiles. Compare the switch and receiver readings above **Equipment**.
+
+| Preset | Simulated plugs | Denon compression |
+| --- | --- | --- |
+| Late night | Both off | High |
+| Cinema | Both on after the receiver guard | Off |
+
+Both keep the same movie, formats and position. The preset label appears below the formats when setup finishes. A message such as a pending volume change takes its place temporarily. Select **Blu-ray**, then return to **Late night**. The Shield movie stays paused. The fourth tile is empty.
+
+Use a version 4 wheel or a folder containing the [four defaults](../../src/defaults/README.md). The compiler reads only that input. It omits Home Assistant links and connection settings. Labels and custom receiver input names become part of the firmware, so check them before sharing it. The scripted `-Check` gestures expect the stock layout.
+
+### Try the player keypad
+
+The [two-source example](../../docs/examples/shield-keypad.json) puts the keypad at the top of Home. From the repo root, use the first command for the board preview or the second for Windows.
+
+```powershell
+.\desktop\firmware\build.ps1 -Preview .\docs\examples\shield-keypad.json
+.\build\Release\puck.exe --config .\docs\examples\shield-keypad.json
+```
+
+Open `build\Media-puck-preview.html` after the firmware build. Tap **Player keypad**, then try the arrows and OK. The Equipment log shows simulated key presses. The two upper corners skip backward and forward. Play/Pause changes sample playback and the knob adjusts the simulated receiver volume.
+
+Tap **Back** or **Home** in the lower corners to send a simulated player command. Tap **Done** above the arrows to leave the keypad. Pick **Scenes > Blu-ray** anywhere on the left half of the ring. The keypad shortcut dims even after playback starts. Pick **Scenes > Shield** on the right half to enable it again. Shield comes first in the file. [Fixed tile IDs](../../docs/json-controls.md#split-the-dial-between-two-scenes) determine the two positions. The [corner bindings](../../modules/page_config/README.md#player-keypad) can move without changing how the dial detects the active source.
+
+### Try IR buttons
+
+Use the [IR example](../../ir-buttons.example.json) to check the layout and the command you picked. Run either command from the repo root. Open `build\Media-puck-preview.html` after the firmware build.
+
+```powershell
+.\desktop\firmware\build.ps1 -Preview .\ir-buttons.example.json
+.\build\Release\puck.exe --config .\ir-buttons.example.json
+```
+
+Tap **AVR info** at the top or **Menu** on the left. The log shows the Home position, OpenInfrared revision prefix, profile and key. **Sample** on the right uses a synthetic recording. It logs only the position and **Private frame**. Every preview says **No signal sent**. The notice clears after 3.5 seconds, another button or a turn. The bottom button still opens Scenes.
+
+The firmware contains the displayed labels and public references. It omits the recorded carrier and timings. Use the [IR resolver](../../modules/closet_ir/README.md#make-or-check-a-dial-button) with the original JSON to check a key against the database. A preview needs neither the database nor a transmitter.
+
+## Bluetooth media keys
+
+Open `build\Media-puck-hid.html` in Edge or Chrome, or run `.\run.ps1 -Firmware -HidDemo`. The P4 handles the pairing screens and routes keys. The buttons beneath the puck stand in for a phone, Shield, clicker and network. Everything runs locally with no audio or radio. **Restart** clears the simulated pairings.
+
+1. Tap **Phone** on the dial, then **Choose puck** below it. Compare both codes and tap **Codes match**. Try **Wrong code** first to see a failed exchange. Setup expires after 60 seconds of board time.
+2. Tap **Clicker > Media clicker**. **Volume +** leaves the test open. **Previous** binds that physical key to Play/Pause without sending it to the player. Change the action later in **Scenes > Settings > Clicker**.
+3. Open **Player**. Tap the center or choose **Clicker tap**. Check **Equipment** for one press and one release. Turn the knob to adjust the simulated Denon. Playback and formats come from the player model. HID reports carry only button events.
+4. Try **Hold key > Drop LAN > Release**. The receiver readings disappear and a clicker tap does nothing. Tap **Connect Phone** if needed, then **Control Phone**. The next tap sends a key. **Exit remote**, a phone disconnect or **Restore LAN** ends this direct route.
+5. With the LAN back, open **Scenes > Settings** and pair **Shield**. Return to **Player** and hold the clicker. Tap **Scenes > Shield**, wait for the receiver input to change and choose **Release**. The held key belonged to Phone. Only a new tap reaches Shield.
+
+The [native Windows demo](../../README.md#try-bluetooth-media-keys-offline) and this image use the same [C++ controller](../../modules/hid_sim/hid_dial.cpp), [clicker decoder](../../modules/hid_remote/hid_input/clicker.cpp) and room. This checks both directions of key routing with simulated peers. Actual BLE connections, bonding and simultaneous radio roles still need [hardware trials](../../docs/backlog.md#bluetooth-media-keys).
+
+### Virtual keyboard
+
+In the updates demo, choose **Open dial > Scenes > Settings**. Scroll to **Shortcuts > Add shortcut**. Tap **Listen**, then click **Ctrl**, **1** and **Release all** on the virtual keyboard. Select **Denon > Compression Medium** and **Save shortcut**. Return Home and hold Ctrl for the guide. Press **1** to try the action and check the output log. The same keyboard works while sharing the dial in Webmin.
+
+See [keyboard shortcuts](../../docs/keyboard-shortcuts.md) for manual selection, conflicts and value lists. The factory list is empty. **Use PC keys** only listens while the button has focus.
+
+In the Bluetooth demo, choose **Player** to leave setup and pick **Scenes > Shield**. In **Virtual keyboard**, try the arrows, Enter, Esc and Home. The **Navigation** row shows the destination. Turn on **Hold keys**, press **Right**, switch to Roku, then choose **Repeat report**. The log should show one Shield command. Choose **Release all** and press Right again for a single Roku IR entry. Try **Next receiver input** to simulate a handheld change. **Open keypad** sends the same set of commands by touch. **Done** at the top returns to the dial.
+
+To try **Bluetooth**, pair Shield as in step 5 above. When the Navigation row reads **Shield / Bluetooth**, hold an arrow. The P4 repeats it after half a second. Look for **report 2** in Equipment. Each tap ends in a zero byte. **Drop Shield > Link Shield** stops a hold. Release the key and press again.
+
+Choose **Drop Denon** to lose the receiver alone, or **Drop LAN** for a full outage. At the top of the dial tap **Control Shield**. This opens the keypad without sending a command. Use the keyboard or touch the keypad. **Done** ends direct control. Restoring the receiver or LAN also clears it. See [direct Bluetooth](../../docs/player-navigation.md#direct-bluetooth-in-the-p4-demo) for the test sequence.
+
+**Off** disables plain keyboard navigation. The touch keypad still works. You can also test shortcut recognition on the initial pairing screen.
+
+1. Click **Ctrl**, **Comma**, then **1**. Expect two shortcuts. Click **Release all**. Try **1** alone and the counter stays put.
+2. Choose **Bitmap / ID 3** to switch from the six-key array to a different report map. With **Hold keys** enabled, press **Right Ctrl** and **1**. **Repeat report** must leave the count at one.
+3. **Disconnect** and **Reconnect** while still holding both. The count resets. Release all keys before pressing again. Changing the layout also starts a fresh input connection.
+4. **Use PC keys** listens for keyboard input only while that button has focus. Try Ctrl + Comma, then Tab away to stop. Use the virtual buttons for combinations your browser reserves.
+
+The [virtual peer](monitor/keyboard.js) sends a report ID and bytes over the simulated UART. The P4 selects the corresponding [example map](../../modules/hid_remote/examples/example_keyboard.h) and runs the [keyboard decoder and matcher](../../modules/hid_remote/hid_input/keyboard.cpp). The result appears in the panel. The shortcut counter ignores unmodified keys. See [player navigation](../../docs/player-navigation.md) for the separate live Shield controls.
+
+## One Denon step
+
+Run `.\run.ps1 -Firmware -DenonStepDemo` or open `build\Media-puck-step.html` in Edge or Chrome. The P4 runs the Waveshare drivers, an HTTP client and a simulated Denon on its own loopback interface. It reads no room configuration and starts no radio. The separate [read-only receiver](#read-only-denon) still has no write route.
+
+1. Wait for **Ready to arm** at -45.0 dB. Choose a simulated receiver response below the puck.
+2. Tap **Arm one step** at the top of the dial. The countdown uses the P4 clock. Tap **Cancel**, turn clockwise or wait ten seconds to disarm.
+3. While armed, turn counterclockwise or tap **-0.5 dB** at the bottom. The worker rechecks the model and main zone before requesting an absolute -45.5 dB. The trial locks after one attempt, even if the reply is lost.
+4. Watch **Equipment** for the starting level, target, result and elapsed time. **Serial** also shows each volume GET that reached the simulated receiver. **Restart** resets both the trial and the simulated receiver. The new session starts disarmed.
+
+| Receiver response | Expected result |
+| --- | --- |
+| Normal | **Step confirmed** at -45.5 dB after one write. |
+| Remote -2 dB | Another remote changes the level during the final check. **No step sent** and a fresh reading of -47.0 dB. |
+| Slow readback | One read still returns -45.0 dB. The first retry confirms -45.5 dB. |
+| Late result | Two old readings schedule retries 1/2 and 2/2. The three-second deadline expires. The later -45.5 dB observation updates the level while **Not confirmed** stays visible. |
+| Drop reply | The receiver applies the change and closes the connection. The next read finds -45.5 dB. The result stays **Not confirmed** and there is no second write. |
+| Disconnect | The connection drops during the final main-zone check. **No step sent** stays visible when the receiver reconnects at -45.0 dB. |
+| New input | The receiver accepts the step, then switches from BD to MPLAY. Even though the new input reports -45.5 dB, the result is **Not confirmed**. |
+| Takeover | After the receiver confirms -45.5 dB, a remote sets -47.0 dB. The large reading follows the remote. The original confirmation and its timing stay visible. |
+
+The [shared controller](../../adapters/denon/denon_step.cpp) measures from the turn or tap to the result, including any poll already in flight and confirmation reads. Both hosts use a three-second deadline. The browser shows P4 clock time. Use the [live test](../../README.md#optional-live-test-on-the-avr-x3900h) to measure your own receiver. No volume command is retried.
+
+## Read-only Denon
+
+Run `.\run.ps1 -Firmware -DenonLoopback` or open `build\Media-puck-denon.html` in Chrome or Edge. This optional build runs the same ESP-IDF 6.1 board application with a test receiver on the chip's own TCP loopback. The radio stays off. The dial has no receiver command sender. The knob scrolls Settings and can wake a dark screen.
+
+| Choose a test reply | Expected result |
+| --- | --- |
+| Blu-ray | BD at -42.5 dB, Stereo listening mode, PCM 2.0 at 48 kHz and HDMI 2160p HDR10 in / 1080p out. The simulated receiver supplies no output range. This is the starting state. |
+| Slow signal | BD and -42.5 dB appear first. The server holds diagnostics for 1.5 seconds. PCM and HDMI appear when the receiver confirms BD is still selected. |
+| Input switch | The simulated receiver returns BD diagnostics but switches to muted MPLAY before the confirming read. Home drops the BD signal. |
+| Slow input | The simulated receiver holds a main-zone response for 1.5 seconds. Open Settings and scroll while waiting. The reply keeps your place in the list. |
+| Media player | Muted MPLAY at -43.0 dB. The earlier PCM and HDMI details disappear. A Cast report can now supply a timeline. |
+| Standby | A confirmed power state replaces the input and volume. |
+| Unavailable or Timeout | The server returns an error or waits past the client's two-second timeout. Home clears the reading. Select Blu-ray to recover. |
+
+**Equipment** timestamps the main zone and signal separately. **Serial** includes expected errors during a timeout. The [test receiver](../../tests/denon_display/board_receiver.cpp) accepts choices over virtual UART. A receiver choice forces a fresh cycle. If you click several receiver replies while a read is pending, only the newest choice runs next. All dial actions still go through touch and the knob.
+
+Windows and the P4 use [the same polling rules](../../adapters/denon/denon_poll.cpp). A successful main-zone read schedules the next one in two seconds. A failed read clears the display and retries after five seconds. The same worker checks diagnostics on a new input or listening mode, then again after at least four seconds. It rechecks the zone before publishing the signal. Each result expires six seconds from the start of its own request, so a fresh volume can outlast the signal.
+
+### Follow the player
+
+The **Player reports** buttons supply [one simulated observation](../../tests/denon_display/player_samples.h) each. Wait for the dial to show the matching receiver input before choosing one. None of these buttons can start playback, change the receiver input or adjust volume.
+
+1. On **Blu-ray** (`BD`), choose **Disc position**. The dial shows 40% at 44 minutes into a 110-minute film. Without a reported rate, the position holds. PCM and the two HDMI resolutions still come from the receiver.
+2. Choose **Cast paused** while still on BD. **Equipment** records the unmatched input and the disc stays visible.
+3. Select **Media player** and wait for `MPLAY`. The disc clock clears. Choose **Cast playing** to see a running clock and the Cast codec above the receiver readout. **Cast paused** supplies a fixed 45% sample. **Cast live** supplies a stream type with no duration. **HDMI inactive** removes the player data.
+4. Send another paused report and wait six seconds of board time. Look for `Player report expired` in **Equipment**. The clock and codec disappear while the Denon remains muted on MPLAY. **Pause** on the monitor freezes the entire chip, including that deadline.
+
+The [shared player adapter](../../adapters/denon/player_report.cpp) accepts data read after the current powered input was first seen. Switching away and back requires a new observation. Settings can switch elapsed and remaining time or hide the player format. The [Windows viewer](../players/room_view.cpp) keeps its player clients and JSON parsing on the desktop.
+
+## Source layout
+
+[build.ps1](build.ps1) builds the selected firmware image. [pack.mjs](pack.mjs) combines that image with the following files to make a standalone page.
+
+| Directory | What belongs here |
+| --- | --- |
+| [emulator](emulator/) | Virtual board, worker, update transfers, faults and serial recovery. [board.mjs](emulator/board.mjs) handles the touch controller, GPIO pulses and panel data. |
+| [monitor](monitor/) | Browser controls, board readings, boot history and the room, Denon and HID panels surrounding the dial. |
+| [monitor/updates](monitor/updates/) | Virtual PC controls for the signed trial, including LAN and USB drive editing. The actual Webmin assets live in [local_admin/web](../../modules/local_admin/web/). |
+| [shared](shared/) | Boot helper, screen input, common styling and native trace reader shared with the [RAM display test](../../src/tests/esp_idf/README.md). |
+| [tests](tests/) | Board test harness and checks for each profile. [tests/updates](tests/updates/) exercises signed images, settings, Webmin and recovery. |
+| [usb](usb/) | [USB uploader](usb/README.md) and its test connection to the emulated board. |
+
+Change the dial itself in [src/ui/pages](../../src/ui/pages/). The firmware runs the [equipment and scene logic](../../modules/room_sim/README.md). The [maintenance panel](../../hardware/main/updates/panel.cpp), [drive](../../hardware/main/usb/drive.cpp) and [settings](../../hardware/main/settings/) are shared with the factory build. [Test clients](../../tests/board/clients/) and [virtual peripherals](../../tests/board/peripherals/) provide the simulator side of each connection.
+
+## Build and check
+
+Follow the [hardware setup](../../hardware/README.md#build-without-connecting-a-device) through the first build. Use its ESP-IDF 6.1 shell, `WAVESHARE_KNOB_DIR`, native configuration compiler and Node.js 24. The [setup script](../../third_party/setup.ps1) checks the pinned ESP-EMU WebAssembly release and sets `ESP_EMU_DIR` to the folder containing `www`.
+
+Build one firmware profile at a time in a checkout. ESP-IDF shares `hardware/managed_components` across the build directories. Starting a preview build during an update build can remove components that the update build still needs.
+
+From the repository root after changing firmware, [factory JSON](../../src/defaults/README.md) or simulator code, run
+
+```powershell
+.\third_party\setup.ps1 -Emulator
+.\desktop\firmware\build.ps1
+.\run.ps1 -Firmware
+```
+
+The script builds the ordinary [hardware target](../../hardware/main/main.cpp) and merges its bootloader, partitions and application using ESP-IDF's flash arguments. [Packaging](pack.mjs) checks the application bytes against `hardware/build/media_puck.bin` at the offset from `flasher_args.json`. The footer shows the first twelve characters of the application's SHA-256. The script never flashes a device.
+
+For the **stock defaults**, build the native test executable in the configured Windows build, then run
+
+```powershell
+cmake --build build --config Release --target dial_trace
+.\desktop\firmware\build.ps1 -Check
+```
+
+The [check](tests/check.mjs) boots the merged image, exercises both input drivers and verifies the log. It compares the resulting panel pixels with 91 native LVGL frames covering startup, playback, volume, navigation, scrolling, linking, replacing and unlinking an outlet, the switch preview, exporting and trying a quiet Roku draft, returning to a paused player via Shield, recovery after the wireless timeout, rapid taps, switching from Phone to Roku and waking twice after a 15 s timeout. The check double-taps Save and verifies one JSON record with the original audio settings, `audio_off` in `before` and an empty `after_route`. It also drops a reply, changes the room during a disconnect and retries a blocked shutdown through the panel. The HDMI-CEC trial checks a TV-triggered wake, rejects a mode change during the guard interval and confirms the Denon returns to Bluetooth after TV standby. A second run compares 15 Settings frames, checks all six saved values after reboot and verifies a confirmed restore after another reboot. The native reference uses `dial_trace frames.rgb565 --board` for a running clock and an in-memory display store. To run just the board test without the Windows reference, use `node desktop/firmware/tests/check.mjs $env:ESP_EMU_DIR hardware/build/board-merged.bin`.
+
+To build and check the optional Denon variant, use the same environment and run
+
+```powershell
+cmake --build build --config Release --target denon_display_trace
+.\desktop\firmware\build.ps1 -DenonLoopback -Check
+.\run.ps1 -Firmware -DenonLoopback
+```
+
+The [receiver check](tests/check_receiver.mjs) compares 33 full RGB565 frames with the native dial. It checks startup before and after diagnostics, a held signal, a source change during the check, scrolling during a delayed read, queued selections, standby and timeout recovery. It also checks disc and Cast timing, video visibility, inactive HDMI and expiry while the receiver keeps polling. This build uses `hardware\build-denon` and the [Denon component](../../modules/denon/README.md#read-from-esp-idf) with TinyXML-2. It leaves the normal simulator and hardware binary in place.
+
+To check the separate step rehearsal, run
+
+```powershell
+cmake --build build --config Release --target denon_step_trace
+.\desktop\firmware\build.ps1 -DenonStepDemo -Check
+.\run.ps1 -Firmware -DenonStepDemo
+```
+
+The [step check](tests/check_step.mjs) boots `hardware\build-step` five times, counts actual HTTP volume requests and compares 33 panel frames with the [Windows reference](../../tests/denon_display/step/step_trace.cpp). It also checks cancellation, a ten-second timeout and extra turns after the result. The board accepts [simulated receiver responses](../../tests/denon_display/step/board_step.cpp) through UART. Touch and knob events still go through the board drivers.
+
+To build and check the Bluetooth variant, use the same environment and run
+
+```powershell
+cmake --build build --config Release --target hid_display_trace
+.\desktop\firmware\build.ps1 -HidDemo -Check
+.\run.ps1 -Firmware -HidDemo
+```
+
+The first build in `hardware\build-hid` fetches the same pinned [report parser](../../modules/hid_remote/README.md#decode-an-external-clicker) as the native demo. For a cached checkout, set `FETCHCONTENT_SOURCE_DIR_HID_REPORT_PARSER` to its root when configuring that build directory. The [board check](tests/check_hid.mjs) compares 20 frames with the [native display trace](../../tests/hid_display/trace.cpp). It also checks the output log while switching players and restoring the LAN, then reboots to verify that pairings clear.
+
+To rebuild and test all four signed images, use the same ESP-IDF environment. The board setup includes FontTools to generate the [Webmin icon font](../../modules/local_admin/web/dial_icons.py). The check uses real A/B boots and the emulated display. It needs no native trace.
+
+~~~powershell
+.\desktop\firmware\build.ps1 -Ota -Check
+.\run.ps1 -Firmware -Ota
+~~~
+
+The `-Ota -Check` run includes [live and template settings](tests/updates/check_settings.mjs), [USB Wi-Fi setup](tests/updates/check_wifi.mjs), [password setup](tests/test_webmin.py), [LAN access checks](tests/updates/check_lan.mjs), [all four Webmin editors](tests/updates/check_web_display.mjs), [live viewing and control](tests/updates/check_live.mjs), [HA enrollment](tests/updates/check_ha.mjs) over Webmin and [USB](tests/updates/check_ha_usb.mjs), [linked HA scenes](tests/updates/check_ha_scenes.mjs), [standalone HA buttons](tests/updates/check_ha_buttons.mjs), [room continuity](tests/updates/check_room_reset.mjs), [network failures](tests/updates/check_station.mjs), [display wake](tests/updates/check_wake.mjs) and [boot and power faults](tests/updates/check_power.mjs). It compares the entire inactive slot before and after rejected attempts. To repeat the LAN access checks, run `node .\desktop\firmware\tests\updates\check_lan.mjs $env:ESP_EMU_DIR .\hardware\build-ota\board-merged.bin` from the repository root.
+
+The [build script](build_ota.py) signs the apps in `hardware\build-ota` using ESP-IDF's Python tools. The unsigned intermediate, the other-key rejection sample and the merged image are build artifacts. Only the four matching signed apps are offered as files. [The test](tests/updates/check_ota.mjs) can also run on an existing build with `node .\desktop\firmware\tests\updates\check_ota.mjs $env:ESP_EMU_DIR .\hardware\build-ota\board-merged.bin`.
+
+## Where the simulation stops
+
+[PuckBoard](emulator/board.mjs) talks to ESP-EMU from a [worker](emulator/worker.mjs). It has no knowledge of pages, volume, scenes or room policy. The [board room](../../hardware/main/board_room.h), read-only receiver, [step rehearsal](#one-denon-step) and [Bluetooth simulation](../../tests/hid_display/board_hid.h) each own their serial input. The default build accepts only the [simulated equipment events](../../modules/room_sim/room_console.h).
+
+| Peripheral | What the model supplies |
+| --- | --- |
+| EN | Software reset and an EN pulse return through the ROM and ESP-IDF bootloader. The [update fault controls](emulator/update_fault.mjs) use serial reports to time one interruption. |
+| CST9217 | Register reads at I2C address `0x5a`, SCL 8, SDA 7 and an active-low interrupt on GPIO 26. Single-touch samples account for both mirrors in the board configuration. A disconnected controller returns an I2C NACK. |
+| PWR | In the signed room each click pulls GPIO 2 low for 80 ms. The [board driver](../../hardware/main/knob.cpp) latches the falling edge for the LVGL task. |
+| Knob | Active-low pulses on GPIO 20 and 21. The [firmware driver](../../hardware/main/knob.cpp) collects falling edges, and the LVGL task consumes the signed count. |
+| UART | In the simulated room, `n` toggles the link, `i` and `h` operate the handheld, `l` drops one level reply and `s SLOT MODE` changes a switch. The firmware emits `SWITCH` labels at boot, `ROOM` status on changes and `OUTPUT` lines for the Equipment log. |
+| MIPI DSI | A retained 466 x 466 little-endian RGB565 buffer. Incoming bands replace just the rows the chip sends. The browser converts these pixels for display. |
+
+The model holds pulses low for 6 ms and spaces turns by 20 ms and touch reports by at least 50 ms of emulated time. A press or release stays latched until the driver reads the data register, even during a slow redraw. These are simulation choices. Check mechanical steps per turn, switch bounce, orientation, panel timing, battery and radio on the physical puck.

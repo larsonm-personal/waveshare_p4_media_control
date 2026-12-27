@@ -1,0 +1,6 @@
+# Host fixtures for ESP-EMU only.
+CONFIG_ESP_HTTPS_SERVER_ENABLE=y
+# Discover services without adding an interactive command shell.
+CONFIG_MDNS_ENABLE_CONSOLE_CLI=n
+# Only the virtual PC needs to inspect the negotiated TLS certificate.
+CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE=y

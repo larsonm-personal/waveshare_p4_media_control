@@ -1,0 +1,5 @@
+[
+  { "action": "control", "label": "Allow control", "center": [0, 5], "size": [214, 50] },
+  { "action": "share", "label": "View only", "center": [0, 63], "size": [184, 50] },
+  { "action": "cancel", "label": "Turn off", "center": [0, 121], "size": [174, 50] }
+]

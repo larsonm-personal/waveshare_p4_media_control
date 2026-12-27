@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+        />
+        <title>Remote library - Media Puck</title>
+        <style>
+            * { box-sizing: border-box; }
+            :root {
+                --ink: #202b30;
+                --muted: #536369;
+                --line: #dbe1df;
+                --teal: #016758;
+                --light: #e0f2ed;
+                --amber: #945316;
+                font: 15px/1.45 "Segoe UI", system-ui, sans-serif;
+                color: var(--ink);
+                background: #f3f5f4;
+            }
+            body { max-width: 1330px; margin: auto; padding: 0 3vw; }
+            button, select { font: inherit; color: inherit; cursor: pointer; background: white; }
+            button { text-align: left; border: none; }
+            button:focus-visible, select:focus-visible, .viewport:focus-visible { outline: 3px solid #087967; outline-offset: -3px; }
+            header, .tools, .row, .tags, .handset, .key { display: flex; align-items: center; gap: 12px; }
+            header { height: 88px; }
+            h1, h2, p { margin: 0; }
+            h1 { font-size: 24px; letter-spacing: -.8px; }
+            h2 { font-size: 17px; letter-spacing: -.2px; }
+            small, .hint { font-size: 13px; color: var(--muted); }
+            .badge, .count {
+                font-size: 12px; font-weight: 600; color: var(--teal);
+                background: var(--light); border-radius: 16px; padding: 5px 11px;
+            }
+            .badge, .row small, .tools button, .key span { margin-left: auto; }
+            .badge { display: flex; align-items: center; gap: 7px; }
+            .badge::before { content: ""; border: 2px solid var(--teal); width: 6px; height: 6px; border-radius: 50%; }
+            main { display: grid; grid-template-columns: 26fr 42fr 32fr; gap: 20px; height: calc(100dvh - 119px); min-height: 525px; }
+            main > section {
+                min-width: 0; min-height: 0; background: white;
+                border: 1px solid var(--line); border-radius: 18px; overflow: hidden;
+                display: flex; flex-direction: column;
+            }
+            .row, .tools { padding: 17px 20px; min-height: 64px; }
+            .tools { border-bottom: 1px solid var(--line); }
+            .tools label { display: flex; align-items: center; gap: 5px; font-size: 14px; }
+            input { accent-color: var(--teal); width: 16px; height: 16px; }
+            .tools button, select { border: 1px solid #c9d2d0; border-radius: 9px; font-size: 14px; padding: 6px 13px; }
+            .tools button { width: 93px; text-align: center; font-weight: 600; }
+            .tools button:hover, .handset:hover, .key:hover { background: #f2f6f5; }
+            #picker { display: none; }
+            #handsets, #keys, .viewport { overflow: auto; overscroll-behavior: contain; scrollbar-color: #96aaa6 transparent; scrollbar-width: thin; }
+            #handsets { padding: 0 12px; flex: 1; }
+            .handset { width: 100%; border-radius: 12px; padding: 12px; border: 1px solid transparent; margin-bottom: 4px; }
+            .handset[aria-pressed="true"] { background: #eff9f6; border-color: #58a699; }
+            .handset img { width: 32px; height: 71px; object-fit: contain; filter: drop-shadow(0 2px 2px #13292729); }
+            .handset strong, .handset small { display: block; }
+            .handset strong { margin-bottom: 4px; font-size: 15px; }
+            .hint { margin: 12px 19px 20px; }
+            .viewport {
+                min-height: 0; flex: 1; background: radial-gradient(ellipse at 50% 30%,#f8faf9,#dfe6e4);
+                padding: 22px 0; user-select: none;
+            }
+            #face { margin: auto; display: block; width: 100%; max-width: 350px; filter: drop-shadow(0 10px 10px #111e2233); }
+            #face polygon { fill: transparent; pointer-events: fill; cursor: pointer; vector-effect: non-scaling-stroke; }
+            #face .gap { color: #ffb55a; }
+            #face .mapped { color: #54fcd8; }
+            #face.show polygon { stroke: currentColor; stroke-width: 1.4; }
+            #face polygon:hover, #face polygon.selected {
+                fill: currentColor; fill-opacity: .2; stroke: currentColor; stroke-width: 3;
+            }
+            .details { min-height: 115px; padding: 14px 20px; border-top: 1px solid var(--line); }
+            #caption { font-size: 16px; font-weight: 650; }
+            #intent { color: var(--teal); font-size: 14px; overflow-wrap: anywhere; margin: 3px 0; }
+            #intent.gap { color: var(--amber); }
+            #caption, .key { overflow-wrap: anywhere; }
+            .tags { padding: 0 18px 14px; gap: 7px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+            .count.gap { background: #fcf0df; color: var(--amber); }
+            .key { padding: 12px 20px; width: 100%; border-bottom: 1px solid #edf0ef; font-size: 14px; }
+            .key span { color: var(--muted); font: 12px Consolas, monospace; text-align: right; }
+            .key.gap span { color: var(--amber); font: 12px "Segoe UI", sans-serif; }
+            .key[aria-pressed="true"] { color: var(--teal); background: #e9f7f3; box-shadow: inset 3px 0 var(--teal); }
+            @media (max-width: 980px) {
+                main { gap: 11px; grid-template-columns: 28fr 39fr 33fr; }
+                .key, .handset { padding: 11px 9px; gap: 7px; }
+                #handsets { padding: 0 5px; }
+                .tools { padding: 12px; }
+            }
+            @media (max-width: 780px) {
+                header { height: 62px; gap: 8px; }
+                h1 { font-size: 19px; }
+                .badge { padding: 5px 9px; }
+                main { display: flex; height: auto; flex-direction: column; padding-bottom: 16px; }
+                #library { display: none; }
+                #picker { display: block; min-width: 0; width: 100%; padding: 10px; }
+                #viewer { height: calc(100dvh - 128px); min-height: 392px; }
+                .tools { padding: 8px 13px; min-height: 51px; }
+                .details { min-height: 95px; padding: 10px 15px; }
+                .viewport { overscroll-behavior: auto; }
+                #inventory { max-height: 65dvh; }
+                .key { padding: 13px 16px; }
+            }
+        </style>
+    </head>
+    <body>
+        <header>
+            <svg aria-hidden="true" width="31" height="31" viewBox="0 0 32 32">
+                <circle cx="16" cy="16" r="15" fill="#016758" />
+                <circle cx="16" cy="16" r="10" fill="none" stroke="#c4f6ea" stroke-width="1.6" />
+                <path d="M16 12V5" stroke="#016758" stroke-width="6" />
+                <path d="M16 11V5" stroke="white" stroke-width="2.3" stroke-linecap="round" />
+            </svg>
+            <h1>Remote library</h1>
+            <span class="badge">Offline preview</span>
+        </header>
+        <main>
+            <section id="library" aria-label="Remote library">
+                <div class="row">
+                    <h2>Handsets</h2>
+                    <small id="total"></small>
+                </div>
+                <div id="handsets"></div>
+                <p class="hint">
+                    Illustrated layouts. Check the model number and button order against your remote.
+                </p>
+            </section>
+            <select id="picker" aria-label="Handset"></select>
+            <section id="viewer" aria-label="Inspect remote">
+                <div class="tools">
+                    <label>
+                        <input id="outlines" type="checkbox" />
+                        Show outlines
+                    </label>
+                    <button type="button" id="zoom" aria-label="Cycle zoom">Fit width</button>
+                </div>
+                <section class="viewport" tabindex="0" aria-label="Scrollable handset">
+                    <svg id="face" role="img" aria-label="Handset"></svg>
+                </section>
+                <div class="details" aria-live="polite">
+                    <p id="caption"></p>
+                    <p id="intent"></p>
+                    <small>Preview only. No commands are sent.</small>
+                </div>
+            </section>
+            <section id="inventory" aria-label="Button map">
+                <div class="row">
+                    <h2>Button map</h2>
+                    <small id="regions"></small>
+                </div>
+                <div class="tags">
+                    <span class="count" id="mapped"></span>
+                    <span class="count gap" id="gaps"></span>
+                </div>
+                <div id="keys"></div>
+            </section>
+        </main>
+        <script src="preview.js"></script>
+    </body>
+</html>

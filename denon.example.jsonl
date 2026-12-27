@@ -1,0 +1,13 @@
+{"at_ms":125,"read_ms":125,"zone":{"on":false,"input":"BD","db":-45,"muted":false,"mode":"Stereo"}}
+{"at_ms":2250,"read_ms":125,"zone":{"on":true,"input":"MPLAY","db":-45,"muted":false,"mode":"Stereo"}}
+{"at_ms":2500,"read_ms":250,"zone":{"on":true,"input":"MPLAY","db":-45,"muted":false,"mode":"Stereo"},"signal":{"codec":"PCM","rate":"48 kHz","hdmi_in":"1080p","hdmi_out":"2160p","dynamic_volume":"Light","dynamic_eq":true,"channels":["FL","FR"]}}
+{"at_ms":4375,"read_ms":125,"zone":{"on":true,"input":"MPLAY","db":-46.5,"muted":false,"mode":"Stereo"}}
+{"at_ms":6500,"read_ms":125,"zone":{"on":true,"input":"BD","db":-46.5,"muted":false,"mode":"Dolby Surround"}}
+{"at_ms":6750,"read_ms":250,"zone":{"on":true,"input":"BD","db":-46.5,"muted":false,"mode":"Dolby Surround"},"signal":{"codec":"Dolby Digital","rate":"48 kHz","hdmi_in":"2160p","hdmi_out":"2160p","loudness":true,"compression":"Medium","dynamic_volume":"Off","dynamic_eq":false,"channels":["LFE","FL","C","FR","SL","SR"],"hdr_in":"HDR10","hdr_out":"SDR"}}
+{"at_ms":8625,"read_ms":125,"zone":{"on":true,"input":"BD","db":-46.5,"muted":true,"mode":"Dolby Surround"}}
+{"at_ms":10750,"read_ms":125,"zone":{"on":true,"input":"BD","db":-46.5,"muted":false,"mode":"Dolby Surround"}}
+{"at_ms":11000,"read_ms":250,"zone":{"on":true,"input":"BD","db":-46.5,"muted":false,"mode":"Dolby Surround"},"signal":{"codec":"PCM","rate":"48 kHz","hdmi_in":"2160p","hdmi_out":"2160p","dynamic_volume":"Off","dynamic_eq":false,"channels":["FL","FR"]}}
+{"at_ms":14625,"read_ms":1875,"unavailable":true}
+{"at_ms":19750,"read_ms":125,"zone":{"on":true,"input":"BD","db":-46.5,"muted":null,"mode":"Stereo"}}
+{"at_ms":20000,"read_ms":250,"zone":{"on":true,"input":"BD","db":-46.5,"muted":false,"mode":"Stereo"},"signal":{"codec":"PCM","rate":"48 kHz"}}
+{"at_ms":21875,"read_ms":125,"zone":{"on":false,"input":"BD","db":-46.5,"muted":false,"mode":"Stereo"}}

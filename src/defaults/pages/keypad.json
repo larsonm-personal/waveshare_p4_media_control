@@ -1,0 +1,27 @@
+{
+  "keyboard": "follow player",
+  "done": { "action": "page.open", "page": "home" },
+  "top_left": { "action": "player.back" },
+  "up": { "action": "player.up" },
+  "top_right": { "action": "player.home" },
+  "left": { "action": "player.left" },
+  "center": { "action": "player.select" },
+  "right": { "action": "player.right" },
+  "bottom_left": "previous",
+  "down": { "action": "player.down" },
+  "bottom_right": "next",
+  "transport": "play/pause",
+  "regions": {
+    "top_left": { "center": [-112, -94], "radius": 41 },
+    "up": { "center": [0, -94], "radius": 42 },
+    "top_right": { "center": [112, -94], "radius": 41 },
+    "left": { "center": [-112, 0], "radius": 45 },
+    "center": { "center": [0, 0], "radius": 46 },
+    "right": { "center": [112, 0], "radius": 45 },
+    "bottom_left": { "center": [-112, 94], "radius": 41 },
+    "down": { "center": [0, 94], "radius": 42 },
+    "bottom_right": { "center": [112, 94], "radius": 41 },
+    "done": { "center": [0, -178], "size": [184, 54] },
+    "transport": { "center": [0, 178], "size": [184, 54] }
+  }
+}

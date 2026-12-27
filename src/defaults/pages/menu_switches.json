@@ -1,0 +1,13 @@
+{
+  "source": "switches",
+  "row": "menu.select",
+  "back": "menu.back",
+  "list": {
+    "exit": {"center": [0, 178], "size": [184, 54]},
+    "exit_label": "",
+    "height": 60,
+    "title": "",
+    "width": 332,
+    "y": 0
+  }
+}

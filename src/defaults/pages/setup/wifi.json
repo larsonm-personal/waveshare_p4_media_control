@@ -1,0 +1,4 @@
+[
+  { "action": "cancel", "label": "Cancel", "center": [-88, 114], "size": [138, 50] },
+  { "action": "approve", "label": "Save Wi-Fi", "center": [80, 114], "size": [162, 50] }
+]

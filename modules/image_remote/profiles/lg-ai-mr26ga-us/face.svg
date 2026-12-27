@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="2050" viewBox="0 0 480 2050">
+  <title>LG C6H 83-inch | MR26GA US - illustrated layout</title>
+  <defs>
+    <linearGradient id="body"><stop stop-color="#101217"/><stop offset=".025" stop-color="#494e53"/><stop offset=".06" stop-color="#37373b"/><stop offset=".36" stop-color="#37373b"/><stop offset=".93" stop-color="#16191e"/><stop offset=".97" stop-color="#34393f"/><stop offset="1" stop-color="#0a0c10"/></linearGradient>
+    <linearGradient id="cap" x2="0" y2="1"><stop stop-color="#454a51"/><stop offset=".16" stop-color="#30343a"/><stop offset="1" stop-color="#171a20"/></linearGradient>
+    <linearGradient id="dark" x2="0" y2="1"><stop stop-color="#313539"/><stop offset=".5" stop-color="#1a1d21"/><stop offset="1" stop-color="#101216"/></linearGradient>
+    <linearGradient id="bright" x2="0" y2="1"><stop stop-color="#fcfcfc"/><stop offset="1" stop-color="#bcc3c5"/></linearGradient>
+    <linearGradient id="red" x2="0" y2="1"><stop stop-color="#f05750"/><stop offset="1" stop-color="#9e161f"/></linearGradient>
+    <style>text {font-family:Arial,sans-serif;text-anchor:middle;font-weight:bold} polygon {stroke:#080a0c;stroke-width:4;stroke-linejoin:round}</style>
+  </defs>
+  <path d="M94 6H386Q474 6 474 94V1956Q474 2044 386 2044H94Q6 2044 6 1956V94Q6 6 94 6Z" fill="url(#body)" stroke="#07090b" stroke-width="6"/>
+  <rect x="20" y="20" width="440" height="2010" rx="78" stroke="#55575a" stroke-width="2" opacity=".5" fill="none"/>
+  <polygon id="key-power" points="108,60 124,62 138,69 150,81 157,95 160,111 157,127 150,141 138,153 124,160 108,162 92,160 78,153 66,141 59,127 56,111 59,95 66,81 78,69 92,62" fill="url(#red)"/>
+  <path d="M0 -19V-3 M-10 -13A17 17 0 1 0 10 -13" transform="translate(108 111) rotate(0) scale(1.333)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="240" cy="111" r="6" fill="#090b0c"/>
+  <circle cx="180" cy="88" r="4" fill="#252629" stroke="#505154" stroke-width="1"/>
+  <circle cx="201" cy="88" r="4" fill="#252629" stroke="#505154" stroke-width="1"/>
+  <circle cx="180" cy="110" r="4" fill="#252629" stroke="#505154" stroke-width="1"/>
+  <circle cx="180" cy="132" r="4" fill="#252629" stroke="#505154" stroke-width="1"/>
+  <polygon id="key-heart" points="372,60 388,62 402,69 414,81 421,95 424,111 421,127 414,141 402,153 388,160 372,162 356,160 342,153 330,141 323,127 320,111 323,95 330,81 342,69 356,62" fill="url(#cap)"/>
+  <path d="M0 17L-15 2C-27 -11 -10 -25 0 -12C10 -25 27 -11 15 2Z" transform="translate(372 111) rotate(0) scale(1.396)" fill="none" stroke="#f7f9fc" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polygon id="key-home_hub" points="108,240 124,243 138,250 150,262 157,276 160,292 157,308 150,322 138,334 124,341 108,344 92,341 78,334 66,322 59,308 56,292 59,276 66,262 78,250 92,243" fill="url(#cap)"/>
+  <path d="M-6 -18A19 19 0 0 1 17 8 M6 18A19 19 0 0 1 -17 -8 M-8 7V-2L0 -9L8 -2V7Z" transform="translate(108 292) rotate(0) scale(1.438)" fill="none" stroke="#f7f9fc" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="87" cy="272" r="4" fill="#f7f9fc"/>
+  <circle cx="129" cy="312" r="4" fill="#f7f9fc"/>
+  <polygon id="key-guide" points="372,240 388,243 402,250 414,262 421,276 424,292 421,308 414,322 402,334 388,341 372,344 356,341 342,334 330,322 323,308 320,292 323,276 330,262 342,250 356,243" fill="url(#cap)"/>
+  <path d="M344 276h14m6 0h35" stroke="#fff" stroke-width="4"/>
+  <path d="M344 284h14m6 0h35" stroke="#fff" stroke-width="4"/>
+  <text x="372" y="311" fill="#f7f9fc" font-size="18">GUIDE</text>
+  <text x="81" y="366" fill="#c7cbcf" font-size="16">INPUT</text>
+  <text x="401" y="366" fill="#c7cbcf" font-size="16">LIST</text>
+  <polygon id="key-ai" points="240,306 257,309 273,317 285,329 293,345 296,362 293,379 285,395 273,407 257,415 240,418 223,415 207,407 195,395 187,379 184,362 187,345 195,329 207,317 223,309" fill="url(#cap)"/>
+  <rect x="223" y="332" width="34" height="60" rx="17" transform="rotate(45 240 362)" fill="none" stroke="#f7f9fc" stroke-width="4"/>
+  <rect x="223" y="332" width="34" height="60" rx="17" transform="rotate(-45 240 362)" fill="none" stroke="#f7f9fc" stroke-width="4"/>
+  <text x="240" y="442" fill="#f7f9fc" font-size="19">AI</text>
+  <polygon id="key-home" points="108,378 124,380 138,387 150,399 157,413 160,429 157,445 150,459 138,471 124,478 108,480 92,478 78,471 66,459 59,445 56,429 59,413 66,399 78,387 92,380" fill="url(#cap)"/>
+  <path d="M-20 -2L0 -18L20 -2M-15 -5V15H-4V4H4V15H15V-5" transform="translate(108 429) rotate(0) scale(1.312)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polygon id="key-more" points="372,378 388,380 402,387 414,399 421,413 424,429 421,445 414,459 402,471 388,478 372,480 356,478 342,471 330,459 323,445 320,429 323,413 330,399 342,387 356,380" fill="url(#cap)"/>
+  <text x="372" y="427" fill="#f7f9fc" font-size="23">1 2 3</text>
+  <circle cx="352" cy="441" r="5" fill="#fafafa"/>
+  <circle cx="372" cy="441" r="5" fill="#fafafa"/>
+  <circle cx="392" cy="441" r="5" fill="#fafafa"/>
+  <text x="401" y="502" fill="#c7cbcf" font-size="16">AD/SAP</text>
+  <circle cx="240" cy="650" r="191" stroke="#464b51" stroke-width="2" fill="#0d1014"/>
+  <polygon id="key-up" points="113,514 135,497 159,483 185,472 212,466 240,464 268,466 295,472 321,483 345,497 367,514 299,587 289,579 277,573 265,568 253,565 240,564 227,565 215,568 203,573 191,579 181,587" fill="url(#dark)"/>
+  <polygon id="key-right" points="376,523 393,545 407,569 418,595 424,622 426,650 424,678 418,705 407,731 393,755 376,777 303,709 311,699 317,687 322,675 325,663 326,650 325,637 322,625 317,613 311,601 303,591" fill="url(#dark)"/>
+  <polygon id="key-down" points="367,786 345,803 321,817 295,828 268,834 240,836 212,834 185,828 159,817 135,803 113,786 181,713 191,721 203,727 215,732 227,735 240,736 253,735 265,732 277,727 289,721 299,713" fill="url(#dark)"/>
+  <polygon id="key-left" points="104,777 87,755 73,731 62,705 56,678 54,650 56,622 62,595 73,569 87,545 104,523 177,591 169,601 163,613 158,625 155,637 154,650 155,663 158,675 163,687 169,699 177,709" fill="url(#dark)"/>
+  <polygon id="key-select" points="247,600 257,602 266,606 273,613 277,622 279,632 279,668 277,678 273,687 266,694 257,698 247,700 233,700 223,698 214,694 207,687 203,678 201,668 201,632 203,622 207,613 214,606 223,602 233,600" fill="url(#dark)"/>
+  <path d="M215 614h50" stroke="#747980" stroke-width="2" opacity=".6"/>
+  <path d="M215 623h50" stroke="#747980" stroke-width="2" opacity=".6"/>
+  <path d="M215 632h50" stroke="#747980" stroke-width="2" opacity=".6"/>
+  <path d="M215 641h50" stroke="#747980" stroke-width="2" opacity=".6"/>
+  <path d="M215 650h50" stroke="#747980" stroke-width="2" opacity=".6"/>
+  <path d="M215 659h50" stroke="#747980" stroke-width="2" opacity=".6"/>
+  <path d="M215 668h50" stroke="#747980" stroke-width="2" opacity=".6"/>
+  <path d="M215 677h50" stroke="#747980" stroke-width="2" opacity=".6"/>
+  <path d="M215 686h50" stroke="#747980" stroke-width="2" opacity=".6"/>
+  <polygon id="key-back" points="108,824 124,827 138,834 150,846 157,860 160,876 157,892 150,906 138,918 124,925 108,928 92,925 78,918 66,906 59,892 56,876 59,860 66,846 78,834 92,827" fill="url(#cap)"/>
+  <path d="M-16 -5H6A9 9 0 0 1 6 13H-10M-7 -15L-17 -5L-7 5" transform="translate(108 876) rotate(0) scale(1.250)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polygon id="key-settings" points="372,824 388,827 402,834 414,846 421,860 424,876 421,892 414,906 402,918 388,925 372,928 356,925 342,918 330,906 323,892 320,876 323,860 330,846 342,834 356,827" fill="url(#cap)"/>
+  <path d="M0 -17V-21" transform="translate(372 876) rotate(0) scale(1.333)" fill="none" stroke="#f7f9fc" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M0 -17V-21" transform="translate(372 876) rotate(45) scale(1.333)" fill="none" stroke="#f7f9fc" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M0 -17V-21" transform="translate(372 876) rotate(90) scale(1.333)" fill="none" stroke="#f7f9fc" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M0 -17V-21" transform="translate(372 876) rotate(135) scale(1.333)" fill="none" stroke="#f7f9fc" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M0 -17V-21" transform="translate(372 876) rotate(180) scale(1.333)" fill="none" stroke="#f7f9fc" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M0 -17V-21" transform="translate(372 876) rotate(225) scale(1.333)" fill="none" stroke="#f7f9fc" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M0 -17V-21" transform="translate(372 876) rotate(270) scale(1.333)" fill="none" stroke="#f7f9fc" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M0 -17V-21" transform="translate(372 876) rotate(315) scale(1.333)" fill="none" stroke="#f7f9fc" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="372" cy="876" r="20" fill="none" stroke="#fafafa" stroke-width="5"/>
+  <circle cx="372" cy="876" r="9" fill="none" stroke="#fafafa" stroke-width="4"/>
+  <polygon id="key-volume_up" points="220,944 225,945 229,947 233,951 236,956 236,961 236,989 236,994 233,999 229,1003 225,1005 220,1006 76,1006 71,1005 67,1003 63,999 60,994 60,989 60,961 60,956 63,951 67,947 71,945 76,944" fill="url(#dark)"/>
+  <path d="M-14 0H14M0 -14V14" transform="translate(148 970) rotate(0) scale(1.000)" fill="none" stroke="#f3f6fa" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polygon id="key-volume_down" points="220,1010 225,1011 229,1013 233,1017 236,1022 236,1027 236,1055 236,1060 233,1065 229,1069 225,1071 220,1072 76,1072 71,1071 67,1069 63,1065 60,1060 60,1055 60,1027 60,1022 63,1017 67,1013 71,1011 76,1010" fill="url(#dark)"/>
+  <path d="M-14 0H14" transform="translate(148 1046) rotate(0) scale(1.000)" fill="none" stroke="#f3f6fa" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polygon id="key-channel_up" points="404,944 409,945 413,947 417,951 420,956 420,961 420,989 420,994 417,999 413,1003 409,1005 404,1006 260,1006 255,1005 251,1003 247,999 244,994 244,989 244,961 244,956 247,951 251,947 255,945 260,944" fill="url(#dark)"/>
+  <path d="M-15 6L0 -8L15 6" transform="translate(332 970) rotate(0) scale(1.000)" fill="none" stroke="#f3f6fa" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polygon id="key-channel_down" points="404,1010 409,1011 413,1013 417,1017 420,1022 420,1027 420,1055 420,1060 417,1065 413,1069 409,1071 404,1072 260,1072 255,1071 251,1069 247,1065 244,1060 244,1055 244,1027 244,1022 247,1017 251,1013 255,1011 260,1010" fill="url(#dark)"/>
+  <path d="M-15 6L0 -8L15 6" transform="translate(332 1046) rotate(180) scale(1.000)" fill="none" stroke="#f3f6fa" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M-19 -7H-11L0 -16V16L-11 7H-19Z" transform="translate(96 1046) rotate(0) scale(0.625)" fill="#a3aaac"/>
+  <path d="M7 -6L19 6M7 6L19 -6" transform="translate(96 1046) rotate(0) scale(0.625)" fill="none" stroke="#a3aaac" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <rect x="64" y="999" width="352" height="18" rx="9" stroke="#636469" stroke-width="2" fill="url(#cap)"/>
+  <path d="M240 996v24" stroke="#0e1012" stroke-width="6"/>
+  <polygon id="key-netflix" points="238,1092 238,1164 94,1164 83,1163 73,1158 65,1150 60,1140 58,1128 60,1116 65,1106 73,1098 83,1093 94,1092" fill="url(#cap)"/>
+  <text x="148" y="1136" fill="#ff635b" font-size="24">NETFLIX</text>
+  <polygon id="key-prime" points="242,1092 386,1092 397,1093 407,1098 415,1106 420,1116 422,1128 420,1140 415,1150 407,1158 397,1163 386,1164 242,1164" fill="url(#cap)"/>
+  <text x="332" y="1136" fill="#fff" font-size="22">Prime Video</text>
+  <polygon id="key-disney" points="238,1196 238,1268 94,1268 83,1267 73,1262 65,1254 60,1244 58,1232 60,1220 65,1210 73,1202 83,1197 94,1196" fill="url(#cap)"/>
+  <text x="148" y="1240" fill="#fff" font-size="24">Disney+</text>
+  <polygon id="key-lg_channels" points="242,1196 386,1196 397,1197 407,1202 415,1210 420,1220 422,1232 420,1244 415,1254 407,1262 397,1267 386,1268 242,1268" fill="url(#cap)"/>
+  <text x="332" y="1240" fill="#fff" font-size="22">LG Channels</text>
+  <polygon id="key-news" points="238,1300 238,1372 94,1372 83,1371 73,1366 65,1358 60,1348 58,1336 60,1324 65,1314 73,1306 83,1301 94,1300" fill="url(#cap)"/>
+  <text x="148" y="1344" fill="#fff" font-size="24">News</text>
+  <polygon id="key-youtube" points="242,1300 386,1300 397,1301 407,1306 415,1314 420,1324 422,1336 420,1348 415,1358 407,1366 397,1371 386,1372 242,1372" fill="url(#cap)"/>
+  <text x="332" y="1344" fill="#fff" font-size="24">YouTube</text>
+  <text x="240" y="1907" fill="#c0c6ca" font-size="52" letter-spacing="4">LG</text>
+  <text x="240" y="1950" fill="#959ca5" font-size="19" letter-spacing="2">MR26GA</text>
+  </svg>

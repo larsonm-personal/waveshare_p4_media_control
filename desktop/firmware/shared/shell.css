@@ -1,0 +1,45 @@
+:root{color-scheme:dark;--fg:#eef5f6;--dim:#a1b3be;--accent:#80ead3;--line:#2f3e47}
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;color:var(--fg);background:radial-gradient(ellipse at 30% 48%,#202e37,transparent 62%),#0d141b;font:16px/1.45 "Segoe UI",system-ui,sans-serif}
+.shell{width:min(1100px,91vw);margin:auto;min-height:100svh;display:flex;flex-direction:column}
+header,footer,.row,.pair{display:flex;align-items:center;justify-content:space-between}
+header{padding:26px 0;border-bottom:1px solid var(--line)}
+h1,h2,p{margin:0}
+h1{font-size:21px;letter-spacing:-.5px;display:flex;align-items:center;gap:13px;font-weight:600}
+.mark{width:24px;height:24px;border-radius:50%;border:3px solid var(--accent);position:relative}
+.mark:after{content:"";position:absolute;left:7px;top:0;width:4px;height:7px;border-radius:8px;background:var(--accent)}
+.tag,small,.state,footer{font:12px/1.5 Consolas,ui-monospace,monospace;letter-spacing:1.6px;text-transform:uppercase;color:var(--dim)}
+.state{display:flex;align-items:center;gap:10px}
+.state:before{content:"";width:7px;height:7px;background:var(--accent);border-radius:50%;box-shadow:0 0 14px #80ead399}
+main{flex:1;display:grid;grid-template-columns:1fr minmax(300px,355px);gap:clamp(32px,7vw,112px);align-items:center;padding:clamp(30px,5vh,72px) 0}
+.bench{display:flex;align-items:center;justify-content:center;min-width:0}
+#dial{width:min(100%,570px,73vh);aspect-ratio:1;position:relative;isolation:isolate;overflow:clip;border-radius:50%;touch-action:none;cursor:grab;user-select:none;
+background:conic-gradient(from -30deg,#9aabb3,#34404b 17%,#17222b 31%,#586774 51%,#2c3b47 74%,#a4b5bd);
+box-shadow:0 2px 0 #a4b0ba55 inset,0 0 0 2px #0a1015,0 10px 0 #18232b,0 13px 0 #080d12,0 32px 55px #03090dc9}
+#rim,#rim:after,#dial:after{position:absolute;border-radius:50%}
+#rim{inset:1%;background:repeating-conic-gradient(#131b24 0deg 1.2deg,#596773 1.2deg 1.85deg,#222c35 1.85deg 3deg)}
+#rim:after{content:"";inset:0 49.55% 94% 49.55%;border-radius:6px;background:var(--accent);box-shadow:0 0 6px #80ead369}
+#dial:after{content:"";inset:5.7%;background:#050809;box-shadow:0 0 0 2px #596671,0 0 0 4px #121c22,0 0 6px 6px #03060888}
+canvas{position:absolute;z-index:2;inset:7.5%;width:85%;height:85%;border-radius:50%;cursor:pointer;background:black}
+#dial:active{cursor:grabbing}
+aside{min-width:0}
+.tag{color:var(--accent)}
+h2{font-size:44px;font-weight:550;letter-spacing:-1.7px;line-height:1.1;margin:10px 0}
+#subtitle{color:var(--dim);min-height:24px}
+hr{border:0;border-top:1px solid var(--line);margin:25px 0}
+button{display:inline-flex;justify-content:center;align-items:center;gap:9px;color:var(--fg);background:#1c2831;border:1px solid #354651;font:inherit;border-radius:12px;cursor:pointer;min-height:46px;padding:0 16px}
+button[hidden]{display:none}
+button:hover{border-color:var(--accent);color:var(--accent)}
+button:focus-visible,canvas:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+button:disabled{opacity:.4;cursor:default}
+.pair{gap:10px}
+.pair button{flex:1;font-size:15px;white-space:nowrap}
+button svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#guide{color:var(--dim);font-size:15px;min-height:67px;margin-top:9px}
+footer{border-top:1px solid var(--line);padding:20px 0;letter-spacing:.7px;gap:18px}
+footer button{background:none;padding:0;border:0;color:var(--dim);font:inherit;text-transform:inherit;min-height:24px}
+dialog{background:#142029;color:var(--fg);border:1px solid var(--line);border-radius:20px;max-width:min(660px,94vw);max-height:85svh;padding:26px}
+dialog::backdrop{background:#0009}
+dialog p{margin:18px 0;color:var(--dim)}
+pre{font-size:12px;white-space:pre-wrap;word-break:break-word}
+@media(max-width:780px){.shell{max-width:550px}header{padding:16px 0}main{display:flex;flex-direction:column;gap:38px;padding:22px 0}.bench,aside{width:100%}#dial{width:min(88vw,51vh,100%)}h2{font-size:32px}hr{margin:16px 0}footer{font-size:10px}.state{font-size:11px}}

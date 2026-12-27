@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="1650" viewBox="0 0 480 1650">
+  <title>Panasonic DP-UB420 | N2QAYB001206 - illustrated layout</title>
+  <defs>
+    <linearGradient id="body"><stop stop-color="#101217"/><stop offset=".025" stop-color="#494e53"/><stop offset=".06" stop-color="#323437"/><stop offset=".36" stop-color="#323437"/><stop offset=".93" stop-color="#16191e"/><stop offset=".97" stop-color="#34393f"/><stop offset="1" stop-color="#0a0c10"/></linearGradient>
+    <linearGradient id="cap" x2="0" y2="1"><stop stop-color="#454a51"/><stop offset=".16" stop-color="#30343a"/><stop offset="1" stop-color="#171a20"/></linearGradient>
+    <linearGradient id="dark" x2="0" y2="1"><stop stop-color="#313539"/><stop offset=".5" stop-color="#1a1d21"/><stop offset="1" stop-color="#101216"/></linearGradient>
+    <linearGradient id="bright" x2="0" y2="1"><stop stop-color="#fcfcfc"/><stop offset="1" stop-color="#bcc3c5"/></linearGradient>
+    <linearGradient id="red" x2="0" y2="1"><stop stop-color="#f05750"/><stop offset="1" stop-color="#9e161f"/></linearGradient>
+    <style>text {font-family:Arial,sans-serif;text-anchor:middle;font-weight:bold} polygon {stroke:#080a0c;stroke-width:4;stroke-linejoin:round}</style>
+  </defs>
+  <path d="M8 62Q8 42 35 36Q240 -22 445 36Q472 42 472 62V1550Q472 1574 452 1586Q240 1700 28 1586Q8 1574 8 1550Z" fill="url(#body)" stroke="#07090b" stroke-width="6"/>
+  <rect x="142" y="62" width="187" height="164" rx="20" fill="#16191c" stroke="#70757c" stroke-width="2"/>
+  <text x="235" y="53" fill="#f7f9fc" font-size="18">TV</text>
+  <polygon id="key-power" points="84,84 97,86 108,92 117,101 123,112 124,125 123,138 117,149 108,158 97,164 84,166 71,164 60,158 51,149 45,138 44,125 45,112 51,101 60,92 71,86" fill="url(#red)"/>
+  <path d="M0 -19V-3 M-10 -13A17 17 0 1 0 10 -13" transform="translate(84 125) rotate(0) scale(1.125)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <polygon id="key-tv_power" points="219,82 224,83 229,88 230,93 230,121 229,126 224,131 219,132 165,132 160,131 155,126 154,121 154,93 155,88 160,83 165,82" fill="url(#cap)"/>
+  <path d="M0 -19V-3 M-10 -13A17 17 0 1 0 10 -13" transform="translate(192 107) rotate(0) scale(0.708)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="192" y="156" fill="#f7f9fc" font-size="14">INPUT</text>
+  <polygon id="key-tv_input" points="219,164 224,165 229,169 230,174 230,200 229,205 224,209 219,210 165,210 160,209 155,205 154,200 154,174 155,169 160,165 165,164" fill="url(#cap)"/>
+  <text x="192" y="194" fill="#f7f9fb" font-size="21">AV</text>
+  <polygon id="key-tv_louder" points="301,76 306,77 311,81 312,86 312,120 311,125 306,129 301,130 259,130 254,129 249,125 248,120 248,86 249,81 254,77 259,76" fill="url(#cap)"/>
+  <path d="M-14 0H14M0 -14V14" transform="translate(280 103) rotate(0) scale(0.812)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="280" y="151" fill="#f7f9fc" font-size="16">VOL</text>
+  <polygon id="key-tv_quieter" points="301,160 306,161 311,165 312,170 312,204 311,209 306,213 301,214 259,214 254,213 249,209 248,204 248,170 249,165 254,161 259,160" fill="url(#cap)"/>
+  <path d="M-14 0H14" transform="translate(280 187) rotate(0) scale(0.812)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <text x="393" y="78" fill="#f7f9fc" font-size="16">OPEN/CLOSE</text>
+  <polygon id="key-eject" points="426,88 431,89 435,92 436,98 436,122 435,128 431,131 426,132 360,132 355,131 351,128 350,122 350,98 351,92 355,89 360,88" fill="url(#cap)"/>
+  <path d="M-16 5L0 -13L16 5ZM-16 9H16V14H-16Z" transform="translate(393 110) rotate(0) scale(0.771)" fill="#f7f9fb"/>
+  <polygon id="key-cc" points="426,166 431,167 435,170 436,176 436,200 435,206 431,209 426,210 360,210 355,209 351,206 350,200 350,176 351,170 355,167 360,166" fill="url(#cap)"/>
+  <text x="393" y="195" fill="#f7f9fb" font-size="21">CC</text>
+  <path d="M23 246h434" stroke="#747980" stroke-width="2" opacity=".6"/>
+  <polygon id="key-1" points="113,276 118,277 122,281 123,286 123,320 122,325 118,329 113,330 49,330 44,329 40,325 39,320 39,286 40,281 44,277 49,276" fill="url(#dark)"/>
+  <text x="62" y="313" fill="#f7f9fc" font-size="28">1</text>
+  <text x="92" y="310" fill="#f7f9fc" font-size="13">@.</text>
+  <polygon id="key-2" points="212,276 217,277 221,281 222,286 222,320 221,325 217,329 212,330 148,330 143,329 139,325 138,320 138,286 139,281 143,277 148,276" fill="url(#dark)"/>
+  <text x="161" y="313" fill="#f7f9fc" font-size="28">2</text>
+  <text x="191" y="310" fill="#f7f9fc" font-size="13">ABC</text>
+  <polygon id="key-3" points="311,276 316,277 320,281 321,286 321,320 320,325 316,329 311,330 247,330 242,329 238,325 237,320 237,286 238,281 242,277 247,276" fill="url(#dark)"/>
+  <text x="260" y="313" fill="#f7f9fc" font-size="28">3</text>
+  <text x="290" y="310" fill="#f7f9fc" font-size="13">DEF</text>
+  <polygon id="key-4" points="113,355 118,356 122,360 123,365 123,399 122,404 118,408 113,409 49,409 44,408 40,404 39,399 39,365 40,360 44,356 49,355" fill="url(#dark)"/>
+  <text x="62" y="392" fill="#f7f9fc" font-size="28">4</text>
+  <text x="92" y="389" fill="#f7f9fc" font-size="13">GHI</text>
+  <polygon id="key-5" points="212,355 217,356 221,360 222,365 222,399 221,404 217,408 212,409 148,409 143,408 139,404 138,399 138,365 139,360 143,356 148,355" fill="url(#dark)"/>
+  <text x="161" y="392" fill="#f7f9fc" font-size="28">5</text>
+  <text x="191" y="389" fill="#f7f9fc" font-size="13">JKL</text>
+  <polygon id="key-6" points="311,355 316,356 320,360 321,365 321,399 320,404 316,408 311,409 247,409 242,408 238,404 237,399 237,365 238,360 242,356 247,355" fill="url(#dark)"/>
+  <text x="260" y="392" fill="#f7f9fc" font-size="28">6</text>
+  <text x="290" y="389" fill="#f7f9fc" font-size="13">MNO</text>
+  <polygon id="key-7" points="113,434 118,435 122,439 123,444 123,478 122,483 118,487 113,488 49,488 44,487 40,483 39,478 39,444 40,439 44,435 49,434" fill="url(#dark)"/>
+  <text x="62" y="471" fill="#f7f9fc" font-size="28">7</text>
+  <text x="92" y="468" fill="#f7f9fc" font-size="13">PQRS</text>
+  <polygon id="key-8" points="212,434 217,435 221,439 222,444 222,478 221,483 217,487 212,488 148,488 143,487 139,483 138,478 138,444 139,439 143,435 148,434" fill="url(#dark)"/>
+  <text x="161" y="471" fill="#f7f9fc" font-size="28">8</text>
+  <text x="191" y="468" fill="#f7f9fc" font-size="13">TUV</text>
+  <polygon id="key-9" points="311,434 316,435 320,439 321,444 321,478 320,483 316,487 311,488 247,488 242,487 238,483 237,478 237,444 238,439 242,435 247,434" fill="url(#dark)"/>
+  <text x="260" y="471" fill="#f7f9fc" font-size="28">9</text>
+  <text x="290" y="468" fill="#f7f9fc" font-size="13">WXYZ</text>
+  <polygon id="key-0" points="212,513 217,514 221,518 222,523 222,557 221,562 217,566 212,567 148,567 143,566 139,562 138,557 138,523 139,518 143,514 148,513" fill="url(#dark)"/>
+  <text x="180" y="550" fill="#f7f9fb" font-size="28">0</text>
+  <polygon id="key-space" points="113,513 118,514 122,518 123,523 123,557 122,562 118,566 113,567 49,567 44,566 40,562 39,557 39,523 40,518 44,514 49,513" fill="url(#dark)"/>
+  <text x="81" y="549" fill="#f7f9fb" font-size="26">#</text>
+  <polygon id="key-cancel" points="311,513 316,514 320,518 321,523 321,557 320,562 316,566 311,567 247,567 242,566 238,562 237,557 237,523 238,518 242,514 247,513" fill="url(#dark)"/>
+  <text x="279" y="537" fill="#f7f9fb" font-size="16">CANCEL</text>
+  <text x="279" y="554" fill="#f7f9fb" font-size="16">*</text>
+  <polygon id="key-audio" points="434,278 438,279 442,282 444,288 444,318 442,324 438,327 434,328 352,328 348,327 344,324 342,318 342,288 344,282 348,279 352,278" fill="url(#cap)"/>
+  <text x="393" y="309" fill="#f7f9fb" font-size="16">AUDIO</text>
+  <polygon id="key-status" points="434,356 438,358 442,362 444,366 444,398 442,402 438,406 434,408 352,408 348,406 344,402 342,398 342,366 344,362 348,358 352,356" fill="url(#cap)"/>
+  <text x="393" y="388" fill="#f7f9fb" font-size="16">STATUS</text>
+  <polygon id="key-playback_info" points="434,436 438,437 442,440 444,446 444,476 442,482 438,485 434,486 352,486 348,485 344,482 342,476 342,446 344,440 348,437 352,436" fill="url(#cap)"/>
+  <text x="393" y="458" fill="#f7f9fb" font-size="16">PLAYBACK</text>
+  <text x="393" y="475" fill="#f7f9fb" font-size="16">INFO</text>
+  <polygon id="key-internet" points="434,514 438,516 442,520 444,524 444,556 442,560 438,564 434,566 352,566 348,564 344,560 342,556 342,524 344,520 348,516 352,514" fill="url(#cap)"/>
+  <text x="393" y="546" fill="#f7f9fb" font-size="16">INTERNET</text>
+  <path d="M23 592h434" stroke="#747980" stroke-width="2" opacity=".6"/>
+  <text x="94" y="626" fill="#f7f9fc" font-size="17">SEARCH</text>
+  <polygon id="key-rewind" points="134,636 140,638 145,642 146,648 146,688 145,694 140,698 134,700 54,700 48,698 43,694 42,688 42,648 43,642 47,638 54,636" fill="url(#dark)"/>
+  <path d="M-19 -13L0 0L-19 13ZM0 -13L19 0L0 13Z" transform="translate(94 668) rotate(180) scale(0.875)" fill="#f3f6fa"/>
+  <text x="240" y="626" fill="#f7f9fc" font-size="17"></text>
+  <polygon id="key-play" points="304,636 310,638 315,642 316,648 316,688 315,694 310,698 304,700 176,700 170,698 165,694 164,688 164,648 165,642 170,638 176,636" fill="url(#dark)"/>
+  <path d="M-13 -16L16 0L-13 16Z" transform="translate(208 668) rotate(0) scale(0.875)" fill="#f3f6fa"/>
+  <text x="259" y="675" fill="#f7f9fc" font-size="21">PLAY</text>
+  <text x="386" y="626" fill="#f7f9fc" font-size="17">SEARCH</text>
+  <polygon id="key-forward" points="426,636 432,638 437,642 438,648 438,688 437,694 432,698 426,700 346,700 340,698 335,694 334,688 334,648 335,642 340,638 346,636" fill="url(#dark)"/>
+  <path d="M-19 -13L0 0L-19 13ZM0 -13L19 0L0 13Z" transform="translate(386 668) rotate(0) scale(0.875)" fill="#f3f6fa"/>
+  <text x="94" y="722" fill="#f7f9fc" font-size="17">SKIP</text>
+  <polygon id="key-previous" points="134,732 140,734 145,738 146,744 146,784 145,790 140,794 134,796 54,796 48,794 43,790 42,784 42,744 43,738 47,734 54,732" fill="url(#dark)"/>
+  <path d="M-22 -13L-4 0L-22 13ZM-4 -13L14 0L-4 13ZM16 -13H21V13H16Z" transform="translate(94 764) rotate(180) scale(0.875)" fill="#f3f6fa"/>
+  <text x="240" y="722" fill="#f7f9fc" font-size="17">SLOW</text>
+  <polygon id="key-pause" points="304,732 310,734 315,738 316,744 316,784 315,790 310,794 304,796 176,796 170,794 165,790 164,784 164,744 165,738 170,734 176,732" fill="url(#dark)"/>
+  <path d="M-12 -13H-4V13H-12ZM4 -13H12V13H4Z" transform="translate(208 764) rotate(0) scale(0.875)" fill="#f3f6fa"/>
+  <text x="259" y="771" fill="#f7f9fc" font-size="21">PAUSE</text>
+  <text x="386" y="722" fill="#f7f9fc" font-size="17">SKIP</text>
+  <polygon id="key-next" points="426,732 432,734 437,738 438,744 438,784 437,790 432,794 426,796 346,796 340,794 335,790 334,784 334,744 335,738 340,734 346,732" fill="url(#dark)"/>
+  <path d="M-22 -13L-4 0L-22 13ZM-4 -13L14 0L-4 13ZM16 -13H21V13H16Z" transform="translate(386 764) rotate(0) scale(0.875)" fill="#f3f6fa"/>
+  <polygon id="key-stop" points="304,824 310,826 315,830 316,836 316,876 315,882 310,886 304,888 176,888 170,886 165,882 164,876 164,836 165,830 170,826 176,824" fill="url(#dark)"/>
+  <path d="M-12 -12H12V12H-12Z" transform="translate(208 856) rotate(0) scale(0.875)" fill="#f3f6fa"/>
+  <text x="259" y="863" fill="#f7f9fc" font-size="21">STOP</text>
+  <text x="86" y="838" fill="#f7f9fc" font-size="19">POP-UP</text>
+  <text x="86" y="858" fill="#f7f9fc" font-size="19">MENU</text>
+  <polygon id="key-popup_menu" points="86,884 96,885 106,890 113,897 118,907 120,917 118,927 113,937 106,944 96,949 86,950 76,949 66,944 59,937 54,927 52,917 54,907 59,897 66,890 76,885" fill="url(#cap)"/>
+  <text x="394" y="838" fill="#f7f9fc" font-size="19">HDR</text>
+  <text x="394" y="858" fill="#f7f9fc" font-size="19">SETTING</text>
+  <polygon id="key-hdr" points="394,884 404,885 414,890 421,897 426,907 428,917 426,927 421,937 414,944 404,949 394,950 384,949 374,944 367,937 362,927 360,917 362,907 367,897 374,890 384,885" fill="url(#cap)"/>
+  <polygon id="key-netflix" points="147,962 165,953 183,947 202,942 221,939 240,938 259,939 278,942 297,947 315,953 333,962 310,1003 297,996 283,991 269,988 255,986 240,985 225,986 211,988 197,991 183,996 170,1003" fill="url(#bright)"/>
+  <text x="240" y="971" fill="#b52728" font-size="24">NETFLIX</text>
+  <polygon id="key-top_menu" points="46,1125 48,1107 51,1089 56,1071 62,1054 70,1038 80,1022 91,1008 103,994 117,982 132,971 158,1010 147,1018 136,1028 127,1038 119,1049 111,1061 105,1073 100,1086 97,1099 94,1113 93,1127" fill="url(#cap)"/>
+  <text x="91" y="1057" fill="#f7f9fb" font-size="19" transform="rotate(-61 91 1050)">TOP MENU</text>
+  <polygon id="key-home" points="348,971 363,982 377,994 389,1008 400,1022 410,1038 418,1054 424,1071 429,1089 432,1107 434,1125 387,1127 386,1113 383,1099 380,1086 375,1073 369,1061 361,1049 353,1038 344,1028 333,1018 322,1010" fill="url(#cap)"/>
+  <text x="389" y="1057" fill="#f7f9fb" font-size="19" transform="rotate(61 389 1050)">HOME</text>
+  <circle cx="240" cy="1132" r="137" stroke="#464b51" stroke-width="2" fill="#0d1014"/>
+  <polygon id="key-up" points="155,1031 170,1020 186,1011 204,1005 222,1001 240,1000 258,1001 276,1005 294,1011 310,1020 325,1031 285,1078 277,1073 268,1068 259,1065 250,1063 240,1062 230,1063 221,1065 212,1068 203,1073 195,1078" fill="url(#dark)"/>
+  <path d="M0 -13L16 12H-16Z" transform="translate(240 1031) rotate(0) scale(0.708)" fill="#f7f9fb"/>
+  <polygon id="key-right" points="341,1047 352,1062 361,1078 367,1096 371,1114 372,1132 371,1150 367,1168 361,1186 352,1202 341,1217 294,1177 299,1169 304,1160 307,1151 309,1142 310,1132 309,1122 307,1113 304,1104 299,1095 294,1087" fill="url(#dark)"/>
+  <path d="M0 -13L16 12H-16Z" transform="translate(341 1132) rotate(90) scale(0.708)" fill="#f7f9fb"/>
+  <polygon id="key-down" points="325,1233 310,1244 294,1253 276,1259 258,1263 240,1264 222,1263 204,1259 186,1253 170,1244 155,1233 195,1186 203,1191 212,1196 221,1199 230,1201 240,1202 250,1201 259,1199 268,1196 277,1191 285,1186" fill="url(#dark)"/>
+  <path d="M0 -13L16 12H-16Z" transform="translate(240 1233) rotate(180) scale(0.708)" fill="#f7f9fb"/>
+  <polygon id="key-left" points="139,1217 128,1202 119,1186 113,1168 109,1150 108,1132 109,1114 113,1096 119,1078 128,1062 139,1047 186,1087 181,1095 176,1104 173,1113 171,1122 170,1132 171,1142 173,1151 176,1160 181,1169 186,1177" fill="url(#dark)"/>
+  <path d="M0 -13L16 12H-16Z" transform="translate(139 1132) rotate(270) scale(0.708)" fill="#f7f9fb"/>
+  <polygon id="key-select" points="240,1084 255,1086 269,1093 279,1103 286,1117 288,1132 286,1147 279,1161 269,1171 255,1178 240,1180 225,1178 211,1171 201,1161 194,1147 192,1132 194,1117 201,1103 211,1093 225,1086" fill="url(#cap)"/>
+  <text x="240" y="1143" fill="#f7f9fb" font-size="32">OK</text>
+  <polygon id="key-option" points="85,1215 97,1217 109,1223 117,1231 123,1243 125,1255 123,1267 117,1279 109,1287 97,1293 85,1295 73,1293 61,1287 53,1279 47,1267 45,1255 47,1243 53,1231 61,1223 73,1217" fill="url(#cap)"/>
+  <text x="85" y="1261" fill="#f7f9fb" font-size="16">OPTION</text>
+  <polygon id="key-back" points="395,1215 407,1217 419,1223 427,1231 433,1243 435,1255 433,1267 427,1279 419,1287 407,1293 395,1295 383,1293 371,1287 363,1279 357,1267 355,1255 357,1243 363,1231 371,1223 383,1217" fill="url(#cap)"/>
+  <path d="M-16 -5H6A9 9 0 0 1 6 13H-10M-7 -15L-17 -5L-7 5" transform="translate(395 1255) rotate(0) scale(0.938)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M23 1319h434" stroke="#747980" stroke-width="2" opacity=".6"/>
+  <polygon id="key-red" points="117,1354 120,1355 123,1358 124,1362 124,1392 123,1396 120,1399 117,1400 51,1400 48,1399 45,1396 44,1392 44,1362 45,1358 48,1355 51,1354" fill="#ce383e"/>
+  <text x="84" y="1385" fill="#f7f9fb" font-size="22">R</text>
+  <polygon id="key-green" points="221,1354 224,1355 227,1358 228,1362 228,1392 227,1396 224,1399 221,1400 155,1400 152,1399 149,1396 148,1392 148,1362 149,1358 152,1355 155,1354" fill="#2da066"/>
+  <text x="188" y="1385" fill="#f7f9fb" font-size="22">G</text>
+  <polygon id="key-yellow" points="325,1354 328,1355 331,1358 332,1362 332,1392 331,1396 328,1399 325,1400 259,1400 256,1399 253,1396 252,1392 252,1362 253,1358 256,1355 259,1354" fill="#e5b632"/>
+  <text x="292" y="1385" fill="#211b16" font-size="22">Y</text>
+  <polygon id="key-blue" points="429,1354 432,1355 435,1358 436,1362 436,1392 435,1396 432,1399 429,1400 363,1400 360,1399 357,1396 356,1392 356,1362 357,1358 360,1355 363,1354" fill="#3877c1"/>
+  <text x="396" y="1385" fill="#f7f9fb" font-size="22">B</text>
+  <text x="240" y="1503" fill="#c0c6ca" font-size="34" letter-spacing="4">Panasonic</text>
+  <text x="240" y="1552" fill="#959ca5" font-size="19" letter-spacing="2">N2QAYB001206</text>
+  </svg>
