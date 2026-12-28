@@ -45,6 +45,43 @@ Json sample() {
     return readDocument(input);
 }
 
+void testVisibility() {
+    const std::string svg =
+        R"(<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+        <g id="key-up"><path/><text>Top</text></g>
+        <polygon id="key-ok"/><text>Center</text>
+        <g id="key-plus"/><g id="key-minus"/></svg>)";
+    auto source = sample();
+    source["buttons"][0]["tags"] = {"voice", "app_shortcut"};
+    source["buttons"][1]["tags"] = {"color_key"};
+    Json choice = {{"profile", "pad"},
+                   {"revision", 1},
+                   {"hide_tags", {"voice", "color_key"}},
+                   {"overrides", {{"up", {{"unavailable", "Disabled"}}}}}};
+    auto doc = source;
+    bindSelection(doc, "tv", choice);
+    auto drawing = svg;
+    check(prepareArtwork(doc, drawing, choice["hide_tags"]), "Expected a filtered drawing");
+    check(parse(doc).buttons.size() == 2 && !parse(doc).hit(20, 20) &&
+              drawing.find("Top") == std::string::npos && drawing.find("Center") == std::string::npos &&
+              drawing.find("key-plus") != std::string::npos,
+          "An override must not change which keys and captions disappear");
+    for (const auto& bad : {Json("voice"), Json({"typo"}), Json({"voice", "voice"}), Json({4})}) {
+        doc = source;
+        doc["buttons"][0]["tags"] = bad;
+        reject([&] { parse(doc); });
+        choice["hide_tags"] = bad;
+        reject([&] { validateSelections({{"tv", choice}}); });
+    }
+    doc = source;
+    for (auto& key : doc["buttons"])
+        key["tags"] = {"voice"};
+    drawing = svg;
+    reject([&] { prepareArtwork(doc, drawing, {"voice"}); });
+    drawing.replace(drawing.find("key-up"), 6, "other");
+    reject([&] { prepareArtwork(doc, drawing, Json::array()); });
+}
+
 void testTaps() {
     const auto p = parse(sample());
     check(p.buttonArea().smallestSpan == 30, "Rocker width limits zoom");
@@ -60,6 +97,86 @@ void testTaps() {
     check(p.hit(85, 49.99) == &p.buttons[2], "Rocker top");
     check(p.hit(85, 50) == nullptr && !p.hit(0, 0) && !p.hit(100, 50), "Edges");
     check(p.hit(85, 50.01) == &p.buttons[3] && p.buttons[3].action == Action::Unavailable, "Rocker bottom");
+}
+
+void testProtocolBindings() {
+    auto doc = sample();
+    doc["ip"] = {{"protocol", "lg_webos"}};
+    doc["ir"] = {
+        {"database", "OpenInfrared"}, {"revision", std::string(40, 'a')}, {"profile", "TV/LG/NEC-04"}};
+    auto& ok = doc["buttons"][1];
+    ok.erase("action");
+    ok["ip"] = {{"command", "ENTER"}};
+    ok["ir"] = {{"button", "OK"}, {"profile", "TV/LG/Example"}};
+    const auto key = parse(doc).buttons[1];
+    check(key.action == Action::Key && key.value == "select", "Resolve a webOS command");
+    auto choice = Json::parse(R"({
+        "profile":"pad","revision":1,"mode":"ip_first",
+        "ir":{"destination":"infrared.closet","device":"TV","commands":{}}
+    })");
+    check(route(choice, key, false).transport == Transport::None, "A catalog reference is not a trial");
+    choice["ir"]["commands"]["ok"] = "verified";
+    check(route(choice, key, false).value == "verified" &&
+              route(choice, key, true).transport == Transport::Api,
+          "Route by capability and local assignment");
+
+    const auto invalid = [&](const char* field, const Json& value) {
+        auto bad = doc;
+        bad[Json::json_pointer(field)] = value;
+        reject([&] { parse(bad); });
+    };
+    invalid("/ip/protocol", "android_tv");
+    invalid("/buttons/1/ip/command", "DPAD_CENTER");
+    invalid("/buttons/1/ip/command", "POWER");
+    invalid("/buttons/1/ip/url", "elsewhere");
+    invalid("/buttons/1/action", {{"action", "remote.ir"}});
+    invalid("/buttons/1/unavailable", "disabled");
+    invalid("/ir/database", "unknown");
+    invalid("/ir/revision", "latest");
+    invalid("/ir/profile", "TV/../Escape");
+    invalid("/buttons/1/ir/profile", "/TV/LG");
+    invalid("/buttons/1/ir/button", "");
+    invalid("/buttons/1/ir/revision", std::string(40, 'b'));
+    invalid("/buttons/1/ir/uncertainty", "");
+    invalid("/buttons/1/ir/uncertainty", true);
+    invalid("/buttons/1/ir/allowed", true);
+    invalid("/buttons/2/ir_allowed", true);
+    doc["buttons"][2]["ir"] = {{"button", "LOUDER"}};
+    doc["buttons"][3]["ir"] = {{"button", "QUIETER"}, {"uncertainty", "From an earlier handset."}};
+    auto preview = doc;
+    describeBindings(preview);
+    check(preview["buttons"][1]["ir_allowed"] == true && preview["buttons"][2]["ir_allowed"] == false &&
+              preview["buttons"][3]["ir_allowed"] == false,
+          "Describe guarded and disabled references without enabling IR");
+    const auto guarded = parse(doc);
+    for (const auto& index : {2, 3}) {
+        const auto& button = guarded.buttons[index];
+        choice["ir"]["commands"][button.id] = "verified";
+        check(route(choice, button, false).transport == Transport::None,
+              "A reference and a learned name cannot bypass a guard");
+    }
+    for (const auto* name : {"ip", "ir"}) {
+        auto bad = doc;
+        bad.erase(name);
+        reject([&] { parse(bad); });
+    }
+    auto installed = doc;
+    bindSelection(installed, "tv", choice);
+    check(!installed.contains("ip") && !installed["buttons"][1].contains("ip") &&
+              parse(installed).buttons[1].value == "select",
+          "Compile IP into an installed checked action");
+    check(!installed.contains("ir"), "Leave catalog metadata out of the installed pack");
+    for (const auto& button : installed.at("buttons"))
+        check(!button.contains("ir") && !button.contains("ir_allowed"), "Source data leaked into the pack");
+    choice["overrides"]["ok"] = {{"unavailable", "disabled"}};
+    preview = doc;
+    bindSelection(preview, "tv", choice, BindingView::Preview);
+    const auto& overridden = preview["buttons"][1];
+    check(!overridden.contains("ip") && !overridden.contains("ir") && !overridden.contains("ir_allowed"),
+          "An overridden button cannot be a catalog match");
+    bindSelection(doc, "tv", choice);
+    check(!ok.contains("ip") && !ok.contains("ir") && parse(doc).buttons[1].action == Action::Unavailable,
+          "An override must not inherit the previous command or IR source");
 }
 
 void testPolygons() {
@@ -98,25 +215,51 @@ void testIllustrations() {
         const auto p = parse(doc);
         std::ifstream face(folder.path() / "face.svg", std::ios::binary);
         std::string svg(std::istreambuf_iterator<char>{face}, {});
-        const auto original = svg;
-        check(!prepareArtwork(doc, svg, false) && svg == original, "Unexpected artwork rewrite");
-        const bool hidden = prepareArtwork(doc, svg, true);
-        const auto filtered = parse(doc);
+        auto preview = doc;
+        auto picture = svg;
+        check(prepareArtwork(preview, picture, Json::array()) && preview["buttons"] == doc["buttons"] &&
+                  parse(preview).image.height < p.image.height,
+              "Fit the footer without moving any keys");
+        check(!prepareArtwork(preview, picture, Json::array()), "Footer fitting should be idempotent");
+        const auto fitted = parse(preview).image.height;
+        if (p.id == "lg-mr23gn-us" || p.id == "panasonic-n2qayb001206") {
+            auto map = doc;
+            auto drawing = svg;
+            check(prepareArtwork(map, drawing, {"numeric_keypad"}), "Missing number keys");
+            const auto shortened = parse(map);
+            if (p.id == "lg-mr23gn-us") {
+                check(shortened.image.height == fitted - 333 &&
+                          drawing.find("viewBox=\"0 0 480 1648\"") != drawing.npos &&
+                          drawing.find("translate(0 -333)") != drawing.npos &&
+                          drawing.find("y=\"1493\"") != drawing.npos &&
+                          drawing.find("y=\"1555\"") != drawing.npos &&
+                          drawing.find("y=\"1596\"") != drawing.npos,
+                      "Collapse the three empty rows on the LG");
+                auto key = shortened.hit(108, 231);
+                check(key && key->id == "guide", "Guide should now occupy the old 1 key");
+                key = shortened.hit(173, 113);
+                check(key && key->id == "power", "Power should stay put");
+            } else {
+                check(shortened.image.height == fitted, "Side keys must keep the numeric rows");
+            }
+        }
+        const bool hidden = prepareArtwork(preview, picture, {"app_shortcut"});
+        const auto filtered = parse(preview);
         check(hidden == (filtered.buttons.size() < p.buttons.size()), "Artwork and map must change together");
         if (hidden) {
-            check(svg.find("key-netflix") == svg.npos && svg.find("NETFLIX") == svg.npos,
+            check(picture.find("key-netflix") == picture.npos && picture.find("NETFLIX") == picture.npos,
                   "Filtered face retained shortcut or caption");
-            check(!prepareArtwork(doc, svg, true), "Filtering should be idempotent");
+            check(!prepareArtwork(preview, picture, {"app_shortcut"}), "Filtering should be idempotent");
         }
-        auto invalid = original;
+        auto invalid = svg;
         invalid.replace(invalid.find("viewBox"), 7, "badView");
-        reject([&] { prepareArtwork(doc, invalid, false); });
+        reject([&] { prepareArtwork(doc, invalid, Json::array()); });
         for (const auto* item :
              {"<image/>", "<script/>", "<g onload='run'/>", "<g onLoad='run'/>", "<g fill='url(elsewhere)'/>",
               "<style>.a{fill:u<!--split-->rl(elsewhere)}</style>"}) {
-            invalid = original;
+            invalid = svg;
             invalid.insert(invalid.find("</svg>"), item);
-            reject([&] { prepareArtwork(doc, invalid, true); });
+            reject([&] { prepareArtwork(doc, invalid, {"app_shortcut"}); });
         }
         for (const auto& button : p.buttons) {
             double x = 0, y = 0;
@@ -165,11 +308,12 @@ void testRoutes() {
     check(route(choice, up, true).transport == Transport::None, "Disabled button");
     choice["ir"]["destination"] = "infrared.closet";
     validate();
-    choice["hide_app_buttons"] = false;
+    choice["hide_tags"] = Json::array();
+    validate();
+    choice["hide_tags"] = {"app_shortcut", "voice"};
     validate();
     const auto saved = choice;
-    for (const auto& field :
-         {"/hide_app_buttons", "/mode", "/ir/destination", "/ir/device", "/ir/commands/up"}) {
+    for (const auto& field : {"/hide_tags", "/mode", "/ir/destination", "/ir/device", "/ir/commands/up"}) {
         choice = saved;
         choice[Json::json_pointer(field)] = "script/invalid";
         reject(validate);
@@ -337,6 +481,8 @@ void testSchema() {
 int main() {
     try {
         testTaps();
+        testVisibility();
+        testProtocolBindings();
         testPolygons();
         testSchema();
         testSelection();

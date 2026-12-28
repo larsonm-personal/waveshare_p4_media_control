@@ -1,5 +1,7 @@
 # Image remote profiles
 
+[Authoring quick reference](AUTHORING.md) lists the accepted fields, visibility tags and checks for new layouts.
+
 Open the desktop gallery to compare handsets, check outlines and see which buttons still need an assignment. It works offline. It has no equipment connections, transmitter or access to room settings.
 
 ## Try the gallery
@@ -17,11 +19,15 @@ Choose a handset and scroll. Tap a key to highlight its outline and read its act
 
 ## Select and compile
 
-Use the [Webmin editor or room files](../../docs/full-remotes.md#choose-a-handset) for the live emulator. The original profile stays separate from per-room button assignments.
+In the [standalone emulator](../../docs/full-remotes.md#standalone-emulator), open **USB settings** on the local panel. Use `room.jsonc` to choose a layout or override a button. The stock sources live in `modules/image_remote/profiles/<id>/`. The puck has its own editable `remotes/<id>/` inside its USB volume. Both use the same two filenames.
 
-The gallery always shows every key. When packing, `hide_app_buttons` defaults to true per selection. The [artwork filter](../../desktop/remotes/artwork.py) uses stable button IDs, independent of labels and overrides. For app keys, put the caption in a `<text>` immediately after the `<polygon id="key-netflix">` or group the entire key under a matching SVG group ID. The packer checks the source digest before filtering, then records the digest of the installed drawing.
+The gallery opens with every key visible. Use **Hide buttons** to preview combinations of the [visibility tags](AUTHORING.md#button) in each profile. In `room.jsonc`, set `hide_tags` on a handset choice. The default is `["app_shortcut"]`. Use `[]` to show everything. Keys matching any selected tag lose their artwork and hit region together. Overrides and learned names stay saved. Keep at least one key visible.
 
-To build an offline partition file, build `puck_remote_check`. Packing uses the Python standard library and this native reader. Run `python -B -m desktop.remotes pack` to write the three defaults to `build/remotes.bin`. Use `--room pc_usb/room.jsonc --profiles pc_usb/remotes` after `pack` to compile your own choices. Set `--out PATH` to choose the destination. The binary includes artwork and resolved buttons. Keep private packs local.
+A completely hidden row closes up automatically. Overlapping vertical button spans share a row, so a surviving side key preserves its height. The larger adjacent gap stays between surviving rows. The first row keeps its top margin. The packer shortens the viewBox and shifts artwork and hit polygons together, without changing the editable files.
+
+Mark the background with ID `case` to fit the shorter shell. A plain text group with ID `footer` closes up below the last row even with all buttons visible. At width 480, leave 36 units above the first line, 12 between line boxes and 48 below the last. Each line reserves one font size above its baseline and a fifth below. Gaps scale with width. Graphic footers keep their internal spacing. Keep artwork together in drawing order. For complex keys, wrap all artwork in a single SVG group with ID `key-<button-id>`. A simple polygon with that ID may have a single adjacent text caption. The packer checks the source digest before filtering and records the digest of the installed drawing.
+
+To build an offline partition file, build `puck_remote_check`. Packing uses the Python standard library and this native reader. Run `python -B -m desktop.remotes pack` to write the three defaults to `build/remotes.bin`. To try room choices downloaded from **USB settings**, add `--room PATH_TO_ROOM_JSONC`. The tool uses the stock profiles by default. For private or modified layouts, add `--profiles PATH_TO_REMOTES` pointing to the exported directory of handset folders. Set `--out PATH` to choose the destination. The binary includes artwork and resolved buttons. Keep private packs local.
 
 ## Reference layouts
 
@@ -44,13 +50,73 @@ The UB420 has separate Top Menu and Pop-up Menu keys. The UB450 has a single com
 
 ## Format
 
-Each folder under [profiles](profiles/) has one `profile.jsonc` and `face.svg`. Use one folder per variant. The folder name is the stable profile ID. The `name` is for display. `version` identifies the format, `revision` the particular image and map. Bump the revision when changing either. Record the source of each illustration or photo and its reuse terms. Keep private photos outside the source tree.
+Each folder under [profiles](profiles/) has one `profile.jsonc` and `face.svg`. Use one folder per variant. The folder name is the stable profile ID. The `name` is for display. `version` identifies the format, `revision` the particular image and map. Bump the revision for changes to the artwork, hit map or meaning of a button. Adding source details for an unchanged action keeps the revision. Record the source of each illustration or photo and its reuse terms. Keep private photos outside the source tree.
 
 - `device` identifies the role (`receiver`, `tv`, `disc` or `shield`). The library never chooses a scene, host or transport.
 - `image` records the local filename, width, height, source, optional reference and lowercase SHA-256 of the exact bytes. The [desktop loader](../../desktop/remotes/catalog.py) checks the digest and dimensions. Use a self-contained SVG with a viewBox of `0 0 width height`, matching integer width and height, and at most 128 KiB. The [artwork checker](../../desktop/remotes/artwork.py) accepts paths, basic shapes, local gradients and text. Keep bitmaps, scripts, external stylesheets and links out of the drawing. After intentional artwork changes check the crop, update the digest with `(Get-FileHash .\face.svg).Hash.ToLowerInvariant()` and check every outline.
 - Keep a stable button `id` even when changing the `label`. IDs use 1 to 64 lowercase ASCII letters, digits, underscores or hyphens. Each `polygon` is one simple outline in image pixels, starting at the upper left with y increasing downwards. The last edge closes automatically. Keep the interior clear of other buttons. Shared boundaries and gaps are inert in the C++ hit test.
 - The reader accepts 1 to 128 keys, 3 to 64 vertices each and integer coordinates from zero through the matching dimension, up to 8192. Concave shapes are allowed. Give each physical press a distinct region, including the halves of a rocker and each direction on a navigation ring.
-- Give each key exactly one action or an `unavailable` explanation. Keep room links and transport details out of the profile.
+- Give each key one `ip` command, one typed `action`, or an `unavailable` explanation. Any key can also carry an `ir` reference, including a disabled or IP-only key. Keep equipment addresses, credentials, routing, verification results and emitter names in the room or private journal.
+
+## Protocols and buttons
+
+The [LG MR23GN layout](profiles/lg-mr23gn-us/profile.jsonc) contains these fields. This excerpt omits the image, coordinates and remaining keys.
+
+```json
+{
+  "device": "tv",
+  "ip": { "protocol": "lg_webos" },
+  "ir": {
+    "database": "OpenInfrared",
+    "revision": "31929ce275a9addc79d13ef3ca559974ff89e4ec",
+    "profile": "TV/LG/NEC-04"
+  },
+  "buttons": [
+    { "id": "select", "ip": { "command": "ENTER" }, "ir": { "button": "OK" } },
+    { "id": "back", "ip": { "command": "BACK" },
+      "ir": { "profile": "TV/LG/LG_32LF650V", "button": "Back" } }
+  ]
+}
+```
+
+Only the declared device protocol can supply an IP command. The [reader](bindings.cpp) translates each command into a checked action before installation. Changing the command changes the operation. Runtime clients still enforce availability, device state and limits. The dial never interprets a URL or script from a profile.
+
+| Layout | IP protocol and example | Default OpenInfrared profile |
+| --- | --- | --- |
+| LG MR23GN and MR26GA | `lg_webos` / `ENTER` | `TV/LG/NEC-04` |
+| Denon RC-1262 | `denon_avr` / `MNENT` or `SIBD` | `AV Receiver/Denon/DNK-04-01` |
+| Panasonic UB420 and UB450 | No supported UB key API | `DVD/Panasonic/PAN-B0-00` |
+| Shield 2019 | `android_tv` / `DPAD_CENTER` | None |
+
+Each `ir.button` names one exact, case-sensitive label in a pinned OpenInfrared profile. A key inherits the handset profile unless it specifies `ir.profile`. Use `ir.uncertainty` to explain a tentative match, such as a label shared by several inputs or a key borrowed from an older remote. Even an exact label needs a trial on the intended equipment. These Denon examples omit the polygons and labels.
+
+```json
+[
+  { "id": "bluetooth", "ip": {"command": "SIBT"},
+    "ir": {"button": "INPUT BLUETOOTH"} },
+  { "id": "heos", "ip": {"command": "SINET"},
+    "ir": {"profile": "AV Receiver/Denon/DNK-04-05", "button": "INPUT NET",
+           "uncertainty": "The catalog lists NET. Check whether it opens HEOS on this receiver."} }
+]
+```
+
+The gallery shows **IR reference only** for both of these buttons. Their receiver inputs require IP feedback. The [routing guard](bindings.cpp) also protects level, mute, power and Quick Select. The reader computes `ir_allowed` for previews and rejects that field in a source file. A room override removes the original candidate. The installed pack contains the resolved actions without the source command or catalog fields. The dial uses only the approved room assignments for IR.
+
+### Check IR candidates and prepare assignments
+
+The six layouts declare 73 IP commands and 161 IR references across 203 buttons. The gallery counts references independently of enabled actions. To inspect the keys, run `python -B -m desktop.remotes preview`. To verify exact paths and labels and see aliases and frame cautions, use `python -B -m desktop.remotes check --archive PATH_TO_PINNED_ZIP` with the [local archive](../../docs/ir-catalog.md). This is an offline authoring check. The firmware never needs the ZIP.
+
+Use the [trial journal](../closet_ir/README.md) to qualify each frame against the actual device and mode. For example, download `room.jsonc` from **USB settings**. With a stock TV profile and worked trial IDs `2` and `5` for the same TV and emitter, preview the `remotes` entry for the TV. Substitute the path to your download.
+
+```powershell
+python -B -m desktop.remotes bind-ir --room PATH_TO_ROOM_JSONC --role tv --mode ip_first --emitter infrared.closet 2 5
+```
+
+For an edited handset use `--profiles PATH_TO_REMOTES` with your exported pair. The command reads the pinned local cache by default. Pass `--archive PATH` for a different cache location. It checks the selected layout after overrides and hidden keys, trial provenance, exact waveform, target, emitter node and remote mode. It refuses reference-only keys, ambiguous matches and conflicts with saved learned commands. It prints a proposal without writing any file or sending IR. Check the entity and device yourself, keep the other roles, and [export and verify the named emitter commands](../closet_ir/README.md) separately. Include the trials for existing commands when rebuilding an emitter file. Learned keys can also be assigned directly in the room without a catalog.
+
+### Typed actions
+
+Use a typed `action` for a guarded operation, a logical key without a supported wire command or a deliberate cross-device assignment.
 
 | Action | Parameter | Applies to |
 | --- | --- | --- |
@@ -63,14 +129,14 @@ Each folder under [profiles](profiles/) has one `profile.jsonc` and `face.svg`. 
 
 The device name, IR destination and per-button command names live in [room settings](../../docs/full-remotes.md#control-method). The [routing design](../../docs/full-remotes.md#one-action-per-tap) keeps room overrides, equipment capabilities, volume limits and approved IR signals separate.
 
-For example, the following entries would be siblings in `buttons` on a receiver profile.
+For example, the following entries would be siblings in `buttons` on a receiver profile with `"ip": {"protocol": "denon_avr"}`.
 
 ```json
 [
   { "id": "mute", "label": "Mute", "polygon": [[5,5],[45,5],[45,45],[5,45]],
     "action": { "action": "remote.key", "key": "mute" } },
   { "id": "bluray", "label": "Blu-ray", "polygon": [[50,5],[130,5],[130,45],[50,45]],
-    "action": { "action": "receiver.input", "value": "BD" } },
+    "ip": { "command": "SIBD" } },
   { "id": "light", "label": "Side light", "polygon": [[150,5],[164,5],[164,45],[150,45]],
     "unavailable": "Backlight on the physical handset only." }
 ]
@@ -102,6 +168,6 @@ The returned pointer belongs to the profile. The result can be null or a key wit
 
 To apply room bindings, call `validateSelections(remotes)` before looking up folders. For each role, read its original document and call `bindSelection(document, role, remotes.at(role))`. This checks the profile, equipment, revision and assigned button IDs and applies overrides in place. Do this before filtering hidden keys. The caller checks the actual drawing separately.
 
-The optional `image_remote_artwork` target requires C++20 and `tinyxml2::tinyxml2`. After checking the input digest, call `prepareArtwork(document, svg, hideApps)` on the resolved map and SVG. It checks the SVG structure and matching dimensions and filters the artwork and keys together. If it returns true, replace the document's image digest with the SHA-256 of the modified bytes. The base library has no XML dependency.
+The optional `image_remote_artwork` target requires C++20 and `tinyxml2::tinyxml2`. After checking the input digest, call `prepareArtwork(document, svg, hideTags)` on the resolved map and SVG. It checks the SVG structure and matching dimensions and filters the artwork and keys together. If it returns true, replace the document's image digest with the SHA-256 of the modified bytes. The base library has no XML dependency.
 
 Run `ctest --test-dir build -C Release -R "^remote_" --output-on-failure` after building the test executable and checker. The tests compare every shipped SVG key to its JSON polygon, hit each illustrated button, exercise a concave pad and shared edges and import an inert private trace.

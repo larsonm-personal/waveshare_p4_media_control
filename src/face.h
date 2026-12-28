@@ -18,24 +18,26 @@ public:
     // Hosts with continuous Settings scrolling apply the pixel delta and show the new face.
     void onSettingsScroll(std::function<void(int)> scroll) { scrollSettings = std::move(scroll); }
     bool touching() const { return contact; }
+    bool hasInput() const { return changed; }
+    void acknowledgeInput() { changed = false; }
     // Replay a completed gesture only when no physical touch is in progress.
     bool gesture(int x, int y, int endX, int endY);
     // Discard a pending gesture before releasing a canceled LVGL pointer.
     void cancelTouch() {
         if (current.overlay)
             pointer(LV_EVENT_PRESS_LOST, 0, 0);
-        contact = listContact = homeContact = false;
+        contact = listContact = false;
         pending = Key::none;
     }
 
 private:
     lv_obj_t* widget;
     OnPress onPress;
+    bool changed = false;
     std::function<void(int)> scrollSettings;
     Face current;
     ui::Page page;
-    // A settings tap waits for release, since the same contact can scroll.
-    bool contact = false, listContact = false, homeContact = false, dragging = false;
+    bool contact = false, listContact = false, dragging = false;
     Key pending = Key::none;
     int startX = 0, anchorY = 0, dragRemainder = 0;
     void redraw();

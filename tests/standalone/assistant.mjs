@@ -1,0 +1,71 @@
+import { createServer } from "node:http";
+import { once } from "node:events";
+
+export const token = "fixture-HA-token";
+export async function assistant() {
+    const devices = {
+        "switch.first": "off",
+        "switch.second": "on",
+        "light.lamp": "off",
+        "scene.movie": "unknown",
+        "sensor.private": "private-state",
+        "infrared.wardrobe": "on",
+        "infrared.sensor": "on",
+        "remote.hall": "unavailable",
+    };
+    const control = {};
+    const writes = [],
+        reads = [];
+    const server = createServer(async (req, res) => {
+        if (req.headers.authorization !== "Bearer " + token) {
+            res.writeHead(401);
+            return res.end();
+        }
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        function state(entity_id) {
+            return {
+                entity_id,
+                state: devices[entity_id],
+                attributes: {
+                    friendly_name: "Living room " + entity_id,
+                    device_class: entity_id === "infrared.wardrobe" ? "emitter" : "receiver",
+                },
+            };
+        }
+        const json = (data) => res.end(JSON.stringify(data));
+        const path = req.url;
+        if (req.method === "GET") {
+            reads.push(path);
+            if (path === "/api/states") return json(Object.keys(devices).map(state));
+            const id = path.slice("/api/states/".length);
+            if (path.startsWith("/api/states/") && id in devices) return json(state(id));
+        } else if (req.method === "POST" && path.startsWith("/api/services/")) {
+            const data = JSON.parse(body);
+            if (path.includes("/list_commands?"))
+                return json({
+                    changed_states: [state("sensor.private")],
+                    service_response: {
+                        entity_id: data.entity_id,
+                        ha_version: "2026.12",
+                        unavailable: false,
+                        devices: { LG: ["Up", "Down"] },
+                    },
+                });
+            writes.push({ path, data });
+            if (control.hold)
+                await new Promise((resolve) => {
+                    control.release = resolve;
+                });
+            if (path.endsWith("/turn_on")) devices[data.entity_id] = "on";
+            if (path.endsWith("/turn_off")) devices[data.entity_id] = "off";
+            return json([]);
+        }
+        res.writeHead(404);
+        return res.end();
+    });
+    server.keepAliveTimeout = 60000;
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    return { control, writes, reads, devices, target: { host: "127.0.0.1", port: server.address().port } };
+}

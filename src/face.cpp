@@ -77,18 +77,17 @@ void FaceView::show(const Face& face) {
 }
 
 void FaceView::sync(const Face& face) {
-    // A timed menu can close while the finger is down. Never activate the
-    // row that replaced it just because it has the same screen coordinates.
-    if (listContact && (current.view != face.view || current.menu.source != face.menu.source ||
-                        current.menu.title != face.menu.title ||
-                        current.choices.title != face.choices.title || current.restore != face.restore ||
-                        current.listRevision != face.listRevision || !sameItem(current, face, pending)))
+    // A redraw can replace a held button or row with another using the same key.
+    const bool changedPage = current.view != face.view || current.screen != face.screen ||
+                             current.overlay != face.overlay || current.homeScene != face.homeScene;
+    if (changedPage ||
+        (listContact && (current.menu.source != face.menu.source || current.menu.title != face.menu.title ||
+                         current.choices.title != face.choices.title || current.restore != face.restore ||
+                         current.listRevision != face.listRevision || !sameItem(current, face, pending)))) {
         listContact = false;
-    // An equipment slot can keep its key while its target changes.
-    if (homeContact && (current.homeScene != face.homeScene || face.view != View::home || face.overlay ||
-                        face.screen != Screen::awake))
-        homeContact = false;
-    if (!homeContact && (!listContact || current.list.position() != face.list.position()))
+        pending = Key::none;
+    }
+    if (listContact && current.list.position() != face.list.position())
         pending = Key::none;
     current = face;
     page = ui::pageFor(current);
@@ -112,39 +111,32 @@ void FaceView::pointer(lv_event_code_t code, int x, int y) {
     const Key key = page.taps.at(x, y);
     if (code == LV_EVENT_PRESSED) {
         listContact = page.taps.layout == ui::TapMap::Layout::list && ui::insideDial(x, y);
-        homeContact = current.homeScene && current.view == View::home && current.screen == Screen::awake &&
-                      !listContact;
-        if (homeContact) {
-            pending = key;
-            return;
-        }
-        if (!listContact) {
-            if (key != Key::none)
-                onPress(key);
-            return;
-        }
         dragging = false;
         startX = x;
         dragRemainder = 0;
         anchorY = y;
-        pending = key;
+        // Wake immediately and consume the contact on the dark screen.
+        pending = key == Key::wake ? Key::none : key;
+        if (key == Key::wake)
+            onPress(key);
         return;
     }
-    if (homeContact) {
-        if (code == LV_EVENT_RELEASED) {
-            homeContact = false;
-            if (key == pending && key != Key::none)
-                onPress(key);
-        }
-        return;
-    }
-    if (!listContact)
-        return;
-    if (code == LV_EVENT_RELEASED)
-        listContact = false;
+    // Decide taps on release, even on a page that ignores drags. A swipe
+    // can start and end inside the same large target, such as Play/Pause.
     const int dy = y - anchorY;
     if (std::abs(x - startX) > 10 || std::abs(dy) > 10)
         pending = Key::none;
+    const bool scroll = listContact;
+    if (code == LV_EVENT_RELEASED) {
+        listContact = false;
+        const auto pressed = std::exchange(pending, Key::none);
+        if (pressed != Key::none && pressed == key) {
+            onPress(key);
+            return;
+        }
+    }
+    if (!scroll)
+        return;
     if (scrollSettings && current.smoothList() && current.restore != Restore::confirm) {
         if (std::abs(dy) > 10)
             dragging = true;
@@ -156,8 +148,6 @@ void FaceView::pointer(lv_event_code_t code, int x, int y) {
             dragRemainder = delta % height;
             if (delta / height)
                 scrollSettings(delta / height);
-        } else if (code == LV_EVENT_RELEASED && pending != Key::none && key == pending) {
-            onPress(key);
         }
         return;
     }
@@ -169,8 +159,6 @@ void FaceView::pointer(lv_event_code_t code, int x, int y) {
         anchorY += rows * step;
         for (int i = 0; i < std::abs(rows); ++i)
             onPress(rows > 0 ? Key::scrollUp : Key::scrollDown);
-    } else if (code == LV_EVENT_RELEASED && pending != Key::none && key == pending) {
-        onPress(key);
     }
 }
 
@@ -224,6 +212,7 @@ void FaceView::handle(lv_event_t* event) {
     case LV_EVENT_PRESSING:
     case LV_EVENT_RELEASED: {
         // The release callback is still part of this physical touch.
+        view.changed = true;
         view.contact = true;
         lv_point_t point;
         lv_indev_get_point(lv_event_get_indev(event), &point);
@@ -232,6 +221,7 @@ void FaceView::handle(lv_event_t* event) {
         break;
     }
     case LV_EVENT_PRESS_LOST:
+        view.changed = true;
         view.cancelTouch();
         break;
     case LV_EVENT_DRAW_MAIN: {

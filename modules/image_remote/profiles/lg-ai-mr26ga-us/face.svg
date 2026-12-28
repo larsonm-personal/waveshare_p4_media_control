@@ -8,8 +8,10 @@
     <linearGradient id="red" x2="0" y2="1"><stop stop-color="#f05750"/><stop offset="1" stop-color="#9e161f"/></linearGradient>
     <style>text {font-family:Arial,sans-serif;text-anchor:middle;font-weight:bold} polygon {stroke:#080a0c;stroke-width:4;stroke-linejoin:round}</style>
   </defs>
-  <path d="M94 6H386Q474 6 474 94V1956Q474 2044 386 2044H94Q6 2044 6 1956V94Q6 6 94 6Z" fill="url(#body)" stroke="#07090b" stroke-width="6"/>
-  <rect x="20" y="20" width="440" height="2010" rx="78" stroke="#55575a" stroke-width="2" opacity=".5" fill="none"/>
+  <g id="case">
+    <path d="M94 6H386Q474 6 474 94V1956Q474 2044 386 2044H94Q6 2044 6 1956V94Q6 6 94 6Z" fill="url(#body)" stroke="#07090b" stroke-width="6"/>
+    <rect x="20" y="20" width="440" height="2010" rx="78" stroke="#55575a" stroke-width="2" opacity=".5" fill="none"/>
+  </g>
   <polygon id="key-power" points="108,60 124,62 138,69 150,81 157,95 160,111 157,127 150,141 138,153 124,160 108,162 92,160 78,153 66,141 59,127 56,111 59,95 66,81 78,69 92,62" fill="url(#red)"/>
   <path d="M0 -19V-3 M-10 -13A17 17 0 1 0 10 -13" transform="translate(108 111) rotate(0) scale(1.333)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
   <circle cx="240" cy="111" r="6" fill="#090b0c"/>
@@ -23,12 +25,14 @@
   <path d="M-6 -18A19 19 0 0 1 17 8 M6 18A19 19 0 0 1 -17 -8 M-8 7V-2L0 -9L8 -2V7Z" transform="translate(108 292) rotate(0) scale(1.438)" fill="none" stroke="#f7f9fc" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
   <circle cx="87" cy="272" r="4" fill="#f7f9fc"/>
   <circle cx="129" cy="312" r="4" fill="#f7f9fc"/>
-  <polygon id="key-guide" points="372,240 388,243 402,250 414,262 421,276 424,292 421,308 414,322 402,334 388,341 372,344 356,341 342,334 330,322 323,308 320,292 323,276 330,262 342,250 356,243" fill="url(#cap)"/>
-  <path d="M344 276h14m6 0h35" stroke="#fff" stroke-width="4"/>
-  <path d="M344 284h14m6 0h35" stroke="#fff" stroke-width="4"/>
-  <text x="372" y="311" fill="#f7f9fc" font-size="18">GUIDE</text>
+  <g id="key-guide">
+    <polygon points="372,240 388,243 402,250 414,262 421,276 424,292 421,308 414,322 402,334 388,341 372,344 356,341 342,334 330,322 323,308 320,292 323,276 330,262 342,250 356,243" fill="url(#cap)"/>
+    <path d="M344 276h14m6 0h35" stroke="#fff" stroke-width="4"/>
+    <path d="M344 284h14m6 0h35" stroke="#fff" stroke-width="4"/>
+    <text x="372" y="311" fill="#f7f9fc" font-size="18">GUIDE</text>
+    <text x="401" y="366" fill="#c7cbcf" font-size="16">LIST</text>
+  </g>
   <text x="81" y="366" fill="#c7cbcf" font-size="16">INPUT</text>
-  <text x="401" y="366" fill="#c7cbcf" font-size="16">LIST</text>
   <polygon id="key-ai" points="240,306 257,309 273,317 285,329 293,345 296,362 293,379 285,395 273,407 257,415 240,418 223,415 207,407 195,395 187,379 184,362 187,345 195,329 207,317 223,309" fill="url(#cap)"/>
   <rect x="223" y="332" width="34" height="60" rx="17" transform="rotate(45 240 362)" fill="none" stroke="#f7f9fc" stroke-width="4"/>
   <rect x="223" y="332" width="34" height="60" rx="17" transform="rotate(-45 240 362)" fill="none" stroke="#f7f9fc" stroke-width="4"/>
@@ -73,10 +77,14 @@
   <path d="M-14 0H14M0 -14V14" transform="translate(148 970) rotate(0) scale(1.000)" fill="none" stroke="#f3f6fa" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
   <polygon id="key-volume_down" points="220,1010 225,1011 229,1013 233,1017 236,1022 236,1027 236,1055 236,1060 233,1065 229,1069 225,1071 220,1072 76,1072 71,1071 67,1069 63,1065 60,1060 60,1055 60,1027 60,1022 63,1017 67,1013 71,1011 76,1010" fill="url(#dark)"/>
   <path d="M-14 0H14" transform="translate(148 1046) rotate(0) scale(1.000)" fill="none" stroke="#f3f6fa" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
-  <polygon id="key-channel_up" points="404,944 409,945 413,947 417,951 420,956 420,961 420,989 420,994 417,999 413,1003 409,1005 404,1006 260,1006 255,1005 251,1003 247,999 244,994 244,989 244,961 244,956 247,951 251,947 255,945 260,944" fill="url(#dark)"/>
-  <path d="M-15 6L0 -8L15 6" transform="translate(332 970) rotate(0) scale(1.000)" fill="none" stroke="#f3f6fa" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
-  <polygon id="key-channel_down" points="404,1010 409,1011 413,1013 417,1017 420,1022 420,1027 420,1055 420,1060 417,1065 413,1069 409,1071 404,1072 260,1072 255,1071 251,1069 247,1065 244,1060 244,1055 244,1027 244,1022 247,1017 251,1013 255,1011 260,1010" fill="url(#dark)"/>
-  <path d="M-15 6L0 -8L15 6" transform="translate(332 1046) rotate(180) scale(1.000)" fill="none" stroke="#f3f6fa" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <g id="key-channel_up">
+    <polygon points="404,944 409,945 413,947 417,951 420,956 420,961 420,989 420,994 417,999 413,1003 409,1005 404,1006 260,1006 255,1005 251,1003 247,999 244,994 244,989 244,961 244,956 247,951 251,947 255,945 260,944" fill="url(#dark)"/>
+    <path d="M-15 6L0 -8L15 6" transform="translate(332 970) rotate(0) scale(1.000)" fill="none" stroke="#f3f6fa" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+  <g id="key-channel_down">
+    <polygon points="404,1010 409,1011 413,1013 417,1017 420,1022 420,1027 420,1055 420,1060 417,1065 413,1069 409,1071 404,1072 260,1072 255,1071 251,1069 247,1065 244,1060 244,1055 244,1027 244,1022 247,1017 251,1013 255,1011 260,1010" fill="url(#dark)"/>
+    <path d="M-15 6L0 -8L15 6" transform="translate(332 1046) rotate(180) scale(1.000)" fill="none" stroke="#f3f6fa" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
   <path d="M-19 -7H-11L0 -16V16L-11 7H-19Z" transform="translate(96 1046) rotate(0) scale(0.625)" fill="#a3aaac"/>
   <path d="M7 -6L19 6M7 6L19 -6" transform="translate(96 1046) rotate(0) scale(0.625)" fill="none" stroke="#a3aaac" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
   <rect x="64" y="999" width="352" height="18" rx="9" stroke="#636469" stroke-width="2" fill="url(#cap)"/>
@@ -93,6 +101,8 @@
   <text x="148" y="1344" fill="#fff" font-size="24">News</text>
   <polygon id="key-youtube" points="242,1300 386,1300 397,1301 407,1306 415,1314 420,1324 422,1336 420,1348 415,1358 407,1366 397,1371 386,1372 242,1372" fill="url(#cap)"/>
   <text x="332" y="1344" fill="#fff" font-size="24">YouTube</text>
-  <text x="240" y="1907" fill="#c0c6ca" font-size="52" letter-spacing="4">LG</text>
-  <text x="240" y="1950" fill="#959ca5" font-size="19" letter-spacing="2">MR26GA</text>
-  </svg>
+  <g id="footer">
+    <text x="240" y="1907" fill="#c0c6ca" font-size="52" letter-spacing="4">LG</text>
+    <text x="240" y="1950" fill="#959ca5" font-size="19" letter-spacing="2">MR26GA</text>
+  </g>
+</svg>

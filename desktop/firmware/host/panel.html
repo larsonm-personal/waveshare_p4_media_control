@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
+        <title>Media puck | P4</title>
+        <link rel="icon" href="data:," />
+        <link rel="stylesheet" href="/shell.css" />
+        <link rel="stylesheet" href="/panel.css" />
+        <script defer src="/panel_pixels.js"></script>
+        <script defer src="/screen.js"></script>
+        <script defer src="/usb.js"></script>
+        <script defer src="/panel.js"></script>
+    </head>
+    <body>
+        <div class="shell">
+            <header>
+                <h1>
+                    <span class="mark"></span>
+                    Media puck
+                </h1>
+                <span class="state" id="status" role="status">Booting P4</span>
+            </header>
+            <main>
+                <div class="bench">
+                    <div id="dial">
+                        <div id="rim"></div>
+                        <canvas
+                            id="screen"
+                            width="466"
+                            height="466"
+                            tabindex="0"
+                            aria-label="Puck touch screen. Scroll to swipe. Scroll over the rim to turn the knob."
+                        ></canvas>
+                    </div>
+                </div>
+                <aside>
+                    <div class="tag">ESP32-P4 / ESP-EMU</div>
+                    <h2>Local display</h2>
+                    <p id="guide">
+                        Scroll on the face to swipe. Scroll on the rim or unused window space to turn the
+                        knob. In Settings, choose Network info and tap the password line to reveal it.
+                    </p>
+                    <a id="web" href="#" hidden target="_blank" rel="noreferrer">Open Webmin</a>
+                    <p id="network" role="status"></p>
+                    <div class="pair">
+                        <button type="button" id="share">Share on Wi-Fi</button>
+                        <button type="button" id="restart">Restart puck</button>
+                    </div>
+                    <p id="build" role="status"></p>
+                    <hr />
+                    <div class="row">
+                        <span class="tag">Output</span>
+                        <button id="clear" type="button">Clear</button>
+                    </div>
+                    <pre id="events" tabindex="0" aria-label="Firmware output"></pre>
+                </aside>
+            </main>
+            <footer>
+                <button id="help" type="button" disabled>USB settings</button>
+                <button id="quit" type="button">Quit media puck</button>
+            </footer>
+        </div>
+        <dialog id="info" aria-labelledby="usbTitle">
+            <div class="row">
+                <h2 id="usbTitle">USB settings</h2>
+                <button id="usbClose" type="button">Close</button>
+            </div>
+            <p>
+                Edit files on the emulated puck. Each handset has one drawing and one button map. Templates
+                for other settings are read-only.
+            </p>
+            <label for="usbFile">File on puck</label>
+            <select id="usbFile"></select>
+            <textarea id="usbText" aria-label="File contents" spellcheck="false"></textarea>
+            <div class="usbActions">
+                <button id="usbDownload" type="button">Download file</button>
+                <button id="usbReplace" type="button">Replace file...</button>
+                <button id="usbPair" type="button">Add handset...</button>
+                <button id="usbRestore" type="button" hidden>Restore factory pair...</button>
+            </div>
+            <input id="usbUpload" type="file" accept=".json,.jsonc,.svg" hidden />
+            <input id="usbHandset" type="file" accept=".jsonc,.svg" multiple hidden />
+            <p id="usbStatus" role="status"></p>
+            <p>
+                Saving restarts the puck to check your edits and signs out Webmin. Pairings stay in private
+                flash.
+            </p>
+            <button id="usbSave" type="button" disabled>Save and restart</button>
+        </dialog>
+    </body>
+</html>

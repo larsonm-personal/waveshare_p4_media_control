@@ -17,7 +17,7 @@ function Invoke-PuckSetupTool([string]$Program) {
 }
 
 if ($Clients) {
-    $folders = Get-ChildItem -Path "$root/modules/*/requirements.txt","$root/desktop/room_pc/requirements.txt"
+    $folders = Get-ChildItem -Path "$root/modules/*/requirements.txt"
     foreach ($file in $folders) {
         $envPath = Join-Path $file.DirectoryName '.venv'
         $python = Join-Path $envPath 'Scripts/python.exe'

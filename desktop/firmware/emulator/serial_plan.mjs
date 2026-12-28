@@ -1,3 +1,4 @@
+import { flashLayout } from "./recovery.mjs";
 // Read the four separate serial files on the build host. The simulator
 // already embeds those bytes, so the offline page only needs their ranges.
 import { readFileSync } from "node:fs";
@@ -9,7 +10,7 @@ export function serialPlan(folder, merged, app = "media_puck.bin") {
         [0x2000, 0x8000, "bootloader/bootloader.bin"],
         [0x8000, 0x9000, "partition_table/partition-table.bin"],
         [0x1d000, 0x1f000, "ota_data_initial.bin"],
-        [0x20000, 0x420000, "media_puck.bin"],
+        [0x20000, flashLayout.second, "media_puck.bin"],
     ];
     if (lines.length !== parts.length) throw Error("Unexpected serial file count");
     return parts.map(([start, limit, name], i) => {

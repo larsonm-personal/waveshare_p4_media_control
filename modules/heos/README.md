@@ -1,5 +1,7 @@
 # HEOS playback observer
 
+The [firmware observer](observer.cpp) reads HEOS status directly on the P4. See the [live room guide](../../docs/live-room.md). The Python tool below runs independently for diagnostics.
+
 Read one player through a known HEOS host on the LAN. The observer reports the player's state and available timing. It needs no Home Assistant connection, HEOS login, network search or background service. It never requests playback, changes an input or adjusts the receiver.
 
 ## Setup and offline checks
@@ -64,7 +66,7 @@ Use `snapshot(player)` for one reading. A missing or ambiguous selection raises 
 
 ## Check phone audio in the room
 
-For a side-by-side comparison, use [Compare HEOS playback](../../desktop/room_pc/README.md#compare-heos-playback) in the PC room. The one-minute recorder passes `--watch --host-player` to this module. It starts after the first active Denon poll and sends no playback keys.
+For a side-by-side comparison, use [Compare HEOS playback](../../docs/live-room.md#check-denon-audio-settings) in Webmin. The one-minute recorder passes `--watch --host-player` to this module. It starts after the first active Denon poll and sends no playback keys.
 
 The [HEOS-01 event test](tests/test_heos_status.py) reproduced a stale title with the pinned client. After Pause and Play, the clock cleared but the previous source ID and title remained until the media change event. An updated source without track details then cleared the title and artist. A subsequent position of zero with no duration supported elapsed time only.
 

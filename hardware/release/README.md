@@ -2,7 +2,7 @@
 
 Run these commands at the repository root in the [hardware build environment](../README.md#build-without-connecting-a-device). Use ESP-IDF 6.1, its Python environment and the Waveshare board selection. The tested tools include esptool and espsecure 5.7.0. All commands here run without a connected board.
 
-The board profile starts the display, touch and knob with no equipment linked. It loads the same public wheel as the simulator. It starts with USB maintenance off. Test clients, simulated equipment, example certificates and the LAN listener are excluded. Use the [simulator](../../desktop/firmware/README.md#signed-firmware-updates) to exercise all three paths offline.
+The board profile starts the display, touch and knob with no equipment linked. It loads the same public wheel as the simulator. First use opens local setup for Wi-Fi. The [room](../../docs/live-room.md) provides HTTPS on the configured LAN and uses its own credentials. Test clients, simulated equipment and example certificates are excluded. Use the [simulator](../../desktop/firmware/README.md#signed-firmware-updates) to exercise all three paths offline.
 
 ## Physical USB configuration
 
@@ -30,9 +30,9 @@ The temporary keys and test packages are discarded. The unsigned intermediate in
 
 ## Check an existing board build offline
 
-From the repository root in the IDF environment, run `python -B -m unittest discover -s hardware/release/tests`. These tests use the existing `hardware/build-release` artifacts without rebuilding, flashing or running a simulator. They check the [serial package](tests/test_bundle.py) with disposable keys and the [USB drive budget](../../docs/firmware-updates.md#usb-drive-mode) with a full 4 MiB file.
+From the repository root in the IDF environment, run `python -B -m unittest discover -s hardware/release/tests`. These tests use the existing `hardware/build-release` artifacts without rebuilding, flashing or running a simulator. They check the [serial package](tests/test_bundle.py) with disposable keys and the [USB drive budget](../../docs/firmware-updates.md#usb-drive-mode) with a full 6 MiB file.
 
-For FW-04, the [packager](build.py) checks ESP-IDF's component inputs before signing. It rejects sources from `tests/board` and the four embedded test files in [board.cmake](../../tests/board/board.cmake), including the SDK example certificates and key. The [regression tests](tests/test_board_inputs.py) also check the unsigned app for the public test network name, password hash and loopback message. These checks cover known fixtures. Listener behavior still needs verification on a physical board.
+For FW-04, the [packager](build.py) checks ESP-IDF's component inputs before signing. It rejects sources from `tests/board` and the four embedded test files in [board.cmake](../../tests/board/board.cmake), including the SDK example certificates and key. The [regression tests](tests/test_board_inputs.py) also check the unsigned app for the public test network name, test password and loopback message. These checks cover known fixtures. Listener behavior still needs verification on a physical board.
 
 ## Build with your own key
 
@@ -93,6 +93,6 @@ The extracted `flash_args` uses paths relative to that folder. It deliberately o
 
 For BOARD-01 and FW-03, use `python -B -m unittest hardware.release.tests.test_bundle` after building the board profile. These [tests](tests/test_bundle.py) reuse the unsigned files in `hardware/build-release`, sign a temporary copy with a disposable key and check the package and its four ranges. They need no emulator, board or personal signing key. The temporary merged binary is for checking offsets only.
 
-The offline rehearsal used ESP-IDF 6.1, Waveshare boards 0.3.9, ESP Board Manager 0.7.5, esp-extconn 0.3.3, LVGL 9.5.0, esp_lvgl_adapter 0.7.3, espp/usb_device 1.6.0 and esp_tinyusb 3.0.1. Both image headers targeted ESP32-P4 v3.1 through v3.99 with 32 MB flash. The bootloader occupied 22,416 of 24,576 bytes. The signed application occupied 2,822,144 of 4,194,304 bytes. No physical boot or USB behavior is established by these checks.
+The offline rehearsal used ESP-IDF 6.1, Waveshare boards 0.3.9, ESP Board Manager 0.7.5, esp-extconn 0.3.3, LVGL 9.5.0, esp_lvgl_adapter 0.7.3, espp/usb_device 1.6.0 and esp_tinyusb 3.0.1. Both image headers targeted ESP32-P4 v3.1 through v3.99 with 32 MB flash. The bootloader occupied 22,416 of 24,576 bytes. The combined board app filled 4 MiB before signing. Both slots provide 6 MiB on layout 3. No physical boot or USB behavior is established by these checks.
 
 Before flashing anything, verify the actual board revision, 32 MB flash, backup and serial download path in [BOARD-01](../../docs/backlog.md#physical-puck). Physical recovery, the USB orientations and a real upload still need board checks in [FW-03 to FW-05](../../docs/backlog.md#firmware-updates).

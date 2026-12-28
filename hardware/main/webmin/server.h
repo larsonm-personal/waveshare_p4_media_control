@@ -22,8 +22,8 @@ struct Display {
     std::string vectors;
 };
 extern Display display;
-bool open(const char* credentials, local_admin::Portal::Bytes cert, local_admin::Portal::Bytes key,
-          const std::string& css);
+bool open(const local_admin::Credentials& credentials, local_admin::Portal::Bytes cert,
+          local_admin::Portal::Bytes key, const std::string& css);
 void close();
 Screen finishUpload();
 Screen finishEdit();

@@ -1,5 +1,7 @@
 # Cast receiver and playback status
 
+The [firmware monitor](monitor.cpp) reads Cast status directly on the P4. See the [live room guide](../../docs/live-room.md). The Python tool below runs independently for diagnostics.
+
 Use this optional desktop reader to see what one known Cast device reports before and after a physical remote action. It reads the device description and receiver status directly on the LAN. It sends no wake, launch, playback, volume or power commands. No Home Assistant account or Android TV pairing is needed.
 
 The module uses [PyChromecast 14.1.1](https://pypi.org/project/PyChromecast/14.1.1/) ([upstream](https://github.com/home-assistant-libs/pychromecast), MIT) with Python 3.11 or newer. The client handles Cast connection setup and messaging. Keep the virtual environment out of shared files.
@@ -56,6 +58,6 @@ with connect("player.example.test") as cast:
         print(reading.playback.state, reading.playback.position_ms)
 ```
 
-The [live PC room](../../desktop/room_pc/README.md#watch-cast-on-the-shield) and standalone Windows viewer share the same reader. The room starts [cast_stream.py](../../desktop/players/cast_stream.py) in this module's Windows virtual environment on request. Each poll reads one sample from the open connection. Only HDMI flags, playback state, timing, the live indicator and explicit codecs can reach Webmin or the P4 through this reader.
+The [live room](../../docs/live-room.md#use-the-dial) and standalone Windows viewer share the same reader. The room starts [cast_stream.py](../../desktop/players/cast_stream.py) in this module's Windows virtual environment on request. Each poll reads one sample from the open connection. Only HDMI flags, playback state, timing, the live indicator and explicit codecs can reach Webmin or the P4 through this reader.
 
 The standalone reader works without pairing. The module has no dependency on the UI. The tests use the installed client with synthetic replies. They check the outbound status request, namespace loss, a session switch, missing fields, title opt-in and cleanup. Active media on the installed Shield still needs comparison with the screen.

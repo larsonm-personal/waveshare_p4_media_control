@@ -27,10 +27,12 @@ bool Connection::open(const std::string& path) {
 #ifdef PUCK_OTA_DEMO
     config.common_name = "localhost"; // SDK test certificate on loopback
 #endif
-    if (ca)
-        config.cert_pem = ca;
-    else
-        config.crt_bundle_attach = esp_crt_bundle_attach;
+    if (url.starts_with("https://")) {
+        if (ca)
+            config.cert_pem = ca;
+        else
+            config.crt_bundle_attach = esp_crt_bundle_attach;
+    }
     client = esp_http_client_init(&config);
     return client;
 }

@@ -1,8 +1,34 @@
 # Waveshare media puck design and integration survey
 
-**Keep core media controls local to the puck.** The [live room](../desktop/room_pc/README.md) runs ESP32-P4 firmware in the emulator. The firmware owns the dial, gestures, pairing choices and requested actions. The PC supplies equipment connections, storage and LAN Webmin. It talks directly to the Denon, LG and Shield. Home Assistant owns the existing ESPHome subwoofer switches and optional lighting. A fault in one adapter should leave independent controls available.
+**Assume the household has no PC.** The P4 owns setup, credentials, connections, device decisions and Webmin. A phone can be the setup screen. See the [live room guide](live-room.md) for a fresh start.
 
-The [desktop viewer](../desktop/README.md) and [offline firmware exercises](../desktop/firmware/README.md) provide separate diagnostics, simulated equipment and board tests. Use the [closet IR client](../modules/closet_ir/README.md) separately for capture or transmission. Automatic IR fallback remains future work.
+The [desktop viewer](../desktop/README.md) and [offline firmware exercises](../desktop/firmware/README.md) provide separate diagnostics, simulated equipment and board tests. A [handset](full-remotes.md#control-method) can use a learned IR command through Home Assistant when no direct API is available before the send. The [closet IR client](../modules/closet_ir/README.md) is a separate capture and test tool.
+
+## Standalone room control
+
+**Acceptance requirement.** With no desktop software or imported PC profile, start from factory settings, join Wi-Fi, pair equipment and save the room. Close the browser, power-cycle the puck and operate it from the dial. Reopen Webmin from a phone for settings and routine updates. Losing Home Assistant affects the actions that need it, including the existing subwoofer switches. Direct LG and Denon controls remain usable while those devices are reachable.
+
+**What runs today.** An LG arrow press follows one path on both targets.
+
+1. A physical tap or [Webmin input](../hardware/main/room/reports.cpp) reaches
+   the [dial](../modules/live_room/dial.cpp). The dial resolves the configured
+   button against the installed handset and reported capabilities.
+2. The [room](../hardware/main/room/room.cpp) passes the command to the
+   [TV task](../hardware/main/room/television.cpp). Network waits stay off
+   the display task.
+3. The [webOS client](../modules/lg_webos/webos.cpp) writes to its input socket.
+   The room processes the result and updates both views. The [fixture](../tests/standalone/tv.mjs)
+   receives ordinary webOS traffic, never internal actions.
+
+ESP-EMU replaces the screen, encoder, network and storage interfaces.
+The physical board supplies its own Wi-Fi, NVS and USB drive. Explicit
+pairing, retry rules and command composition all run on the P4. The USB
+editor in the Windows panel models a file handoff, while the board mounts
+a FAT volume for the host and reviews changes on eject.
+
+The [remaining checks](backlog.md#windows-and-p4-firmware) include real
+commissioning, LAN behavior and board timing. A passing fixture test cannot
+establish what an installed TV displays or how quickly it responds.
 
 ## What to build first
 
@@ -54,7 +80,7 @@ mouse / wheel / keys         touch / direction GPIO / IMU / PWR
                       |
         intents out       observations in
                       |
-        scene coordinator on Windows / P4
+        scene coordinator in P4 firmware
         /            |             |          \
   direct IP     Bluetooth HID   ESPHome IR   Home Assistant
   AVR, TV,      Shield          AR01V3       plugs, lights,
@@ -68,16 +94,16 @@ mouse / wheel / keys         touch / direction GPIO / IMU / PWR
 | Shared face | Draw a 466 x 466 dial with a circular active area | [Pages](../src/ui/pages/) draw individual screens. [Widgets](../src/ui/widgets.cpp), [touch](../src/ui/touch.cpp) and [theme](../src/ui/theme.h) are shared. The [factory JSON](../src/defaults/) supplies the initial bindings and appearance. |
 | Host and board | Initialize the display and translate physical input | [Windows](../desktop/README.md) and the [P4](../hardware/main/main.cpp) host the same dial. The P4 keeps [storage](../hardware/main/storage/) separate from [update screens and boot checks](../hardware/main/updates/). |
 | [Firmware simulator](../desktop/firmware/README.md#source-layout) | Boot the P4 image and display its panel | [Emulator](../desktop/firmware/emulator/) models the board. [Monitor](../desktop/firmware/monitor/) supplies the browser controls and logs. |
-| [Webmin](../modules/local_admin/README.md) | Serve the administration page and handle LAN requests | [Browser assets](../modules/local_admin/web/) serve both the P4 and simulator. The [update module](../modules/firmware_update/README.md) handles installation. |
+| [Webmin](../modules/local_admin/README.md) | Serve HTTPS and route browser inputs | The [live server](../hardware/main/room/web.cpp) embeds its [dashboard](../modules/local_admin/room). The update trial exercises a separate maintenance portal. |
 | [Room model](../modules/room_sim/README.md) | Simulate equipment and drive scenes | [Home](../modules/room_sim/home/) renders observations. [Scenes](../modules/room_sim/scenes/) and [switches](../modules/room_sim/switches/) share the same equipment model on both hosts. |
 | [UI volume dial](../modules/ui_volume/README.md) | Convert knob steps and mute requests to bounded absolute changes | The app supplies limits and fresh observations, then maps requests to receiver commands. The dial has no protocol or display dependency. |
-| Direct Denon | Power, input, volume, mute, processing and diagnostics | `modules/denon` owns one typed command interface, reply parsing and the Windows transport. The viewer is read-only. The console setter covers source and processing changes. The step trial can request one lower level. |
-| [LG webOS client](../modules/lg_webos/README.md) | Pair explicitly, observe power, app, input and sound output, send navigation keys and check picture settings | `modules/lg_webos` uses the [aiowebostv package](https://pypi.org/project/aiowebostv/2.0.3/) directly. The optional Python launcher can feed the Windows dial. C++ and the P4 firmware have no Python dependency. |
-| [Android TV](../modules/android_tv/README.md) | Observe power and foreground package, try the manual keypad or run a separate wake test | The desktop adapter uses [androidtvremote2](https://pypi.org/project/androidtvremote2/0.3.3/) directly. Only explicit pairing creates credentials. The [keypad launcher](../modules/android_tv/README.md#try-the-remote-on-the-dial) and the separate wake utility each require `--send` for real keys. |
-| [Cast status](../modules/cast_status/README.md) | Read HDMI flags, app ID, player volume and available Cast media status | Optional desktop reader using [PyChromecast 14.1.1](https://pypi.org/project/PyChromecast/14.1.1/). No pairing, scene logic or commands. |
-| [HEOS playback](../modules/heos/README.md) | Observe one player's state, reported timing and optional track or station name | Uses the separately installed [pyheos 1.0.6](https://pypi.org/project/pyheos/1.0.6/) client. The main-zone module retains all receiver controls. |
+| Direct Denon | Main-zone control and readback | [ESP-IDF client](../modules/denon/src/esp_idf.cpp), [worker](../hardware/main/room/commands.cpp) and [receiver tests](../tests/standalone/check_receiver.mjs). |
+| [LG webOS](../modules/lg_webos/README.md) | Pair, monitor inputs and send keys | [C++ client](../modules/lg_webos/webos.cpp) with persistent control and input sockets. |
+| [Android TV](../modules/android_tv/README.md) | Pair, follow apps and route keypad presses | [PIN exchange](../modules/android_tv/pairing.cpp) and [remote](../modules/android_tv/android_tv.cpp) run on the device. |
+| [Cast status](../modules/cast_status/README.md) | Read the current Cast timeline | The [reader](../modules/cast_status/monitor.cpp) stops on a route change. |
+| [HEOS](../modules/heos/README.md) | Compare playback with receiver readings | The [observer](../modules/heos/observer.cpp) selects the player by receiver IP. |
 | [Panasonic Blu-ray](../modules/panasonic_bluray/README.md) | Read disc playback, elapsed time and duration when supported | Optional desktop client. The dial uses the same playback view as Cast. |
-| [Home Assistant observer](../modules/ha_observer/README.md) | Decode one entity, track freshness and schedule the next read | `modules/ha_observer` has no UI or transport. `desktop/home_assistant/ha_config.cpp` maps IDs to roles, `desktop/home_assistant/home_assistant.cpp` sends Windows GET requests and `desktop/home_assistant/observe.cpp` formats the dashboard. |
+| [Home Assistant](../modules/ha_observer/README.md) | Read switch feedback and handle linked controls | [Enrollment](../modules/ha_enrollment) and the [ESP-IDF adapter](../adapters/home_assistant/ha_esp.cpp) serve the same controller on both targets. |
 | Real coordinator | Own the scene generation, retries, sequencing, fault state and manual overrides | Run the same decision logic on Windows and the P4. Inhibit sleep during a transition. Re-read state after a reset and discard superseded requests. |
 | Device adapters | Discover capabilities, normalize feedback, send explicit commands, retain each field's origin and timestamp | Prefer the device's local protocol for AV control. The AR01V3 is a separate encrypted IR endpoint. HA owns plugs and lighting. Keep pairing secrets with each adapter. |
 
@@ -163,9 +189,9 @@ Viewers that already use the local connection settings load these choices on sta
 
 The dial and Denon library each build independently. Only the application connects them. The dial is tested without Win32 or LVGL. In `--denon-demo`, it uses a 75 ms aggregation window, 3 dB maximum change, 1.2 s confirmation deadline and 3 s freshness window. These are initial testing values. The simulator generates the absolute receiver path and changes only an in-memory main zone. Its -30 dB ceiling never applies to a physical receiver. The direct viewer stays read-only.
 
-The [live P4 controller](../modules/live_room/volume_control.cpp) uses the same dial policy for completed gestures. It needs an explicit [room ceiling](../desktop/room_pc/README.md#use-the-dial). The host interrupts a background receiver poll, checks the model and main zone, sends at most one absolute command and reads the zone immediately. Only the firmware can request a repeat read. Existing signal details expire on their original schedule and disappear on a source or listening mode change. A browser can continue queued turns only with the version of the frame that confirmed its gesture.
+The [live P4 controller](../modules/live_room/volume_control.cpp) needs an explicit [room ceiling](live-room.md#use-the-dial). The receiver task verifies the model and main zone before sending. A second turn waits for confirmation. On an ambiguous response the firmware clears queued turns and reads the level again without replaying the command.
 
-The [live emulator](../desktop/firmware/emulator/live.mjs) measures UART and display work on the emulated chip clock. Between requests it uses real elapsed time, including HTTP and any stalled reply. This keeps the 1.2-second confirmation window independent of how quickly the PC draws a frame.
+The [emulator](../desktop/firmware/emulator/open.mjs) runs the P4 clock and peripheral model. The [room](../hardware/main/room/room.cpp) times retries, expiry and confirmation with the firmware clock. Measure wall time separately for UI responsiveness.
 
 The read-only viewer uses one worker at a time. Each cycle publishes the main zone first. On a new active input or listening mode, and about every four seconds while stable, it requests diagnostics and then checks the main zone again. It accepts the signal only across matching active inputs and modes. A volume or mute change keeps the same signal. Both kinds of reading expire six seconds after dispatch. An unusually slow diagnostic request can delay the next poll. The one-step trial uses a separate schedule.
 
@@ -188,7 +214,7 @@ A received target level and an acknowledged step are separate observations. An a
 | Priority | Integration | First path and validation |
 | --- | --- | --- |
 | P0 | Denon AVR-X3900H | Use the unified receiver module for [direct LAN control](https://manuals.denon.com/AVRX3900H/NA/EN/RQIFSYzprtydut.php) for source, volume, mute and power. Test HTTP while [HA Denon AVR](https://www.home-assistant.io/integrations/denonavr/) owns the single Telnet connection. Verify separate IR On and Standby commands before using them. Check [Network Control](https://manuals.denon.com/avrx3900h/na/en/HJWMSYmehwmguq.php) for standby reachability and measure its power tradeoff. |
-| P0 | Audio and video diagnostics | The [X3900H INFO page](https://manuals.denon.com/AVRx3900H/na/en/GFNFSYcsmwwkkn.php) distinguishes signal, mode, channel count, sampling rate, resolution and HDR. A [community protocol example](https://github.com/ol-iver/denonavr/issues/363) describes `GetInputSignal`, `GetAudioInfo` and `GetVideoInfo` queries via `AppCommand0300.xml`. The installed AVR accepted the combined request in standby. Compare [saved readings](../desktop/room_pc/README.md#check-denon-audio-settings) for known stereo, multichannel and HDR sources to INFO during playback. |
+| P0 | Audio and video diagnostics | The [X3900H INFO page](https://manuals.denon.com/AVRx3900H/na/en/GFNFSYcsmwwkkn.php) distinguishes signal, mode, channel count, sampling rate, resolution and HDR. A [community protocol example](https://github.com/ol-iver/denonavr/issues/363) describes `GetInputSignal`, `GetAudioInfo` and `GetVideoInfo` queries via `AppCommand0300.xml`. The installed AVR accepted the combined request in standby. Compare [saved readings](live-room.md#check-denon-audio-settings) for known stereo, multichannel and HDR sources to INFO during playback. |
 | P0 | LG webOS | Use the desktop observer during a manual HDMI and built-in app switch. Compare [HA webOS TV](https://www.home-assistant.io/integrations/webostv/) if useful. Check whether a TV input change is even needed when switching sources. Defer commands, wake and the board transport until the installation is known. Confirm whether sources run through the AVR or plug directly into LG and return over eARC. An LG app name gives no assurance about HDMI resolution or HDR. Treat proprietary signal telemetry as optional. |
 | P0 | ESPHome subwoofer switches | Keep the existing [ESPHome integration](https://www.home-assistant.io/integrations/esphome/) in HA. Link each switch through the [puck account](../modules/ha_enrollment/README.md). Check feedback, latency and power restoration for each outlet. |
 | P1 | NVIDIA Shield | See the [wake trial](#shield-wake-trial). Run the direct observer while switching apps with the physical remote. Confirm the Denon input separately. Check whether the app report affects the on-screen keyboard. [Android TV Remote](https://www.home-assistant.io/integrations/androidtv_remote/) provides app identity but lacks playback state. Try [Cast](https://www.home-assistant.io/integrations/cast/) or the specific player for track and position. Test each streaming app. The Shield remote's IR emitter may target the AVR or TV. Verify the exact Shield model before assuming IR reception. |

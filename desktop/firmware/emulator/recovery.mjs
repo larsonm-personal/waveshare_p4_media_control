@@ -1,8 +1,18 @@
+// Match hardware/partitions.csv, checked by the release tests.
+const slotBytes = 6 * 1024 * 1024;
+const driveOffset = 0x20000 + 2 * slotBytes;
+export const flashLayout = {
+    slotBytes,
+    second: 0x20000 + slotBytes,
+    drive: driveOffset,
+    remotes: driveOffset + 10 * 1024 * 1024,
+};
+
 // Leave OTA selection untouched. Only the P4 bootloader decides whether
 // the other slot can run. Stop a failed boot before it loops indefinitely.
 export function breakBoot(board, slot = "both") {
     const flash = board.chip.flash_state();
-    const starts = { ota_0: 0x20000, ota_1: 0x420000 };
+    const starts = { ota_0: 0x20000, ota_1: flashLayout.second };
     for (const [name, start] of Object.entries(starts))
         if (slot === "both" || slot === name) flash.fill(0xff, start, start + 4096);
     board.chip.load_firmware(flash);

@@ -15,7 +15,7 @@ Reply SwitchReader::read(const std::string& entity) {
         return {Outcome::stopEntity, "Unlinked switch"};
     auto response = call("/api/states/" + entity);
     if (!response.status)
-        return {Outcome::retry, "No complete HTTPS response"};
+        return {Outcome::retry, "No complete HA response"};
     return decode(entity, response.status, response.body);
 }
 
@@ -33,10 +33,29 @@ Outcome SwitchClient::activateScene(const std::string& role) {
     return service("/api/services/scene/turn_on", link->second).outcome;
 }
 
+Outcome SwitchClient::sendIr(const std::string& entity, const std::string& group, const std::string& key) {
+    if (!ha_enrollment::validRemoteId(entity) || group.empty() || group.size() > 64 || key.empty() ||
+        key.size() > 64)
+        return Outcome::stopEntity;
+    const auto* method = entity.starts_with("remote.") ? "remote" : "puck_ir";
+    const auto body = nlohmann::json{{"entity_id", entity}, {"device", group}, {"command", key}};
+    const auto response = call(std::string("/api/services/") + method + "/send_command", body.dump());
+    if (response.status == 200)
+        return Outcome::ok;
+    return response.status ? Outcome::stopEntity : Outcome::retry;
+}
+
+ha_enrollment::https::Response SwitchClient::commands(const std::string& entity) {
+    if (!ha_enrollment::validRemoteId(entity) || !entity.starts_with("infrared."))
+        return {};
+    return call("/api/services/puck_ir/list_commands?return_response",
+                nlohmann::json{{"entity_id", entity}}.dump());
+}
+
 Reply SwitchClient::service(const std::string& path, const std::string& entity) {
     const auto response = call(path, nlohmann::json{{"entity_id", entity}}.dump());
     if (!response.status)
-        return {Outcome::retry, "No complete HTTPS response"};
+        return {Outcome::retry, "No complete HA response"};
     // Service responses never count as switch feedback.
     if (response.status == 200)
         return {Outcome::ok};

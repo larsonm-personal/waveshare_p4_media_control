@@ -28,7 +28,7 @@ Stamp `seen.input` with the start of the receiver poll that supplies `receiver()
 - `room_sim` adds only the demo dial controls and [mock equipment](mock_equipment.h). It records Roku navigation without transmitting IR. Other hosts must set `run.rokuIrReady` when they have a working route.
 - The native and ESP-IDF [live dial](../live_room/dial.cpp) builds share [one source list](../live_room/sources.cmake). Both use [SceneRun](scenes/scene_run.h). The demo passes an equipment adapter to `tick`. The [live scene controller](../live_room/scene_control.cpp) calls `poll` with a fresh sample and `dispatched` on a write receipt. Only a subsequent observation can confirm the change.
 
-[AccessoryButtons](home/accessory_buttons.cpp) runs a single outlet through the same sequencer with all receiver and TV goals left unchanged. A tap starts a fresh comparison. The [simulated HA peer](../../tests/board/equipment/ha_room.cpp) and [live PC adapter](../../desktop/room_pc/equipment/controls.py) resolve private assignments and report observed state. The firmware decides whether a write is due. A scene selection cancels a pending manual request.
+[AccessoryButtons](home/accessory_buttons.cpp) runs a single outlet through the same sequencer with all receiver and TV goals left unchanged. A tap starts a fresh comparison. The [simulated HA peer](../../tests/board/equipment/ha_room.cpp) and [live PC adapter](../../hardware/main/room/room.cpp) resolve private assignments and report observed state. The firmware decides whether a write is due. A scene selection cancels a pending manual request.
 
 ## Share the demo across displays
 

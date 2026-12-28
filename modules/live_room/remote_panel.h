@@ -23,10 +23,10 @@ public:
     void previewControls();
     void configure(const nlohmann::json& choices, int buttonPixels, const puck::PageBindings& pages);
     const auto& installed() const { return available; }
-    void open(puck::Key key);
-    void updateView(const nlohmann::json& data);
-    void close();
-    bool active() const { return visible; }
+    // Keep the displayed panel intact until the dial can switch the whole frame.
+    void request(puck::Key key);
+    void updateView(puck::Face& face, const nlohmann::json& data);
+    void close(puck::Face& face);
     bool viewing() const { return selected >= 0; }
     void turn(int steps);
     void pointer(lv_event_code_t code, int x, int y) override;
@@ -56,8 +56,9 @@ private:
     LoadHandset load;
     Handset handset;
     image_remote::ButtonArea keys{};
-    bool visible = false, down = false, drag = false;
-    int selected = -1, requested = -1;
+    bool down = false, drag = false;
+    int selected = -1;
+    puck::Key requested = puck::Key::none;
     int startX = 0, startY = 0;
     Position origin;
     bool viewChanged = false;
@@ -66,7 +67,7 @@ private:
     std::optional<std::pair<double, double>> tap;
     struct Frame {
         Position view;
-        const image_remote::Button* outline;
+        const image_remote::Button* outline = nullptr;
         std::string feedback;
     };
     std::optional<Frame> lastFrame;

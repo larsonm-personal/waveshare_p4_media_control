@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { openBoard } from "../test_board.mjs";
 
-const { chip, board, wait, tap, restart } = await openBoard(process.argv.slice(2));
+const { chip, board, wait, tap, restart, scrollToEnd } = await openBoard(process.argv.slice(2));
 const command = (s) => chip.uart_input(new TextEncoder().encode(s + "\n"));
 function until(predicate, label) {
     for (let i = 0; i < 300; ++i) {
@@ -60,6 +60,7 @@ export {
     wait,
     tap,
     restart,
+    scrollToEnd,
     command,
     until,
     see,

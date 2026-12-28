@@ -28,6 +28,8 @@ public:
     Reply write(const std::string& entity, bool on);
     // One call only. A transient failure leaves activation uncertain.
     Outcome activateScene(const std::string& role);
+    Outcome sendIr(const std::string& entity, const std::string& group, const std::string& key);
+    ha_enrollment::https::Response commands(const std::string& entity);
 
 private:
     Reply service(const std::string& path, const std::string& entity);

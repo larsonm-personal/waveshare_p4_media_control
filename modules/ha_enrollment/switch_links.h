@@ -13,6 +13,7 @@ struct SwitchLinks {
 bool validSwitchId(std::string_view id);
 bool validAccessoryId(std::string_view id);
 bool validSceneId(std::string_view id);
+bool validRemoteId(std::string_view id);
 using Roles = switch_plan::Roles;
 using SceneLinks = std::map<std::string, std::string>;
 SceneLinks lightingLinks(const Roles& roles, const nlohmann::json& account);

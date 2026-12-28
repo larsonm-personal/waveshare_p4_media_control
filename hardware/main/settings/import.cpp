@@ -18,7 +18,11 @@ void SettingsImport::discard() {
 
 void SettingsImport::approve() const {
     if (screen == Screen::wifiReview && setup::pending()) {
+#ifdef PUCK_BOARD_RELEASE
+        start(Screen::saving, [] { return setup::save(job) ? Screen::restarting : Screen::failed; });
+#else
         start(Screen::saving, [] { return setup::save(job) ? Screen::menu : Screen::failed; });
+#endif
     } else if (screen == Screen::wheelReview && !proposal.empty()) {
         start(Screen::applying, [] {
             const bool saved = edits.changed == "ha" ? account::apply(edits.proposal)

@@ -71,7 +71,7 @@ def check_serial(folder, recovery, signed, app, public):
 
     # Emulate a completed write to slot B. IDF esp_ota_select_entry_t stores
     # sequence number, label, state and CRC32 of the sequence in each sector.
-    pending = bytearray(flash.ljust(0x420000, b"\xff") + signed)
+    pending = bytearray(flash.ljust(0x620000, b"\xff") + signed)
     for addr, seq, state in [(0x1D000, 1, 2), (0x1E000, 2, 0)]:  # VALID, NEW
         checksum = crc32(struct.pack("<I", seq), 0xFFFFFFFF)
         struct.pack_into("<I20xII", pending, addr, seq, state, checksum)

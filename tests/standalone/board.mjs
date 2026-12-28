@@ -1,0 +1,149 @@
+import { setTimeout as delay } from "node:timers/promises";
+import assert from "node:assert/strict";
+import { request } from "node:https";
+import { once } from "node:events";
+import { gunzipSync } from "node:zlib";
+import { openPuck } from "../../desktop/firmware/emulator/open.mjs";
+import { storage } from "../../desktop/firmware/emulator/storage.mjs";
+import { link, advanceNetwork } from "../../desktop/firmware/emulator/network.mjs";
+
+// The virtual source supplies fixed random bytes only in this test.
+// The firmware generates and persists the login exactly as on a new dial.
+export const password = "ABCDEFGHJKLMNPQRSTUV";
+const entropy = Buffer.from(Array.from({ length: 20 }, (_, i) => i));
+const station = { ip: "192.0.2.2", gateway: "192.0.2.1", prefix: 24, ssid: "Puck fixture", bars: 4 };
+const host = station.ip + ":18443";
+
+// All sockets end at loopback fixtures. ESP-IDF terminates incoming TLS
+// and owns the session. The runner receives the same bytes as a browser.
+export async function openRoom(
+    folder,
+    image,
+    { saved, route = () => null, datagram, drive = new Map(), random = entropy } = {},
+) {
+    let flash = saved;
+    const media = storage({
+        station,
+        entropy: random,
+        drive,
+        saved,
+        write(changes) {
+            for (const [name, bytes] of changes) drive.set(name, bytes);
+            return true;
+        },
+        save(s) {
+            flash = s;
+        },
+    });
+    const adapter = await link({ route, datagram, storage: media });
+    const { chip, board } = await openPuck(folder, image, { peer: adapter.attach, prepare: media.prepare });
+    const server = adapter.forward(18443, (ip) => ip === "127.0.0.1");
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    let fingerprint;
+    let cookie = "";
+    const loopControl = new AbortController();
+    const loop = (async () => {
+        while (!loopControl.signal.aborted) {
+            try {
+                await advanceNetwork(board);
+            } catch (error) {
+                console.error(board.serial.slice(-7000));
+                throw error;
+            }
+            if (/Guru Meditation|abort\(\)|Task watchdog|Room startup failed|panic'ed/.test(board.serial))
+                throw Error("Firmware fault: " + board.serial.slice(-1000));
+        }
+    })();
+
+    async function until(condition, label, limit = 12000) {
+        const end = chip.emulated_us() + limit * 1000;
+        while (!condition()) {
+            if (chip.emulated_us() > end) throw Error("Timeout: " + label + " " + board.serial.slice(-800));
+            await delay(8);
+        }
+    }
+    function http(path, body, extra = {}) {
+        const headers = { Host: host, Origin: "https://" + host, "X-Puck": "1", Cookie: cookie, ...extra };
+        const data = body ? Buffer.from(JSON.stringify(body)) : null;
+        if (data)
+            Object.assign(headers, { "content-type": "application/json", "content-length": data.length });
+        return new Promise((resolve, reject) => {
+            const req = request(
+                {
+                    host: "127.0.0.1",
+                    port: server.address().port,
+                    method: data ? "POST" : "GET",
+                    path,
+                    headers,
+                    // Public test credentials, ephemeral self-signed guest certificate.
+                    rejectUnauthorized: false,
+                    timeout: 22000,
+                },
+                async (res) => {
+                    try {
+                        fingerprint ??= res.socket.getPeerCertificate().fingerprint256;
+                        const chunks = [];
+                        for await (const bytes of res) chunks.push(bytes);
+                        if (res.headers["set-cookie"]) cookie = res.headers["set-cookie"][0].split(";")[0];
+                        let bytes = Buffer.concat(chunks);
+                        if (res.headers["content-encoding"] === "gzip") bytes = gunzipSync(bytes);
+                        const content =
+                            res.headers["content-type"] === "application/json"
+                                ? JSON.parse(bytes.toString())
+                                : bytes;
+                        resolve({ status: res.statusCode, headers: res.headers, content });
+                    } catch (e) {
+                        reject(e);
+                    }
+                },
+            );
+            req.on("timeout", () => req.destroy(new Error("HTTPS request timed out: " + path)));
+            req.on("error", reject);
+            req.end(data);
+        });
+    }
+    async function api(name, body, status = 200) {
+        const result = await http("/api/" + name, body);
+        assert.equal(result.status, status, name + " " + (result.content.error ?? result.status));
+        return result.content;
+    }
+    async function operation(name, form, expected = 200) {
+        let response = await api(name, form);
+        for (let i = 0; i < 60 && response.operation; ++i) {
+            await advance(120);
+            const result = await http("/api/operation", { ticket: response.operation });
+            response = result.content;
+            if (!response.operation)
+                assert.equal(result.status, expected, name + " " + (response.error ?? result.status));
+        }
+        assert.ok(!response.operation);
+        return response;
+    }
+    async function advance(ms) {
+        const untilMs = chip.emulated_us() + ms * 1000;
+        await until(() => chip.emulated_us() >= untilMs, "time", ms + 500);
+    }
+    return {
+        chip,
+        board,
+        drive,
+        port: server.address().port,
+        get fingerprint() {
+            return fingerprint;
+        },
+        get flash() {
+            return flash;
+        },
+        until,
+        advance,
+        http,
+        api,
+        operation,
+        async stop() {
+            loopControl.abort();
+            await loop;
+            server.close();
+        },
+    };
+}

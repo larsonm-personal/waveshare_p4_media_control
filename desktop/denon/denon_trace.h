@@ -2,20 +2,10 @@
 #include "denon_view.h"
 #include <filesystem>
 #include <fstream>
-#include <map>
+#include <denon/trace.h>
 #include <vector>
 
 namespace sim {
-// The native recorder and Webmin export use the same aliases for a whole session.
-class DenonTraceEncoder {
-public:
-    std::string line(const std::optional<denon::Reading>& reading, puck::Millis started, puck::Millis at,
-                     bool combined = false);
-
-private:
-    std::map<std::string, std::string> aliases;
-};
-
 class DenonRecorder {
 public:
     explicit DenonRecorder(const std::filesystem::path& file);

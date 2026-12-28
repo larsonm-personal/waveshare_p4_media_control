@@ -1,10 +1,11 @@
 [CmdletBinding()]
 param([switch]$Test, [switch]$TestAll, [switch]$Observe, [switch]$Denon, [switch]$DenonDemo, [switch]$HidDemo,
-      [switch]$Firmware, [switch]$LiveRoom, [switch]$DenonLoopback, [switch]$DenonStepDemo, [switch]$Ota)
-$modes = @($Test, $TestAll, $Observe, $Denon, $DenonDemo, $Firmware)
+      [switch]$NativeDemo, [switch]$Firmware, [switch]$LiveRoom, [switch]$DenonLoopback, [switch]$DenonStepDemo, [switch]$Ota)
+$modes = @($Test, $TestAll, $Observe, $Denon, $DenonDemo, $NativeDemo, $Firmware)
 if (-not $Firmware) { $modes += @($HidDemo, $DenonStepDemo) }
-if (@($modes | Where-Object { $_.IsPresent }).Count -gt 1) {
-    throw 'Choose a single mode with -Test, -TestAll, -Observe, -Denon, -DenonDemo, -HidDemo, -DenonStepDemo or -Firmware.'
+$modeCount = @($modes | Where-Object { $_.IsPresent }).Count
+if ($modeCount -gt 1) {
+    throw 'Choose a single mode with -Test, -TestAll, -Observe, -Denon, -DenonDemo, -HidDemo, -DenonStepDemo, -NativeDemo or -Firmware.'
 }
 
 if ($Ota -and -not $Firmware) { throw 'Use -Firmware -Ota for the signed update simulator.' }
@@ -12,16 +13,13 @@ if ($DenonLoopback -and -not $Firmware) {
     throw 'Use -Firmware -DenonLoopback to test the receiver on the emulated board.'
 }
 if ($LiveRoom -and -not $Firmware) { throw 'Use -Firmware -LiveRoom for the emulated puck with real equipment.' }
-if ($Firmware) {
+# Normal launches always use the persistent ESP-EMU device. Native Windows
+# display and receiver exercises are available only as explicit test modes.
+if ($modeCount -eq 0 -or $Firmware) {
     $variants = @($DenonLoopback, $HidDemo, $DenonStepDemo, $Ota, $LiveRoom) | Where-Object { $_.IsPresent }
     if (@($variants).Count -gt 1) { throw 'Choose only one firmware demo.' }
-    if ($LiveRoom) {
-        if (-not (Test-Path -LiteralPath "$PSScriptRoot\hardware\build-live\board-merged.bin")) {
-            & "$PSScriptRoot\desktop\firmware\build.ps1" -LiveRoom
-        }
-        $python = "$PSScriptRoot\desktop\room_pc\.venv\Scripts\pythonw.exe"
-        $entry = "$PSScriptRoot\desktop\room_pc\server.py"
-        Start-Process -FilePath $python -ArgumentList ('-B "{0}"' -f $entry) -WorkingDirectory $PSScriptRoot -WindowStyle Hidden
+    if ($modeCount -eq 0 -or $LiveRoom) {
+        & "$PSScriptRoot\desktop\firmware\launch.ps1"
         return
     }
     $file = if ($Ota) { 'Media-puck-updates.html' }
@@ -52,7 +50,7 @@ function Confirm-ClientTests([string]$CTest) {
         panasonic_bluray = 'panasonic_bluray'
     }
     $required = @(
-        'room_pc', 'scene_settings', 'scene_preview', 'switch_preview', 'switch_settings', 'switch_links',
+        'scene_settings', 'scene_preview', 'switch_preview', 'switch_settings', 'switch_links',
         'cast_display', 'disc_display', 'heos_display', 'tv_display',
         'denon_http', 'denon_step', 'local_ha', 'local_ha_switches', 'local_scene_shutdown', 'ir_finder',
         'closet_ir_catalog', 'closet_ir_review', 'closet_ir_match', 'closet_ir_trial',
@@ -109,7 +107,7 @@ try {
         & .\build\Release\puck.exe --denon
     } elseif ($Observe) {
         & .\build\Release\puck.exe --observe
-    } else {
+    } elseif ($NativeDemo) {
         & .\build\Release\puck.exe
     }
 } finally {

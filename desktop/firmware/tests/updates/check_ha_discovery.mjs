@@ -1,3 +1,4 @@
+import { flashLayout } from "../../emulator/recovery.mjs";
 // The virtual station answers a real outgoing PTR. No DNS or HA on the host.
 import assert from "node:assert/strict";
 import {
@@ -20,7 +21,7 @@ import {
 
 const cinema = { name: "Cinema", origin };
 const http = { name: "Workshop", origin: "http://192.0.2.164:8123" };
-const usb = () => Buffer.from(chip.flash_state().subarray(0x820000, 0x1020000));
+const usb = () => Buffer.from(chip.flash_state().subarray(flashLayout.drive, flashLayout.remotes));
 
 function search(mode, expected) {
     command("ha-search " + mode);

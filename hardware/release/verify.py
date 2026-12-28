@@ -13,7 +13,11 @@ import espsecure
 from esptool import FatalError
 from esptool.bin_image import LoadFirmwareImage
 
-SLOT = 4 * 1024 * 1024
+SLOT = 6 * 1024 * 1024
+VOLUME = 10 * 1024 * 1024
+SECOND_SLOT = 0x20000 + SLOT
+DRIVE = SECOND_SLOT + SLOT
+REMOTES = DRIVE + VOLUME
 RECORD = struct.Struct("<4s6H32s16s12s24s60s")  # firmware::Release
 STAMP = "%Y-%m-%d %H:%M UTC"
 
@@ -64,7 +68,7 @@ def checked_size(data):
 def inspect_app(data, *, signed, trial=False):
     """Check identity and SDK image structure. No trust until verify() succeeds."""
     if not 288 + RECORD.size <= len(data) <= SLOT:
-        raise ValueError("App does not fit a 4 MiB slot or lacks a release record")
+        raise ValueError("App does not fit a 6 MiB slot or lacks a release record")
     if (
         data[0] != 0xE9
         or data[12:14] != b"\x12\x00"
@@ -73,7 +77,7 @@ def inspect_app(data, *, signed, trial=False):
     ):
         raise ValueError("Expected a media_puck ESP32-P4 application")
     tag, fmt, size, layout, low, high, reserved, *fields = RECORD.unpack_from(data, 288)
-    if (tag, fmt, size, layout, low, high, reserved) != (b"PCK1", 1, RECORD.size, 2, 1, 1, 0):
+    if (tag, fmt, size, layout, low, high, reserved) != (b"PCK1", 1, RECORD.size, 3, 1, 1, 0):
         raise ValueError("Missing or incompatible PCK1 record at byte 288")
     board, profile, channel, built, note = map(text, fields)
     if board != "Waveshare P4 Knob 1.75":
@@ -112,7 +116,7 @@ def verify(data, public_key):
 def describe(app, data):
     print(f"Signature verified for Media puck {app.version}  {app.build}  {app.built}")
     print(f"{app.board}  {app.profile}  {app.channel}  IDF {app.sdk}")
-    print(f"Layout 2  Settings 1  {len(data):,} bytes  SHA-256 {sha256(data).hexdigest()}")
+    print(f"Layout 3  Settings 1  {len(data):,} bytes  SHA-256 {sha256(data).hexdigest()}")
     if app.note:
         print(app.note)
 

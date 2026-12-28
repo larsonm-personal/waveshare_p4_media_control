@@ -20,10 +20,30 @@ function decode(id) {
 
 // Shared physical controls for both the RAM fixture and the board emulator.
 // The host chooses how to deliver each pointer event and signed detent.
-function bindDial({ pointer, rotate, drag = () => true, enabled = () => true }) {
-    let angle = 0;
+function bindDial({ pointer, rotate, drag = () => true, enabled = () => true, panelWheel = false }) {
+    let angle = 0,
+        pending = 0,
+        timer;
+    function stopScroll() {
+        clearTimeout(timer);
+        timer = undefined;
+        pending = 0;
+    }
+    // One tick is a short swipe on the emulated touch controller. Combine
+    // further ticks while it samples press, movement and release at 50 ms each.
+    function swipe() {
+        timer = undefined;
+        if (!pending || !enabled()) return;
+        const start = 233 - pending / 2;
+        pointer("down", 233, start);
+        pointer("down", 233, start + pending);
+        pointer("up", 233, start + pending);
+        pending = 0;
+        timer = setTimeout(swipe, 150);
+    }
     function turn(steps) {
         if (!enabled()) return;
+        stopScroll();
         angle += steps * 6;
         byId("rim").style.transform = "rotate(" + angle + "deg)";
         rotate(steps);
@@ -51,6 +71,7 @@ function bindDial({ pointer, rotate, drag = () => true, enabled = () => true }) 
     }
     dial.onpointerdown = (e) => {
         if (!enabled() || contact || e.button !== 0) return;
+        stopScroll();
         const p = point(e);
         dial.setPointerCapture(e.pointerId);
         const rim = p.angle !== null;
@@ -74,7 +95,7 @@ function bindDial({ pointer, rotate, drag = () => true, enabled = () => true }) 
             if (steps) turn(steps);
         } else dragScreen(p);
     };
-    dial.onpointercancel = (e) => {
+    dial.onlostpointercapture = dial.onpointercancel = (e) => {
         if (contact?.id !== e.pointerId) return;
         if (!contact.rim) pointer("cancel");
         contact = null;
@@ -88,12 +109,32 @@ function bindDial({ pointer, rotate, drag = () => true, enabled = () => true }) 
         }
         contact = null;
     };
-    dial.addEventListener(
+    const wheelTarget = panelWheel ? document : dial;
+    wheelTarget.addEventListener(
         "wheel",
         (e) => {
-            if (e.ctrlKey || !e.deltaY) return;
+            if (e.ctrlKey || !e.deltaY || !enabled() || byId("info").open) return;
+            // Chrome can keep the first event's target as the pointer crosses the rim.
+            const hit = document.elementFromPoint(e.clientX, e.clientY);
+            if (!hit) return;
+            if (!dial.contains(hit)) {
+                const page = document.scrollingElement;
+                if (
+                    !panelWheel ||
+                    hit.closest("#events, input, textarea, select") ||
+                    page.scrollHeight > page.clientHeight
+                )
+                    return;
+            }
             e.preventDefault();
-            turn(-Math.sign(e.deltaY));
+            if (contact) return;
+            const steps = -Math.sign(e.deltaY);
+            if (panelWheel && hit === canvas) {
+                // The local display only emulates hardware. Firmware decides
+                // whether this swipe moves anything, even at a scroll limit.
+                pending = Math.max(-400, Math.min(400, pending + steps * 40));
+                if (!timer) swipe();
+            } else turn(steps);
         },
         { passive: false },
     );
@@ -116,6 +157,7 @@ function bindDial({ pointer, rotate, drag = () => true, enabled = () => true }) 
     };
 
     function resetRim() {
+        stopScroll();
         angle = 0;
         contact = null;
         byId("rim").style.transform = "";

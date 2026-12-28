@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { openBoard } from "../test_board.mjs";
-import { breakBoot, restoreSerial } from "../../emulator/recovery.mjs";
+import { flashLayout, breakBoot, restoreSerial } from "../../emulator/recovery.mjs";
 import { serialPlan } from "../../emulator/serial_plan.mjs";
 import { sendFile } from "../../emulator/ota_host.mjs";
 
@@ -119,7 +119,7 @@ function preview(source, kind, current, next) {
         assert.equal(id.sdk, field(144));
         assert.equal(id.built, field(364));
         assert.equal(id.summary, field(388));
-        assert.deepEqual([id.layout, id.firstSettings, id.lastSettings], [2, 1, 1]);
+        assert.deepEqual([id.layout, id.firstSettings, id.lastSettings], [3, 1, 1]);
     }
     assert.doesNotMatch(board.serial, /OTA USB FINISH OK|OTA state installing|OTA confirmed/);
     console.log("Reviewed", source, kind, offer.current.version, offer.proposed.version);
@@ -192,7 +192,7 @@ try {
     // A full flash image includes the bootloader and partition table. If it no
     // longer fits an app slot, the USB receiver rejects its length first.
     const merged = read("board-merged.bin");
-    if (merged.length > 4 * 1024 * 1024) {
+    if (merged.length > flashLayout.slotBytes) {
         send("usb", merged);
         rejected("Invalid size");
     }
@@ -304,7 +304,7 @@ try {
     until(/OTA state copied/);
     command("unplug");
     rejected("Disconnected");
-    send("drive", Buffer.alloc(4194304)); // Confirm FAT capacity without a valid app.
+    send("drive", Buffer.alloc(flashLayout.slotBytes)); // Confirm FAT capacity without a valid app.
     eject();
     rejected("Incompatible app");
     send("drive", second, "extra");
@@ -345,7 +345,7 @@ try {
     restart();
     menu("1.1.0", 1);
     assert.doesNotMatch(board.serial, /OTA offer/);
-    console.log("USB drive passed, including a full 4 MiB copy, eject and reboot.");
+    console.log("USB drive passed, including a full 6 MiB copy, eject and reboot.");
 
     send("usb", first);
     approve();
@@ -371,7 +371,10 @@ try {
     menu("1.0.0", 0);
     assert.ok(settings().equals(changed), "Serial repair lost saved display settings");
     const after = chip.flash_state();
-    assert.ok(before.subarray(0x820000).equals(after.subarray(0x820000)), "Update volume changed");
+    assert.ok(
+        before.subarray(flashLayout.drive).equals(after.subarray(flashLayout.drive)),
+        "Update volume changed",
+    );
     console.log("Serial repair preserved Wi-Fi, display settings and the FAT volume after both apps failed.");
     if (remotes) {
         const expected = readFileSync(remotes);

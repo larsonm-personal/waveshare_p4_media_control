@@ -24,8 +24,14 @@ int main() {
         display, [](lv_event_t* e) { ++*static_cast<int*>(lv_event_get_user_data(e)); },
         LV_EVENT_REFR_REQUEST, &requests);
 
-    // A loader enables the remote picker. The test never opens a drawing.
-    live_room::Dial dial(lv_screen_active(), [](std::string_view) { return live_room::Handset{}; });
+    // The normal header and one key suffice to distinguish a remote from its picker.
+    live_room::Dial dial(lv_screen_active(), [](std::string_view) {
+        live_room::Handset remote;
+        remote.profile.image = {"test.svg", 100, 180, {}};
+        remote.profile.buttons.push_back({"ok", "OK", {{35, 80}, {65, 80}, {65, 110}, {35, 110}}});
+        remote.draw = [](lv_layer_t*, int, int, float) {};
+        return remote;
+    });
     std::vector<uint16_t> previousPixels(pixels.size());
     Json previousCommands;
     bool ok = true;
@@ -71,22 +77,57 @@ int main() {
     auto* touch = lv_indev_create();
     lv_indev_set_type(touch, LV_INDEV_TYPE_POINTER);
     lv_indev_set_mode(touch, LV_INDEV_MODE_EVENT);
-    lv_indev_state_t state = LV_INDEV_STATE_PRESSED;
-    lv_indev_set_user_data(touch, &state);
+    lv_indev_data_t sample{};
+    lv_indev_set_user_data(touch, &sample);
     lv_indev_set_read_cb(touch, [](lv_indev_t* device, lv_indev_data_t* data) {
-        data->state = *static_cast<lv_indev_state_t*>(lv_indev_get_user_data(device));
-        data->point = {233, 143};
+        *data = *static_cast<lv_indev_data_t*>(lv_indev_get_user_data(device));
     });
-    lv_indev_read(touch);
+    auto contact = [&](int x, int y, lv_indev_state_t state) {
+        sample.point = {x, y};
+        sample.state = state;
+        lv_indev_read(touch);
+    };
+    contact(233, 143, LV_INDEV_STATE_PRESSED);
     check("same label, new target", results("new"), false);
-    state = LV_INDEV_STATE_RELEASED;
-    lv_indev_read(touch);
+    contact(233, 143, LV_INDEV_STATE_RELEASED);
     check("release on replacement", poll, false);
-    lv_indev_delete(touch);
     check("fresh tap", tap, true);
     auto confirm = check("confirm", {{"gesture", "touch 233 203 233 203"}}, true);
     if (confirm.at("pair").at("id") != "new")
         ok = false;
+
+    // A physical release and the next room tick are separate. Flush in between
+    // so a transient picker cannot hide behind a correct final Webmin frame.
+    auto transition = [&](const char* step, int x, int y, const char* destination) {
+        for (auto state : {LV_INDEV_STATE_PRESSED, LV_INDEV_STATE_RELEASED}) {
+            contact(x, y, state);
+            lv_refr_now(display);
+            if (pixels != previousPixels) {
+                std::cerr << step << " painted an intermediate page before the room tick\n";
+                ok = false;
+            }
+        }
+        const auto reply = check(step, poll, true);
+        if (reply.at("page") != destination || reply.contains("action")) {
+            std::cerr << step << " expected " << destination << " without an equipment command\n";
+            ok = false;
+        }
+    };
+    check("return Home", {{"page", "home"}}, true);
+    check("picker", {{"gesture", "touch 307 75 307 75"}}, true);
+    transition("choose TV", 340, 133, "handset");
+    transition("Back from TV", 137, 77, "home");
+
+    auto direct = sim::factorySettings();
+    direct["pages"]["home"]["full_remote"] = {{"action", "handset.open"}, {"role", "tv"}};
+    direct["pages"]["shortcuts"] =
+        Json::array({{{"mods", {"ctrl"}}, {"key", "b"}, {"bind", {{"action", "page.back"}}}}});
+    check("direct Home link", {{"wheel", direct}, {"readings", Json::object()}}, true);
+    transition("direct TV", 307, 75, "handset");
+    const Json back = {{"shortcut", {{"usage", 5}, {"ctrl", true}, {"shift", false}}}};
+    if (check("Back shortcut", back, true).at("page") != "home")
+        ok = false;
+    lv_indev_delete(touch);
     lv_display_delete(display);
     lv_deinit();
     return ok ? 0 : 1;

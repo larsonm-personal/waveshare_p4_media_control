@@ -13,10 +13,11 @@ using Json = nlohmann::json;
 constexpr char space[] = "ha_cfg", record[] = "account_v1", keySpace[] = "ha_key";
 constexpr size_t maxRecord = 12288;
 
-bool https(std::string_view origin) {
-    if (!origin.starts_with("https://") || origin.size() > 264)
+bool validOrigin(std::string_view origin, bool allowHttp) {
+    const bool plain = origin.starts_with("http://");
+    if (origin.size() > 264 || !(origin.starts_with("https://") || (plain && allowHttp)))
         return false;
-    origin.remove_prefix(8);
+    origin.remove_prefix(plain ? 7 : 8);
     const auto colon = origin.find(':');
     const auto host = origin.substr(0, colon);
     if (host.empty() ||
@@ -70,7 +71,7 @@ std::optional<SwitchAccount> switchAccount(const Roles& roles) {
     if (!doc.is_object())
         return {};
     auto origin = doc.value("origin", "");
-    if (!https(origin))
+    if (!validOrigin(origin, doc.value("allow_http", false)))
         return {};
     return SwitchAccount{std::move(origin), doc.at("sealed").get<std::string>(),
                          resolveSwitchLinks(roles.switches, doc).entities, lightingLinks(roles, doc)};
@@ -93,9 +94,11 @@ Json configuration(const Roles& roles, bool blank) {
     if (!doc.is_null()) {
         ids = resolveSwitchLinks(roles.switches, doc).entities;
         const auto& address = doc.at("origin").get_ref<const std::string&>();
-        if (!https(address))
+        if (!validOrigin(address, doc.value("allow_http", false)))
             throw std::runtime_error("Invalid HA address");
         result["origin"] = address;
+        if (address.starts_with("http://"))
+            result["allow_http"] = true;
     }
     // Publish active role IDs only. Neither sealed values nor unknown keys
     // are part of this view, even when an older record contains them.
@@ -134,12 +137,29 @@ std::string Enrollment::describe(const Roles& roles) {
     return info.dump(-1, ' ', true);
 }
 
-bool Enrollment::connect(std::string address, std::string_view supplied, const char*& error) {
+bool Enrollment::refresh() {
+    if (origin.empty())
+        return false;
+    auto found = lookup(origin, token.data());
+    if (found.error)
+        return false;
+    choices = std::move(found.switches);
+    return true;
+}
+
+bool Enrollment::connect(std::string address, std::string_view supplied, bool allowHttp, const char*& error) {
     discard();
     if (address.ends_with('/'))
         address.pop_back();
-    if (!https(address))
+    if (!validOrigin(address, allowHttp))
         return false;
+    if (address.starts_with("http://")) {
+        const auto host = address.substr(7, address.find(':', 7) - 7);
+        if (!local || !local(host)) {
+            error = "HTTP needs an approved address on this Wi-Fi.";
+            return false;
+        }
+    }
     if (supplied.empty()) {
         // Never send the previous token to a changed origin.
         const auto doc = saved();
@@ -176,7 +196,7 @@ bool Enrollment::check(std::string& input, std::string& response) {
         return false;
     auto& supplied = request.at("token").get_ref<std::string&>();
     const char* error = nullptr;
-    const bool ok = connect(request.at("origin").get<std::string>(), supplied, error);
+    const bool ok = connect(request.at("origin").get<std::string>(), supplied, false, error);
     wipe(supplied);
     if (!ok) {
         if (!error)
@@ -222,6 +242,8 @@ bool Enrollment::select(const Roles& roles, const Json& doc, std::string& propos
         }
     }
     selected["origin"] = origin;
+    if (origin.starts_with("http://"))
+        selected["allow_http"] = true;
     proposal = selected.dump();
     return true;
 }

@@ -1,3 +1,4 @@
+import { flashLayout } from "../../emulator/recovery.mjs";
 // A changed room selection must resolve against the actual files on the ejected volume.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -15,7 +16,7 @@ const source = (name, id = stock.profile) =>
         new URL("../../../../modules/image_remote/profiles/" + id + "/" + name, import.meta.url),
         "utf8",
     );
-const start = 0x1020000;
+const start = flashLayout.remotes;
 const capacity = 128 * 1024;
 const flash = () => Buffer.from(chip.flash_state());
 const bank = (bytes, n) => bytes.subarray(start + n * capacity, start + (n + 1) * capacity);
@@ -193,7 +194,8 @@ try {
     assert.ok(bank(second, 1).equals(bank(first, 1)));
     const installed = unpack(bank(second, 0));
     assert.equal(installed.disc.doc.name, "My player");
-    assert.equal(installed.disc.svg, drawing2);
+    assert.equal(installed.disc.doc.image.height, 1588);
+    assert.equal(installed.disc.svg, original.disc.svg.replace("</svg>", "<title>My player</title></svg>"));
     assert.deepEqual(installed.tv, original.tv);
     // Replay flash at the two boundaries before the settings commit. Both
     // the partially written and complete inactive bank must remain invisible.
@@ -217,13 +219,13 @@ try {
     assert.ok(flash().subarray(start).equals(second.subarray(start)));
     assert.deepEqual(open().remotes.disc, disc);
     assert.match(live("display"), /#FF7799/);
-    reject(choose({ ...disc, hide_app_buttons: false }), /OTA error Drawing mismatch/);
+    reject(choose({ ...disc, hide_tags: [] }), /OTA error Drawing mismatch/);
     open();
     review({ "room.jsonc": JSON.stringify(room) }, true);
     assert.equal(unpack(bank(flash(), 1)).disc, undefined);
     assert.deepEqual(open(), room);
     const all = { ...room.remotes, disc: stock };
-    for (const choice of Object.values(all)) choice.hide_app_buttons = false;
+    for (const choice of Object.values(all)) choice.hide_tags = [];
     review({ "room.jsonc": JSON.stringify({ ...room, remotes: all }) }, true);
     assert.match(unpack(bank(flash(), 0)).shield.svg, /key-netflix/);
     assert.deepEqual(open().remotes, all);

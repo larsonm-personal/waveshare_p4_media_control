@@ -8,6 +8,8 @@ import {
     board,
     wait,
     tap,
+    restart,
+    scrollToEnd,
     command,
     see,
     frames,
@@ -37,6 +39,17 @@ function bind(level) {
     row(level, level === 2 ? /Review/ : /Already used/);
 }
 try {
+    // A first shortcut promotes the saved display preferences into the full wheel.
+    see(/OTA state menu/);
+    wait(180);
+    tap(233, 380);
+    tap(233, 411);
+    tap(233, 411);
+    tap(233, 143); // Factory screen timeout goes from 60 to 120 seconds.
+    scrollToEnd();
+    tap(233, 263);
+    see(/Display settings saved/);
+    restart();
     share(true);
     command("kbd array");
     see(/KBD ready/);
@@ -97,13 +110,19 @@ try {
     wait(250);
     board.serial = "";
     tap(233, 307);
-    see(/^OTA doc pages\/shortcuts\.jsonc rw /m);
-    const file = JSON.parse(board.serial.match(/^OTA doc pages\/shortcuts\.jsonc rw (.+)$/m)[1]);
-    const saved = JSON.parse(file.replace(/^\/\/.*$/gm, ""));
+    const read = (pattern) => {
+        see(pattern);
+        const file = JSON.parse(board.serial.match(pattern)[1]);
+        return JSON.parse(file.replace(/^\/\/.*$/gm, ""));
+    };
+    assert.equal(read(/^OTA doc display\.jsonc rw (.+)$/m).dark_after_seconds, 120);
+    const saved = read(/^OTA doc pages\/shortcuts\.jsonc rw (.+)$/m);
     assert.deepEqual(saved, [
         { mods: ["ctrl"], key: "1", bind: { device: "denon", action: "compression", value: "medium" } },
     ]);
-    console.log("Shortcut learning, timeout, conflicts, Ctrl guide, panel/SVG and persistence passed.");
+    console.log(
+        "Shortcut learning, conflicts, Ctrl guide, panel/SVG, saved timer and shortcut persistence passed.",
+    );
 } finally {
     chip.free();
 }

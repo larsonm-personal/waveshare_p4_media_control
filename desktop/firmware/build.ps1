@@ -79,7 +79,7 @@ function Invoke-PuckBoardBuild {
     }
     if ($LiveRoom) {
         # The shortcut starts outside this SDK shell. Only remember the paths.
-        $runtime = "$root\build\desktop\room_pc"
+        $runtime = "$root\build\emulator"
         New-Item -ItemType Directory -Path $runtime -Force | Out-Null
         if (-not (Test-Path -LiteralPath "$Emulator\www\pkg\esp_emu_bg.wasm")) { throw 'Check ESP_EMU_DIR.' }
         [pscustomobject]@{ node=(Get-Command node.exe -CommandType Application | Select-Object -First 1).Source; emulator=$Emulator } |
@@ -126,18 +126,13 @@ try {
 
     if ($LiveRoom) {
         if ($Check) {
-            Push-Location -LiteralPath $root
-            try {
-                & "$root\desktop\room_pc\.venv\Scripts\python.exe" -B -m unittest discover -s tests/desktop/room_pc -v
-                if ($LASTEXITCODE) { throw 'Live firmware integration failed.' }
-            } finally { Pop-Location }
+            Invoke-PuckFirmwareModule desktop.firmware.tests.standalone $Emulator "$root\hardware\build-live\board-merged.bin"
+            if ($LASTEXITCODE) { throw 'Live firmware integration failed.' }
         }
         Write-Output 'Live P4 firmware ready. Launch Media Puck to use the room.'
         return
     }
     if ($Check -and $Ota) {
-        Invoke-PuckFirmwareModule desktop.firmware.tests.test_webmin
-        if ($LASTEXITCODE) { throw 'Webmin configuration check failed.' }
         node "$checks\updates\check_drive.mjs" $Emulator board-merged.bin
         if ($LASTEXITCODE) { throw 'USB partition and mount checks failed.' }
         node "$checks\updates\check_settings.mjs" $Emulator board-merged.bin

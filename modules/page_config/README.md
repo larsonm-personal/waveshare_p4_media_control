@@ -35,7 +35,7 @@ Merge this section into a complete simulator config. From the repo root, check a
 
 ## Editing on the emulated P4
 
-The [simulator](../../desktop/firmware/README.md#edit-buttons-in-webmin) and [live PC Webmin](../../desktop/room_pc/README.md#edit-buttons) share one [Edit buttons form](../local_admin/web/pages_editor.js). The [parser](page_config.cpp) supplies the choices for each position. The [firmware editor](../wheel_files/button_editor.cpp) adds scene labels, defaults and public device status. Moving a button preserves its complete definition, including a custom label or OpenInfrared catalog reference. Both clients validate the draft with the USB file reader.
+The [simulator](../../desktop/firmware/README.md#edit-buttons-in-webmin) and [live Webmin](../../docs/live-room.md#use-the-dial) share one [Edit buttons form](../local_admin/web/pages_editor.js). The [parser](page_config.cpp) supplies the choices for each position. The [firmware editor](../wheel_files/button_editor.cpp) adds scene labels, defaults and public device status. Moving a button preserves its complete definition, including a custom label or OpenInfrared catalog reference. Both clients validate the draft with the USB file reader.
 
 ## Home buttons by scene
 
@@ -55,7 +55,7 @@ For the same change on USB, set `right` in `pages/home.jsonc` to `{"action":"pag
 { "mods": ["ctrl"], "key": "f", "bind": { "action": "page.open", "page": "favorites" } }
 ```
 
-For example, with a [lighting scene](../../desktop/room_pc/README.md#connect-home-assistant) enrolled as `movie_lights`, use this in `pages/favorites.jsonc`. It opens the Denon compression list, presses the installed TV remote's Home key, requests the lighting scene and pauses the current player. Each action runs only when you press its button.
+For example, with a [lighting scene](../../docs/live-room.md#connect-home-assistant) enrolled as `movie_lights`, use this in `pages/favorites.jsonc`. It opens the Denon compression list, presses the installed TV remote's Home key, requests the lighting scene and pauses the current player. Each action runs only when you press its button.
 
 ```json
 {
@@ -115,7 +115,7 @@ Use **Edit JSON** or `pages/scenes.jsonc` to move a tile. For example, replace j
 }
 ```
 
-**Preview draft > Scenes** shows the new label positions. With factory assignments, Blu-ray moves left and down. After applying, the old point (130, 130) falls in the gap. A tap on the label selects Blu-ray. In the [live room](../../desktop/room_pc/README.md#run-a-scene), selecting a tile can change receiver power, input, audio settings and linked switches.
+**Preview draft > Scenes** shows the new label positions. With factory assignments, Blu-ray moves left and down. After applying, the old point (130, 130) falls in the gap. A tap on the label selects Blu-ray. In the [live room](../../docs/live-room.md#run-a-scene), selecting a tile can change receiver power, input, audio settings and linked switches.
 
 - The four tile names identify slots, even after moving them. Their sectors use the same angles and edges as Home. Keep at least 50 degrees per tile and 90 pixels between its inner edge and the outer painted edge (at most 227). The center needs a radius of at least 76 for status text.
 - `top` and `bottom` are [rectangles like Done](#player-keypad), with `center` and `size` pairs. The bars sit over the tiles and take priority where they overlap. They must leave the center and tile icons accessible.
@@ -258,7 +258,7 @@ In Webmin, open **Edit buttons > Settings > Timer choices**. Enter whole numbers
 
 ## Settings and generated menus
 
-The `network.open` section opens [Network info](../../desktop/room_pc/README.md#find-webmin-and-identify-the-build). Move it within `sections` or add it to an existing layout in `pages/settings.jsonc`. Set `captions.network` to rename the row. The [Network page](#network-info) has its own title and Back button.
+The `network.open` section opens [Network info](../../docs/live-room.md#find-webmin-and-identify-the-build). Move it within `sections` or add it to an existing layout in `pages/settings.jsonc`. Set `captions.network` to rename the row. The [Network page](#network-info) has its own title and Back button.
 
 To put **Pair equipment** first, open **Edit buttons > Settings** and choose it for Section 1. The previous section moves to its old position. Choose **Hidden** to remove a section. **Display options** expands into the ordered `rows` below it. Keep at least one section and one display option. The bottom link works even when this device has no matching sections.
 
@@ -303,7 +303,7 @@ Use `"choose": true` to open a Denon Dynamic Compression list or `"value"` to re
 
 Tap **DRC** at the top. The dial marks the current level and leaves out unsupported choices, such as Auto on DTS. Turn the knob or drag to scroll. Tap a level to apply it, or **Back** to cancel. Opening and scrolling leave the volume and compression alone. The list closes if the source, decoder or codec changes or the control becomes unavailable.
 
-Tap **Medium** to request that compression level. Tap **Movie** for Off. Saving or previewing the layout sends nothing. In the offline room, the simulated Shield starts with a compatible soundtrack. On the [live PC puck](../../desktop/room_pc/README.md#use-the-dial), a tap can change the actual receiver. Keep the original level handy for a hardware trial.
+Tap **Medium** to request that compression level. Tap **Movie** for Off. Saving or previewing the layout sends nothing. In the offline room, the simulated Shield starts with a compatible soundtrack. On the [live PC puck](../../docs/live-room.md#use-the-dial), a tap can change the actual receiver. Keep the original level handy for a hardware trial.
 
 The dial dims an unavailable button and shows a short reason.
 

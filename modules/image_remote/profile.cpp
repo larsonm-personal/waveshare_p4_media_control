@@ -9,11 +9,13 @@ namespace image_remote {
 namespace {
 using namespace schema;
 
-Button readButton(const Json& obj, Device target, const Image& image) {
-    fields(obj, {"id", "label", "polygon", "action", "unavailable"});
+Button readButton(const Json& obj, const Json& doc, Device target, const Image& image) {
+    fields(obj, {"id", "label", "polygon", "action", "unavailable", "ip", "ir", "tags"});
     Button b;
     b.id = identifier(text(obj, "id"));
     b.label = text(obj, "label");
+    if (obj.contains("tags"))
+        checkTags(obj.at("tags"));
     const auto& points = obj.at("polygon");
     require(points.is_array() && points.size() >= 3 && points.size() <= 64,
             "Expected 3 to 64 vertices for " + b.id);
@@ -21,7 +23,16 @@ Button readButton(const Json& obj, Device target, const Image& image) {
         require(p.is_array() && p.size() == 2, "Expected an x,y pair for " + b.id);
         b.polygon.push_back({integer(p[0], 0, image.width), integer(p[1], 0, image.height)});
     }
-    readBinding(obj, target, b);
+    if (obj.contains("ip")) {
+        require(doc.contains("ip") && !obj.contains("action") && !obj.contains("unavailable"),
+                "Expected one IP binding and a handset protocol for " + b.id);
+        readBinding({{"action", ipAction(target, obj.at("ip"))}}, target, b);
+    } else
+        readBinding(obj, target, b);
+    if (obj.contains("ir")) {
+        require(doc.contains("ir"), "Missing IR catalog for " + b.id);
+        checkCatalogKey(obj.at("ir"));
+    }
     return b;
 }
 
@@ -58,17 +69,18 @@ Json readDocument(std::istream& input) {
 }
 
 Profile parse(const Json& doc) {
-    fields(doc, {"version", "id", "name", "device", "revision", "image", "buttons"});
+    fields(doc, {"version", "id", "name", "device", "revision", "image", "buttons", "ip", "ir"});
     integer(doc.at("version"), 1, 1);
     Profile profile{identifier(text(doc, "id")), integer(doc.at("revision"), 1, 65535),
                     device(text(doc, "device")), text(doc, "name"),
                     readImage(doc.at("image")),  {}};
+    checkProtocols(doc, profile.device);
     const auto& buttons = doc.at("buttons");
     require(buttons.is_array() && !buttons.empty() && buttons.size() <= 128,
             "Expected 1 to 128 remote buttons");
     std::set<string> ids;
     for (const auto& obj : buttons) {
-        auto button = readButton(obj, profile.device, profile.image);
+        auto button = readButton(obj, doc, profile.device, profile.image);
         require(ids.insert(button.id).second, "Duplicate button: " + button.id);
         profile.buttons.push_back(std::move(button));
     }
@@ -76,11 +88,38 @@ Profile parse(const Json& doc) {
     return profile;
 }
 
-void bindSelection(Json& doc, const std::string& role, const Json& choice) {
+namespace {
+void resolveBindings(Json& doc, const Profile& profile, BindingView view) {
+    auto& buttons = doc.at("buttons");
+    for (size_t i = 0; i < buttons.size(); ++i) {
+        auto& button = buttons[i];
+        if (button.contains("ip"))
+            button["action"] = ipAction(profile.device, button.at("ip"));
+        if (view == BindingView::Install) {
+            button.erase("ip");
+            button.erase("ir");
+        } else if (button.contains("ir")) {
+            // Computed from the typed action. A file cannot grant itself permission.
+            button["ir_allowed"] = permitsIr(profile.buttons[i]);
+        }
+    }
+    if (view == BindingView::Install) {
+        doc.erase("ip");
+        doc.erase("ir");
+    }
+}
+} // namespace
+
+void describeBindings(Json& doc) {
+    resolveBindings(doc, parse(doc), BindingView::Preview);
+}
+
+void bindSelection(Json& doc, const std::string& role, const Json& choice, BindingView view) {
     const auto profile = parse(doc);
     require(doc.at("device") == role && choice.at("profile") == profile.id &&
                 choice.at("revision") == profile.revision,
             "Wrong handset or revision for " + role);
+    resolveBindings(doc, profile, view);
     auto& buttons = doc.at("buttons");
     const auto find = [&](const std::string& id) -> Json& {
         const auto it =
@@ -96,6 +135,9 @@ void bindSelection(Json& doc, const std::string& role, const Json& choice) {
             auto& button = find(id);
             button.erase("action");
             button.erase("unavailable");
+            button.erase("ip");
+            button.erase("ir");
+            button.erase("ir_allowed");
             button.update(binding);
         }
     }

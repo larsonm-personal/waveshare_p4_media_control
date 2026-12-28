@@ -59,9 +59,16 @@ struct Profile {
 nlohmann::json readDocument(std::istream& input);
 Profile parse(const nlohmann::json& document);
 
+// Project declared protocol commands onto the same checked actions used by
+// the dial and the editor. Preview retains source fields for inspection.
+void describeBindings(nlohmann::json& document);
+
 // Match one validated room choice to an unfiltered profile. Resolve overrides
 // only after checking the original buttons, including any hidden app keys.
-void bindSelection(nlohmann::json& document, const std::string& role, const nlohmann::json& choice);
+// Preview retains catalog provenance. Installation keeps only resolved actions.
+enum class BindingView { Install, Preview };
+void bindSelection(nlohmann::json& document, const std::string& role, const nlohmann::json& choice,
+                   BindingView view = BindingView::Install);
 
 enum class Transport { None, Api, Infrared };
 
@@ -69,6 +76,9 @@ struct Route {
     Transport transport = Transport::None;
     std::string value; // IR command name or a short explanation when blocked.
 };
+
+// Used for route decisions and assignment proposals, never for catalog visibility.
+bool permitsIr(const Button& button);
 
 // Decide once, before any I/O. A missing reply can never trigger a second press.
 Route route(const nlohmann::json& choice, const Button& button, bool apiAvailable);

@@ -30,15 +30,13 @@ def picture(data: bytes) -> str:
     return "data:image/svg+xml;base64," + base64.b64encode(data).decode("ascii")
 
 
-def illustrated(checker: Path, file: Path, *, variants=False) -> dict:
-    profile = validate(checker, file.read_bytes())
+def illustrated(checker: Path, file: Path) -> dict:
+    profile = validate(checker, file.read_bytes(), "--describe")
     if profile["id"] != file.parent.name:
         raise ValueError("The ID must match the folder name")
     meta = profile["image"]
     data = file.with_name(meta["file"]).read_bytes()
-    filtered, svg = prepare_artwork(profile, data, hide_app_buttons=variants)
-    if filtered is not profile:
-        profile["without_apps"] = {**filtered, "picture": picture(svg)}
+    profile, data = prepare_artwork(profile, data, hide_tags=())
     profile["picture"] = picture(data)
     return profile
 

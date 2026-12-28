@@ -197,14 +197,15 @@ void HidTrial::outage() {
     CHECK(offline.face.audio.empty() && offline.face.video.empty() && !offline.face.playing);
     capture(display, offline, "hid-offline");
 
-    // The first contact only selects a destination. Holding through the
-    // repaint must not trigger the new Play/Pause control underneath it.
-    const auto pick = display.touch(cx, cy, true);
+    // A held tap selects the destination on release. Only a fresh tap
+    // may trigger Play/Pause in the same place.
+    CHECK(display.touch(cx, cy, true).key == Key::none);
+    display.render(frame());
+    CHECK(display.touch(cx, cy, true).key == Key::none);
+    const auto pick = display.touch(cx, cy, false);
     CHECK(pick.key == Key::useRemote);
     demo.press(pick.key, pick.tool, ++now);
     display.render(frame());
-    CHECK(display.touch(cx, cy, true).key == Key::none);
-    CHECK(display.touch(cx, cy, false).key == Key::none);
     CHECK(frame().face.remote == RemoteState::active && frame().rows[3].value == "None");
     touch(cx, cy);
     CHECK(frame().face.notice == "Play / Pause sent" && frame().rows[2].value == "Phone");

@@ -35,33 +35,6 @@ DenonRecorder::DenonRecorder(const std::filesystem::path& file) {
         throw std::runtime_error("Cannot open the Denon recording for writing.");
 }
 
-std::string DenonTraceEncoder::line(const std::optional<denon::Reading>& reading, Millis started, Millis at,
-                                    bool combined) {
-    Json event{{"at_ms", at}, {"read_ms", at - started}};
-    if (combined)
-        event["combined"] = true;
-    if (!reading) {
-        event["unavailable"] = true;
-    } else {
-        const auto& z = reading->zone;
-        std::string input = z.input;
-        if (!input.empty() && !denon::inputFromName(input)) {
-            auto& alias = aliases[input];
-            if (alias.empty())
-                alias = "Input " + std::to_string(aliases.size());
-            input = alias;
-        }
-        event["zone"] = {{"on", z.power == denon::Power::on},
-                         {"input", input},
-                         {"db", z.volumeDb},
-                         {"muted", z.muted},
-                         {"mode", z.listeningMode}};
-        if (reading->signal && denon::canReadSignal(z))
-            event["signal"] = signalFields(*reading->signal);
-    }
-    return event.dump(-1, ' ', false, Json::error_handler_t::replace);
-}
-
 void DenonRecorder::append(const std::optional<denon::Reading>& reading, Millis started, Millis at) {
     if (!out)
         return;

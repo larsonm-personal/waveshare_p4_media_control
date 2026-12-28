@@ -1,6 +1,6 @@
 # Follow the selected player
 
-The emulated P4 routes navigation keys from Home and the keypad to one player. The [live room](../desktop/room_pc/README.md#use-the-dial) uses Android TV Remote for Shield and named IR keys for [Blu-ray](#blu-ray-navigation-over-ir) and [Roku](#roku-navigation-over-ir). The [keyboard demo](../desktop/firmware/README.md#virtual-keyboard) uses simulated equipment for Shield and Roku. The demo can also pair a simulated Shield and send it Bluetooth navigation reports. Physical keyboard pairing and Shield compatibility still need [board tests](backlog.md#bluetooth-media-keys).
+The emulated P4 routes navigation keys from Home and the keypad to one player. The [live room](live-room.md#use-the-dial) uses Android TV Remote for Shield and named IR keys for [Blu-ray](#blu-ray-navigation-over-ir) and [Roku](#roku-navigation-over-ir). The [keyboard demo](../desktop/firmware/README.md#virtual-keyboard) uses simulated equipment for Shield and Roku. The demo can also pair a simulated Shield and send it Bluetooth navigation reports. Physical keyboard pairing and Shield compatibility still need [board tests](backlog.md#bluetooth-media-keys).
 
 ## Try it
 
@@ -30,13 +30,13 @@ The [input map](../modules/room_sim/home/home_source.h) matches Denon aliases ag
 
 With `tv.input` set, the Denon and LG readings must both be fresh. A built-in TV app, another port or missing feedback disables player navigation and playback. If several presets use one Denon input, selecting a preset uses its own check. When following that input without an explicit selection, any of its configured LG ports can match. Inputs with no configured ports keep the receiver-only check.
 
-[Shared firmware](../src/ui/navigation.h) resolves a single destination. The [live dial](../modules/live_room/dial.cpp) produces the same command for a keyboard, a panel touch and a Webmin gesture. The [room adapter](../desktop/room_pc/equipment/controls.py) checks the exact Denon input that the firmware used for the key. Each routed press gets one second for a fresh model and main-zone read, including time waiting for a poll. The [receiver helper](../desktop/denon/pc_status.cpp) uses `--zone` to skip audio and video diagnostics.
+[Shared firmware](../src/ui/navigation.h) resolves a single destination. The [live dial](../modules/live_room/dial.cpp) produces the same command for a keyboard, a panel touch and a Webmin gesture. The [room adapter](../hardware/main/room/room.cpp) checks the exact Denon input that the firmware used for the key. Each routed press gets one second for a fresh model and main-zone read, including time waiting for a poll. The [receiver helper](../desktop/denon/pc_status.cpp) uses `--zone` to skip audio and video diagnostics.
 
-While a [live scene](../desktop/room_pc/README.md#run-a-scene) is pending, the P4 disables player keys on Home, the keypad and the keyboard. The old input may still be visible on the Denon. An early match on the new input also leaves keys disabled until the last scene step finishes. On completion, cancellation or a blocked scene, the dial checks the latest observations again.
+While a [live scene](live-room.md#run-a-scene) is pending, the P4 disables player keys on Home, the keypad and the keyboard. The old input may still be visible on the Denon. An early match on the new input also leaves keys disabled until the last scene step finishes. On completion, cancellation or a blocked scene, the dial checks the latest observations again.
 
 Webmin checks each press against the controls you saw. If the dial shows Roku and then returns to Shield, a delayed Play/Pause tap from the first Shield view expires. The same rule covers a scene cancellation, a page change and a volume change followed by a return to the old level. Press again to send a new command. Cast progress alone leaves the controls usable.
 
-The room adapter checks the [LG subscription](../desktop/room_pc/equipment/lg.py) again after the receiver replies. The webOS client can report a new app or input before the next monitor tick. Reading the subscription adds no network request and keeps the original expiry time. For scenes that require an LG port, replacing the TV connection during the check also cancels the key. [Compare the live readings in Webmin](../desktop/room_pc/README.md#check-the-tv-end-of-the-route) when setting up a route.
+The room adapter checks the [LG subscription](../hardware/main/room/television.cpp) again after the receiver replies. The webOS client can report a new app or input before the next monitor tick. Reading the subscription adds no network request and keeps the original expiry time. For scenes that require an LG port, replacing the TV connection during the check also cancels the key. [Compare the live readings in Webmin](live-room.md#compare-the-tv-and-receiver) when setting up a route.
 
 If the receiver changed inputs between polls, the dial updates to the new source and discards the key. Standby, a failed read or an app change also cancels the press. Returning to the previous source requires a new press. **Equipment log** shows which keys were submitted or skipped. A successful send confirms submission to the Android TV client or acceptance by Home Assistant. Check the screen to see the effect.
 
@@ -44,7 +44,7 @@ The Shield reports its foreground app without a playback state. The Home toggle 
 
 ## Choose one transport per player
 
-**Shield.** The [room adapter](../desktop/room_pc/equipment/shield.py) passes the displayed app revision to the [Android TV client](../modules/android_tv/remote_keys.py). A pending key expires on power changes, reconnection or an app switch, even if the previous app comes back. The [emulator test](../tests/desktop/room_pc/test_navigation.py) changes the input on a loopback Denon between polls and decodes the Android TV messages with an in-memory peer.
+**Shield.** The [room adapter](../hardware/main/room/shield.cpp) passes the displayed app revision to the [Android TV client](../modules/android_tv/remote_keys.py). A pending key expires on power changes, reconnection or an app switch, even if the previous app comes back. The [emulator test](../tests/standalone/check_shield.mjs) changes the input on a loopback Denon between polls and decodes the Android TV messages with an in-memory peer.
 
 ### Direct Bluetooth in the P4 demo
 
@@ -80,9 +80,9 @@ The JSON actions `"play"`, `"pause"`, `"previous"` and `"next"` use the matching
 
 The live room starts with Roku keys disabled. Check the model and sight line from the [Athom](../modules/closet_ir/README.md). [Roku's IR player remote](https://www.roku.com/en-us/products/accessories/roku-simple-remote) works with most boxes. [Streaming Sticks are excluded](https://www.roku.com/products/accessories). The pinned [Roku_4k profile](https://github.com/openinfrared/database/blob/31929ce275a9addc79d13ef3ca559974ff89e4ec/Cable%20Box/Roku/Roku_4k.json) decoded offline to distinct Up, Down, Left, Right, Ok, Back and Home signals of about 67-73 ms. The offline demo only records presses.
 
-1. [Connect Home Assistant](../desktop/room_pc/README.md#connect-home-assistant). Check one arrow on the actual Roku with a learned `remote.*` command or a named key on the [Athom emitter](../modules/closet_ir/home_assistant/README.md). Confirm one visible move per press.
+1. [Connect Home Assistant](live-room.md#connect-home-assistant). Check one arrow on the actual Roku with a learned `remote.*` command or a named key on the [Athom emitter](../modules/closet_ir/home_assistant/README.md). Confirm one visible move per press.
 2. In Webmin, open **Remote layouts**. Choose **Roku keypad** under **Equipment**, then **IR only**. Select the IR puck and its learned device name. For an `infrared.*` emitter, [read the installed keys](full-remotes.md#read-installed-ir-keys) or type the exact names.
-3. Tap a key in the preview and choose its IR command. Start with the arrow you tested. **Undo key edit** restores just that key. Switching to another emitter or device shows its own draft. **Save layouts** keeps only the selected pair in `pc_usb/room.jsonc`. The preview and save send no IR.
+3. Tap a key in the preview and choose its IR command. Start with the arrow you tested. **Undo key edit** restores just that key. Switching to another emitter or device shows its own draft. **Save layouts** keeps only the selected pair in `room.jsonc`. The preview and save send no IR.
 4. Select the Denon input for a scene with `"playback": "roku"`. Check **Roku / IR** and the available keys under Keyboard. Open **Keypad** or use **Follow player > Use PC keys** on Home. The keypad dims unassigned keys and ignores their keyboard equivalents.
 
 To clear one key, choose **No IR command** or erase its typed name. To clear all Roku assignments, choose **Off** and **Save layouts**. Shareable exports omit this room's mapping.
@@ -105,4 +105,4 @@ If IR is unavailable, test one arrow from the LG remote through the actual HDMI 
 
 ### Other players
 
-Use the [LG remote](../desktop/room_pc/equipment/controls.py) for an explicitly selected TV or a confirmed built-in app. Merely displaying HDMI does not make LG the destination. In Phone and All off, leave directional keys idle.
+Use the [LG remote](../hardware/main/room/room.cpp) for an explicitly selected TV or a confirmed built-in app. Merely displaying HDMI does not make LG the destination. In Phone and All off, leave directional keys idle.

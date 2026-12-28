@@ -40,7 +40,7 @@ model.controls.volume = true;
 dial.show(model);
 ```
 
-The view copies the snapshot. Update the model in the host and call `show` again after handling a key or receiving a reading. Keep network calls outside the callback. The example above assumes these local variables are in the function that runs the UI loop. [tests/press_release.cpp](tests/press_release.cpp) shows the complete display and pointer lifecycle. Run the example to check that holding the center across a page change produces one action.
+The view copies the snapshot. Update the model in the host and call `show` again after handling a key or receiving a reading. Keep network calls outside the callback. The example above assumes these local variables are in the function that runs the UI loop. [tests/press_release.cpp](tests/press_release.cpp) shows the complete display and pointer lifecycle. Buttons activate on release. A drag or a page change cancels the tap. A dark screen wakes on first contact and consumes that touch.
 
 ## Arrange the buttons
 

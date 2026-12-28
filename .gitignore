@@ -16,5 +16,4 @@ home_assistant.jsonc
 *.local.sqlite3*
 *.local.h
 *.local.h.tmp
-/pc_usb/
 node_modules/

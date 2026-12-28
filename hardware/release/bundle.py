@@ -10,9 +10,9 @@ from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from esptool import FatalError
 
-from .verify import SLOT, checked_size, describe, verify
+from .verify import DRIVE, REMOTES, SECOND_SLOT, SLOT, VOLUME, checked_size, describe, verify
 
-# Layout 2. The recovery recipe may only write these four ranges.
+# Layout 3. The recovery recipe may only write these four ranges.
 FILES = {
     0x2000: "bootloader/bootloader.bin",
     0x8000: "partition_table/partition-table.bin",
@@ -66,11 +66,11 @@ def check_parts(parts):
         ("otadata", 1, 0x00, 0x01D000, 0x02000),
         ("phy_init", 1, 0x01, 0x01F000, 0x01000),
         ("ota_0", 0, 0x10, 0x020000, SLOT),
-        ("ota_1", 0, 0x11, 0x420000, SLOT),
-        ("update", 1, 0x81, 0x820000, 8 * 1024 * 1024),
-        ("remotes", 1, 0x40, 0x1020000, 256 * 1024),
+        ("ota_1", 0, 0x11, SECOND_SLOT, SLOT),
+        ("update", 1, 0x81, DRIVE, VOLUME),
+        ("remotes", 1, 0x40, REMOTES, 256 * 1024),
     ]:
-        raise ValueError("Partition table does not match layout 2")
+        raise ValueError("Partition table does not match layout 3")
     if any(p.get_flags_list() for p in partitions) or partitions.to_binary() != table:
         raise ValueError("Unexpected partition flags or table contents")
 

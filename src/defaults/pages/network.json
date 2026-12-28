@@ -28,7 +28,7 @@
     "no_address": "No IP address",
     "disabled": "Webmin is off",
     "open": "Open Webmin on this Wi-Fi",
-    "sign_in": "Use your Webmin password",
+    "sign_in": "Tap puck to show password",
     "back": "Back"
   }
 }

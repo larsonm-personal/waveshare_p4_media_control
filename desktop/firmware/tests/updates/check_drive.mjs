@@ -1,3 +1,4 @@
+import { flashLayout } from "../../emulator/recovery.mjs";
 // Boot the P4 with different flash contents. Only the firmware can decide
 // whether to format the drive and offer it to the host.
 import assert from "node:assert/strict";
@@ -12,8 +13,8 @@ const profiles = resolve(import.meta.dirname, "../../../../modules/image_remote/
 const inputs = process.argv.slice(2);
 const { chip, board, wait, tap, command, see, selectDrive, readHandsets } = await openDriveBoard(inputs);
 const candidate = readFileSync(resolve(dirname(inputs[1]), "trial-1.0.0-rebuild.bin"));
-const start = 0x820000,
-    end = start + 8 * 1024 * 1024;
+const start = flashLayout.drive,
+    end = flashLayout.remotes;
 const snapshot = () => Buffer.from(chip.flash_state());
 const drive = (flash) => flash.subarray(start, end);
 
@@ -75,7 +76,7 @@ function interruptFirstHandset() {
     board.pointer({ x: 233, y: 307 });
     board.pointer(null);
     see(/OTA doc home_assistant\.template\.jsonc ro/);
-    // Catch the first template in FAT, before the Denon long filename appears.
+    // Catch the first profile in FAT, before the Denon long filename appears.
     const map = readFileSync(resolve(profiles, "denon-rc1262/profile.jsonc")).subarray(0, 140);
     const folder = Buffer.from("denon", "utf16le");
     for (let i = 0; i < 60; ++i) {
@@ -98,7 +99,7 @@ function checkFolderConflict(prepared) {
     fat[entry + 11] = 0x20;
     boot(flash);
     selectDrive();
-    assert.match(board.serial, /USB handset templates incomplete/);
+    assert.match(board.serial, /USB handset files incomplete/);
     assert.match(board.serial, /OTA doc room\.jsonc rw/);
     checkOutsideDrive(flash, snapshot());
     console.log("An occupied remotes path left the drive accessible for recovery.");
@@ -114,7 +115,7 @@ function checkMedia() {
     const prepared = snapshot();
     checkOutsideDrive(blank, prepared);
     assert.ok(drive(prepared).includes(template));
-    assert.doesNotMatch(board.serial, /templates incomplete/);
+    assert.doesNotMatch(board.serial, /handset files incomplete/);
     console.log("The first handset finished staging on reconnect after power loss.");
 
     checkMissingPartition(blank);
@@ -158,21 +159,16 @@ function checkHandsets() {
             const data = readFileSync(resolve(profiles, folder.name, name));
             const key = folder.name + "/" + name;
             expected[key] = signature(data);
-            expected[key.replace(".", ".template.")] = signature(data, "ro");
         }
     }
     assert.deepEqual(readHandsets(), expected);
-    console.log(
-        "The drive matches all " + Object.keys(expected).length + " editable and read-only handset files.",
-    );
+    console.log("The drive matches all " + Object.keys(expected).length + " editable handset files.");
 
-    // A host can alter templates, copy a read-only file and disappear without ejecting.
+    // A host can copy a read-only file and disappear without ejecting.
     command("edit-handsets");
     see(/OTA host edited handsets/);
     wait(100);
     const edited = readHandsets();
-    assert.equal(edited["shield-2019/profile.template.jsonc"], undefined);
-    assert.equal(edited["shield-2019/face.template.svg"], signature("truncated"));
     assert.equal(edited["shield-2019/face.svg"], signature("edited drawing", "ro"));
     board.powerCycle();
     selectDrive();
@@ -183,7 +179,7 @@ function checkHandsets() {
     expected["private/face.svg"] = signature("private drawing");
     assert.deepEqual(readHandsets(), expected);
     checkOutsideDrive(ready, snapshot());
-    console.log("Reboot repaired templates and preserved edits, an incomplete pair and a private folder.");
+    console.log("Reboot preserved edits, an incomplete pair and a private folder.");
 }
 
 function checkTransfers() {

@@ -1,6 +1,6 @@
 # Desktop host
 
-Run `./run.ps1` from the repository root to open the Windows simulator. Use `./run.ps1 -Test` for the configured offline suite. The [main guide](../README.md) covers setup, viewer modes and optional dependencies.
+Run `./run.ps1` from the repository root to open the [live P4 emulator](../docs/live-room.md). For the native Windows test window, use `./run.ps1 -NativeDemo`. Use `./run.ps1 -Test` for the configured offline suite. The [main guide](../README.md) covers setup, viewer modes and optional dependencies.
 
 Use `./run.ps1 -Firmware` for the [Waveshare simulator](firmware/README.md). It runs the ESP-IDF hardware image in a browser worker and receives the panel pixels. Keep changes to page behavior and equipment commands in the shared C++ modules.
 
@@ -11,7 +11,7 @@ Use `./run.ps1 -Firmware` for the [Waveshare simulator](firmware/README.md). It 
 | [windows](windows/) | [Launch options](windows/launch.cpp), Win32 events, window setup and the output pane |
 | [panel](panel/) | Dashboard data, LVGL display, pointer input and the controls around the dial |
 | [simulator](simulator/) | Simulated room and the `puck_plan` command-line entry point |
-| [room_pc](room_pc/README.md) | Live ESP32-P4 emulator, equipment adapters, persistent JSONC settings and LAN Webmin |
+| [firmware/host](../docs/live-room.md) | ESP-EMU panel, virtual flash, USB files and packet relay for the [P4 room controller](../hardware/main/room/) |
 | [firmware](firmware/README.md#source-layout) | P4 emulator, browser monitor, offline packager and board checks |
 | [config](config/) | Local file storage and the `puck_config` CLI. The [public parser and embedded defaults](../modules/room_config/) also build on the P4. |
 | [denon](denon/) | Receiver dashboard, offline demo, trace replay and the single-step trial |

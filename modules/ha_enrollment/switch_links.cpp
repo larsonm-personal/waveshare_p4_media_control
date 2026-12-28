@@ -50,6 +50,9 @@ SwitchLinks resolveSwitchLinks(const std::vector<switch_plan::Switch>& switches,
     }
     return result;
 }
+bool validRemoteId(std::string_view id) {
+    return validEntity(id, "remote.") || validEntity(id, "infrared.");
+}
 bool validSceneId(std::string_view id) {
     return validEntity(id, "scene.");
 }

@@ -1,3 +1,4 @@
+import { flashLayout } from "../../emulator/recovery.mjs";
 // Exercise the temporary HTTPS listener and permissions on the signed P4.
 // The browser controls are absent. Rejected writes must leave slot B alone.
 import assert from "node:assert/strict";
@@ -60,7 +61,7 @@ function login(peer, code) {
     if (peer === "typed" || peer === "mistyped")
         sendPassword(
             chip,
-            new TextEncoder().encode(peer === "typed" ? "offline-trial-only" : "bad-trial-input"),
+            new TextEncoder().encode(peer === "typed" ? "TEST2-TRJAL-ABCD3-45678" : "bad-trial-input"),
         );
     else command("login " + peer);
     if (peer === "webtest") {
@@ -86,10 +87,7 @@ function login(peer, code) {
         assert.equal(board.serial.match(/OTA HTTPS style (.*)/)?.[1], theme);
         console.log("The HTTPS sign-in page uses the running dial theme.");
     }
-    assert.doesNotMatch(
-        board.serial,
-        /offline-trial-only|bad-trial-input|pbkdf2_sha256|X-Puck-Session|X-Puck-Upload/,
-    );
+    assert.doesNotMatch(board.serial, /TEST2-TRJAL-ABCD3-45678|bad-trial-input|X-Puck-Session|X-Puck-Upload/);
 }
 function refused(reason) {
     see(new RegExp("OTA error " + reason));
@@ -104,7 +102,7 @@ try {
     assert.doesNotMatch(board.serial, /OTA LAN opened/);
     theme = board.serial.match(/OTA theme (.*)/)?.[1];
     assert.match(theme, /^--fg:#[0-9A-F]{6};.*--meter:\d+px;$/);
-    const slot = () => Buffer.from(chip.flash_state().subarray(0x420000, 0x820000));
+    const slot = () => Buffer.from(chip.flash_state().subarray(flashLayout.second, flashLayout.drive));
     const original = slot();
 
     const peer = open();

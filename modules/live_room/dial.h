@@ -22,9 +22,18 @@ public:
     explicit Dial(lv_obj_t* screen, LoadHandset load = {}, LoadProfile read = {});
     // Apply encoder steps under the same display lock as the following exchange.
     void turn(int steps);
-    nlohmann::json exchange(const nlohmann::json& data);
+    nlohmann::json editPages(const nlohmann::json& wheel, const nlohmann::json& request);
+    nlohmann::json exchange(const nlohmann::json& data, bool deferLevel = false);
+    std::optional<puck::ui::Readout> loginSlot() const {
+        if (face.view == puck::View::network && face.network && !face.network->webmin.empty())
+            return face.pages.content().network.login;
+        return {};
+    }
+    bool hasInput() const { return widget.hasInput() || !pending.empty(); }
+    bool touching() const { return widget.touching(); }
 
 private:
+    nlohmann::json advance(const nlohmann::json& data, bool deferLevel);
     sim::Config config;
     puck::Face face;
     // A selection, cancellation or completed poll can change the route
@@ -77,11 +86,11 @@ private:
     const image_remote::Profile* profileFor(const std::string& role);
     sim::HandsetMenu handsetMenu();
     std::string handsetKey;
+    bool notifyDial = false;
     std::optional<denon::Compression> selectKey(const nlohmann::json& data, const std::string& role,
                                                 const image_remote::Profile* profile,
                                                 const std::string& id = {});
     void handsetFeedback(const std::string& message, av::Millis now, const puck::OutputLog& log);
-    nlohmann::json editPages(const nlohmann::json& wheel, const nlohmann::json& request);
     nlohmann::json pending = nlohmann::json::object();
     puck::FaceView widget;
     std::string lastCommands;

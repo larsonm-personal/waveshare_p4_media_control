@@ -276,8 +276,8 @@ transfer.onsubmit = async (event) => {
     event.preventDefault();
     const file = element("file").files[0];
     if (!grant || !file) return;
-    if (!file.size || file.size > 4194304) {
-        say("Choose a nonempty firmware file up to 4 MiB.", true);
+    if (!file.size || file.size > 6 * 1024 * 1024) {
+        say("Choose a nonempty firmware file up to 6 MiB.", true);
         return;
     }
     const headers = {

@@ -87,7 +87,7 @@ def check_board_inputs(out):
     trial = board.parent / "tests/board"
     # IDF lists EMBED_TXTFILES as generated assembly, including the SDK
     # example files selected by tests/board/board.cmake.
-    examples = {"webmin.test.json.S", "cacert.pem.S", "servercert.pem.S", "prvtkey.pem.S"}
+    examples = {"cacert.pem.S", "servercert.pem.S", "prvtkey.pem.S"}
     for source in sources:
         if source.is_relative_to(trial) or (source.parent == generated and source.name in examples):
             raise ValueError(f"Test input {source.name} found in board release")

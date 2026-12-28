@@ -10,4 +10,4 @@ list(APPEND extra_sources
     "${trial}/equipment/room_memory.cpp" "${trial}/equipment/ha_fixture.cpp" "${trial}/equipment/ha_room.cpp")
 list(APPEND ota_libs hid_input esp_hal_uart esp_driver_sdmmc sdmmc)
 set(certs "$ENV{IDF_PATH}/examples/protocols/https_server/simple/main/certs")
-set(test_files "${trial}/peripherals/webmin.test.json" "${certs}/cacert.pem" "${certs}/servercert.pem" "${certs}/prvtkey.pem")
+set(test_files "${certs}/cacert.pem" "${certs}/servercert.pem" "${certs}/prvtkey.pem")

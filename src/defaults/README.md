@@ -4,7 +4,7 @@ These files define what a **new build** starts with and what **Restore defaults*
 
 | Source | Part of the version 4 configuration |
 | --- | --- |
-| [room.json](room.json) | Version, starting scene, [live Denon ceiling](../../desktop/room_pc/README.md#use-the-dial), simulated volume range, named switches, reusable groups, guard, delays and retry policy |
+| [room.json](room.json) | Version, starting scene, [live Denon ceiling](../../docs/live-room.md#use-the-dial), simulated volume range, named switches, reusable groups, guard, delays and retry policy |
 | [scenes.json](scenes.json) | The ordered `scenes` array with names, player, power, input and audio targets. See [scene properties and readbacks](../../docs/json-controls.md#scene-properties) |
 | [pages/](pages/) | [Home](pages/home.json) actions and [tap regions](../../modules/page_config/README.md#home-tap-regions), [scene tiles](../../modules/page_config/README.md#scene-picker), [keypad buttons and regions](../../modules/page_config/README.md#player-keypad), [Settings sections and menus](../../modules/page_config/README.md#settings-and-generated-menus) and [special modes](../../modules/page_config/README.md#special-modes) |
 | [display.json](display.json) | The `display` object with timers, visibility, colors, fonts and control styles |
@@ -29,7 +29,7 @@ Choose **Save files > Eject drive**. Check for `setup` in the local review and t
 
 - Edit `center` and `size` in whole pixels. The origin is the middle of the dial, with positive x to the right and positive y down. The file comments give the vertical limits for each screen. The entire button must fit inside these limits and the dial. Use a height of at least 44 and a width of at least 112 or 11 pixels per label character, whichever is larger.
 - Keep all actions and their original labels. The [validator](../../modules/setup_layout/setup_layout.cpp) checks the same geometry at build and import. Buttons cannot overlap. Back on the details screen must also stay clear of Verify & install on the review screen.
-- The [local panel](../../hardware/main/updates/panel.cpp) keeps the current layout until restart. Even when moving Apply, tap the existing button to accept the edit. Ordinary dial bindings, shortcuts and Webmin cannot invoke these actions or change setup layouts. The [live PC profile](../../desktop/room_pc/README.md#edit-the-usb-settings) validates and preserves the files. Use the updates simulator to operate the setup panel.
+- The [local panel](../../hardware/main/updates/panel.cpp) keeps the current layout until restart. Even when moving Apply, tap the existing button to accept the edit. Ordinary dial bindings, shortcuts and Webmin cannot invoke these actions or change setup layouts. The [live PC profile](../../docs/live-room.md#edit-settings) validates and preserves the files. Use the updates simulator to operate the setup panel.
 - One approval saves related setup and dial edits together. Only customized setup pages take space in the 16 KiB wheel record. If it is unreadable, the puck boots with built-in controls so the USB drive remains reachable. **Restore defaults** clears the saved layout along with the rest of the wheel. Wi-Fi and equipment links stay in place.
 
 ## Edit one page
@@ -40,7 +40,7 @@ Choose **Save files > Eject drive**. Check for `setup` in the local review and t
 | --- | --- | --- |
 | Factory source | [pages/home.json](pages/home.json) | Rebuild to change the embedded default |
 | USB storage | `pages/home.jsonc` | Save, eject and approve on the dial |
-| [Live PC](../../desktop/room_pc/README.md#edit-the-usb-settings) | `pc_usb/pages/home.jsonc` | Choose **Reload settings** or restart |
+| [Live ESP-EMU](../../docs/live-room.md#edit-settings) | `pages/home.jsonc` | Save through **USB settings** on the local panel |
 | Webmin | **Edit buttons > Home** or `home.center` in **Edit JSON** | Preview and apply the layout |
 
 Change `"center"` to `"pause"` to make the middle tap pause only. To undo just this edit, copy `pages/home.template.jsonc` over `pages/home.jsonc` and apply again. Each live file has a read-only template generated from the build. In the [P4 simulator](../../desktop/firmware/README.md#usb-wheel-settings), choose **USB drive > Edit settings**, select Home, then **View template > Copy to live file**. In Webmin, open **Edit buttons > Restore defaults**. Choose **Home**, a different page, a menu, **Shortcuts** or **All pages and shortcuts**. A single choice keeps other draft edits. If you are editing raw JSON, choose **Show form** first for a partial reset. A full reset can replace even a broken JSON draft. Preview and apply to save. **Cancel** leaves the saved layout alone.

@@ -265,12 +265,14 @@ function testDisplayStorage() {
     tap(233, 263); // Audio format
     tap(233, 323); // Video format
     const toggles = Buffer.from(board.pixels);
-    scroll(-3);
+    scroll(-4); // Switches, Network info, Save display, Restore defaults.
     assert.doesNotMatch(board.serial, /OUTPUT /);
     tap(233, 263); // Save display
     tap(233, 263);
     assert.equal(board.serial.match(/Display settings saved/g)?.length, 1);
-    tap(233, 143); // Leave one unsaved change.
+    scroll(1);
+    tap(233, 143); // Leave the video format change unsaved.
+    scroll(-1);
     tap(233, 323); // Cancel a restore.
     tap(233, 411);
     compareNative();
@@ -281,7 +283,7 @@ function testDisplayStorage() {
     assert.ok(timers.equals(board.pixels), "Both saved timers and the first two options should return");
     scroll(-2);
     assert.ok(toggles.equals(board.pixels), "Unsaved changes must not replace the saved formats");
-    scroll(-3);
+    scroll(-4);
     tap(233, 323);
     tap(233, 263); // Confirm restore
     assert.match(board.serial, /Restored factory defaults/);

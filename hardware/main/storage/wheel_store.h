@@ -17,6 +17,7 @@ public:
     bool load(puck::Settings& settings) override;
     bool save(const puck::Settings& settings) override;
     bool clear() override;
+    bool valid() const { return healthy && !resetFailed; }
     bool restoreFailed() const { return resetFailed; }
     bool saveShortcuts(const page_config::Shortcuts& shortcuts);
 
@@ -26,12 +27,14 @@ public:
     const setup_layout::Layout& setupPages() const { return setup; }
     std::string review(const wheel_files::Files& input, const setup_layout::Layout& next,
                        std::string& proposal, bool artworkChanged) const;
+    wheel_files::Json document() const;
     wheel_files::Json handsets() const;
     int handsetBank() const { return bank; }
     bool commit(const std::string& record, const std::string& pack = {}) const;
 
 private:
     switch_plan::Roles roles;
+    puck::Settings factoryDisplay;
     std::set<std::string> linkedLighting;
     // Only boot replaces the controls displayed by the local maintenance panel.
     setup_layout::Layout setup = setup_layout::factory;

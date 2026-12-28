@@ -1,4 +1,5 @@
 #include "portal.h"
+#include "peer.h"
 #include "certificate.h"
 #include "web_page.h"
 #include <iterator>
@@ -87,23 +88,10 @@ void Portal::lastSeconds() {
 bool Portal::trusted(httpd_req_t* req) const {
     if (!connected())
         return false;
-    sockaddr_storage address{};
-    socklen_t len = sizeof(address);
-    if (getpeername(httpd_req_to_sockfd(req), reinterpret_cast<sockaddr*>(&address), &len))
-        return false;
-    std::span<const uint8_t> peer;
-    if (address.ss_family == AF_INET) {
-        const auto* ip = &reinterpret_cast<const sockaddr_in*>(&address)->sin_addr;
-        peer = {reinterpret_cast<const uint8_t*>(ip), 4};
-    } else if (address.ss_family == AF_INET6) {
-        const auto* ip = &reinterpret_cast<const sockaddr_in6*>(&address)->sin6_addr;
-        peer = {reinterpret_cast<const uint8_t*>(ip), 16};
-    } else
-        return false;
 #ifdef PUCK_OTA_DEMO
-    return Subnet{{127, 0, 0, 1}, 32}.allows(peer) && testPeer(subnet);
+    return allowsPeer(req, Subnet{{127, 0, 0, 1}, 32}) && testPeer(subnet);
 #else
-    return subnet.allows(peer);
+    return allowsPeer(req, subnet);
 #endif
 }
 
@@ -305,10 +293,11 @@ esp_err_t Portal::handle(httpd_req_t* req) {
     return firmware(req, user);
 }
 
-bool Portal::start(const char* json, Bytes certificate, Bytes key, const std::string& themeCss,
+bool Portal::start(const Credentials& credentials, Bytes certificate, Bytes key, const std::string& themeCss,
                    Handler handler, void* context, SettingsEditor& settingsEditor) {
-    if (server || !handler || certificate.empty() || key.empty() || !settings.load(json))
+    if (server || !handler || certificate.empty() || key.empty() || credentials.ssid().empty())
         return false;
+    settings = credentials;
 #ifdef PUCK_OTA_DEMO
     if (!station || !testPeer)
         return false;

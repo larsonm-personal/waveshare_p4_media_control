@@ -1,8 +1,16 @@
 # Project guidance
 
+## Assume there is no PC
+
+The puck must work in a household with no PC. First setup, pairing, saved settings, equipment control, scenes, Webmin and routine updates must work without a desktop program or a companion service. A phone can open Webmin on the puck. Keep Home Assistant for the configured HA devices. Independent controls must still work when HA is unavailable.
+
+Develop the product in the P4 firmware. Use the same device clients in ESP-EMU and on the board. A development host can build, run tests, model peripherals, relay network bytes and simulate equipment. The firmware owns the protocols, credentials and decisions. Prove each path with the desktop equipment service disabled. Mark existing PC-assisted trials as prototypes until they pass that check. See [standalone room control](docs/design.md#standalone-room-control).
+
 ## Pre-release changes
 
-This project is pre-release. Prefer a clear design over backward compatibility. Change import paths, file names, interfaces and formats when it improves the code. Update all in-repo callers, tests, build scripts and documentation together. Skip compatibility aliases, forwarding modules and migration code unless the user asks for them. Preserve local settings, credentials and user data.
+Design for a clean install. There is no pre-release backward compatibility requirement, including for saved files, password formats, device credentials, APIs and import paths. Do not write importers, legacy readers, dual login paths, aliases, shims or migrations unless explicitly requested. Remove obsolete paths and update all callers, tests, examples, build scripts and docs together.
+
+Leave the user's original files alone when switching to a new format. Use a fresh location if needed and explain any reset or re-pairing. Compatibility is never a reason to carry extra product code.
 
 ## ASCII only
 

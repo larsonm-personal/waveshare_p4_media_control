@@ -24,8 +24,8 @@ class Portal {
 public:
     using Bytes = std::span<const uint8_t>;
     using Handler = esp_err_t (*)(httpd_req_t*, void*);
-    bool start(const char* json, Bytes certificate, Bytes key, const std::string& themeCss, Handler handler,
-               void* context, SettingsEditor& settingsEditor);
+    bool start(const Credentials& credentials, Bytes certificate, Bytes key, const std::string& themeCss,
+               Handler handler, void* context, SettingsEditor& settingsEditor);
     void stop();
     // Read from the local dial while the listener is open.
     const std::string& endpoint() const { return host; }

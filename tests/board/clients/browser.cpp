@@ -228,7 +228,7 @@ int signIn(Client client, File& requestFile) {
     } else if (client == Client::guest4) {
         std::printf("OTA HTTPS guest page %d\n", request(Request::page, body));
     }
-    std::string_view password = client == Client::wrongPassword ? "incorrect" : "offline-trial-only";
+    std::string_view password = client == Client::wrongPassword ? "incorrect" : "TEST2-TRJAL-ABCD3-45678";
     if (client == Client::typed) {
         // The test field uses the same read-only PC transport as an app
         // file. No typed text passes through the commands or serial log.

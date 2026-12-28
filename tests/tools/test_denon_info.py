@@ -7,8 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from desktop.room_pc.paths import READER, ROOT
 from tools import denon_info
+from tools.denon_info import READER, ROOT
 
 REPLAY = Path(os.environ.get("PUCK_RECEIVER", READER))
 

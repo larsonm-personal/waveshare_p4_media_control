@@ -8,9 +8,6 @@ using Json = nlohmann::json;
 // The pack is immutable until reboot. Cache just the maps, without loading
 // any LVGL drawings for shortcuts or the two editors.
 const image_remote::Profile* Dial::profileFor(const std::string& role) {
-    // Dialog taps and shortcuts can use the map already open on the panel.
-    if (panel.viewing(role))
-        return &panel.profile();
     if (!readProfile || !remotes.contains(role))
         return nullptr;
     auto found = profiles.find(role);
@@ -121,6 +118,9 @@ std::optional<denon::Compression> Dial::selectKey(const Json& data, const std::s
                                                   const image_remote::Profile* profile,
                                                   const std::string& id) {
     using namespace image_remote;
+    // Named shortcuts run on the dial. Coordinate taps in Webmin's separate
+    // dialog have their own feedback and should not repaint an unrelated page.
+    notifyDial = !id.empty() || panel.viewing(role);
     handsetKey = id.empty() ? role : role + " / " + id;
     pending["handset_press"] = role;
     auto block = [&](const std::string& message) {
@@ -236,6 +236,8 @@ void Dial::handsetFeedback(const std::string& message, av::Millis now, const puc
     log.line(now, handsetKey + " - " + message);
     handsetKey.clear();
     pending["feedback"] = message;
+    if (!notifyDial)
+        return;
     face.notice = message;
     if (panel.viewing())
         panel.feedback(message);

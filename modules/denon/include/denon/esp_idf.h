@@ -13,6 +13,8 @@ public:
     EspReader(const EspReader&) = delete;
     EspReader& operator=(const EspReader&) = delete;
 
+    // Discovery reads the model only. Normal readers require an exact match.
+    static std::optional<std::string> probeModel(const std::string& host);
     std::optional<Zone> readZone();
     InputList readInputs(uint16_t menuPort = webControlPort);
     // Pass the fresh zone from this reader. Returns the latest zone even if diagnostics failed.
@@ -25,13 +27,11 @@ private:
     bool openClient();
     std::optional<std::string> identify();
     std::optional<std::string> request(const Query& query);
-    static esp_err_t receive(esp_http_client_event_t* event);
+    std::optional<std::string> readReply();
 
     std::string host_, model_;
     uint16_t port_;
     esp_http_client_handle_t client_ = nullptr;
-    std::string reply_;
-    bool overflow_ = false;
 };
 
 // Only callers that explicitly opt in to control need this interface.

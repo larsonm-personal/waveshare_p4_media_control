@@ -3,6 +3,7 @@
 #include "switch_links.h"
 #include "access_token.h"
 #include <optional>
+#include <functional>
 
 namespace ha_enrollment {
 
@@ -10,7 +11,12 @@ namespace ha_enrollment {
 // same proposal to the dial. Credentials never travel with a proposal.
 class Enrollment {
 public:
-    explicit Enrollment(Lookup lookup) : lookup(lookup) {}
+    using Local = std::function<bool(const std::string&)>;
+    explicit Enrollment(Lookup lookup, Local local = {}) : lookup(lookup), local(std::move(local)) {}
+    bool connect(std::string address, std::string_view supplied, bool allowHttp, const char*& error);
+    const std::string& serverOrigin() const { return origin; }
+    const std::vector<Switch>& available() const { return choices; }
+    bool refresh();
     Enrollment(const Enrollment&) = delete;
     ~Enrollment() { discard(); }
     std::string describe(const Roles& roles);
@@ -22,9 +28,9 @@ public:
     void discard();
 
 private:
-    bool connect(std::string address, std::string_view supplied, const char*& error);
     bool select(const Roles& roles, const nlohmann::json& doc, std::string& proposal) const;
     Lookup lookup;
+    Local local;
     std::string origin;
     TokenBuffer token{};
     std::vector<Switch> choices;

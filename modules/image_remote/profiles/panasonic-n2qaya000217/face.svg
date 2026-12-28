@@ -8,8 +8,10 @@
     <linearGradient id="red" x2="0" y2="1"><stop stop-color="#f05750"/><stop offset="1" stop-color="#9e161f"/></linearGradient>
     <style>text {font-family:Arial,sans-serif;text-anchor:middle;font-weight:bold} polygon {stroke:#080a0c;stroke-width:4;stroke-linejoin:round}</style>
   </defs>
-  <path d="M32 6H448Q474 6 474 32V1554Q474 1734 296 1734H184Q6 1734 6 1554V32Q6 6 32 6Z" fill="url(#body)" stroke="#07090b" stroke-width="6"/>
-  <path d="M37 40H443V1420Q240 1514 37 1420Z" fill="#15171b" stroke="#45494d" stroke-width="3"/>
+  <g id="case">
+    <path d="M32 6H448Q474 6 474 32V1554Q474 1734 296 1734H184Q6 1734 6 1554V32Q6 6 32 6Z" fill="url(#body)" stroke="#07090b" stroke-width="6"/>
+    <path d="M37 40H443V1420Q240 1514 37 1420Z" fill="#15171b" stroke="#45494d" stroke-width="3"/>
+  </g>
   <polygon id="key-power" points="370,86 383,88 395,94 405,104 411,116 413,129 411,142 405,154 395,164 383,170 370,172 357,170 345,164 335,154 329,142 327,129 329,116 335,104 345,94 357,88" fill="url(#red)"/>
   <path d="M0 -19V-3 M-10 -13A17 17 0 1 0 10 -13" transform="translate(370 129) rotate(0) scale(1.062)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
   <polygon id="key-1" points="148,216 156,219 161,224 164,232 164,278 161,286 156,291 148,294 74,294 66,291 61,286 58,278 58,232 61,224 66,219 74,216" fill="url(#dark)"/>
@@ -34,12 +36,16 @@
   <text x="240" y="594" fill="#f7f9fb" font-size="34">0</text>
   <polygon id="key-cc" points="148,544 156,546 161,551 164,558 164,606 161,613 156,618 148,620 74,620 66,618 61,613 58,606 58,558 61,551 66,546 74,544" fill="url(#cap)"/>
   <text x="111" y="591" fill="#f7f9fb" font-size="26">CC</text>
-  <polygon id="key-eject" points="406,544 414,546 419,551 422,558 422,606 419,613 414,618 406,620 332,620 324,618 319,613 316,606 316,558 319,551 324,546 332,544" fill="url(#cap)"/>
-  <path d="M-16 5L0 -13L16 5ZM-16 9H16V14H-16Z" transform="translate(369 582) rotate(0) scale(1.000)" fill="#f7f9fb"/>
-  <text x="369" y="535" fill="#f7f9fc" font-size="15">OPEN/CLOSE</text>
-  <text x="100" y="663" fill="#f7f9fc" font-size="18">TOP MENU/</text>
-  <text x="100" y="682" fill="#f7f9fc" font-size="18">POP-UP</text>
-  <polygon id="key-disc_menu" points="92,696 104,698 115,703 124,712 129,723 131,735 129,747 124,758 115,767 104,772 92,774 80,772 69,767 60,758 55,747 53,735 55,723 60,712 69,703 80,698" fill="url(#cap)"/>
+  <g id="key-eject">
+    <polygon points="406,544 414,546 419,551 422,558 422,606 419,613 414,618 406,620 332,620 324,618 319,613 316,606 316,558 319,551 324,546 332,544" fill="url(#cap)"/>
+    <path d="M-16 5L0 -13L16 5ZM-16 9H16V14H-16Z" transform="translate(369 582) rotate(0) scale(1.000)" fill="#f7f9fb"/>
+    <text x="369" y="535" fill="#f7f9fc" font-size="15">OPEN/CLOSE</text>
+  </g>
+  <g id="key-disc_menu">
+    <text x="100" y="663" fill="#f7f9fc" font-size="18">TOP MENU/</text>
+    <text x="100" y="682" fill="#f7f9fc" font-size="18">POP-UP</text>
+    <polygon points="92,696 104,698 115,703 124,712 129,723 131,735 129,747 124,758 115,767 104,772 92,774 80,772 69,767 60,758 55,747 53,735 55,723 60,712 69,703 80,698" fill="url(#cap)"/>
+  </g>
   <text x="389" y="679" fill="#f7f9fc" font-size="19">HOME</text>
   <polygon id="key-home" points="388,696 400,698 411,703 420,712 425,723 427,735 425,747 420,758 411,767 400,772 388,774 376,772 365,767 356,758 351,747 349,735 351,723 356,712 365,703 376,698" fill="url(#cap)"/>
   <circle cx="240" cy="912" r="162" stroke="#464b51" stroke-width="2" fill="#0d1014"/>
@@ -82,6 +88,8 @@
   <text x="291" y="1399" fill="#211b16" font-size="22">Y</text>
   <polygon id="key-blue" points="394,1354 405,1356 415,1361 423,1369 428,1379 430,1390 430,1392 428,1403 423,1413 415,1421 405,1426 394,1428 392,1428 381,1426 371,1421 363,1413 358,1403 356,1392 356,1390 358,1379 363,1369 371,1361 381,1356 392,1354" fill="#3877c1"/>
   <text x="393" y="1399" fill="#f7f9fb" font-size="22">B</text>
-  <text x="240" y="1552" fill="#c0c6ca" font-size="34" letter-spacing="4">Panasonic</text>
-  <text x="240" y="1601" fill="#959ca5" font-size="19" letter-spacing="2">N2QAYA000217</text>
-  </svg>
+  <g id="footer">
+    <text x="240" y="1552" fill="#c0c6ca" font-size="34" letter-spacing="4">Panasonic</text>
+    <text x="240" y="1601" fill="#959ca5" font-size="19" letter-spacing="2">N2QAYA000217</text>
+  </g>
+</svg>

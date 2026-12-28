@@ -1,6 +1,10 @@
 # Android TV observer, remote and wake test
 
-The [client](android_tv.py) talks directly to one Shield or other Android TV device. The puck, the [command line tool](cli.py) and [another Python remote](#using-the-client-in-another-program) share pairing, power and foreground app reports, short keys and explicit wake. Each application decides which host to trust and where to store its credentials.
+The [P4 remote](android_tv.h) pairs with Android TV Remote Service using a TV code. It reads app and power reports and sends short keys. The [firmware](../../hardware/main/room/shield.cpp) stores its own client identity. Run the [Shield test](../../tests/standalone/check_shield.mjs) as part of the [live checks](../../docs/live-room.md#start-the-emulator).
+
+## Optional Python client
+
+The [standalone observer](android_tv.py) and [command line tool](cli.py) use a separate pairing. Other Python remotes can [import the client](#using-the-client-in-another-program).
 
 Install the pinned [androidtvremote2 0.3.3 package](https://pypi.org/project/androidtvremote2/0.3.3/) (Apache-2.0). The [upstream library](https://github.com/tronikos/androidtvremote2) handles certificates, pairing and the Android TV Remote v2 session. The device needs Android TV Remote Service. This adapter uses Python 3.11 or newer.
 
@@ -18,7 +22,7 @@ On Linux or macOS use `android_tv/.venv/bin/python`. The tests use a temporary c
 
 ## First session
 
-For the puck, open [Settings > Pair equipment > Shield](../../desktop/room_pc/README.md#connect-the-room). The room saves a protected key in your profile. Standalone tools use a separate pairing.
+For the puck, open [Settings > Pair equipment > Shield](../../docs/live-room.md#connect-the-room). The room saves a protected key in private device storage. Standalone tools use a separate pairing.
 
 For the standalone tool, start in `modules`. With the Shield on and its picture visible, replace `shield.example.test` with its local address. Enter the code shown on the TV into the terminal when prompted. Only `pair` initiates registration.
 

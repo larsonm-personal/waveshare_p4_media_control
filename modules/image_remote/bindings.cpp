@@ -46,7 +46,155 @@ bool key(Device target, const string& name) {
     return false;
 }
 
+struct Key {
+    const char* command;
+    const char* intent;
+};
+
+constexpr Key webos[] = {{"UP", "up"},
+                         {"DOWN", "down"},
+                         {"LEFT", "left"},
+                         {"RIGHT", "right"},
+                         {"ENTER", "select"},
+                         {"HOME", "home"},
+                         {"BACK", "back"},
+                         {"QMENU", "settings"},
+                         {"CHANNELUP", "channel_up"},
+                         {"CHANNELDOWN", "channel_down"},
+                         {"GUIDE", "guide"},
+                         {"INPUT_HUB", "home_hub"},
+                         {"NETFLIX", "netflix"},
+                         {"AMAZON", "prime"},
+                         {"SCREEN_REMOTE", "more"},
+                         {"CC", "tv_cc"},
+                         {"INFO", "info"},
+                         {"EXIT", "exit"},
+                         {"PLAY", "play"},
+                         {"PAUSE", "pause"},
+                         {"STOP", "stop"},
+                         {"REWIND", "rewind"},
+                         {"FASTFORWARD", "forward"},
+                         {"RED", "red"},
+                         {"GREEN", "green"},
+                         {"YELLOW", "yellow"},
+                         {"BLUE", "blue"}};
+constexpr Key android[] = {{"DPAD_UP", "up"},
+                           {"DPAD_DOWN", "down"},
+                           {"DPAD_LEFT", "left"},
+                           {"DPAD_RIGHT", "right"},
+                           {"DPAD_CENTER", "select"},
+                           {"BACK", "back"},
+                           {"HOME", "home"},
+                           {"SETTINGS", "settings"},
+                           {"MENU", "app_menu"},
+                           {"CAPTIONS", "captions_toggle"},
+                           {"MEDIA_PLAY_PAUSE", "toggle"},
+                           {"MEDIA_FAST_FORWARD", "forward"},
+                           {"MEDIA_REWIND", "rewind"},
+                           {"MEDIA_PLAY", "play"},
+                           {"MEDIA_PAUSE", "pause"},
+                           {"MEDIA_PREVIOUS", "previous"},
+                           {"MEDIA_NEXT", "next"}};
+constexpr Key denon[] = {{"MNCUP", "up"},
+                         {"MNCDN", "down"},
+                         {"MNCLT", "left"},
+                         {"MNCRT", "right"},
+                         {"MNENT", "select"},
+                         {"MNRTN", "back"},
+                         {"MNOPT", "option"},
+                         {"MNINF", "info"},
+                         {"MNMEN ON", "setup_open"},
+                         {"MNMEN OFF", "setup_close"}};
+
+template <size_t N> Json keyAction(const Key (&keys)[N], const string& command) {
+    const auto* item = std::find_if(keys, keys + N, [&](const Key& key) { return command == key.command; });
+    if (item == keys + N)
+        throw std::runtime_error("Unknown IP button command: " + command);
+    return {{"action", "remote.key"}, {"key", item->intent}};
+}
+
+void catalogProfile(const Json& ir) {
+    const auto profile = text(ir, "profile");
+    const auto first = profile.find('/');
+    const auto second = profile.find('/', first + 1);
+    require(first != 0 && first != string::npos && second != string::npos && second > first + 1 &&
+                second + 1 < profile.size() && profile.find('/', second + 1) == string::npos &&
+                profile.find_first_of("\\:") == string::npos,
+            "Expected an IR category/brand/profile");
+    for (const auto& part : {profile.substr(0, first), profile.substr(first + 1, second - first - 1),
+                             profile.substr(second + 1)})
+        require(part != "." && part != ".." && part.front() != ' ' && part.back() != ' ',
+                "Invalid IR profile component");
+}
 } // namespace
+
+void checkProtocols(const Json& doc, Device target) {
+    if (doc.contains("ip")) {
+        const auto& ip = doc.at("ip");
+        fields(ip, {"protocol"});
+        const auto name = text(ip, "protocol");
+        require((target == Device::Tv && name == "lg_webos") ||
+                    (target == Device::Receiver && name == "denon_avr") ||
+                    (target == Device::Shield && name == "android_tv"),
+                "Wrong IP protocol for handset");
+    }
+    if (doc.contains("ir")) {
+        const auto& ir = doc.at("ir");
+        fields(ir, {"database", "revision", "profile"});
+        const auto revision = text(ir, "revision");
+        require(text(ir, "database") == "OpenInfrared" && revision.size() == 40 &&
+                    revision.find_first_not_of("0123456789abcdef") == string::npos,
+                "Expected a pinned OpenInfrared revision");
+        catalogProfile(ir);
+    }
+}
+
+// Shared vocabulary for physical button tags and room visibility filters.
+void checkTags(const Json& tags) {
+    constexpr std::string_view names[] = {
+        "app_shortcut", "numeric_keypad", "color_key",    "secondary_device", "voice",        "handset_only",
+        "multi_zone",   "preset",         "broadcast_tv", "sound_mode",       "disc_specific"};
+    require(tags.is_array() && tags.size() <= std::size(names), "Expected a list of visibility tags");
+    for (auto it = tags.begin(); it != tags.end(); ++it) {
+        const auto& tag = it->get_ref<const string&>();
+        require(std::find(std::begin(names), std::end(names), tag) != std::end(names),
+                "Unknown visibility tag: " + tag);
+        require(std::find(tags.begin(), it, *it) == it, "Duplicate visibility tag: " + tag);
+    }
+}
+
+// A source reference describes the handset, even when routing requires
+// feedback over IP or the button has no enabled action.
+void checkCatalogKey(const Json& ir) {
+    fields(ir, {"button", "profile", "uncertainty"});
+    text(ir, "button");
+    if (ir.contains("profile"))
+        catalogProfile(ir);
+    if (ir.contains("uncertainty"))
+        text(ir, "uncertainty");
+}
+
+// Resolve to an existing guarded operation. No free-form commands reach a client.
+Json ipAction(Device target, const Json& ip) {
+    fields(ip, {"command"});
+    const auto command = text(ip, "command");
+    switch (target) {
+    case Device::Tv:
+        if (command.size() == 1 && command[0] >= '0' && command[0] <= '9')
+            return {{"action", "remote.key"}, {"key", command}};
+        return keyAction(webos, command);
+    case Device::Shield:
+        return keyAction(android, command);
+    case Device::Receiver:
+        // readBinding enforces the same finite list of inputs as a room override.
+        if (command.compare(0, 2, "SI") == 0)
+            return {{"action", "receiver.input"}, {"value", command.substr(2)}};
+        return keyAction(denon, command);
+    case Device::Disc:
+        throw std::runtime_error("No disc IP protocol");
+    }
+    throw std::runtime_error("Unknown IP device");
+}
 
 void readBinding(const Json& obj, Device target, Button& b) {
     require(obj.contains("action") != obj.contains("unavailable"),
@@ -134,6 +282,17 @@ void validateIr(const nlohmann::json& ir) {
     }
 }
 
+bool permitsIr(const Button& button) {
+    if (button.action == Action::Unavailable)
+        return false;
+    // Keep state checks, TV wheel motion and device-specific captions on their original APIs.
+    return !(button.action == Action::TvInput || button.action == Action::ReceiverInput ||
+             button.action == Action::ReceiverCompression || schema::volumeKey(button.value) ||
+             schema::oneOf(button.value, {"captions_toggle", "tv_cc", "wheel_up", "wheel_down"}) ||
+             schema::oneOf(button.id, {"power", "tv_power", "volume_up", "volume_down", "mute", "tv_louder",
+                                       "tv_quieter", "quick_1", "quick_2", "quick_3", "quick_4"}));
+}
+
 Route route(const nlohmann::json& choice, const Button& button, bool apiAvailable) {
     if (button.action == Action::Unavailable)
         return {Transport::None, "Key disabled"};
@@ -142,12 +301,7 @@ Route route(const nlohmann::json& choice, const Button& button, bool apiAvailabl
         return {Transport::Api, {}};
     if (mode == "ip_only")
         return {Transport::None, "API unavailable"};
-    // Keep state checks, TV wheel motion and device-specific captions on their original APIs.
-    if (button.action == Action::TvInput || button.action == Action::ReceiverInput ||
-        button.action == Action::ReceiverCompression || schema::volumeKey(button.value) ||
-        schema::oneOf(button.value, {"captions_toggle", "tv_cc", "wheel_up", "wheel_down"}) ||
-        schema::oneOf(button.id, {"power", "tv_power", "volume_up", "volume_down", "mute", "tv_louder",
-                                  "tv_quieter", "quick_1", "quick_2", "quick_3", "quick_4"}))
+    if (!permitsIr(button))
         return {Transport::None, "Requires API"};
     const auto& commands = choice.at("ir").at("commands");
     if (!commands.contains(button.id))
@@ -159,10 +313,9 @@ Route route(const nlohmann::json& choice, const Button& button, bool apiAvailabl
 void validateSelections(const nlohmann::json& selections) {
     schema::fields(selections, {"receiver", "tv", "disc", "shield"});
     for (const auto& [role, choice] : selections.items()) {
-        schema::fields(choice, {"profile", "revision", "mode", "ir", "overrides", "hide_app_buttons"});
-        if (choice.contains("hide_app_buttons"))
-            schema::require(choice.at("hide_app_buttons").is_boolean(),
-                            "Expected hide_app_buttons to be a boolean");
+        schema::fields(choice, {"profile", "revision", "mode", "ir", "overrides", "hide_tags"});
+        if (choice.contains("hide_tags"))
+            schema::checkTags(choice.at("hide_tags"));
         schema::identifier(schema::text(choice, "profile"));
         schema::integer(choice.at("revision"), 1, 65535);
         checkRouting(choice);

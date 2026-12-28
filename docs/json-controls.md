@@ -41,7 +41,7 @@ A Webmin dial is a rendering of the selected firmware page. The surrounding brow
 
 Each of the 1-4 scenes has an ID and a label. It can set the playback owner, power, input and audio settings, including [conditional compression](#conditional-compression). Use `before` and `after_route` for switch groups. A group is a set of switch goals. The room file defines the roles, groups, shutdown guard, retry budget and initial defaults for new scenes. The actual HA entities and credentials stay in the local enrollment files.
 
-The [live P4 scene picker](../desktop/room_pc/README.md#run-a-scene) and [rehearsal](../modules/room_sim/) use the same [sequencer](../modules/sequencer/). Live taps can change receiver power, input, audio and Home Assistant switches. The TV adapter reports power and cannot change it. Use a matching TV state or leave TV power alone. The [switch parser](../modules/switch_plan/) accepts `feedback: state`. An HTTP acknowledgement alone never confirms a setting.
+The [live P4 scene picker](live-room.md#run-a-scene) and [rehearsal](../modules/room_sim/) use the same [sequencer](../modules/sequencer/). Live taps can change receiver power, input, audio and Home Assistant switches. The TV adapter reports power and cannot change it. Use a matching TV state or leave TV power alone. The [switch parser](../modules/switch_plan/) accepts `feedback: state`. An HTTP acknowledgement alone never confirms a setting.
 
 The [Scenes page](../src/defaults/pages/scenes.json) defines the center button for each phase. The following fields belong beside its navigation and tile bindings.
 
@@ -77,9 +77,9 @@ You can [split the picker between LG and Shield](full-remotes.md#change-the-pick
 
 ### Checks for each change
 
-- Keep [factory JSON](../src/defaults/), live and template JSONC files on USB and in `pc_usb/`, and Webmin on the same parser. On the emulated P4, apply a valid edit, reject an invalid one, reboot and restore just the edited page or section. A preview sends no equipment requests. Preserve other pages, private settings and pairings.
+- Keep [factory JSON](../src/defaults/), live and template JSONC files on the puck volume, and Webmin on the same parser. On the emulated P4, apply a valid edit, reject an invalid one, reboot and restore just the edited page or section. A preview sends no equipment requests. Preserve other pages, private settings and pairings.
 - Keep [page registration](../modules/room_config/page_sources.cmake), [file pairs](../modules/wheel_files/wheel_files.h) and Webmin reset choices in sync. Check the exported file with comments against 8 KiB and the compact saved record against 16 KiB. Compacting the output of `puck_config.exe defaults` with JSON-21 gave 10,526 bytes including 8,472 for `pages`. Adding the Shield launcher override above gave 10,606 bytes. The remaining 5,778 bytes must also fit other bindings, scene edits and [changed setup layouts](../hardware/main/storage/wheel_store.cpp). Exercise a customized wheel before growing the defaults.
-- Check the finished update image against the [app slot](../hardware/partitions.csv) separately from [USB storage](firmware-updates.md#usb-drive-mode). The JSON-21 ESP-EMU trial image uses 4,067,328 bytes of 4 MiB, leaving 124 KiB. The full Montserrat web font takes 111,874 bytes in flash with gzip, down from 243,180. Measure the hardware build separately.
+- Check the finished update image against the [app slot](../hardware/partitions.csv) separately from [USB storage](firmware-updates.md#usb-drive-mode). Layout 3 provides 6 MiB per app. The earlier JSON-21 ESP-EMU trial used 4,067,328 bytes on the old layout. The full Montserrat web font takes 111,874 bytes in flash with gzip, down from 243,180. Measure the hardware build separately.
 - Keep protocol details, retry decisions, reset confirmation and installation approval in code. Never repeat a one-shot key after uncertain delivery. Use the existing typed actions, layout checks and scene worker. The JSON selects supported behavior. It cannot execute code or supply evidence that a command worked.
 
 ## Split the dial between two scenes
@@ -250,4 +250,4 @@ Put the public settings files and `pages/` directory in `.\trial` as in the [pre
 
 The first preview shows an unknown codec for the requested route. The second sees DTS-HD MA and explains the High choice. The rehearsal changes input and requests High once. Both outlets stay on and the second selection needs no writes. Change `equals` to `Dolby Digital` to exercise the Low branch. Set `playback` to `none` with the mock receiver to exercise the unknown policy.
 
-The [live firmware test](../tests/desktop/room_pc/test_live_scenes.py) runs this rule with loopback Denon and Home Assistant servers. It supplies a delayed Shield reading after the input change and checks that only the fresh Blu-ray codec chooses compression. No saved room connections are used.
+The [live firmware test](../tests/standalone/check_scenes.mjs) runs this rule with loopback Denon and Home Assistant servers. It supplies a delayed Shield reading after the input change and checks that only the fresh Blu-ray codec chooses compression. No saved room connections are used.

@@ -87,7 +87,7 @@ struct NetworkLayout {
     std::string title = "Network info", wireless = "Wi-Fi", waiting = "Checking connection...",
                 disconnected = "Disconnected", address = "IP", no_address = "No IP address",
                 disabled = "Webmin is off", open = "Open Webmin on this Wi-Fi",
-                sign_in = "Use your Webmin password", back = "Back";
+                sign_in = "Tap puck to show password", back = "Back";
 };
 
 // Four visible rows. Scroll state stays in logical rows when pages use different heights.

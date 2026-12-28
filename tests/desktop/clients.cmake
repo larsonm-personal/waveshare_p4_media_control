@@ -24,12 +24,3 @@ add_client_tests(cast_status)
 add_client_tests(panasonic_bluray)
 add_client_tests(heos)
 add_client_tests(ha_client)
-
-if(WIN32)
-    puck_python(room_python "${PROJECT_SOURCE_DIR}/desktop/room_pc")
-    if(EXISTS "${room_python}")
-        add_test(NAME room_pc
-            COMMAND "${room_python}" -B -m unittest discover -s tests/desktop/room_pc
-            WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
-    endif()
-endif()

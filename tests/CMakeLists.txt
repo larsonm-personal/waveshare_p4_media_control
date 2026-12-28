@@ -56,6 +56,10 @@ add_executable(live_display desktop/live_display.cpp)
 target_link_libraries(live_display PRIVATE live_room)
 add_test(NAME live_display COMMAND live_display)
 
+# Timings are opt-in and never gate the normal test suite.
+add_executable(puck_bench EXCLUDE_FROM_ALL desktop/bench.cpp)
+target_link_libraries(puck_bench PRIVATE live_room)
+
 add_library(dial_surface ../src/tests/surface.cpp)
 target_include_directories(dial_surface PUBLIC ../src/tests)
 target_link_libraries(dial_surface PUBLIC puck_face)

@@ -140,8 +140,8 @@ esp_err_t offer(httpd_req_t* req, void*) {
 }
 } // namespace
 
-bool open(const char* credentials, local_admin::Portal::Bytes cert, local_admin::Portal::Bytes key,
-          const std::string& css) {
+bool open(const local_admin::Credentials& credentials, local_admin::Portal::Bytes cert,
+          local_admin::Portal::Bytes key, const std::string& css) {
     portal.input = input;
     display.control = false;
     listening = portal.start(credentials, cert, key, css, offer, &display, editor);

@@ -1,5 +1,6 @@
 #include <denon/esp_idf.h>
 #include <cstring>
+#include <netinet/tcp.h>
 #include <utility>
 
 namespace denon {
@@ -14,52 +15,68 @@ void EspReader::reset() {
     if (client_)
         esp_http_client_cleanup(client_);
     client_ = nullptr;
-    reply_.clear();
 }
 
-esp_err_t EspReader::receive(esp_http_client_event_t* event) {
-    if (event->event_id != HTTP_EVENT_ON_DATA || event->data_len <= 0)
-        return ESP_OK;
-    auto& self = *static_cast<EspReader*>(event->user_data);
-    if (self.reply_.size() + event->data_len > maxReplyBytes)
-        self.overflow_ = true;
-    if (!self.overflow_)
-        self.reply_.append(static_cast<const char*>(event->data), event->data_len);
-    return ESP_OK;
+// Deviceinfo.xml on the AVR-X3900H uses HTTP/1.0 with no Content-Length.
+// IDF's stream reader tells the HTTP parser about a clean TCP FIN. The
+// perform() path in IDF 6.1 reports that same response as incomplete.
+std::optional<std::string> EspReader::readReply() {
+    const auto length = esp_http_client_fetch_headers(client_);
+    if (length < 0 || length > static_cast<int64_t>(maxReplyBytes) ||
+        esp_http_client_get_status_code(client_) != 200)
+        return {};
+
+    std::string reply;
+    reply.reserve(length);
+    char buffer[512];
+    for (;;) {
+        const int count = esp_http_client_read(client_, buffer, sizeof(buffer));
+        if (count < 0 || reply.size() + count > maxReplyBytes)
+            return {};
+        if (!count)
+            break;
+        reply.append(buffer, count);
+    }
+    // An early close on a length-delimited or chunked response is still an error.
+    if (!esp_http_client_is_complete_data_received(client_))
+        return {};
+    return reply; // An empty HTTP 200 is a valid command acknowledgement.
 }
 
 std::optional<std::string> EspReader::request(const Query& query) {
-    reply_.clear();
-    overflow_ = false;
     const auto method = query.body ? HTTP_METHOD_POST : HTTP_METHOD_GET;
+    const int length = query.body ? std::strlen(query.body) : 0;
     if (esp_http_client_set_url(client_, query.path) != ESP_OK ||
         esp_http_client_set_method(client_, method) != ESP_OK)
         return {};
     if (query.body) {
-        // IDF 6.1 looks up Content-Type while setting the body and returns
-        // ESP_ERR_NOT_FOUND if the preceding GET cleared the header.
-        if (esp_http_client_set_header(client_, "Content-Type", "text/xml; charset=utf-8") != ESP_OK ||
-            esp_http_client_set_post_field(client_, query.body, std::strlen(query.body)) != ESP_OK)
+        if (esp_http_client_set_header(client_, "Content-Type", "text/xml; charset=utf-8") != ESP_OK)
             return {};
     } else {
-        // Changing the method alone leaves the last XML body on the handle.
-        // A new client has no Content-Type header to remove.
-        const auto cleared = esp_http_client_set_post_field(client_, nullptr, 0);
-        if (cleared != ESP_OK && cleared != ESP_ERR_NOT_FOUND)
-            return {};
+        esp_http_client_delete_header(client_, "Content-Type");
     }
-    if (esp_http_client_perform(client_) != ESP_OK || esp_http_client_get_status_code(client_) != 200 ||
-        overflow_ || !esp_http_client_is_complete_data_received(client_)) {
+
+    std::optional<std::string> reply;
+    if (esp_http_client_open(client_, length) == ESP_OK) {
+        // IDF sends headers and the small XML body separately. Avoid waiting
+        // for a delayed TCP acknowledgement between the two parts of a POST.
+        if (length) {
+            const int enabled = 1;
+            setsockopt(esp_http_client_get_socket(client_), IPPROTO_TCP, TCP_NODELAY, &enabled,
+                       sizeof(enabled));
+        }
+        if (!length || esp_http_client_write(client_, query.body, length) == length)
+            reply = readReply();
+    }
+    if (!reply || !esp_http_client_is_persistent_connection(client_))
         esp_http_client_close(client_);
-        return {};
-    }
-    return std::move(reply_); // An empty HTTP 200 is a valid command acknowledgement.
+    return reply;
 }
 
 bool EspReader::openClient() {
     if (client_)
         return true;
-    if (host_.empty() || model_.empty() || !port_)
+    if (host_.empty() || !port_)
         return false;
     esp_http_client_config_t config{};
     config.host = host_.c_str();
@@ -68,14 +85,22 @@ bool EspReader::openClient() {
     config.timeout_ms = 2000;
     config.disable_auto_redirect = true;
     config.max_authorization_retries = -1;
-    config.event_handler = receive;
-    config.user_data = this;
     client_ = esp_http_client_init(&config);
     return client_ != nullptr;
 }
 
+std::optional<std::string> EspReader::probeModel(const std::string& host) {
+    EspReader probe(host, {});
+    if (!probe.openClient())
+        return {};
+    const auto reply = probe.request(identity);
+    if (!reply)
+        return {};
+    return parseModel(*reply);
+}
+
 std::optional<std::string> EspReader::identify() {
-    if (!openClient())
+    if (model_.empty() || !openClient())
         return {};
     auto device = request(identity);
     if (!device || parseModel(*device) != model_) {
@@ -104,9 +129,19 @@ InputList EspReader::readInputs(uint16_t menuPort) {
 }
 
 std::optional<Zone> EspReader::readZone() {
-    if (!client_ && !identify())
+    const bool reused = client_ != nullptr;
+    if (!reused && !identify())
         return {};
-    auto zone = parseZone(request(mainZone).value_or(""));
+    auto reply = request(mainZone);
+    if (!reply && reused) {
+        // An idle keep-alive socket may have closed between polls.
+        // Reidentify on a fresh connection and retry this read only.
+        reset();
+        if (!identify())
+            return {};
+        reply = request(mainZone);
+    }
+    auto zone = parseZone(reply.value_or(""));
     if (!zone)
         reset();
     return zone;
@@ -142,7 +177,21 @@ SendResult EspReceiver::sendIfUnchanged(const Command& command, const Zone& expe
 
     reset(); // Force model identification even if a previous read succeeded.
     const auto current = readZone();
-    if (!current || !sameControlState(expected, *current) || Clock::now() >= deadline)
+    if (!current || current->power != expected.power)
+        return SendResult::skipped;
+    // A standby receiver has no live signal, volume or mute to compare.
+    // Only an explicit power goal may proceed from that observation.
+    if (const auto* power = std::get_if<Power>(&command)) {
+        if (*power == current->power)
+            return SendResult::skipped;
+    } else if (!sameControlState(expected, *current))
+        return SendResult::skipped;
+    if (needsSignal(command)) {
+        const auto live = readDetails(*current);
+        if (!live || !sameControlState(expected, live->zone) || !matches(*live, command).has_value())
+            return SendResult::skipped;
+    }
+    if (Clock::now() >= deadline)
         return SendResult::skipped;
 
     if (request({path->c_str(), nullptr}))

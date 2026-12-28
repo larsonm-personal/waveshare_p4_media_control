@@ -1,3 +1,4 @@
+#include "storage/layout.h"
 #include "handsets.h"
 #include "files.h"
 #include "volume.h"
@@ -23,17 +24,16 @@ bool roomForHandset(const std::string& path, const FactoryPair& pair, bool seed)
     if (f_getfree(path.c_str(), &free, &fs) != FR_OK)
         return false;
     // Reserve a complete update even when unrelated PC files occupy the drive.
-    constexpr size_t slot = 4 * 1024 * 1024;
+    constexpr size_t slot = puck::flash::slot;
     const size_t cluster = fs->csize * FF_MAX_SS;
     const auto clusters = [cluster](size_t n) { return (n + cluster - 1) / cluster; };
     if (seed)
-        return free >= clusters(slot) + 1 + 2 * (clusters(pair.profile) + clusters(pair.drawing));
+        return free >= clusters(slot) + 1 + clusters(pair.profile) + clusters(pair.drawing);
 
     // Check the whole folder before truncating any one file. Only count
     // growth, since FatFs can reuse each file's existing clusters.
     size_t growth = 0;
-    for (const auto* file :
-         {"/profile.jsonc", "/face.svg", "/profile.template.jsonc", "/face.template.svg"}) {
+    for (const auto* file : {"/profile.jsonc", "/face.svg"}) {
         FILINFO info{};
         const auto status = f_stat((path + file).c_str(), &info);
         if ((status != FR_OK && status != FR_NO_FILE) || (info.fattrib & AM_DIR))
@@ -62,8 +62,8 @@ bool publish(wl_handle_t drive, const FactoryPair& pair, HandsetFiles mode) {
     if (!seed && (result != FR_OK || !(info.fattrib & AM_DIR)))
         return false;
 
-    // Only expose a new folder after both editable files and their templates
-    // have been read back. A dot is not a valid character in a handset ID.
+    // Publish one editable pair. Keep the originals in firmware for restore.
+    // A dot is not a valid character in a handset ID.
     const auto folder = seed ? fatPath(drive, "remotes/.factory") : target;
     const bool replace = seed || mode == HandsetFiles::restoreStock;
     if (replace && !roomForHandset(target, pair, seed))
@@ -74,19 +74,15 @@ bool publish(wl_handle_t drive, const FactoryPair& pair, HandsetFiles mode) {
             return false;
     }
 
-    std::string bytes;
-    if (!unpack(pair, bytes))
-        return false;
-    const std::string_view data(bytes);
-    const auto profile = data.substr(0, pair.profile);
-    const auto face = data.substr(pair.profile);
-    if (!refresh(folder + "/profile.template.jsonc", profile, true) ||
-        !refresh(folder + "/face.template.svg", face, true))
-        return false;
-    if (replace)
-        return refresh(folder + "/profile.jsonc", profile, false) &&
-               refresh(folder + "/face.svg", face, false) &&
+    if (replace) {
+        std::string bytes;
+        if (!unpack(pair, bytes))
+            return false;
+        const std::string_view data(bytes);
+        return refresh(folder + "/profile.jsonc", data.substr(0, pair.profile), false) &&
+               refresh(folder + "/face.svg", data.substr(pair.profile), false) &&
                (!seed || f_rename(folder.c_str(), target.c_str()) == FR_OK);
+    }
 
     // A missing half may belong to an interrupted user edit. Never pair the
     // surviving file with an unrelated factory drawing or map.
@@ -95,15 +91,29 @@ bool publish(wl_handle_t drive, const FactoryPair& pair, HandsetFiles mode) {
 }
 } // namespace
 
-bool publishHandsets(wl_handle_t drive, HandsetFiles mode) {
+bool publishHandsets(wl_handle_t drive, HandsetFiles mode, std::string_view only) {
     const auto created = f_mkdir(fatPath(drive, "remotes").c_str());
     if (created != FR_OK && created != FR_EXIST)
         return false;
     bool complete = true;
-    for (const auto& pair : handsets)
+    bool found = false;
+    for (const auto& pair : handsets) {
+        if (!only.empty() && only != pair.id)
+            continue;
+        found = true;
         if (!publish(drive, pair, mode))
             complete = false;
-    return complete;
+    }
+    return found && complete;
+}
+
+void factoryHandsets(const PublishPair& publish) {
+    for (const auto& pair : handsets) {
+        std::string bytes;
+        if (!unpack(pair, bytes))
+            throw std::runtime_error("Factory handset unavailable");
+        publish(pair.id, bytes.substr(0, pair.profile), bytes.substr(pair.profile));
+    }
 }
 
 std::string factoryPack(const nlohmann::json& choices) {

@@ -1,8 +1,12 @@
 # LG webOS client
 
+The [C++ client](webos.h) runs on the board and in ESP-EMU. It uses the [firmware WebSocket transport](../lan/websocket.cpp) for the control and input connections. The [TV task](../../hardware/main/room/television.cpp) reconnects for observation and never repeats a key on reconnect. The [firmware tests](../../tests/standalone/check_room.mjs) exercise a separate local webOS peer.
+
+## Optional Python tool
+
 Use one subscribed webOS connection to follow the current input, send navigation keys and check picture settings. A [TV-only remote](#using-the-client-in-another-program) can use the same package as the room. The caller chooses the TV and owns its credentials. The separate [command line tool](cli.py) pairs and observes a TV without sending remote keys.
 
-The only direct dependency is [aiowebostv 2.0.3](https://pypi.org/project/aiowebostv/2.0.3/) (Apache-2.0, Python 3.12+). The [upstream client](https://github.com/home-assistant-libs/aiowebostv) handles the connection, registration, subscriptions and input table. This folder contains the adapter and tests. Install the package from the pinned requirement. Keep the virtual environment out of Git and shared archives.
+The [pinned dependencies](requirements.txt) are [aiowebostv 2.0.3](https://pypi.org/project/aiowebostv/2.0.3/) (Apache-2.0, Python 3.12+) and its WebSocket transport, aiohttp. The [upstream client](https://github.com/home-assistant-libs/aiowebostv) handles the connection, registration, subscriptions and input table. This folder contains the adapter and tests. Install both from this folder. Keep the virtual environment out of Git and shared archives.
 
 ## Offline setup
 
@@ -14,13 +18,15 @@ python -m venv lg_webos\.venv
 .\lg_webos\.venv\Scripts\python.exe -B -m unittest discover -s lg_webos/tests -v
 ```
 
-On Linux or macOS use `lg_webos/.venv/bin/python`. The tests use the installed library's state handlers with synthetic reports and mocked connections. They never open a TV session or use your pairing file.
+On Linux or macOS use `lg_webos/.venv/bin/python`. The tests use synthetic reports, mocked connections and a loopback WebSocket for the pairing prompt. They never open a TV session or use your pairing file.
 
 The parent CMake project adds the `lg_webos` test when it finds this folder's virtual environment at configure time. Use `-DLG_WEBOS_PYTHON=<path-to-python>` for another interpreter with the dependency installed. There is no Python dependency in the C++ app or the firmware.
 
 ## First visit to the TV
 
-For the puck, open [Settings > Pair equipment > LG TV](../../desktop/room_pc/README.md#connect-the-room). The room adapter saves the protected key after approval. The following commands use a separate local file.
+For the puck, open [Settings > Pair equipment > LG TV](../../docs/live-room.md#connect-the-room). The room adapter saves the protected key after approval. The following commands use a separate local file.
+
+The client introduces itself as **Media Puck** in the webOS hello message, using the same app name and device model fields as [Connect SDK](https://github.com/ConnectSDK/Connect-SDK-Android-Core/blob/master/src/com/connectsdk/service/webos/WebOSTVServiceSocketClient.java#L444-L461). The TV chooses the wording of the approval prompt and may omit the name. The [pairing test](tests/test_remote.py) checks the outgoing name and confirms that the library's registration request stays intact.
 
 For the standalone tool, start in `modules` with the TV already on. Substitute its actual host for `tv.example.test`. Accept the pairing prompt on the TV only for a request you initiated.
 
@@ -36,7 +42,7 @@ For the standalone tool, start in `modules` with the TV already on. Substitute i
 
 ## Picture observations
 
-The [live room check](../../desktop/room_pc/README.md#check-lg-picture-settings) calls `tv.picture(group)` on the existing connection. The [session](lg_tv.py) checks that the TV is active and the same source is selected before and after the requests. It makes a separate `settings/getSystemSettings` request per candidate, including `pictureMode`, with a four-second timeout and no retries. One rejected key cannot hide the other results. No write, alert, internal service call or extra dependency is required.
+The [live room check](../../docs/live-room.md#compare-the-tv-and-receiver) calls `tv.picture(group)` on the existing connection. The [firmware session](webos.cpp) checks that the TV is active and the same source is selected before and after the requests. It makes a separate `settings/getSystemSettings` request per candidate, including `pictureMode`, with a four-second timeout and no retries. One rejected key cannot hide the other results. No write, alert, internal service call or extra dependency is required.
 
 The query shape follows [LGWebOSRemote](https://github.com/klattimer/LGWebOSRemote/blob/master/LGTV/remote.py). Candidate keys come from [LGTVCompanion](https://github.com/JPersson77/LGTVCompanion/blob/master/Common/lg_api_commands.h) and [aiopylgtv](https://github.com/bendavid/aiopylgtv/blob/master/aiopylgtv/webos_client.py). The physical TV decides what a paired client may read. A missing key alone does not establish that a feature is absent.
 
@@ -44,7 +50,7 @@ The query shape follows [LGWebOSRemote](https://github.com/klattimer/LGWebOSRemo
 - **Upscaling** checks Super Resolution and AI picture separately. Neither field establishes what the player sent or which device scaled it.
 - **Brightness** separates backlight, brightness, peak brightness, energy saving and AI brightness. Compare each with the actual menu labels before choosing a control.
 
-[Client tests](tests/test_picture.py) use synthetic replies with the installed request encoder and parser. The [room tests](../../tests/desktop/room_pc/test_picture.py) cover an inactive screen, restricted requests and a source change during sampling. Downloaded observations omit connection keys, host addresses, serial numbers, input labels and raw responses. User-entered notes are included. `write_tested` stays false until a separate controlled trial can demonstrate a write and an independent readback.
+[Client tests](tests/test_picture.py) use synthetic replies with the installed request encoder and parser. Downloaded observations omit connection keys, host addresses, serial numbers, input labels and raw responses. User-entered notes are included. `write_tested` stays false until a separate controlled trial can demonstrate a write and an independent readback.
 
 ## Compare the TV with the Denon
 

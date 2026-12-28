@@ -185,7 +185,7 @@ function bindOta(send, clock) {
                 return;
             }
             const fromDisk = ownFile();
-            if (fromDisk && local.files[0].size > 4194304) throw Error("Choose an app up to 4 MiB.");
+            if (fromDisk && local.files[0].size > 6 * 1024 * 1024) throw Error("Choose an app up to 6 MiB.");
             const bytes = fromDisk ? new Uint8Array(await local.files[0].arrayBuffer()) : bundledFile();
             if (!busy || stage !== "armed") return;
             if (!bytes.length) throw Error("The file is empty.");

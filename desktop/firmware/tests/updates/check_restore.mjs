@@ -1,3 +1,4 @@
+import { flashLayout } from "../../emulator/recovery.mjs";
 // Confirm on the local dial. Interrupt the reset on either side of its NVS commit.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -11,7 +12,8 @@ board.allowRestart = true;
 const sample = (name) => readFileSync(new URL(name, import.meta.url), "utf8");
 const data = (name) => sample("../../../../modules/image_remote/profiles/" + name);
 const flash = () => Buffer.from(chip.flash_state());
-const bank = (bytes, n) => bytes.subarray(0x1020000 + n * 0x20000, 0x1040000 + n * 0x20000);
+const bank = (bytes, n) =>
+    bytes.subarray(flashLayout.remotes + n * 0x20000, flashLayout.remotes + 0x20000 + n * 0x20000);
 const document = (name) =>
     JSON.parse(board.serial.match(new RegExp("^OTA doc " + name + "\\.jsonc rw (.+)$", "m"))[1]);
 const json = (text) => JSON.parse(text.replace(/^\/\/.*$/gm, ""));
@@ -63,7 +65,7 @@ try {
     selectDrive();
     const room = json(original);
     room.remotes.disc = { profile: "my_disc", revision: 1, mode: "ip_only" };
-    room.remotes.shield.hide_app_buttons = false;
+    room.remotes.shield.hide_tags = [];
     const id = "panasonic-n2qaya000217";
     apply({
         "room.jsonc": JSON.stringify(room),
@@ -116,9 +118,9 @@ try {
     assert.equal(document("room"), original);
     assert.deepEqual(json(document("home_assistant")), json(ha));
     assert.deepEqual(readHandsets(), { ...stock, ...privateFiles });
-    sendFile(chip, Buffer.alloc(4 * 1024 * 1024, 0x5a));
+    sendFile(chip, Buffer.alloc(flashLayout.slotBytes, 0x5a));
     see(/OTA state copied/);
-    assert.ok(flash().subarray(0x1020000).equals(reset.subarray(0x1020000)));
+    assert.ok(flash().subarray(flashLayout.remotes).equals(reset.subarray(flashLayout.remotes)));
     board.powerCycle();
     see(/OTA state menu/);
     assert.doesNotMatch(board.serial, /OTA defaults|Remote pack verified/);
@@ -136,7 +138,7 @@ try {
     });
     console.log("Saved Wi-Fi and Home Assistant credentials still read both test outlets after restore.");
 
-    // Leave the 4 MiB file on the volume. Replacing a short drawing now
+    // Leave the 6 MiB file on the volume. Replacing a short drawing now
     // needs clusters from the update reserve. Do not overwrite its map first.
     board.powerCycle();
     selectDrive();

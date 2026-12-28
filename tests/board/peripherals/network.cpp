@@ -19,7 +19,6 @@ extern const unsigned char certEnd[] asm("_binary_servercert_pem_end");
 extern const unsigned char key[] asm("_binary_prvtkey_pem_start");
 extern const unsigned char keyEnd[] asm("_binary_prvtkey_pem_end");
 
-extern const char json[] asm("_binary_webmin_test_json_start");
 std::atomic<Client> peer;
 
 bool allowed(const local_admin::Subnet& management) {
@@ -61,7 +60,9 @@ bool open(const std::string& css) {
         return job.fail("Loopback unavailable");
     webmin::portal.station = station::current;
     webmin::portal.testPeer = allowed;
-    if (!webmin::open(json, {cert, certEnd}, {key, keyEnd}, css))
+    local_admin::Credentials credentials;
+    if (!credentials.set("Puck test network", "TEST2-TRJAL-ABCD3-45678") ||
+        !webmin::open(credentials, {cert, certEnd}, {key, keyEnd}, css))
         return false;
     std::printf("OTA LAN opened on lo0\n");
     return true;

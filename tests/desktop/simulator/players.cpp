@@ -132,12 +132,12 @@ void shieldChecks(Display& display) {
     CHECK(view().tvScreen->opened && view().tvScreen->playing);
     CHECK(tap(cx + 112, cy + 94).key == Key::next && view().tvScreen->clip == 2);
     display.render(view());
-    const auto play = display.touch(cx, cy + 178, true);
+    CHECK(display.touch(cx, cy + 178, true).key == Key::none);
+    display.render(view());
+    CHECK(display.touch(cx, cy + 178, true).key == Key::none && view().tvScreen->playing);
+    const auto play = display.touch(cx, cy + 178, false);
     CHECK(play.key == Key::play && demo.press(play.key, play.tool, ++now).empty());
     CHECK(!view().tvScreen->playing);
-    display.render(view()); // The capture helper resets the pointer, so capture after release.
-    CHECK(display.touch(cx, cy + 178, true).key == Key::none);
-    CHECK(display.touch(cx, cy + 178, false).key == Key::none);
     capture(display, view(), "shield-pause");
     CHECK(tap(706, 533).tool == Tool::input && view().status == "Other input");
     CHECK(tap(cx, cy + 178).key == Key::none && tap(cx, cy).key == Key::none);

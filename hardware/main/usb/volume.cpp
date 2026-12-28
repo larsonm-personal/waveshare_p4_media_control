@@ -1,3 +1,4 @@
+#include "storage/layout.h"
 #include "volume.h"
 #include <esp_vfs_fat.h>
 #include <esp_partition.h>
@@ -21,8 +22,8 @@ bool Volume::mount(bool provision) {
     // Match the label lookup used by the IDF mount on every handoff.
     const auto* p =
         esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, partitionLabel);
-    if (!p || p->subtype != ESP_PARTITION_SUBTYPE_DATA_FAT || p->address != 0x820000 ||
-        p->size != 8 * 1024 * 1024)
+    if (!p || p->subtype != ESP_PARTITION_SUBTYPE_DATA_FAT || p->address != puck::flash::drive ||
+        p->size != puck::flash::volume)
         return false;
 
     esp_vfs_fat_mount_config_t cfg{};

@@ -9,11 +9,10 @@ from unittest.mock import patch
 
 from hardware.release.build import BOARD, OUT
 from hardware.release.bundle import serial_parts
-from hardware.release.verify import SLOT
+from hardware.release.verify import SLOT, VOLUME
 
 ROOT = BOARD.parent
 SECTOR = 4096
-VOLUME = 8 * 1024 * 1024
 PAIR = {"profile.jsonc": 64 * 1024, "face.svg": 128 * 1024}
 
 
@@ -75,10 +74,8 @@ class DriveTests(unittest.TestCase):
             for name, size in PAIR.items():
                 data = (folder / name).read_bytes()
                 prefix = f"remotes/{folder.name}/"
-                self.put(prefix + name.replace(".", ".template."), data)
                 self.put(prefix + name, data.ljust(size) if expanded else data)
-        # Private additions have no factory templates. Hold a replacement
-        # separately so that the original pair need not be deleted to fit it.
+        # Reserve room to stage a replacement while retaining the original pair.
         extra = ("receiver", "tv", "disc", "shield") if expanded else ("receiver",)
         for folder in (*extra, "staging"):
             for name, size in PAIR.items():

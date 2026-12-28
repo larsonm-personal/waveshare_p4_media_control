@@ -10,16 +10,22 @@ from updates import check_updates, dependencies
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-BOARD_COMPONENTS = ("idf", "waveshare/waveshare_boards", "espressif/esp_board_manager", "espressif/zlib")
+BOARD_COMPONENTS = (
+    "idf",
+    "waveshare/waveshare_boards",
+    "espressif/esp_board_manager",
+    "espressif/zlib",
+    "espressif/cjson",
+)
 
 CLIENTS = {
-    "android_tv": "androidtvremote2",
-    "cast_status": "PyChromecast",
-    "closet_ir": "aioesphomeapi",
-    "ha_client": "aiohttp",
-    "heos": "pyheos",
-    "lg_webos": "aiowebostv",
-    "panasonic_bluray": "panacotta",
+    "android_tv": ("androidtvremote2",),
+    "cast_status": ("PyChromecast",),
+    "closet_ir": ("aioesphomeapi",),
+    "ha_client": ("aiohttp",),
+    "heos": ("pyheos",),
+    "lg_webos": ("aiowebostv", "aiohttp"),
+    "panasonic_bluray": ("panacotta",),
 }
 
 
@@ -57,16 +63,8 @@ def manifests(pins):
     def requirements(*packages):
         return "".join(f"{name}=={py[name]}\n" for name in packages)
 
-    for module, package in CLIENTS.items():
-        yield f"modules/{module}/requirements.txt", requirements(package)
-    yield (
-        "desktop/room_pc/requirements.txt",
-        (
-            "-r ../../modules/lg_webos/requirements.txt\n"
-            "-r ../../modules/android_tv/requirements.txt\n"
-            "-r ../../modules/ha_client/requirements.txt\n" + requirements("zeroconf")
-        ),
-    )
+    for module, packages in CLIENTS.items():
+        yield f"modules/{module}/requirements.txt", requirements(*packages)
     yield (
         "third_party/python/board.txt",
         requirements("esp-bmgr-assist", "fonttools", "esptool", "cryptography"),

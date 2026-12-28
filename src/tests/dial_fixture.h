@@ -9,6 +9,10 @@ public:
     explicit Dial(puck::OutputLog output = {}, sim::MockPlayer::Clock clock = sim::MockPlayer::Clock::fixed,
                   puck::DisplayStore* storage = nullptr, sim::DemoDial::DraftOutput exportDraft = nullptr);
     void command(const char* line);
+    void enableNetworkInfo() {
+        model.face.network.emplace();
+        model.face.syncSettings();
+    }
     const puck::Face& state() const { return model.face; }
     const av::Decision& decision() const { return model.worker.status(); }
     bool pending() const {

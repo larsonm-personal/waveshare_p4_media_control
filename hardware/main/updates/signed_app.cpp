@@ -18,7 +18,7 @@ __attribute__((section(".rodata_custom_desc"), used, aligned(4)))
 const Release release{magic,
                       1,
                       sizeof(Release),
-                      2,
+                      3,
                       1,
                       1,
                       0,

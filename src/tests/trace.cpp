@@ -22,6 +22,9 @@ int main(int argc, char** argv) {
     dial_test::Dial dial(OutputLog([&](const std::string& line) { lines.push_back(line); }),
                          useElapsed ? sim::MockPlayer::Clock::elapsed : sim::MockPlayer::Clock::fixed,
                          mode == "--board" ? &storage : nullptr, mode == "--board" ? acceptDraft : nullptr);
+    // Match the station page and Settings scrollbar in the board build.
+    if (mode == "--board")
+        dial.enableNetworkInfo();
     const auto& f = dial.state();
     std::ofstream frames;
     if (argc >= 2) {

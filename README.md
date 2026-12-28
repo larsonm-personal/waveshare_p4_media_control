@@ -1,24 +1,35 @@
 # Waveshare P4 media puck
 
-**[Media Puck with live equipment](desktop/room_pc/README.md)** boots the ESP32-P4 firmware in ESP-EMU. Use the **Media Puck** shortcut or `.\run.ps1 -Firmware -LiveRoom` to control real equipment. The local panel and LAN Webmin share one running puck. The host provides the network adapters and persistent `pc_usb` files.
+**The puck runs the room.** The Waveshare board and ESP-EMU use the same P4 controller for the dial, HTTPS Webmin, discovery, pairing, settings, scenes and equipment protocols. A physical puck needs no desktop software. Real-board commissioning is still unverified.
 
-Open **Settings > Pair equipment** on the dial, or choose **Pair equipment** in Webmin. The running puck can find and pair a Denon or LG TV. Shield codes and Home Assistant tokens go in the matching form on the same page. Choose **Scan for devices** to search all four groups at once. [Connect Home Assistant](desktop/room_pc/README.md#connect-home-assistant) covers authorization and switch selection.
+**Use live equipment.** Open **Media Puck** or run `.\run.ps1`. Follow the [first-run guide](docs/live-room.md) to open the local display, reveal the generated password and sign in. This is a fresh device. Previous prototype passwords and equipment links are not imported.
 
-The standalone `.\run.ps1 -Firmware` starts an offline room with simulated devices. The native desktop app also provides a [read-only room viewer](#follow-the-denon-input-automatically) and separate diagnostic tools.
+**Pair equipment** in Webmin can look for a Denon, LG, Shield and Home Assistant on the configured Wi-Fi. Confirm the intended address and follow each prompt. The dial also supports discovery. Use the phone for text entry.
+
+**Test without controlling anything.** `.\desktop\firmware\build.ps1 -LiveRoom -Check` boots the live image with [loopback peers](tests/standalone). These tests never use your saved flash. See the [firmware architecture](docs/design.md#standalone-room-control).
+
+`.\run.ps1 -Firmware` starts the separate offline exercise with simulated equipment. The native desktop app has a [read-only room viewer](#follow-the-denon-input-automatically) and development tools.
 
 [Backlog](docs/backlog.md) | [Completed work and review findings](docs/done.md) | [Source layout](docs/design.md#module-boundaries) | [Design and device survey](docs/design.md) | [Embedding the LVGL dial](src/README.md) | [Desktop source guide](desktop/README.md)
 
-**[Factory configuration](src/defaults/README.md)** lives in the repository. [Room](src/defaults/room.json) sets startup and timing, [Scenes](src/defaults/scenes.json) defines the equipment targets, [Pages](src/defaults/pages/) assigns buttons and tap regions, and [Display](src/defaults/display.json) sets the theme and display preferences. Both the Windows app and the P4 demo build from these files.
+**[Factory configuration](src/defaults/README.md)** lives in the repository. [Room](src/defaults/room.json) sets startup and timing, [Scenes](src/defaults/scenes.json) defines the equipment targets, [Pages](src/defaults/pages/) assigns buttons and tap regions, and [Display](src/defaults/display.json) sets the theme and display preferences. The live puck, offline P4 exercises and native preview all build from these files.
 
 <img src="docs/screenshots/players/playing.png" width="48%" alt="Simulated Shield playback"> <img src="docs/screenshots/scenes/scenes.png" width="48%" alt="Simulated scene picker">
 
 ## Run the Waveshare firmware on Windows
 
-```powershell
-.\run.ps1 -Firmware
-```
+| Command | What opens |
+| --- | --- |
+| `.\run.ps1` | [Live puck](docs/live-room.md) with persistent flash, real Wi-Fi access and HTTPS Webmin |
+| `.\run.ps1 -Firmware` | [Offline room](desktop/firmware/README.md#offline-room) with simulated equipment |
+| `.\run.ps1 -Firmware -Ota` | [Update tests](docs/firmware-updates.md) on disposable flash |
+| `.\run.ps1 -NativeDemo` | Native Windows preview for UI development |
 
-This opens the [offline board simulator](desktop/firmware/README.md) in your browser. It boots the same `media_puck.bin` built for the knob. Click the screen, drag Settings or turn the rim. The firmware reads a simulated touch chip and two knob pins. Its 466 x 466 panel output supplies every display pixel.
+For the live puck, open the [local display](http://127.0.0.1:18442/). Choose **Settings > Network info** to reveal the password, then **Open Webmin** to sign in.
+
+## Try the offline room
+
+The [offline board simulator](desktop/firmware/README.md) boots the P4 demo image in your browser. Click the screen, drag Settings or turn the rim. The firmware reads a simulated touch chip and two knob pins. Its 466 x 466 panel output supplies every display pixel.
 
 The [room readings](desktop/firmware/README.md#change-the-simulated-room) above the log show what the firmware has observed. Watch **Equipment** for simulated commands, [Boots](desktop/firmware/README.md#boot-history) for reset causes and firmware versions, and **Serial** for driver logs. The playback counter, equipment timestamps and screen timeout use the P4 clock. Tap the center to pause the movie. Use **Pause** on the board monitor to freeze the entire puck, then **+125 ms** to step it.
 
@@ -34,7 +45,7 @@ To compare two setups for the same player, try [Late night and Cinema](desktop/f
 
 With the factory settings the screen goes dark after a minute. Tap once to wake without sending a command. Turn the knob on a dark Home screen to see a fresh receiver reading followed by one volume adjustment.
 
-Open an existing `build\Media-puck-board.html` directly in Edge or Chrome. The first build needs the [board tools](desktop/firmware/README.md#build-and-check). Rebuild with `.\desktop\firmware\build.ps1` after changing code or defaults. The normal `.\run.ps1` still runs the native Windows app with its extra test controls and local settings.
+Open an existing `build\Media-puck-board.html` directly in Edge or Chrome. The first build needs the [board tools](desktop/firmware/README.md#build-and-check). Rebuild with `.\desktop\firmware\build.ps1` after changing code or defaults. Use `.\run.ps1 -NativeDemo` to run the native Windows fixture with extra test controls and local settings.
 
 ### Try a read-only Denon on the virtual board
 
@@ -72,7 +83,7 @@ To [rehearse Home Assistant enrollment](desktop/firmware/README.md#enroll-home-a
 
 To change a scene, choose [LAN admin > Sign in > Edit scenes](desktop/firmware/README.md#edit-scenes-in-webmin). Rename **Shield** to **Cinema**, adjust compression and choose **Preview draft** to see the new tile. **Before setup** and **After routing** let you add, replace or remove ordered switch groups independently on each tile. **Review on puck > Apply** saves the list. After restart, the USB drive shows the same settings in `scenes.jsonc`.
 
-For the login trial, select **LAN admin > Type a test password**. Try a wrong answer, then use the public test password `offline-trial-only`. **Network test > Change Wi-Fi** closes access. The [private webmin configuration](modules/local_admin/README.md#private-settings) stores a Wi-Fi name and salted password hash separately from wheel settings. The simulator never reads that file.
+For the login trial, select **LAN admin > Type a test password**. Try a wrong answer, then use the public test password `TEST2-TRJAL-ABCD3-45678`. **Network test > Change Wi-Fi** closes access. The [live room](docs/live-room.md#find-webmin-and-identify-the-build) uses a random password generated on the puck. This test account works only in the offline rehearsal.
 
 For the factory board, [rehearse signing and serial recovery](hardware/release/README.md) with disposable keys. This builds a separate board profile with unlinked equipment and boots the contents of the serial package in ESP-EMU.
 
@@ -160,7 +171,7 @@ Launch `puck.exe` with the example configuration. Choose **Scenes > Roku**. Watc
 
 ## Rehearse a sequence without equipment
 
-To compare [named goals and their readbacks](docs/json-controls.md#scene-properties) without running a sequence, try `.\build\Release\puck_plan.exe --goals shield shield disc`. Add `--config .\pc_usb` to read the public settings files, including `pages/`. The preview uses simulated readings and leaves the files and equipment alone. The [conditional Blu-ray example](docs/json-controls.md#conditional-compression) picks a compression level from a fresh Denon codec reading and shows how to test both branches offline.
+To compare [named goals and their readbacks](docs/json-controls.md#scene-properties) without running a sequence, try `.\build\Release\puck_plan.exe --goals shield shield disc`. Add `--config X:/` to read a mounted settings volume or exported copy, including `pages/`. The preview uses simulated readings and leaves the files and equipment alone. The [conditional Blu-ray example](docs/json-controls.md#conditional-compression) picks a compression level from a fresh Denon codec reading and shows how to test both branches offline.
 
 Run `.\build\Release\puck_plan.exe` from the repo root, or use these examples in the extracted Windows folder.
 
@@ -345,13 +356,13 @@ Press **Space** to pause or resume. Turn the rim, use the wheel or press **Left 
 
 ### Record a receiver check
 
-In the PC room, [record the next minute of active Denon readings from Webmin](desktop/room_pc/README.md#record-receiver-readings). Download the offline P4 review or save a `.local.jsonl` file for the viewer.
+In [Webmin](docs/live-room.md#check-denon-audio-settings), record a minute of status readings and optionally compare HEOS playback. Review the timeline in the browser or download a JSONL file. Neither option records sound.
 
 For a standalone recording, use the [direct viewer configuration](#observe-the-denon-directly) above. With the receiver in a known state, run `.\puck.exe --denon-record .\receiver.local.jsonl` in the Windows bundle. Use `.\build\Release\puck.exe` in the checkout. Choose a new filename each time. The app issues the same read-only queries as `--denon`. Close the window to finish, then run `.\puck.exe --denon-replay .\receiver.local.jsonl` to review the session.
 
 Each line contains the relative completion time, read duration and parsed main-zone result or an unavailable flag. Diagnostic replies can add the signal, HDMI formats and audio settings. Unknown input names become stable labels such as `Input 1` within that session. The file excludes the host, raw XML, credentials, free-form errors and other zones. Receiver-supplied format and mode strings, factory input names, mute and volume remain visible. Review before sharing and use the Git-ignored `*.local.jsonl` suffix for private recordings. The normal viewer creates no recording.
 
-To compare the dial with the receiver's INFO screen, [review the recording on the emulated P4](desktop/room_pc/README.md#review-denon-readings-on-the-emulated-p4). The offline HTML shows the actual simulated panel at each reading and lets you save timestamped notes.
+Compare the timeline with the receiver's INFO screen. The dial and the offline tools share the [trace format](adapters/denon/trace.h).
 
 ## Rehearse a single half-step
 
@@ -428,7 +439,7 @@ The [Android TV observer](modules/android_tv/README.md) talks to one Shield over
 .\android_tv\.venv\Scripts\python.exe -B -m android_tv.cli watch
 ```
 
-The observer shares its [client](modules/android_tv/README.md#using-the-client-in-another-program) with the room. Its saved pairing is separate from the [puck profile](desktop/room_pc/README.md#connect-the-room). It reports model, manufacturer, power and foreground app. It sends no key or media commands. A foreground app can be idle, paused or playing. The simulator's playback state stays separate. The module has been tested with synthetic reports. Pairing and app behavior on the installed Shield remain open.
+The observer shares its [client](modules/android_tv/README.md#using-the-client-in-another-program) with the room. Its saved pairing is separate from the [puck profile](docs/live-room.md#connect-the-room). It reports model, manufacturer, power and foreground app. It sends no key or media commands. A foreground app can be idle, paused or playing. The simulator's playback state stays separate. The module has been tested with synthetic reports. Pairing and app behavior on the installed Shield remain open.
 
 ### Try the Shield remote
 
@@ -608,7 +619,7 @@ The demo starts during a Shield session. Try **Scenes > All off**, wait for stan
 | [tests](tests/) | Cross-module tests and board fixtures. Unit tests live under each component's own `tests/` folder. |
 | [third_party](third_party/README.md) | Dependency versions, acquisition, build integration and interpreter selection |
 
-Start with [the shared UI](src/ui/) for a page change, [the public parser](modules/room_config/scene_config.cpp) for a settings change or [the live host](desktop/room_pc/README.md#code-layout) for device and browser integration.
+Start with [the shared UI](src/ui/) for a page change, [the public parser](modules/room_config/scene_config.cpp) for a settings change or [the firmware controller](docs/live-room.md#code-layout) for device and browser integration.
 
 [Third-party dependencies](third_party/README.md) lists the libraries and setup commands. Edit [the pins](third_party/versions.json) in one place. Run `python third_party/deps.py updates` for a read-only upstream comparison or `python third_party/deps.py check` for an offline consistency check.
 
@@ -639,7 +650,7 @@ Use Windows x64, Visual Studio 2022 with Desktop development with C++, CMake 3.2
 ```powershell
 Set-Location C:\local\waveshare_p4_media_control
 .\run.ps1 -Test
-.\run.ps1
+.\run.ps1 -NativeDemo
 ```
 
 The script looks for CMake on PATH, in Visual Studio and in the local vcpkg tool cache. Close the simulator before relinking. With Python 3 available, CTest also runs a loopback-only mock HA server and checks the compiled HTTP client. The optional LG, Android TV, Cast, HEOS and Panasonic tests run when CMake finds their individual Python environments. Pass `--capture` to `puck_tests` to save PPM snapshots. No ESP-IDF setup is required for the desktop target.
@@ -840,7 +851,7 @@ For separate Play and Pause buttons and a direct link to Shield, try these bindi
 
 In `pages.scenes`, [choose a scene by ID or position](modules/page_config/README.md#scene-picker) for each tile. You can also swap Home and Settings or remove the All off button. Change the order and length of `pages.settings.rows` to choose which settings appear. The app adds Switches, IR remotes, Save display and Restore defaults when available. See the [page format and action list](modules/page_config/README.md) for allowed positions and examples.
 
-Run `.\build\Release\puck.exe --config .\docs\examples\shield-keypad.json` or [try the same example on the emulated P4](desktop/firmware/README.md#try-the-player-keypad). Tap **Player keypad** at the top. Use `pages.keypad` to move the four corner buttons or hide one. The `"player keypad"` shortcut opens only for supported players. Back and Home go to the player. **Done** returns to the dial. In the live room and Webmin, [Use PC keys](desktop/room_pc/README.md#use-the-dial) lets you navigate straight from Home.
+Run `.\build\Release\puck.exe --config .\docs\examples\shield-keypad.json` or [try the same example on the emulated P4](desktop/firmware/README.md#try-the-player-keypad). Tap **Player keypad** at the top. Use `pages.keypad` to move the four corner buttons or hide one. The `"player keypad"` shortcut opens only for supported players. Back and Home go to the player. **Done** returns to the dial. In the live room and Webmin, [Use PC keys](docs/live-room.md#use-the-dial) lets you navigate straight from Home.
 
 The Home ring accepts [Denon Dynamic Compression buttons](modules/page_config/README.md#equipment-buttons). Assign fixed levels in `pages/home.jsonc` or the offline simulator's **Edit buttons** form. On the live PC puck a tap can change the paired receiver. A disabled button shows the reason. The dial checks the level before retrying and leaves the saved scene alone.
 
@@ -848,7 +859,7 @@ Home ring positions also accept an [IR button object](modules/page_config/README
 
 Older files with `display.player_buttons` still work. Remove that legacy group when adding `pages`. Only in that older group, `play` preserves the historical shortcut to Scenes.
 
-In the [live room](desktop/room_pc/README.md#use-the-dial), open **Denon receiver > Volume limit** after checking the level on the receiver. The form and `pc_usb/room.jsonc` use the same `volume_ceiling_db` setting. The default `null` keeps volume and mute disabled. A limit from -79.5 to 0 in half-dB steps enables both controls.
+In the [live room](docs/live-room.md#use-the-dial), open **Denon receiver > Volume limit** after checking the level on the receiver. The form and `room.jsonc` use the same `volume_ceiling_db` setting. The default `null` keeps volume and mute disabled. A limit from -79.5 to 0 in half-dB steps enables both controls.
 
 `demo.volume.min_db` and `demo.volume.max_db` bound the simulated room in 0.5 dB increments. They default to -80 and 0 dB. Choose a range within those limits with the minimum below the maximum. The room starts at -32 dB or the nearest allowed level. The meter spans the selected range. These settings have no effect on a physical receiver or the separate `--denon-demo` mode.
 
@@ -880,7 +891,7 @@ Use `candidate.local.json` from [Local configuration](#local-configuration) or m
 | `.\puck_config.exe restore --save` | Undo the last save or reset. Keep the recovery copy. |
 | `.\puck_config.exe export` | Print version 4 JSON with public switch definitions, scene IDs, labels and catalog references. Local Home Assistant assignments stay private. Embedded IR buttons become `none` to keep private recordings out of the export. Custom input names become numbered aliases. |
 
-**Volume permissions stay local.** The offline tool writes `volume_ceiling_db` as `null` in exports and recovery copies. Applying a layout or restoring a backup preserves the current valid wheel's limit, even if an older file carries a higher value. Factory reset and recovery without a valid wheel leave volume control disabled. These commands operate on `config.local.json`. They leave the [running room's USB files](desktop/room_pc/README.md#use-the-dial) alone.
+**Volume permissions stay local.** The offline tool writes `volume_ceiling_db` as `null` in exports and recovery copies. Applying a layout or restoring a backup preserves the current valid wheel's limit, even if an older file carries a higher value. Factory reset and recovery without a valid wheel leave volume control disabled. These commands operate on `config.local.json`. They leave the [running room's USB files](docs/live-room.md#use-the-dial) alone.
 
 To upgrade a version 1, 2 or 3 file in place, preview `.\puck_config.exe apply config.local.json` and repeat with `--save`. A connection-only local file can receive scenes without losing its connection details. In that case there are no previous scenes to back up.
 

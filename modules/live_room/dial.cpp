@@ -14,15 +14,28 @@ using Json = nlohmann::json;
 
 void Dial::applyKey(Key key) {
     auto& result = pending;
-    if (key == Key::fullRemote || handsetSlot(key) < handsetKeys.size()) {
-        if (face.homeAction(key) != Key::none) {
-            panel.open(key);
-            face.overlay = &panel;
-        }
+    if (face.view == View::settings && key == Key::restoreDefaults) {
+        face.restore = Restore::confirm;
         return;
     }
-    if (face.displayKey(key))
+    if (face.restore == Restore::confirm) {
+        if (key == Key::confirmDefaults)
+            result["restore"] = true;
+        if (key == Key::confirmDefaults || key == Key::cancelDefaults)
+            face.restore = Restore::ready;
         return;
+    }
+    if (key == Key::fullRemote || handsetSlot(key) < handsetKeys.size() ||
+        (key == Key::pageBack && face.overlay)) {
+        if (face.homeAction(key) != Key::none)
+            panel.request(key);
+        return;
+    }
+    if (face.displayKey(key)) {
+        if (face.overlay)
+            panel.close(face);
+        return;
+    }
     auto sendToPlayer = [&](const char* command) {
         playerKey = key;
         result["action"] = {{"device", route.device}, {"key", command}, {"routed", true}};
@@ -84,7 +97,7 @@ void Dial::show() {
 }
 
 void Dial::press(Key key) {
-    // Physical input can arrive before the next UART exchange supplies its timestamp.
+    // Physical input can arrive before the next timer tick.
     if (key == Key::pairEquipment || face.view == View::pairing)
         pairing.press(face, key, pending);
     else if (face.choiceList() || key == Key::shortcuts || equipmentSlot(key) < equipmentKeys.size() ||
@@ -95,15 +108,17 @@ void Dial::press(Key key) {
 }
 
 void Dial::turn(int steps) {
-    if (panel.active()) {
+    if (face.overlay) {
         panel.turn(steps);
         return;
     }
-    if (face.view == View::network)
+    if (face.view == View::network || face.restore == Restore::confirm)
         return;
     if (face.scrolling()) {
         face.list.turnSettings(steps);
     } else if (steps) {
+        if (pending.contains("action") && pending.at("action").at("key") == "turn")
+            steps += pending.at("action").at("steps").get<int>();
         pending["action"] = {{"device", "denon"}, {"key", "turn"}, {"steps", steps}};
     }
 }
@@ -343,12 +358,17 @@ Json Dial::editPages(const Json& wheel, const Json& request) {
     }
 }
 
-Json Dial::exchange(const Json& data) {
-    if (data.contains("editor"))
-        return {{"editor", editPages(data.at("wheel"), data.at("editor"))}};
+Json Dial::advance(const Json& data, bool deferLevel) {
+    if (data.contains("page") || data.contains("wheel"))
+        panel.close(face);
     if (data.contains("wheel")) {
         config = sim::parseWheel(data.at("wheel"));
+        profiles.clear();
         remotes = data.at("wheel").value("remotes", Json::object());
+        // Parse installed button maps once during setup. Keep SVG loading
+        // lazy, and keep decompression off the first Webmin key press.
+        for (const auto& entry : remotes.items())
+            profileFor(entry.key());
         loadIrKeypads(data.at("wheel"));
         panel.configure(remotes, config.policy.remoteMinButtonPx, config.pages.bindings);
         handsetKey.clear();
@@ -377,7 +397,7 @@ Json Dial::exchange(const Json& data) {
             face, config, config.pages.shortcuts,
             [this](const auto& shortcuts) {
                 pending["shortcuts"] = page_config::writeShortcuts(shortcuts);
-                return true; // The host validates the record, or reloads the last saved wheel.
+                return true; // The controller saves the validated wheel outside LVGL.
             },
             true, [this] { return handsetMenu(); });
     }
@@ -388,13 +408,16 @@ Json Dial::exchange(const Json& data) {
     keyboard.tick(face, data.value("now", Millis{}));
     if (data.contains("guide"))
         keyboard.guide(face, data.at("guide").get<bool>());
+    if (data.value("restore_failed", false))
+        face.restore = Restore::failed;
     if (data.contains("page")) {
-        panel.close();
+        face.restore = Restore::ready;
         keyboard.close(face);
         pairing.close(face, pending);
         face.closeChoices();
         const auto page = data.at("page").get<std::string>();
         face.openPage(page == "favorites"  ? View::favorites
+                      : page == "network"  ? View::network
                       : page == "settings" ? View::settings
                       : page == "scenes"   ? View::scenes
                       : page == "keypad"   ? View::keypad
@@ -409,7 +432,6 @@ Json Dial::exchange(const Json& data) {
     }
     if (panel.viewing() && data.contains("readings"))
         panel.feedback("");
-    face.overlay = panel.active() ? &panel : nullptr;
     face.notice.clear();
     face.detail.clear();
     face.warning = false;
@@ -448,16 +470,33 @@ Json Dial::exchange(const Json& data) {
 
     if (const auto tap = panel.takePress(data))
         compression = selectKey(*tap, tap->at("handset").get<std::string>(), &panel.profile());
-    face.overlay = panel.active() ? &panel : nullptr;
+    // A fresh gesture may arrive during the previous guard or readback.
+    // Keep relative input until the dial can use a confirmed starting level.
+    Json gesture;
+    if (deferLevel && pending.contains("action")) {
+        auto& action = pending.at("action");
+        if (action.at("device") == "denon" && (action.at("key") == "turn" || action.at("key") == "mute")) {
+            gesture = std::move(action);
+            pending.erase("action");
+        }
+    }
     equipment(data, compression);
-    panel.updateView(data);
+    panel.updateView(face, data);
     show();
     auto result = std::exchange(pending, Json::object());
+    if (!gesture.is_null() && !result.contains("stop_turns") && face.onRing())
+        pending["action"] = std::move(gesture);
     const auto display = sim::displaySettings(face.settings);
     if (display != sim::displaySettings(config.policy)) {
         result["display"] = display;
         config.policy = face.settings;
     }
+    return result;
+}
+
+Json Dial::exchange(const Json& data, bool deferLevel) {
+    widget.acknowledgeInput();
+    auto result = advance(data, deferLevel);
     result["follow"] = face.pages.followPlayer;
     if (castReady())
         result["cast_ready"] = true;
@@ -480,11 +519,11 @@ Json Dial::exchange(const Json& data) {
                      : face.view == View::scenes    ? "scenes"
                      : face.view == View::keypad    ? "keypad"
                                                     : "home";
-    // The host includes this position in its input version, even between rows.
+    // Include this position in the input version, even between rows.
     result["row"] = double(face.list.position()) / ListWindow::rowHeight;
     if (face.choiceList())
         result["revision"] = face.listRevision;
-    if (panel.active())
+    if (face.overlay)
         panel.describe(result);
     result["commands"] = Json::parse(lastCommands);
     return result;

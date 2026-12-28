@@ -1,3 +1,4 @@
+#include "storage/layout.h"
 #include "console.h"
 #include "browser.h"
 #include "usb/drive.h"
@@ -25,7 +26,7 @@ bool selectHostFile(const char* line) {
 }
 
 Screen sendFile() {
-    if (!pc.size || pc.size > 4 * 1024 * 1024) {
+    if (!pc.size || pc.size > puck::flash::slot) {
         job.fail("Invalid size");
         return Screen::failed;
     }

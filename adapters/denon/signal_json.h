@@ -4,7 +4,7 @@
 #include <nlohmann/json.hpp>
 
 namespace sim {
-// The PC room and native recorder keep input formats distinct from the
+// The dial and recorder keep input formats distinct from the
 // listening mode. Missing processing options remain unavailable.
 inline nlohmann::json signalFields(const denon::Signal& s) {
     nlohmann::json fields{{"codec", s.codec},      {"rate", s.sampleRate},   {"hdmi_in", s.hdmiIn},
@@ -32,7 +32,7 @@ std::optional<T> signalSetting(const nlohmann::json& fields, const char* field, 
     return std::get<T>(*command);
 }
 
-// Live UART input and saved recordings use the same public fields.
+// Live readings and saved recordings use the same public fields.
 inline denon::Signal readSignalFields(const nlohmann::json& fields) {
     denon::Signal signal;
     signal.codec = fields.value("codec", "");
@@ -51,7 +51,7 @@ inline denon::Signal readSignalFields(const nlohmann::json& fields) {
     return signal;
 }
 
-// Only public observations cross UART. Missing diagnostics must stay missing.
+// Only public observations reach the display. Missing diagnostics must stay missing.
 inline std::optional<denon::Reading> readDenon(const nlohmann::json& devices) {
     if (!devices.contains("denon"))
         return {};

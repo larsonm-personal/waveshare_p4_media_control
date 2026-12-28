@@ -117,6 +117,8 @@ The application initializes networking and the default event loop. Give a worker
 
 `read()` combines the two calls. An empty result means the current observation is unavailable. Discard stale values and let the caller schedule the next poll. A missing diagnostic endpoint can still yield a refreshed zone with an empty `signal`. Changing input or listening mode during diagnostics also clears the signal. Standby skips diagnostics. The client checks the receiver model on first use and after a failed zone read. Call `reset()` on wake or a network change. `EspReader` exposes reads only.
 
+The [stream reader](src/esp_idf.cpp) handles the AVR-X3900H's HTTP/1.0 identity response. The receiver ends the XML by closing the connection. A response with a declared length or chunk framing still has to finish in full. The [external test](../../tests/standalone/check_receiver.mjs) exercises both cases through the emulated P4's TCP/IP stack.
+
 ### Guarded commands on ESP-IDF
 
 For a worker that also controls the receiver, construct `denon::EspReceiver` with the same arguments. Call `sendIfUnchanged(command, expectedZone, deadline)` with the observed starting zone and an absolute `std::chrono::steady_clock` deadline. It checks the deadline before polling and again just before dispatch. It rechecks the receiver model and compares the active input, listening mode, volume and mute with the starting zone using the same rules as Windows. A second remote can still intervene between the final read and the command.
@@ -163,7 +165,7 @@ python -B -m tools.denon_info denon.example.jsonl --check 6 "codec=Dolby Digital
 
 These six fields match. Adding `| hdr_in=HDR10` at reading 9 gives **unavailable**. Changing the reported range at reading 6 to `hdr_out=HDR10` in the comparison gives **different**. Either result exits with code 1. The report shows the two values, elapsed time, read duration and receiver state. Standby, expired and failed reads retain no signal fields.
 
-For a [recorded session](../../desktop/room_pc/README.md#record-receiver-readings), keep the JSONL and the browser review from the same capture. In **INFO screen notes**, enter observations like `INFO muted=off | db=-46.5 | channels=FL,FR | rate=48 kHz`. Choose **Save notes** and compare them locally.
+For a [recorded session](../../docs/live-room.md#check-denon-audio-settings), keep the JSONL and the browser review from the same capture. In **INFO screen notes**, enter observations like `INFO muted=off | db=-46.5 | channels=FL,FR | rate=48 kHz`. Choose **Save notes** and compare them locally.
 
 ```powershell
 python -B -m tools.denon_info receiver.local.jsonl --notes denon-notes.local.json
@@ -183,7 +185,7 @@ Compare the physical input label with the private alias mapping separately. The 
 
 ## What has been verified
 
-An AVR-X3900H answered model, input, main-zone and combined diagnostic queries in standby. Its reply included all 20 input positions, none active. Compare active signals with [INFO](https://manuals.denon.com/AVRx3900H/na/en/GFNFSYcsmwwkkn.php) using the [read-only report](../../desktop/room_pc/README.md#check-denon-audio-settings).
+An AVR-X3900H answered model, input, main-zone and combined diagnostic queries in standby. Its reply included all 20 input positions, none active. Compare active signals with [INFO](https://manuals.denon.com/AVRx3900H/na/en/GFNFSYcsmwwkkn.php) using the [read-only report](../../docs/live-room.md#check-denon-audio-settings).
 
 Its `Deviceinfo.xml` advertised these main-zone option numbers. They agree with the parser for `dyncomp`, `loudness`, `dynamicvol` and `dynamiceq`.
 
@@ -194,6 +196,6 @@ Its `Deviceinfo.xml` advertised these main-zone option numbers. They agree with 
 | Audyssey Dynamic Volume | Off, Light, Medium, Heavy |
 | Audyssey Dynamic EQ | Off, On |
 
-The offline tests check request encoding and readback against a simulated receiver. Actual writes, per-input availability and decoder names still need a [comparison with the receiver menu](../../desktop/room_pc/README.md#check-denon-audio-settings) during use.
+The offline tests check request encoding and readback against a simulated receiver. Actual writes, per-input availability and decoder names still need a [comparison with the receiver menu](../../docs/live-room.md#check-denon-audio-settings) during use.
 
 Protocol references include the [Denon command tables](https://assets.denon.com/documentmaster/de/ip_protocol_avr-xx100.pdf), the [denonavr HTTP constants](https://github.com/ol-iver/denonavr/blob/main/denonavr/const.py) and [XML requests](https://github.com/ol-iver/denonavr/blob/main/denonavr/appcommand.py).

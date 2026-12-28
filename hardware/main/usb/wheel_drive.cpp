@@ -53,7 +53,7 @@ bool publishWheel(Progress& status, wl_handle_t drive) {
         // A full drive or a conflicting handset folder must not prevent USB
         // access to the user's files or the recovery tools.
         if (!publishHandsets(drive))
-            std::printf("USB handset templates incomplete\n");
+            std::printf("USB handset files incomplete\n");
         edits.sources = fingerprintHandsets(drive, edits.wheel->handsets());
         return true;
     } catch (const std::exception&) {

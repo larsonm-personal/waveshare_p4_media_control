@@ -257,10 +257,12 @@ For an IR tap, look up `ir_pack::findHome(puck::irSlot(key))`. Its `button` poin
 
 From the checkout root, compare an existing export against the [current manual trials](../../tools/ir_verify.py). Use the original trial numbers. The check reads the journal and library again, so a later failure or changed waveform can invalidate a previously exported file.
 
+For a pictured handset, [preview the button assignments](../image_remote/README.md#check-ir-candidates-and-prepare-assignments) before checking the export. Replace `X:/` below with the mounted volume or a private export of the puck files.
+
 ```powershell
 python -B -m tools.ir_verify 2 5 --header buttons.local.h
 python -B -m tools.ir_verify 2 5 --home-assistant modules/closet_ir/closet.local.json
-python -B -m tools.ir_verify 2 5 --home-assistant modules/closet_ir/closet.local.json --room pc_usb/room.jsonc --profiles pc_usb/remotes --emitter infrared.closet
+python -B -m tools.ir_verify 2 5 --home-assistant modules/closet_ir/closet.local.json --room X:/room.jsonc --profiles X:/remotes --emitter infrared.closet
 ```
 
 For a header use the original order and the same `--layout` and `--archive` options, if any. The verifier rebuilds the expected header in memory, including source, revision, warnings, aliases and Home positions. The entire file must match. For the [Home Assistant export](home_assistant/README.md) it checks every device, command, carrier and timing against the selected trials from one node. JSON order and spacing can differ. The file contains no trial or physical emitter identity.

@@ -1,3 +1,4 @@
+import { flashLayout } from "../../emulator/recovery.mjs";
 // Enroll from the shared drive before LAN admin has ever been opened.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -33,7 +34,7 @@ const sample = readFileSync(
 const form = readFileSync(
     new URL("../../../../modules/ha_enrollment/home_assistant_token_entry.template.json", import.meta.url),
 );
-const drive = () => Buffer.from(chip.flash_state().subarray(0x820000, 0x1020000));
+const drive = () => Buffer.from(chip.flash_state().subarray(flashLayout.drive, flashLayout.remotes));
 const values = (text) => JSON.parse(text.replace(/^\/\/.*$/gm, ""));
 const pair = { [live]: sample, [secret]: entry };
 const empty = { origin: "", switches: { sub_a: { entity_id: "" }, sub_b: { entity_id: "" } } };

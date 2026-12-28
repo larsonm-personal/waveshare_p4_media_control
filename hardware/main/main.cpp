@@ -1,23 +1,11 @@
 #ifdef PUCK_LIVE_ROOM
-#include "live_transport.h"
+#include "room/app.h"
 #elif defined(PUCK_DENON_LOOPBACK)
 #include "board_receiver.h"
 #elif defined(PUCK_DENON_STEP_DEMO)
 #include "step/board_step.h"
 #elif defined(PUCK_HID_DEMO)
 #include "board_hid.h"
-#elif defined(PUCK_BOARD_RELEASE)
-#include "board_idle.h"
-#include "updates/panel.h"
-#include "usb/link.h"
-#include "settings/account.h"
-
-// This factory profile has no provisioned Wi-Fi station.
-namespace maintenance::account {
-ha_enrollment::Enrollment session([](const std::string&, const char*) -> ha_enrollment::Discovery {
-    return {"Wi-Fi not connected", {}};
-});
-} // namespace maintenance::account
 #else
 #include "board_room.h"
 #include "storage/display_nvs.h"
@@ -26,13 +14,12 @@ ha_enrollment::Enrollment session([](const std::string&, const char*) -> ha_enro
 #include "trial.h"
 #include "equipment/room_memory.h"
 #include "storage/wheel_store.h"
-#endif
-#if defined(PUCK_BOARD_RELEASE) || defined(PUCK_OTA_DEMO)
 #include "updates/signed_app.h"
 #endif
 #include <face.h>
 #include <knob_board.h>
 #include <knob_wireless.h>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_timer.h>
 #include "knob.h"
@@ -61,8 +48,6 @@ void mount(lv_display_t* display) {
     static trial::BoardStep source(nowMs());
 #elif defined(PUCK_HID_DEMO)
     static trial::BoardHid source(nowMs());
-#elif defined(PUCK_BOARD_RELEASE)
-    static IdleDial source(nowMs());
 #elif defined(PUCK_OTA_DEMO)
     static trial::WheelStore storage;
     auto settings = storage.boot();
@@ -72,20 +57,15 @@ void mount(lv_display_t* display) {
     static trial::DisplayNvs storage;
     static trial::BoardRoom source(nowMs(), storage, sim::factoryDial());
 #endif
-#ifdef PUCK_BOARD_RELEASE
-    static auto& dial = source;
-    static auto& storage = source.wheel();
-#else
     static auto& dial = source.dial;
 #ifdef PUCK_OTA_DEMO
     dial.keyboard.configure(dial.face, dial.defaults, dial.defaults.shortcuts,
                             [](const auto& shortcuts) { return storage.saveShortcuts(shortcuts); });
 #endif
-#endif
 #if !defined(PUCK_HID_DEMO) && !defined(PUCK_DENON_STEP_DEMO)
     dial.power.allowSleep = false; // Panel blanking only. CPU sleep needs verified hardware wake.
 #endif
-#if defined(PUCK_OTA_DEMO) || defined(PUCK_BOARD_RELEASE)
+#ifdef PUCK_OTA_DEMO
     dial.face.resetStockFiles = true;
     if (storage.restoreFailed())
         dial.face.restore = puck::Restore::failed;
@@ -105,10 +85,6 @@ void mount(lv_display_t* display) {
     });
 #if !defined(PUCK_HID_DEMO) && !defined(PUCK_DENON_STEP_DEMO)
     view.onSettingsScroll([](int pixels) {
-#ifdef PUCK_BOARD_RELEASE
-        if (signed_app::checking())
-            return;
-#endif
         if (!dial.power.accept(nowMs(), puck::Key::none))
             return;
         dial.face.list.scrollPixels(pixels);
@@ -120,7 +96,7 @@ void mount(lv_display_t* display) {
     dial.face.syncSettings();
 #endif
     view.show(dial.face);
-#if defined(PUCK_BOARD_RELEASE) || defined(PUCK_OTA_DEMO)
+#ifdef PUCK_OTA_DEMO
     signed_app::watchBoot(display, source.settingsOk());
 #endif
     static auto rotate = [](int steps) {
@@ -129,31 +105,11 @@ void mount(lv_display_t* display) {
     };
 #ifdef PUCK_OTA_DEMO
     ota_trial::start(display, dial, storage, view, rotate);
-#elif defined(PUCK_BOARD_RELEASE)
-    if (maintenance::link::enabled(firmware::Source::usb) ||
-        maintenance::link::enabled(firmware::Source::drive))
-        maintenance::panel::mount(display, storage, dial.face.settings.theme);
 #endif
     lv_timer_create(
         [](lv_timer_t*) {
             const int steps = knob::takeSteps();
-#ifdef PUCK_BOARD_RELEASE
-            if (knob::takePowerPress() && !maintenance::panel::active() &&
-                (maintenance::link::enabled(firmware::Source::usb) ||
-                 maintenance::link::enabled(firmware::Source::drive))) {
-                if (dial.power.screen == puck::Screen::dark) {
-                    dial.press(puck::Key::wake, nowMs());
-                    redraw(view);
-                } else {
-                    maintenance::panel::open();
-                }
-            }
-            if (maintenance::panel::active()) {
-                if (steps)
-                    maintenance::panel::turn(steps);
-                return;
-            }
-#elif defined(PUCK_OTA_DEMO)
+#ifdef PUCK_OTA_DEMO
             // Drain the edge even during setup. It must never confirm a dialog
             // or be replayed on the first local screen after an update.
             if (knob::takePowerPress() && !ota_trial::active()) {
@@ -192,10 +148,6 @@ void mount(lv_display_t* display) {
                 return;
             ota_trial::rememberRoom(dial);
 #else
-#ifdef PUCK_BOARD_RELEASE
-            if (maintenance::panel::active())
-                return;
-#endif
             bool changed = source.tick(nowMs());
 #ifdef PUCK_STATION_INFO
             if (maintenance::refreshNetwork(dial.face, nowMs()))
@@ -212,15 +164,13 @@ void mount(lv_display_t* display) {
 
 extern "C" void app_main() {
 #ifdef PUCK_LIVE_ROOM
-    ESP_LOGI(tag, "Live room. Waiting for equipment readings.");
+    ESP_LOGI(tag, "Starting live room.");
 #elif defined(PUCK_DENON_LOOPBACK)
     ESP_LOGI(tag, "Read-only Denon loopback. No radio or live equipment.");
 #elif defined(PUCK_DENON_STEP_DEMO)
     ESP_LOGI(tag, "One step on simulated Denon loopback. No radio or live equipment.");
 #elif defined(PUCK_HID_DEMO)
     ESP_LOGI(tag, "Simulated Bluetooth peers. No radio or live equipment.");
-#elif defined(PUCK_BOARD_RELEASE)
-    ESP_LOGI(tag, "Media puck. No equipment linked.");
 #else
     ESP_LOGI(tag, "Simulated room. No live equipment commands.");
 #endif
@@ -229,6 +179,11 @@ extern "C" void app_main() {
     auto* display = knob_board_display_start(nullptr);
     ESP_ERROR_CHECK(display ? ESP_OK : ESP_FAIL);
     knob::start();
+#if defined(PUCK_LIVE_ROOM) || defined(PUCK_OTA_DEMO)
+    // Leave internal RAM for FreeRTOS task stacks, network buffers and DMA.
+    // The many small allocations in the public page tree belong in PSRAM.
+    heap_caps_malloc_extmem_enable(0);
+#endif
 #ifdef PUCK_LIVE_ROOM
     ESP_ERROR_CHECK(knob_board_display_brightness_set(40));
     live_room::serve(display);

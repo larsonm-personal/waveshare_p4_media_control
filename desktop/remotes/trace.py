@@ -21,7 +21,9 @@ def photo_dimensions(data: bytes) -> tuple[int, int]:
 def drawing(width: int, height: int, buttons: list[dict]) -> bytes:
     """Make an editable SVG from the trace. The photograph stays with its owner."""
     root = ET.Element("svg", xmlns=SVG, width=str(width), height=str(height), viewBox=f"0 0 {width} {height}")
-    ET.SubElement(root, "rect", width=str(width), height=str(height), rx=str(width // 10), fill="#19222b")
+    ET.SubElement(
+        root, "rect", id="case", width=str(width), height=str(height), rx=str(width // 10), fill="#19222b"
+    )
     for key in buttons:
         points = key["polygon"]
         vertices = " ".join(f"{x},{y}" for x, y in points)
@@ -89,11 +91,13 @@ def trace(
     if labels.get("imageData") and base64.b64decode(labels["imageData"], validate=True) != data:
         raise ValueError("The traced image differs from the supplied PNG")
     originals = {}
+    protocols = {}
     if like:
         source = validate(checker, like.read_bytes())
         if source["device"] != device:
             raise ValueError("Choose a profile for the same device role")
         originals = {b["id"]: b for b in source["buttons"]}
+        protocols = {k: source[k] for k in ("ip", "ir") if k in source}
     buttons = [button(shape, originals, *size) for shape in labels["shapes"]]
     svg = drawing(*size, buttons)
     doc = {
@@ -109,6 +113,7 @@ def trace(
             "sha256": hashlib.sha256(svg).hexdigest(),
             "source": "Vector drawing from private Labelme outlines.",
         },
+        **protocols,
         "buttons": buttons,
     }
     body = json.dumps(doc, indent=2, ensure_ascii=True)

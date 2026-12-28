@@ -8,18 +8,20 @@
 int main(int argc, char* argv[]) {
     try {
         // Keep potentially private IR assignments off the command line.
-        if (argc == 3 && std::string_view(argv[1]) == "--bind") {
+        const std::string_view mode = argc > 1 ? argv[1] : "";
+        if (argc == 3 && (mode == "--bind" || mode == "--describe")) {
             std::string line;
             std::getline(std::cin, line);
             const auto choice = nlohmann::json::parse(line);
             image_remote::validateSelections({{argv[2], choice}});
             auto document = image_remote::readDocument(std::cin);
-            image_remote::bindSelection(document, argv[2], choice);
+            using image_remote::BindingView;
+            image_remote::bindSelection(document, argv[2], choice,
+                                        mode == "--describe" ? BindingView::Preview : BindingView::Install);
             std::cout << document.dump() << '\n';
             return 0;
         }
-        const auto document = image_remote::readDocument(std::cin);
-        const std::string_view mode = argc == 2 ? argv[1] : "";
+        auto document = image_remote::readDocument(std::cin);
         if (mode == "--room" || mode == "--ir") {
             sim::validateRemoteSettings(document);
             auto selections = document.value("remotes", nlohmann::json::object());
@@ -33,7 +35,10 @@ int main(int argc, char* argv[]) {
                 std::cout << selections.dump() << '\n';
             }
         } else {
-            image_remote::parse(document);
+            if (mode == "--describe")
+                image_remote::describeBindings(document);
+            else
+                image_remote::parse(document);
             std::cout << document.dump() << '\n';
         }
     } catch (const std::exception& e) {

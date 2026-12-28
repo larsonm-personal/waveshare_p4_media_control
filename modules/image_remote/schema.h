@@ -57,5 +57,10 @@ inline Device device(const string& name) {
     throw std::runtime_error("Unknown device: " + name);
 }
 
+// Protocol IDs are data. Only a known command can become a typed action.
+void checkProtocols(const Json& doc, Device target);
+Json ipAction(Device target, const Json& ip);
+void checkCatalogKey(const Json& ir);
+void checkTags(const Json& tags);
 void readBinding(const Json& obj, Device target, Button& b);
 } // namespace image_remote::schema

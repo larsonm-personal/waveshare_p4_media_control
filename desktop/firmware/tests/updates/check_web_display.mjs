@@ -1,3 +1,4 @@
+import { flashLayout } from "../../emulator/recovery.mjs";
 // Same device and NVS for the HTTPS editor, the dial and the USB files.
 import "../../../../modules/local_admin/tests/check_room.mjs";
 import "../../../../modules/local_admin/tests/check_pages.mjs";
@@ -69,7 +70,7 @@ function post(section, json, status, fault = "normal") {
 }
 
 try {
-    const apps = snapshot(0x20000, 0x820000);
+    const apps = snapshot(0x20000, flashLayout.drive);
     // Start from an already customized wheel. A display edit must preserve it.
     openDrive();
     command("layouts");
@@ -170,7 +171,7 @@ try {
     assert.deepEqual(parse(see(/^OTA doc display\.jsonc rw (.+)$/m)), next);
     assert.deepEqual(parse(see(/^OTA doc display\.template\.jsonc ro (.+)$/m)), original);
     assert.deepEqual(JSON.parse(setup().replace(/^\/\/.*$/gm, "")), controls);
-    assert.ok(snapshot(0x20000, 0x820000).equals(apps), "Display edit modified a firmware slot");
+    assert.ok(snapshot(0x20000, flashLayout.drive).equals(apps), "Display edit modified a firmware slot");
     console.log(
         "Approved display restored over HTTPS and USB. Edited page, template and both apps unchanged.",
     );
@@ -349,7 +350,7 @@ try {
             );
     }
     assert.deepEqual(parse(see(/^OTA doc display\.jsonc rw (.+)$/m)), next);
-    assert.ok(snapshot(0x20000, 0x820000).equals(apps), "Page edit modified a firmware slot");
+    assert.ok(snapshot(0x20000, flashLayout.drive).equals(apps), "Page edit modified a firmware slot");
     command("eject");
     open();
     const { scenes: savedScenes, groups, bindings } = read("scenes");
@@ -419,7 +420,7 @@ try {
     openDrive();
     assert.deepEqual(parse(see(/^OTA doc scenes\.jsonc rw (.+)$/m)), revised);
     assert.deepEqual(parse(see(/^OTA doc scenes\.template\.jsonc ro (.+)$/m)), sceneTemplate);
-    assert.ok(snapshot(0x20000, 0x820000).equals(apps), "Scene edit modified a firmware slot");
+    assert.ok(snapshot(0x20000, flashLayout.drive).equals(apps), "Scene edit modified a firmware slot");
     console.log("Scene validation, preview, approval, button labels and USB readback passed.");
     const roomTemplate = parse(see(/^OTA doc room\.template\.jsonc ro (.+)$/m));
     const room = parse(see(/^OTA doc room\.jsonc rw (.+)$/m));
@@ -456,7 +457,7 @@ try {
     plan.demo.volume.max_db = -8.5;
     plan.switches.sub_a.label = "Front sub";
     plan.remotes.disc = { profile: "panasonic-n2qayb001206", revision: 1, mode: "ip_only" };
-    const packs = snapshot(0x1020000, 0x1060000);
+    const packs = snapshot(flashLayout.remotes, flashLayout.remotes + 0x40000);
     const body = JSON.stringify(plan);
     assert.deepEqual(draft("room", body), {});
     assert.deepEqual(read("room").room, room);
@@ -464,10 +465,16 @@ try {
     assert.match(board.serial, /OTA HTTPS replay 403/);
     assert.match(board.serial, /OTA wheel review room/);
     assert.ok(snapshot(0x9000, 0x1d000).equals(beforeRoom), "Room changed before approval");
-    assert.ok(snapshot(0x1020000, 0x1060000).equals(packs), "Webmin installed artwork before approval");
+    assert.ok(
+        snapshot(flashLayout.remotes, flashLayout.remotes + 0x40000).equals(packs),
+        "Webmin installed artwork before approval",
+    );
     tap(313, 347);
     see(/Remote pack active 1/);
-    assert.equal(snapshot(0x1040004, 0x1040008).toString("ascii"), "RMT2");
+    assert.equal(
+        snapshot(flashLayout.remotes + 0x20004, flashLayout.remotes + 0x20008).toString("ascii"),
+        "RMT2",
+    );
     open();
     assert.deepEqual(read("room"), { room: plan, scenes: choices });
     assert.equal(read("scenes").bindings.source, "input");
@@ -479,7 +486,7 @@ try {
     openDrive();
     assert.deepEqual(parse(see(/^OTA doc room\.jsonc rw (.+)$/m)), plan);
     assert.deepEqual(parse(see(/^OTA doc room\.template\.jsonc ro (.+)$/m)), roomTemplate);
-    assert.ok(snapshot(0x20000, 0x820000).equals(apps), "Room edit modified a firmware slot");
+    assert.ok(snapshot(0x20000, flashLayout.drive).equals(apps), "Room edit modified a firmware slot");
     assert.deepEqual(JSON.parse(setup().replace(/^\/\/.*$/gm, "")), controls);
     console.log("Room validation, single approval, restart and USB readback passed.");
     command("eject");

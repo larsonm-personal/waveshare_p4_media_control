@@ -41,7 +41,7 @@ inline constexpr Pair pairs[] = {
      "// Set volume_ceiling_db to enable Denon volume and mute (-79.5 to 0 in 0.5 dB steps).\n"
      "// Use a scene ID from scenes.jsonc or off for demo.initial_scene.\n"
      "// Choose a remotes/ profile and revision. Modes: ip_only, ip_first or ir_only.\n"
-     "// Set hide_app_buttons to false on a remote to show Netflix and similar shortcuts.\n"
+     "// Use hide_tags per remote. The default hides app_shortcut. An empty list shows all keys.\n"
      "// IR needs an ir object with destination, device and commands keyed by button ID.\n"
      "// Optional roku_ir uses the same fields. Add only tested up, down, left, right, select, back or home "
      "keys.\n"

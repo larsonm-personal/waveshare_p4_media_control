@@ -1,20 +1,20 @@
 # Full equipment remotes
 
-The [offline library](../modules/image_remote/README.md) has six illustrated layouts for four kinds of equipment. Build `remote_gallery` and open `build/remotes.html` to inspect the keys. The [profile reader](../modules/image_remote/image_remote.h) and gallery work independently of the puck. The live emulator has a [Webmin layout editor](#choose-a-handset) and loads selected artwork into the emulated P4. Open **Full remote** on the [round display](#scene-remote-picker) for any scene, or use the equipment cards in Webmin.
+The [offline library](../modules/image_remote/README.md) has six illustrated layouts for four kinds of equipment. Build `remote_gallery` and open `build/remotes.html` to inspect the keys. The [profile reader](../modules/image_remote/image_remote.h) and gallery work independently of the puck. In the [standalone emulator](#standalone-emulator), edit the files through **USB settings** on the local panel. Webmin includes a [Webmin layout editor](#choose-a-handset). Open **Full remote** on the [round display](#scene-remote-picker) for any scene, or use the equipment cards in Webmin.
 
 ## Choose a handset
 
-Open **Remote layouts** in the live room. On the LAN, unlock setup with the Webmin password. Choose the equipment. If it has no saved handset and only one layout matches, the picker selects it with **IP only**. With multiple matches, choose the handset yourself. Choose **None** to leave the device without a remote. Scroll the picture and tap a key to edit it. The highlighted outline and the Button list select the same region. Choose a handset action, [Shield shortcut](#assign-a-shield-shortcut), [LG wheel or TV key](#assign-an-lg-wheel-or-tv-key), [LG input](#select-an-lg-tv-input), [Denon input](#select-a-denon-input), [Denon volume control](#use-the-denon-for-volume) or [Denon compression level](#set-denon-compression). You can also disable the key or choose **Original** to remove the override. No preview tap operates equipment.
+In [Webmin](live-room.md#connect-the-room), unlock setup and open **Remote layouts**. Choose the equipment. If it has no saved handset and only one layout matches, the picker selects it with **IP only**. With multiple matches, choose the handset yourself. Choose **None** to leave the device without a remote. Scroll the picture and tap a key to edit it. The highlighted outline and the Button list select the same region. Choose a handset action, [Shield shortcut](#assign-a-shield-shortcut), [LG wheel or TV key](#assign-an-lg-wheel-or-tv-key), [LG input](#select-an-lg-tv-input), [Denon input](#select-a-denon-input), [Denon volume control](#use-the-denon-for-volume) or [Denon compression level](#set-denon-compression). You can also disable the key or choose **Original** to remove the override. No preview tap operates equipment.
 
 Choose [**Roku keypad**](player-navigation.md#roku-navigation-over-ir) to assign the seven player navigation keys to learned IR commands. These assignments control **Keypad** and keyboard navigation. They do not add a pictured handset to **Full remotes**. Saving just the Roku keys leaves the artwork and running dial in place.
 
-**Hide app buttons like Netflix** is on by default for each handset with app shortcuts. Clear it to show the original buttons. The preview and Button list change together. Choose **Save layouts** to apply the change to both the round display and Webmin. Hiding a button removes its tap region and keeps any custom assignment or learned IR command for later.
+Open **Hide buttons** to choose which groups to hide. Check a group to remove its keys from both the drawing and the button list. **Save layouts** applies the change on the dial and in Webmin. Entirely hidden rows close up automatically. A row with any visible key keeps its height. Branding and model text move up to leave a small margin below the last row, even with all keys visible. Hidden keys keep their overrides and learned IR names. Keep at least one key visible.
 
-This hides the six shortcut keys on either LG layout and Netflix on the Shield and UB420. The Denon and UB450 have no dedicated app keys. For a direct edit, set `"hide_app_buttons": false` inside the relevant `remotes` entry in `room.jsonc`. Leaving it out hides the shortcuts.
+In `room.jsonc`, set `"hide_tags": ["app_shortcut", "voice"]` in a handset selection to hide either group. Omitting the setting hides only app shortcuts. Use `"hide_tags": []` to show all keys. See the [authoring quick reference](../modules/image_remote/AUTHORING.md) for all tags and profile fields.
 
-**Save layouts** writes the selections to `pc_usb/room.jsonc`. A changed pack restarts the emulated dial while Webmin stays open. **Cancel** discards the draft. **Use defaults**, then **Save layouts**, selects the three factory handsets, clears overrides and turns off Roku navigation. Existing room files without `remotes` start with no selections. The defaults leave Disc unset until you choose a player. Choose the UB420 or UB450 by its model number. The confirmed TV is the 83-inch LG C6H. Check its regional buttons against the US MR26GA illustration.
+**Save layouts** writes the selections to `room.jsonc` on the settings volume. A changed pack restarts the emulated dial while Webmin stays open. **Cancel** discards the draft. **Use defaults**, then **Save layouts**, selects the three factory handsets, clears overrides and turns off Roku navigation. Existing room files without `remotes` start with no selections. The defaults leave Disc unset until you choose a player. Choose the UB420 or UB450 by its model number. The confirmed TV is the 83-inch LG C6H. Check its regional buttons against the US MR26GA illustration.
 
-For direct edits, open **USB settings > Open folder**. In `remotes/<id>/`, edit `profile.jsonc` or add a [vector drawing from a trace](../modules/image_remote/README.md#trace-a-real-handset). The image and profile must agree on dimensions and SHA-256. To reset an edited stock layout, copy **both** `profile.template.jsonc` and `face.template.svg` to the corresponding live filenames, then choose **Reload settings**. The emulator refreshes read-only templates on load and leaves custom folders intact. A conflicting edit to `room.jsonc` blocks a Webmin save until reload.
+For direct edits, open the [puck volume](#handsets-on-the-p4-usb-drive). In `remotes/<id>/`, edit `profile.jsonc` or add a [vector drawing from a trace](../modules/image_remote/README.md#trace-a-real-handset). The image and profile must agree on dimensions and SHA-256. A conflicting edit to `room.jsonc` blocks a Webmin save until reload.
 
 ### Undo a button edit
 
@@ -30,7 +30,8 @@ In Webmin, open **Remote layouts** and choose the equipment and handset. A damag
 
 This replaces `face.svg` and `profile.jsonc` for the checked layouts. Copy those files elsewhere first if you want to keep your edits. The room's button overrides, IP and IR choices, other handsets, private folders and pairing records stay in place. If a custom assignment refers to a button the original layout lacks, resolve that assignment before restoring. A file changed during preview requires reopening the editor. **Use defaults** resets the room's selections and overrides separately.
 
-The PC emulator keeps the [last complete remote partition](../desktop/room_pc/storage/remote_partition.py) in `%LOCALAPPDATA%\MediaPuck\remotes.local.bin`. Continue editing `pc_usb`. Valid edits take precedence on reload and restart. If a pair is incomplete or mismatched, a running dial keeps its installed remotes. On restart, recovery requires an intact partition and the same remote settings, including all button and IR assignments. A warning in setup identifies recovery. If no matching copy exists, the normal dial remains available while you repair the files.
+The P4 keeps the [approved pack in flash](#storage-and-rendering). An incomplete or mismatched edit leaves that pack active. Keep a backup of private layouts. Only factory models have embedded originals.
+
 
 ## Using the remote
 
@@ -40,7 +41,7 @@ Drag or use the mouse wheel to scroll. The bar on the right shows your position.
 
 A button lights on contact. Release on the same button to send one press. A brief overlay and the firmware log report **API sent**, **IR sent**, an uncertain reply or the reason the key is unavailable. Sent means the client submitted one press or Home Assistant accepted the request. It does not confirm that the equipment reacted.
 
-The [Webmin viewer](../desktop/room_pc/web/remote_view.js) loads the installed SVGs once per revision through the authenticated room API. Polls carry the available equipment names, revision and saved views. A tap sends the original image coordinates, layout revision and the frame version from the start of the press. The [firmware](../modules/live_room/handset.cpp) checks the polygon and selects one route. The editor and offline gallery remain previews. The settings below apply to the full remotes. The scene worker, dial and keyboard shortcuts keep their own controls.
+The [Webmin viewer](../modules/local_admin/room/remote_view.js) loads the installed SVGs once per revision through the authenticated room API. Polls carry the available equipment names, revision and saved views. A tap sends the original image coordinates, layout revision and the frame version from the start of the press. The [firmware](../modules/live_room/handset.cpp) checks the polygon and selects one route. The editor and offline gallery remain previews. The settings below apply to the full remotes. The scene worker, dial and keyboard shortcuts keep their own controls.
 
 ### Control method
 
@@ -158,7 +159,7 @@ For the C6H, merge these entries into `remotes.tv.overrides` in `room.jsonc` to 
 }
 ```
 
-The room checks the TV's latest power, app and input report before sending a TV key. If the input changes during a tap, **Remote changed** cancels the press. **API sent** means the library submitted the key. The [tests](../tests/desktop/room_pc/test_handset_actions.py) verify separate scroll, arrow, OK and CC messages. Check wheel direction, step size and CC behavior on the installed TV.
+The room checks the TV's latest power, app and input report before sending a TV key. If the input changes during a tap, **Remote changed** cancels the press. **API sent** means the library submitted the key. The [tests](../tests/standalone/check_remotes.mjs) verify separate scroll, arrow, OK and CC messages. Check wheel direction, step size and CC behavior on the installed TV.
 
 ### Assign a Shield shortcut
 
@@ -202,7 +203,7 @@ A tap addresses only the Denon main zone. The receiver must be on. **Already set
 
 ### Use the Denon for volume
 
-In Webmin, set [Denon receiver > Volume limit](../desktop/room_pc/README.md#use-the-dial). Open **Remote layouts** and choose **NVIDIA Shield**, the LG TV or the Blu-ray player. Use **IP only** or **IP first, IR backup**. Choose the latter for a Panasonic player whose other buttons need IR.
+In Webmin, set [Denon receiver > Volume limit](live-room.md#use-the-dial). Open **Remote layouts** and choose **NVIDIA Shield**, the LG TV or the Blu-ray player. Use **IP only** or **IP first, IR backup**. Choose the latter for a Panasonic player whose other buttons need IR.
 
 1. Select **Volume up** in the picture or the Button list. Under **Assignment**, choose **Denon volume up**.
 2. Assign **Denon volume down** to the other end. For mute, you can assign **Denon toggle mute** to a spare key such as the Shield's **Programmable menu**.
@@ -263,13 +264,13 @@ Tap **Back** in the handset header or in the middle of the picker to return dire
 
 In Webmin choose **Edit buttons > Handsets**. Selecting an occupied role swaps the two tiles. For a two-way split, put LG at the upper left and Shield at the upper right, set both lower tiles to **Hidden**, then choose **Split left / right**. Check **Preview draft** on the live dial before applying. **Reset angles** restores the four quarters. **Restore defaults > Handsets** resets just the picker.
 
-For a file edit, change `pages/handsets.jsonc` on USB or in `pc_usb`. Each tile takes a `handset.open` action or `"none"`. Use each of `receiver`, `tv`, `disc` and `shield` at most once. Labels and icons follow the role in `roles`. Icon names are `volume`, `image`, `video` and `play`. Use the same [angles and radii as Scenes](../modules/page_config/README.md#scene-picker). Hidden tiles release their space. Keep `page.back` in the center. `pages/remote.jsonc` belongs to the separate Bluetooth remote.
+For a file edit, change `pages/handsets.jsonc` on USB. Each tile takes a `handset.open` action or `"none"`. Use each of `receiver`, `tv`, `disc` and `shield` at most once. Labels and icons follow the role in `roles`. Icon names are `volume`, `image`, `video` and `play`. Use the same [angles and radii as Scenes](../modules/page_config/README.md#scene-picker). Hidden tiles release their space. Keep `page.back` in the center. `pages/remote.jsonc` belongs to the separate Bluetooth remote.
 
 #### Move the viewer controls
 
 In **Edit buttons > Handsets**, choose **Cycle zoom** for **Left** under **Viewer buttons**. Back moves to the right. Use **Preview draft > Viewer** to check both buttons, the title, scroll track and feedback area. The preview uses sample text and leaves the handset artwork out. Apply the change to use it on all full remotes. **Restore defaults > Viewer** resets just these controls. **Handsets** resets the picker separately.
 
-For a file edit use `pages/handset.jsonc` on USB or in `pc_usb`. The [factory page](../src/defaults/pages/handset.json) puts Back on the left. To swap sides, change these two fields.
+For a file edit use `pages/handset.jsonc` on USB. The [factory page](../src/defaults/pages/handset.json) puts Back on the left. To swap sides, change these two fields.
 
 ```json
 {
@@ -355,7 +356,7 @@ Use `{"action":"remote.open","device":"disc"}` for a proposed page link. A devic
 
 The [round panel](../modules/live_room/remote_panel.cpp) owns the displayed equipment and viewport. The [renderer](../modules/live_room/remote_draw.cpp) draws the installed picture, outline and fixed controls from the same position used for tap coordinates. The existing [profile hit test](../modules/image_remote/geometry.cpp) checks the polygon, including gaps and concave edges.
 
-To tune all round-screen remotes, open **Remote layouts** in the PC Webmin and adjust **Smallest button at 1x (px)** before choosing **Save layouts**. The same setting is `remote_min_button_px` in `display.jsonc` ([factory value](../src/defaults/display.json) 58, range 1-466). Lower it to see more keys. Raise it for larger targets. A value of 466 always starts at full width.
+To tune all round-screen remotes, open **Remote layouts** in Webmin and adjust **Smallest button at 1x (px)** before choosing **Save layouts**. The same setting is `remote_min_button_px` in `display.jsonc` ([factory value](../src/defaults/display.json) 58, range 1-466). Lower it to see more keys. Raise it for larger targets. A value of 466 always starts at full width.
 
 - Each time a handset opens, the puck measures the shorter side of each button's bounding box, including disabled keys. It centers the picture and reduces its 1x width until the smallest span reaches the target, rounding the width up. A dense layout already at or below the target stays at full width.
 - The Shield D-pad's shortest span is 120 of 480 units. At 58 px the handset is 232 px wide at 1x, 348 at 1.5x and 464 at 2x. A pinch in Webmin can also set a zoom between these levels.
@@ -371,7 +372,7 @@ To tune all round-screen remotes, open **Remote layouts** in the PC Webmin and a
 
 The round screen and the **Full remotes** dialog share the zoom relative to their own 1x size and the point on the artwork under the center of the screen. At the edges, each screen stops at its own pan limits. Opening a saved view never writes those adjustments back. Moving the remote on another screen updates an open dialog on its next refresh.
 
-The PC emulator [saves views](../desktop/room_pc/storage/remote_views.py) in `%LOCALAPPDATA%\MediaPuck\remote-views.local.json`. Views are keyed by equipment, profile ID and layout revision. A different handset starts with its own view. Switching back restores the previous one. Scrolling leaves the editable USB files alone.
+The [firmware](../hardware/main/room/settings.cpp) saves views in the private settings on the puck. The emulator persists them with its virtual flash. Views are keyed by equipment, profile ID and layout revision. A different handset starts with its own view. Switching back restores the previous one. Scrolling leaves the editable USB files alone.
 
 ### Can we pinch?
 
@@ -408,7 +409,7 @@ The [RC-1262 profile](../modules/image_remote/profiles/denon-rc1262/profile.json
 | Movie, Music, Game and Pure | 4 | Named IR assignment required. A discrete sound mode may differ from cycling the button. |
 | Main, Zone 2, side light, power, Sleep and four Quick Select keys | 9 | Unassigned. The profile stays on the main zone. The side light belongs to the physical handset. Use room power sequencing and avoid preset recalls that can raise the level. |
 
-See the [IR candidate comparison](ir-catalog.md#compare-handset-keys) before learning missing keys. The [receiver tests](../tests/desktop/room_pc/test_volume.py) exercise the volume controls against a local HTTP peer. Physical button behavior and IR range still need a room check.
+See the [IR candidate comparison](ir-catalog.md#compare-handset-keys) before learning missing keys. The [receiver tests](../tests/standalone/check_receiver.mjs) exercise the volume controls against a local HTTP peer. Physical button behavior and IR range still need a room check.
 
 ### Denon menu keys
 
@@ -427,7 +428,7 @@ For example, to use the page keys for Setup, merge these entries into `remotes.r
 }
 ```
 
-Watch the TV as you navigate. **API sent** confirms an HTTP response. **API uncertain** means the press may have taken effect. The puck never retries a menu press or follows an uncertain reply with IR. The [emulator tests](../tests/desktop/room_pc/test_handset_actions.py) check the requests against a local receiver. The command table covers earlier models, so the on-screen results still need checking on the AVR-X3900H.
+Watch the TV as you navigate. **API sent** confirms an HTTP response. **API uncertain** means the press may have taken effect. The puck never retries a menu press or follows an uncertain reply with IR. The [emulator tests](../tests/standalone/check_remotes.mjs) check the requests against a local receiver. The command table covers earlier models, so the on-screen results still need checking on the AVR-X3900H.
 
 ## Equipment and handset variants
 
@@ -440,14 +441,31 @@ Watch the TV as you navigate. **API sent** confirms an HTTP response. **API unce
 
 ## Handsets on the P4 USB drive
 
-Choose **USB drive** in setup. The [firmware](../hardware/main/usb/handsets.cpp) prepares the same `remotes/<id>/` file names as the [PC editor](#choose-a-handset) for all six stock layouts, including both Panasonic models. Each folder contains the following pairs.
+The [firmware](../hardware/main/usb/handsets.cpp) publishes one editable pair for each of the six stock layouts. The checkout contains the factory sources. A typical device has these settings files among others.
 
-| Editable file | Read-only original |
-| --- | --- |
-| `profile.jsonc` | `profile.template.jsonc` |
-| `face.svg` | `face.template.svg` |
+```
+room.jsonc
+remotes/
+  lg-mr23gn-us/
+    face.svg
+    profile.jsonc
+```
 
-Use both originals together when repairing a layout. The profile identifies the exact drawing by its SHA-256. The firmware repairs the templates when you reconnect, makes copied files writable and leaves your edits and private folders alone. If one editable file is missing it leaves the other intact. Keep `remotes/.factory` free for the firmware to prepare new folders.
+[The source directory](../modules/image_remote/profiles/lg-mr23gn-us/) supplies the factory pair. The map includes [protocol commands and pinned IR candidates](../modules/image_remote/README.md#protocols-and-buttons). The room selects the profile and revision and owns emitter names, routing and personal edits. The approved pack is generated from that combination.
+
+### Standalone emulator
+
+Open **USB settings** on the local ESP-EMU panel. Choose **File on puck** to inspect a file, edit the text or use **Replace file**. **Download file** exports the current contents, including unsaved changes. For a new layout, choose **Add handset**, select `face.svg` and `profile.jsonc` together and enter the ID from the map. To use it, select that ID and revision under `remotes` in `room.jsonc`. Changes to different files can be saved together.
+
+**Save and restart** reboots the P4 and signs Webmin out. The firmware checks the selected layouts. A rejected edit stays available for repair while the last approved settings and drawings remain active. If another editor changed the files, download any drafts to keep them, close the dialog and reopen it before retrying.
+
+To recover one modified stock handset, select either file and choose **Restore factory pair**. Download both files first to keep your edits. After you confirm, the P4 restores the two originals from firmware on its next boot. It leaves room assignments, private layouts and other handsets alone. The firmware has no factory copy of a private layout.
+
+The Windows emulator keeps the virtual USB files and private partitions in one protected snapshot at `%LOCALAPPDATA%\MediaPuck\ESP-EMU\flash.dpapi`. The local editor sees only the USB files. The snapshot belongs to the current Windows user. Keep it private. A fresh emulated puck needs its own setup and pairings.
+
+### Board and update simulator
+
+Choose **USB drive** in setup. The firmware keeps compressed originals for [factory restore](#restore-all-factory-handsets). Reconnecting preserves edits, including the surviving half of an incomplete pair. Keep `remotes/.factory` free for the firmware to stage a new folder.
 
 In the [update simulator](../desktop/firmware/README.md#usb-wheel-settings), open **Edit settings > room.jsonc**. Pick a stock remote and choose **Use in draft**, or choose **Open pair...** and select both live files from one folder. For a new handset use a unique profile ID. The simulator uses that ID for the destination folder. Existing files in that folder will be replaced on **Save files**. A new selection starts in IP-only mode. Changing an existing selection keeps its routes, IR commands, overrides and visibility settings. Check them before saving.
 
@@ -455,27 +473,25 @@ On the P4 drive, select a profile in `room.jsonc` or edit the files for an alrea
 
 **Apply** installs the pack with the approved settings and restarts the puck. **Cancel** and failed checks keep the previous installed pack and settings. They do not undo files copied onto the drive. To retry a canceled selection, choose it again in `room.jsonc`. To retry a file edit for the current selection, make a small change during the next drive session. Adding a comment line to `profile.jsonc` is enough. After the first install, each unchanged handset comes from the active pack. You can edit another setting or remove a remote even if its folder needs repair.
 
-The update simulator tests file transfer, review and restart. Its setup screen does not include the handset viewer. To use a private pair in the live PC room, back up any edits to the corresponding `pc_usb/remotes/<id>/` folder, copy the pair there and choose **Reload settings**. The two simulators have separate storage.
-
 ### Restore all factory handsets
 
 On the P4 or in the update simulator, open **Scenes > Settings > Restore defaults**. Confirm on the local dial. This resets the wheel, including scenes, page layouts, display preferences, selected remotes, routes and button overrides. It replaces the drawings and maps in **all six stock folders**, even for models you have not selected. The default selection includes Denon, LG and Shield. Wi-Fi, Home Assistant enrollment and private handset folders remain.
 
-To keep a customized stock remote, copy its `profile.jsonc` and `face.svg` into a new folder such as `remotes/my_shield/` before resetting. Set the profile's `id` to `my_shield`. Keep a copy of any room overrides you want to reapply. Select the private ID and matching revision in `room.jsonc` after the reset. For the live PC room, use [Repair one handset](#repair-one-handset) to keep the rest of the room unchanged.
+To keep a customized stock remote, copy its `profile.jsonc` and `face.svg` into a new folder such as `remotes/my_shield/` before resetting. Set the profile's `id` to `my_shield`. Keep a copy of any room overrides you want to reapply. Select the private ID and matching revision in `room.jsonc` after the reset. In Webmin, use [Repair one handset](#repair-one-handset) to keep the rest of the room unchanged.
 
 The [reset routine](../hardware/main/storage/restore.cpp) saves the intended bank and restarts. It builds from the embedded originals, verifies the replacement and switches the public settings and the installed pack together. Then it refreshes the stock USB files. If power fails after the switch, the next boot finishes the USB copies without rewriting the active bank.
 
-If the Settings row says **Reset failed. Retry**, check the drive before confirming again. The installed defaults can be active while an editable pair still needs repair. Remove old update files, free space for a 4 MiB update and check for a file blocking a stock folder. A reported failure requires fresh confirmation so a later reboot cannot silently overwrite new edits.
+If the Settings row says **Reset failed. Retry**, check the drive before confirming again. The installed defaults can be active while an editable pair still needs repair. Remove old update files, free space for a 6 MiB update and check for a file blocking a stock folder. A reported failure requires fresh confirmation so a later reboot cannot silently overwrite new edits.
 
-The [ESP-EMU test](../desktop/firmware/tests/updates/check_restore.mjs) cuts power on both sides of the settings commit, compares the result with a fresh installation, checks the stock and private files and reads two virtual outlets with the saved account. It also leaves a 4 MiB file on the drive and verifies that a pair needing more space stays untouched.
+The [ESP-EMU test](../desktop/firmware/tests/updates/check_restore.mjs) cuts power on both sides of the settings commit, compares the result with a fresh installation, checks the stock and private files and reads two virtual outlets with the saved account. It also leaves a 6 MiB file on the drive and verifies that a pair needing more space stays untouched.
 
 ## Storage and rendering
 
 Each handset uses the same SVG in the offline gallery, Webmin and firmware. The [packer](../desktop/remotes/pack.py) checks the digest, dimensions, viewBox and [supported SVG elements](../desktop/remotes/artwork.py). It keeps the original SVG bytes and compresses them with the resolved JSON map. Repeated coordinates compress together. No desktop rasterizer, font file or per-zoom image is needed.
 
-The [flash layout](../hardware/partitions.csv) reserves 256 KiB for remotes after the 8 MiB update volume, down from 4 MiB. Both 4 MiB app slots and all existing offsets stay fixed. The emulator loads only selected pairs and keeps the artwork out of settings and routine UART messages. The PC host [recovers the previous image and bindings](#repair-one-handset) when a restart interrupts an edit and the remote settings still match. USB installs divide this partition into two 128 KiB banks. Each holds a four-byte little-endian length followed by a complete RMT2 pack. The PC room can still supply a standalone RMT2 file up to 256 KiB.
+The [flash layout](../hardware/partitions.csv) reserves 256 KiB for remotes after the 10 MiB update volume. Each of the two 128 KiB banks holds a four-byte little-endian length and a complete RMT2 pack. The puck installs selected handsets and keeps their graphics out of routine status messages.
 
-The [installer](../hardware/main/remote_store/records.cpp) builds the proposed pack in RAM, writes the inactive bank after approval and verifies it byte for byte. The [wheel store](../hardware/main/storage/wheel_store.cpp) commits the bank number and the settings in the same NVS record. This selector stays private to the firmware. On restart, the [live reader](../hardware/main/live_transport.cpp) follows the saved bank. A partial replacement cannot become active just because its header is present. If an existing standalone pack extends into the second bank, the installer refuses to overwrite it.
+The [installer](../hardware/main/remote_store/records.cpp) builds the proposed pack in RAM, writes the inactive bank after approval and verifies it byte for byte. The [wheel store](../hardware/main/storage/wheel_store.cpp) commits the bank number and the settings in the same NVS record. This selector stays private to the firmware. On restart, the [live reader](../hardware/main/room/settings.cpp) follows the saved bank. A partial replacement cannot become active just because its header is present. If an existing standalone pack extends into the second bank, the installer refuses to overwrite it.
 
 A change to the handset selection through [P4 Webmin](../desktop/firmware/tests/updates/check_web_display.mjs) uses the same files and installer. The puck reads the source pair from its drive when reviewing the room edit. It needs local approval before writing either bank.
 
@@ -512,17 +528,32 @@ The alternate LG MR23GN and Panasonic UB450 layouts also loaded in ESP-EMU. Acro
 | Live firmware app | 2,739,856 | 2,906,144 |
 | Live app plus four handsets | 3,018,097 | 2,934,267 |
 
-The four-handset pack shrank by 90%. Enabling [LVGL's SVG parser and bundled ThorVG backend](../hardware/sdkconfig.live) cost 166,288 bytes in the live app. The net savings are 83,830 bytes with four handsets or 14,617 with the three defaults. The separate OTA test app does not link the viewer. The [device test](../tests/desktop/room_pc/test_remotes.py) checks the SVG checksum and counts the polygon and text nodes LVGL retained. It also damages one record to verify isolation.
+The four-handset pack shrank by 90%. Enabling [LVGL's SVG parser and bundled ThorVG backend](../hardware/sdkconfig.live) cost 166,288 bytes in the live app. The net savings are 83,830 bytes with four handsets or 14,617 with the three defaults. The separate OTA test app does not link the viewer. The [device test](../tests/standalone/check_remotes.mjs) checks the SVG checksum and counts the polygon and text nodes LVGL retained. It also damages one record to verify isolation.
 
 In a separate [OTA regression run](../desktop/firmware/tests/updates/check_ota.mjs), the complete four-handset pack survived LAN upload, USB tool and USB drive installation, rollback and serial recovery. To repeat, give that script a partition file as its optional third argument after the emulator directory and merged OTA test image. The test compares the original pack with the contents of flash after recovery. No room credentials are needed.
 
 ### Rendering and verification
 
-The [live P4 adapter](../hardware/main/remote_drawing.cpp) builds the LVGL vector drawing when a handset opens. It uses the dial fonts for centered SVG labels and releases the drawing on close. The [ESP-EMU input adapter](../desktop/firmware/emulator/live.mjs) waits for the virtual controller to report release before asking for the next frame.
+The [live P4 adapter](../hardware/main/remote_drawing.cpp) builds the LVGL vector drawing when a handset opens. It uses the dial fonts for centered SVG labels and releases the drawing on close. The [local panel](../desktop/firmware/host) forwards press, motion and release to the emulated touch controller.
 
-The round dial uses SVG throughout taps, drags and updates in both browsers. For a separate view of the emulated display output, open [ESP32-P4 emulator](../desktop/room_pc/README.md#what-runs-on-the-p4) on the PC. Keep [LVGL's gradient limit](../hardware/sdkconfig.live) at least as high as the number of stops in the artwork. All six stock layouts use seven stops for the case. With only two, the bright edge color covers most of the case on the panel. The [panel test](../tests/desktop/room_pc/test_handset_actions.py) checks the dark shading below HEOS and Internet Radio on the Denon.
+Webmin keeps its SVG while you tap, drag and scroll. For the emulated display output, open the [local panel](live-room.md#start-the-emulator). Keep [LVGL's gradient limit](../hardware/sdkconfig.live) at least as high as the number of stops in the artwork. The stock layouts use seven stops for the case. With only two, the bright edge color covers most of the panel.
 
-The [handset tests](../tests/desktop/room_pc/test_handset_actions.py) compare LG Home on the emulated touch controller, the round Webmin view and the separate dialog at 1x, 1.5x and 2x. Each tap must send one command. Once feedback expires, the panel must match the original pixels. The [Shield check](../tests/desktop/room_pc/test_navigation.py) uses the Android TV client and an in-memory peer. It verifies one short press and checks that a stale tap cannot fall through to IR. The [scene tests](../tests/desktop/room_pc/test_live_scenes.py) open Shield during Blu-ray playback and verify that returning leaves the scene and outlets alone. Check physical legibility, knob feel and the actual equipment responses separately.
+The [touchscreen and Webmin test](../tests/standalone/check_room.mjs) sends LG Up from both views and checks reconnect without replay. [Layout tests](../tests/standalone/check_remotes.mjs) exercise repair of one handset, stale saves and persistence. The [Shield check](../tests/standalone/check_shield.mjs) checks routing when the app or input changes. Check physical legibility, knob feel and actual equipment separately.
+
+### Button response time
+
+The [room controller](../hardware/main/room/room.cpp) passes the button directly to a device task. The [TV task](../hardware/main/room/television.cpp) keeps the control and input connections open. Both local touch and Webmin use the same firmware. The host relays network bytes.
+
+The dial reads the installed button maps during setup and loads the SVG for the handset on open. This moves some work to startup. On a stationary handset the [viewer](../modules/live_room/remote_panel.cpp) repaints the previous and current key outlines and any changed message. A Webmin dialog over Home shows the result in the dialog and equipment log without repainting Home.
+
+Run the [isolated LG test](../tests/standalone/check_room.mjs) to measure from Webmin submission to arrival at the test peer. Compare consecutive warm sends separately from connection recovery. Real TV response includes the display's own processing time. The earlier results below measured the previous desktop adapter and use a different end point.
+
+| Input | Earlier median | Updated median | Presses per run |
+| --- | ---: | ---: | ---: |
+| Local emulated touch | 384 ms | 90 ms | 6 |
+| LAN Webmin gesture | 212 ms | 49 ms | 4 |
+
+These are small samples of PC wall time. Host load affects the numbers. Browser input, network transit, the TV's own response and the return trip with delivery feedback are outside this measurement. The tests compare delivered keys and panel pixels without imposing a machine-specific time limit.
 
 ### Drag measurements
 
@@ -540,7 +571,7 @@ These are median elapsed milliseconds on this PC over three repeats with ESP-EMU
 | Denon RC-1262 | 704 to 19 | 710 to 679 | 2880 to 1382 |
 | LG MR26GA | 1130 to 18 | 1144 to 1119 | 4579 to 1100 |
 
-To repeat, open each factory layout at the top with app keys hidden. Send unchanged `readings` directly to the [P4 host](../desktop/firmware/emulator/live.mjs), then `gesture` with `touch 233 270 233 190` and `physical` with `touch 233 190 233 270`. Time each request separately. All nine physical drags returned to the same position and the driver read press, movement and release before the exchange. A normal dashboard poll with no changes usually skips the firmware request entirely.
+For a new measurement, open each stock layout at the top with app keys hidden. Repeat an 80 px vertical swipe on the [local panel](live-room.md#start-the-emulator) and in Webmin. The old serial exchange used for this table has been retired. Record browser latency and guest timing separately.
 
 The Webmin swipe still draws one changed frame. The browser moves the picture locally during that wait. The emulated touch path can draw an outline before the scroll, depending on the starting key. These timings do not predict the physical panel's frame rate.
 
@@ -550,7 +581,7 @@ The [live P4 renderer](../hardware/main/remote_drawing.cpp) keeps SVG in flash. 
 
 **Why cache the drawing?** In ESP-EMU 1.5.0, temporary firmware counters showed one redraw and ten flushes per swipe. Acquiring the display lock took 1-2 us. The lock was held through rendering for about 131 ms on Shield, 181 ms on Denon and 271 ms on LG. Flush callbacks took about 4.6 ms total. Skipping just the SVG shapes while keeping text and controls reduced the transaction medians to 16.5, 20.5 and 20.5 ms. Tracing shifted the original medians by at most 2 ms and preserved the pixels and commands in 143 steps.
 
-**Repeat the comparison.** Use the [isolated dial setup](../desktop/room_pc/README.md#check-dial-redraws) with empty readings, factory artwork at 1x and app keys hidden. These are emulated milliseconds from request to UART reply on images `9f2376e7100b` and `ee0799644834`. PC execution time, HTTP and the extra 80 ms of scanout are excluded. Alternate the same 80 px swipe and its reverse ten times. In each of two separate runs, advance three swipes on Shield and eight on Denon and LG, then reverse to the start.
+**Repeat the comparison.** Use the [isolated dial setup](live-room.md#code-layout) with empty readings, factory artwork at 1x and app keys hidden. These are emulated milliseconds from request to UART reply on images `9f2376e7100b` and `ee0799644834`. PC execution time, HTTP and the extra 80 ms of scanout are excluded. Alternate the same 80 px swipe and its reverse ten times. In each of two separate runs, advance three swipes on Shield and eight on Denon and LG, then reverse to the start.
 
 Each cell gives median / 95th percentile. The last column times the first changed DSI rows after the swipe, including any scanout needed to show them.
 
@@ -562,6 +593,6 @@ Each cell gives median / 95th percentile. The last column times the first change
 
 The first forward swipe needs another strip and took 33, 41 and 54 ms respectively. Settings stayed at 33 ms. Four separate emulated touch drags per page each produced a press, move and release. Median time to the first changed rows on those drags fell from 185 to 62 ms on Shield, 209 to 63 ms on Denon and 363 to 107 ms on LG.
 
-**Correctness.** All 338 firmware replies matched, including the Webmin drawing commands. Comparing 103 panel frames across all five remotes at 1x, 1.5x and 2x showed small shading changes on 0.022% of pixels. Reversing the scroll restored the exact opening frame. The [regression test](../tests/desktop/room_pc/test_handset_actions.py) also checks overlapping rows and scrolls far enough to replace the whole viewport. Forcing the reported largest PSRAM block down to 500,000 bytes selected direct drawing and matched all 55 original frames and replies.
+**Correctness.** All 338 firmware replies matched, including the Webmin drawing commands. Comparing 103 panel frames across all five remotes at 1x, 1.5x and 2x showed small shading changes on 0.022% of pixels. Reversing the scroll restored the exact opening frame. The [regression test](../tests/standalone/check_remotes.mjs) also checks overlapping rows and scrolls far enough to replace the whole viewport. Forcing the reported largest PSRAM block down to 500,000 bytes selected direct drawing and matched all 55 original frames and replies.
 
 **Memory.** With the default 16 KiB threshold, internal heap low-water readings dropped below 1 KiB during Panasonic draws even without caching. The [live build](../hardware/sdkconfig.live) now prefers PSRAM for allocations over 2 KiB. The lowest internal reading during the five-layout replay was 177,967 bytes. Peak extra PSRAM over Home was 1.03 MiB including scratch space. Closing each layout restored the Home PSRAM reading. Repeat on the physical board with Wi-Fi active before drawing conclusions about available memory or frame rate.

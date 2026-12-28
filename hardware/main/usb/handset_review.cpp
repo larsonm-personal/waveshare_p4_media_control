@@ -45,25 +45,41 @@ const char* buildRecord(wl_handle_t drive, const std::string& role, const Json& 
 }
 } // namespace
 
-const char* compileHandset(const std::string& role, const Json& choice, std::string profile, std::string svg,
-                           std::string& record) {
-    Json document;
+const char* checkHandset(std::string profile, const std::string& svg, Json& document) {
+    if (profile.size() > remote_store::maxMap || svg.empty() || svg.size() > remote_store::maxSvg)
+        return "Check handset size";
     try {
         std::istringstream input(std::move(profile));
         document = image_remote::readDocument(input);
+        if (document.at("image").at("sha256") != checksum(svg))
+            return "Drawing mismatch";
+    } catch (const std::exception&) {
+        return "Check remote layout";
+    }
+    return nullptr;
+}
+void prepareHandsetArtwork(Json& document, std::string& svg, const Json& hideTags) {
+    if (image_remote::prepareArtwork(document, svg, hideTags))
+        document.at("image").at("sha256") = checksum(svg);
+}
+
+const char* compileHandset(const std::string& role, const Json& choice, std::string profile, std::string svg,
+                           std::string& record) {
+    Json document;
+    if (const auto* error = checkHandset(std::move(profile), svg, document))
+        return error;
+    try {
         image_remote::bindSelection(document, role, choice);
     } catch (const std::exception&) {
         return "Check remote layout";
     }
-    auto& digest = document.at("image").at("sha256").get_ref<std::string&>();
-    if (checksum(svg) != digest)
-        return "Drawing mismatch";
     try {
-        if (image_remote::prepareArtwork(document, svg, choice.value("hide_app_buttons", true)))
-            digest = checksum(svg);
+        prepareHandsetArtwork(document, svg, choice.value("hide_tags", Json::array({"app_shortcut"})));
     } catch (const std::exception&) {
         return "Check SVG artwork";
     }
+    for (auto& key : document.at("buttons"))
+        key.erase("tags");
     record = remote_store::compressPair(document.dump(-1, ' ', true), svg);
     return nullptr;
 }

@@ -45,7 +45,7 @@
         );
     }
 
-    function addKey(key) {
+    function addKey(profile, key) {
         const value = key.action?.key ?? key.action?.value ?? (key.action ? "Learned IR key" : "Unassigned");
         const kind = key.action ? "mapped" : "gap";
         const region = RemoteFace.add(face, key, kind);
@@ -57,6 +57,7 @@
         else if (key.action?.action === "tv.input") code.textContent = "TV / " + value;
         else if (key.action?.action === "receiver.compression") code.textContent = "DRC / " + value;
         else code.textContent = value;
+        if (key.ip) code.textContent = key.ip.command;
         row.append(code);
         keys.append(row);
 
@@ -65,8 +66,13 @@
             keys.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
             row.setAttribute("aria-pressed", "true");
             get("caption").textContent = key.label;
+            get("caption").parentElement.scrollTop = 0;
             get("intent").className = kind;
             get("intent").textContent = key.unavailable ?? key.action.action + " / " + value;
+            get("sources").textContent = RemoteFace.sources(profile, key).join("\n");
+            get("revision").hidden = !key.ir;
+            get("revision").open = false;
+            get("pin").textContent = key.ir ? profile.ir.revision : "";
         }
 
         region.onclick = () => {
@@ -80,20 +86,33 @@
         };
     }
 
+    const filters = profiles.map(() => []);
     function openProfile(index) {
         const p = profiles[index];
         picker.selectedIndex = index;
         Array.from(get("handsets").children).forEach((entry, i) =>
             entry.setAttribute("aria-pressed", String(i === index)),
         );
+        RemoteFace.visibility(get("visibility"), p, filters[index], (tags) => {
+            filters[index] = tags;
+            refresh(p, tags);
+        });
+        refresh(p, filters[index]);
+    }
+
+    function refresh(original, tags) {
+        const p = RemoteFace.filtered(original, tags);
         RemoteFace.draw(face, p);
         keys.replaceChildren();
-        p.buttons.forEach(addKey);
+        p.buttons.forEach((key) => addKey(p, key));
+        get("sources").textContent = "";
+        get("revision").hidden = true;
         const count = p.buttons.length;
         const mapped = p.buttons.filter((k) => k.action).length;
         get("regions").textContent = count + " buttons";
         get("mapped").textContent = mapped + " mapped";
         get("gaps").textContent = count - mapped + " unassigned";
+        get("irCount").textContent = p.buttons.filter((k) => k.ir).length + " IR refs";
         get("caption").textContent = p.name;
         get("intent").className = "";
         get("intent").textContent = "Tap a key or choose one from the button map.";

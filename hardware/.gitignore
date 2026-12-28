@@ -4,6 +4,7 @@
 /build-hid/
 /build-ota/
 /build-live/
+/build-net/
 /build-release/
 /build-preview/
 /components/gen_bmgr_codes/

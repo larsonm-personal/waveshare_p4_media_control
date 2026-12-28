@@ -5,7 +5,7 @@ import struct
 import zlib
 from pathlib import Path
 
-from .artwork import prepare_artwork
+from .artwork import DEFAULT_HIDE_TAGS, prepare_artwork
 from .catalog import picture, validate
 
 # RMT2: four little-endian record lengths followed by the nonempty records in order.
@@ -13,8 +13,9 @@ ROLES = ("receiver", "tv", "disc", "shield")
 CAPACITY = 256 * 1024
 
 
-def record(doc: dict, data: bytes, *, hide_app_buttons: bool) -> bytes:
-    doc, svg = prepare_artwork(doc, data, hide_app_buttons=hide_app_buttons)
+def record(doc: dict, data: bytes, *, hide_tags) -> bytes:
+    doc, svg = prepare_artwork(doc, data, hide_tags=hide_tags)
+    doc = {**doc, "buttons": [{k: v for k, v in b.items() if k != "tags"} for b in doc["buttons"]]}
     layout = json.dumps(doc, separators=(",", ":"), ensure_ascii=True).encode("ascii")
     if len(layout) > 65536:
         raise ValueError("Remote layout exceeds 64 KiB")
@@ -50,15 +51,22 @@ def drawings(data: bytes) -> dict:
     return result
 
 
-def selected(checker: Path, folder: Path, role: str, choice: dict) -> bytes:
+def read_selection(
+    checker: Path, folder: Path, role: str, choice: dict, *, preview=False
+) -> tuple[dict, bytes]:
     path = folder / choice["profile"]
-    # The P4 and PC check the complete key set before hiding app shortcuts.
+    # The P4 and PC check the complete key set before filtering tagged keys.
     data = (
         json.dumps(choice, ensure_ascii=True).encode("ascii") + b"\n" + (path / "profile.jsonc").read_bytes()
     )
-    doc = validate(checker, data, "--bind", role)
+    doc = validate(checker, data, "--describe" if preview else "--bind", role)
     svg = (path / doc["image"]["file"]).read_bytes()
-    return record(doc, svg, hide_app_buttons=choice.get("hide_app_buttons", True))
+    return doc, svg
+
+
+def selected(checker: Path, folder: Path, role: str, choice: dict) -> bytes:
+    doc, svg = read_selection(checker, folder, role, choice)
+    return record(doc, svg, hide_tags=choice.get("hide_tags", DEFAULT_HIDE_TAGS))
 
 
 def pack(checker: Path, folder: Path, selections: dict, *, sources: dict[str, Path] | None = None) -> bytes:

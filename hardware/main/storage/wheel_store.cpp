@@ -18,20 +18,6 @@ using wheel_record::key;
 using wheel_record::readRecord;
 using wheel_record::space;
 
-Json current(const std::string& active) {
-    if (!active.empty()) {
-        auto doc = Json::parse(active);
-        doc.erase("setup"); // USB-only controls never enter the Webmin editor.
-        return doc;
-    }
-    auto doc = sim::factorySettings();
-    // Older firmware and dials with no USB override use the six-value record.
-    auto settings = sim::factoryDial().settings;
-    if (DisplayNvs{}.load(settings))
-        doc["display"].update(sim::displaySettings(settings));
-    return doc;
-}
-
 // One record keeps simultaneous wheel and setup edits atomic. Include the
 // existing layout on every other write, including Webmin and shortcut saves.
 std::string proposedRecord(Json& wheel, const setup_layout::Layout& setup) {
@@ -44,10 +30,8 @@ std::string proposedRecord(Json& wheel, const setup_layout::Layout& setup) {
 } // namespace
 
 sim::DialDefaults WheelStore::boot() {
-    // Validate the embedded JSON once on the startup stack. Its first use can
-    // otherwise happen inside a shortcut save on the much smaller display task.
-    sim::factorySettings();
-    auto dial = sim::factoryDial();
+    auto dial = wheel_files::dial(sim::factorySettings());
+    factoryDisplay = dial.settings;
     try {
         healthy = readRecord(active);
         resetFailed = !resumeReset();
@@ -153,7 +137,7 @@ bool WheelStore::saveShortcuts(const page_config::Shortcuts& shortcuts) {
     try {
         // The on-dial editor only offers targets from the validated room. Rebuilding
         // the entire scene graph here overflows the LVGL task's stack.
-        auto doc = current(active);
+        auto doc = document();
         auto& entries = doc.at("pages")["shortcuts"];
         entries = page_config::writeShortcuts(shortcuts);
         page_config::readShortcuts(entries, sim::sceneIds(doc.at("scenes")));
@@ -169,7 +153,7 @@ bool WheelStore::saveShortcuts(const page_config::Shortcuts& shortcuts) {
 }
 
 std::string WheelStore::settingsJson(std::string_view section, wheel_files::ButtonDevices devices) const {
-    auto wheel = current(active);
+    auto wheel = document();
     if (section == "display")
         return wheel.at("display").dump();
     if (section == "scenes") {
@@ -201,7 +185,7 @@ std::string WheelStore::settingsJson(std::string_view section, wheel_files::Butt
 bool WheelStore::reviewSection(std::string_view section, const std::string& input,
                                std::string& proposal) const {
     try {
-        const auto saved = current(active);
+        const auto saved = document();
         auto edited = wheel_files::withSection(saved, section, input);
         if (!wheel_files::changes(saved, edited).empty())
             proposal = proposedRecord(edited, setup);
@@ -214,17 +198,32 @@ bool WheelStore::reviewSection(std::string_view section, const std::string& inpu
 wheel_files::Files WheelStore::files(bool templates) const {
     if (templates)
         return wheel_files::render(sim::factorySettings(), true);
-    return wheel_files::render(current(active));
+    return wheel_files::render(document());
+}
+
+Json WheelStore::document() const {
+    if (!active.empty()) {
+        auto doc = Json::parse(active);
+        doc.erase("setup"); // USB-only controls never enter the Webmin editor.
+        return doc;
+    }
+    auto doc = sim::factorySettings();
+    // The first shortcut can be saved on the small display task. Reuse the
+    // decoded defaults from boot and overlay any saved dial preferences.
+    auto settings = factoryDisplay;
+    if (DisplayNvs{}.load(settings))
+        doc["display"].update(sim::displaySettings(settings));
+    return doc;
 }
 
 Json WheelStore::handsets() const {
-    return current(active).value("remotes", Json::object());
+    return document().value("remotes", Json::object());
 }
 
 std::string WheelStore::review(const wheel_files::Files& input, const setup_layout::Layout& next,
                                std::string& proposal, bool artworkChanged) const {
     auto candidate = wheel_files::read(input);
-    auto changed = wheel_files::changes(current(active), candidate);
+    auto changed = wheel_files::changes(document(), candidate);
     if (artworkChanged)
         changed += changed.empty() ? "remotes" : ", remotes";
     if (!std::equal(setup.begin(), setup.end(), next.begin(), setup_layout::same))

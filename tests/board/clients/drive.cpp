@@ -1,3 +1,4 @@
+#include "storage/layout.h"
 #include "host.h"
 #include "usb/volume.h"
 #include "updates/session.h"
@@ -24,7 +25,7 @@ bool fillDrive(const std::string& path) {
     FIL file{};
     if (f_open(&file, path.c_str(), FA_CREATE_ALWAYS | FA_WRITE) != FR_OK)
         return false;
-    const auto result = f_lseek(&file, 8 * 1024 * 1024);
+    const auto result = f_lseek(&file, puck::flash::volume);
     return f_close(&file) == FR_OK && result == FR_OK;
 }
 

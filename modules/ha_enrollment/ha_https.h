@@ -8,7 +8,7 @@ struct Response {
     std::string body;
 };
 // ESP-IDF only. A nonempty JSON body selects POST. The caller supplies a
-// validated HTTPS origin and a fixed path, never a server-provided URL.
+// validated origin and a fixed path, never a server-provided URL.
 class Connection {
 public:
     Connection(const std::string& origin, const char* ca) : origin(origin), ca(ca) {}

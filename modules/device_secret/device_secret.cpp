@@ -22,7 +22,7 @@ public:
             psa_destroy_key(id);
     }
     bool open(const char* keySpace, bool create) {
-#if !defined(PUCK_OTA_DEMO) && !defined(CONFIG_NVS_ENCRYPTION)
+#if !defined(PUCK_OTA_DEMO) && !defined(PUCK_EMULATOR) && !defined(CONFIG_NVS_ENCRYPTION)
         return false;
 #endif
         if (psa_crypto_init() != PSA_SUCCESS)

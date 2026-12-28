@@ -6,7 +6,7 @@ import { dirname, resolve } from "node:path";
 import { openBoard } from "../test_board.mjs";
 import { sendFile } from "../../emulator/ota_host.mjs";
 import { UpdateFault } from "../../emulator/update_fault.mjs";
-import { breakBoot, restoreSerial } from "../../emulator/recovery.mjs";
+import { flashLayout, breakBoot, restoreSerial } from "../../emulator/recovery.mjs";
 import { serialPlan } from "../../emulator/serial_plan.mjs";
 
 const [emulator, image] = process.argv.slice(2);
@@ -88,12 +88,19 @@ try {
         assert.doesNotMatch(log, /OTA state reboot|OTA confirmed/);
         menu("1.0.0", 0, "POWERON");
         const flash = chip.flash_state();
-        const selected = Buffer.from(initial.subarray(0x1d000, 0x420000));
-        assert.ok(selected.equals(flash.subarray(0x1d000, 0x420000)), "Boot selection or active app changed");
-        assert.ok(candidate.subarray(8192, 16384).equals(flash.subarray(0x422000, 0x424000)));
+        const selected = Buffer.from(initial.subarray(0x1d000, flashLayout.second));
+        assert.ok(
+            selected.equals(flash.subarray(0x1d000, flashLayout.second)),
+            "Boot selection or active app changed",
+        );
+        assert.ok(
+            candidate
+                .subarray(8192, 16384)
+                .equals(flash.subarray(flashLayout.second + 8192, flashLayout.second + 16384)),
+        );
         assert.ok(
             flash
-                .subarray(0x420000 + candidate.length - 4096, 0x420000 + candidate.length)
+                .subarray(flashLayout.second + candidate.length - 4096, flashLayout.second + candidate.length)
                 .every((b) => b === 255),
         );
         console.log(path, "partial write left the original app selected.");

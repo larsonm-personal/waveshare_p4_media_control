@@ -20,11 +20,11 @@ int main() {
     auto* touch = lv_indev_create();
     lv_indev_set_type(touch, LV_INDEV_TYPE_POINTER);
     lv_indev_set_mode(touch, LV_INDEV_MODE_EVENT);
-    lv_indev_state_t state = LV_INDEV_STATE_RELEASED;
-    lv_indev_set_user_data(touch, &state);
+    lv_indev_data_t sample{};
+    sample.point = {ui::radius, ui::radius};
+    lv_indev_set_user_data(touch, &sample);
     lv_indev_set_read_cb(touch, [](lv_indev_t* input, lv_indev_data_t* data) {
-        data->state = *static_cast<lv_indev_state_t*>(lv_indev_get_user_data(input));
-        data->point = {ui::radius, ui::radius};
+        *data = *static_cast<lv_indev_data_t*>(lv_indev_get_user_data(input));
     });
 
     std::vector<Key> keys;
@@ -38,25 +38,48 @@ int main() {
     model.showDb(-40.0);
     dial.show(model);
     lv_refr_now(display);
-    state = LV_INDEV_STATE_PRESSED;
-    lv_indev_read(touch);
+    const auto press = [&](int offset = 0) {
+        sample.point.y = ui::radius + offset;
+        sample.state = LV_INDEV_STATE_PRESSED;
+        lv_indev_read(touch);
+    };
+    const auto release = [&] {
+        dial.show(model);
+        sample.state = LV_INDEV_STATE_RELEASED;
+        lv_indev_read(touch);
+    };
+    press();
+    press(40);
+    press();
+    release();
+    if (!received({})) {
+        std::cerr << "A swipe back to its starting point activated Play.\n";
+        return 1;
+    }
+    press();
+    if (!received({})) {
+        std::cerr << "Play fired before release.\n";
+        return 1;
+    }
+    release();
+    if (!received({Key::play})) {
+        std::cerr << "Expected one Play on release.\n";
+        return 1;
+    }
 
-    // The center now says All off. The same finger must not activate it.
+    // The center changes to All off under the finger. Neither action should fire.
+    press();
     model.view = View::scenes;
     model.canTurnOff = true;
-    dial.show(model);
-    lv_refr_now(display);
-    lv_indev_read(touch);
-    state = LV_INDEV_STATE_RELEASED;
-    lv_indev_read(touch);
-    const bool heldOnce = received({Key::play});
-
-    state = LV_INDEV_STATE_PRESSED;
-    lv_indev_read(touch);
-    state = LV_INDEV_STATE_RELEASED;
-    lv_indev_read(touch);
-    if (!heldOnce || !received({Key::off})) {
-        std::cerr << "Expected Play on the first press and All off on the second.\n";
+    release();
+    if (!received({})) {
+        std::cerr << "A held press crossed a page change.\n";
+        return 1;
+    }
+    press();
+    release();
+    if (!received({Key::off})) {
+        std::cerr << "Expected All off on a fresh tap.\n";
         return 1;
     }
 
@@ -65,15 +88,6 @@ int main() {
     for (const char* id : {"a", "b", "c", "d", "e"})
         model.choices.rows.push_back({"Same model", "", true, false, id});
     dial.show(model);
-    const auto press = [&] {
-        state = LV_INDEV_STATE_PRESSED;
-        lv_indev_read(touch);
-    };
-    const auto release = [&] {
-        dial.show(model);
-        state = LV_INDEV_STATE_RELEASED;
-        lv_indev_read(touch);
-    };
     press();
     dial.cancelTouch();
     release();

@@ -90,7 +90,7 @@ class SerialTests(unittest.TestCase):
         self.assertEqual(merged[0x9000:0x1D000], b"\xff" * 0x14000)
         self.assertEqual(merged[0x1F000:0x20000], b"\xff" * 0x1000)
         self.assertEqual(merged[0x20000:], self.signed)
-        self.assertLessEqual(len(merged), 0x420000)
+        self.assertLessEqual(len(merged), 0x620000)
 
     def test_stale_build_and_unexpected_partition_changes(self):
         from gen_esp32part import PartitionTable
@@ -99,12 +99,12 @@ class SerialTests(unittest.TestCase):
         name = "partition_table/partition-table.bin"
         self.assertEqual(self.parts[name], table.to_binary(), "Rebuild the board after a layout change")
         remotes = table.pop()
-        self.assertEqual((remotes.name, remotes.offset, remotes.size), ("remotes", 0x1020000, 256 * 1024))
+        self.assertEqual((remotes.name, remotes.offset, remotes.size), ("remotes", 0x1620000, 256 * 1024))
         with self.assertRaisesRegex(ValueError, "layout"):
             bundle.check_parts({**self.parts, name: table.to_binary()})
         table.append(remotes)
         for field, value in [
-            ("offset", 0x1021000),
+            ("offset", 0x1621000),
             ("size", 128 * 1024),
             ("subtype", 0x41),
             ("readonly", True),

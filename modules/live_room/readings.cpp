@@ -32,6 +32,9 @@ void Dial::showPages(Face& face, const page_config::Definition& pages) {
     face.pages = pages.bindings;
     face.hasShortcuts = true;
     face.hasPairing = true;
+    face.resetStockFiles = true;
+    if (face.restore == Restore::hidden)
+        face.restore = Restore::ready;
     face.network.emplace();
     face.list = {};
     face.syncSettings();
@@ -79,18 +82,22 @@ static std::string showReceiver(Face& face, const sim::Config& config, const Jso
 void Dial::refresh(const Json& devices, Millis now) {
     // Replace the hardware state while preserving the open page and scroll position.
     const auto view = face.view;
+    const auto overlay = face.overlay;
     const auto list = face.list;
     const auto timerStarts = face.timerStarts;
     auto choices = std::move(face.choices);
     auto history = std::move(face.history);
     auto network = std::move(face.network);
     const auto revision = face.listRevision;
+    const auto restore = face.restore;
     face = Face{};
+    face.restore = restore;
     face.listRevision = revision;
     face.settings = config.policy;
     face.timerStarts = timerStarts;
     showPages(face, config.pages);
     face.view = view;
+    face.overlay = overlay;
     face.history = std::move(history);
     if (network)
         face.network = std::move(network);

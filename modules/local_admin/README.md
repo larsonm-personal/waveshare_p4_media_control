@@ -1,12 +1,14 @@
-# Temporary web administration
+# Webmin on the puck
 
-The [signed P4 simulator](../../desktop/firmware/README.md#temporary-lan-administration) runs the HTTPS listener, checks passwords and stages display edits, page bindings, scene changes, room settings or firmware. Its Wi-Fi connection and clients are simulated. The factory board image leaves web administration off. It has no provisioned Wi-Fi settings, server key or admin password.
+Use the [live room](../../docs/live-room.md) on the board or in ESP-EMU. The [room server](../../hardware/main/room/web.cpp) serves the [dashboard](room/) and handles [sign-in](#private-settings) on the configured Wi-Fi. The password is generated when the device first connects. No desktop server interprets requests.
+
+The [offline update rehearsal](../../desktop/firmware/README.md#temporary-lan-administration) has a separate temporary listener, simulated Wi-Fi and a public test login. Its setup editors and single-change approvals are described below. The public test login is excluded from room builds.
 
 The C++ files here handle access, HTTPS and requests. [web](web/) contains the browser code and icon builder. Both [ESP-IDF](../../hardware/main/CMakeLists.txt) and the [offline simulator](../../desktop/firmware/pack.mjs) read assets from that directory. [tests](tests/) covers access policy, the room editor and dial input.
 
 ## Display theme
 
-The [sign-in page](web/webmin.html), upload and firmware comparison use the puck's [display theme](../page_config/README.md#dial-themes). To change the running simulator, [edit the display in webmin](../../desktop/firmware/README.md#edit-the-display-in-webmin) or change `theme` in [`display.jsonc` on the USB drive](../../desktop/firmware/README.md#usb-wheel-settings). To change the factory template, edit [src/defaults/display.json](../../src/defaults/display.json) and [rebuild the image](../../desktop/firmware/README.md#signed-firmware-updates). For example, copy just the `display.theme` object from the [amber example](../../display.example.json). A second theme in `webmin.local.json` is unnecessary.
+The [sign-in page](web/webmin.html), upload and firmware comparison use the puck's [display theme](../page_config/README.md#dial-themes). To change the running simulator, [edit the display in webmin](../../desktop/firmware/README.md#edit-the-display-in-webmin) or change `theme` in [`display.jsonc` on the USB drive](../../desktop/firmware/README.md#usb-wheel-settings). To change the factory template, edit [src/defaults/display.json](../../src/defaults/display.json) and [rebuild the image](../../desktop/firmware/README.md#signed-firmware-updates). For example, copy just the `display.theme` object from the [amber example](../../display.example.json).
 
 The [adapter](../../adapters/display/admin_theme.cpp) accepts a validated `puck::Theme`. It resolves the optional fills once for both LVGL and CSS. Only numeric RGB and pixel values enter the stylesheet. The P4 serves the [same CSS](web/webmin.css) the virtual PC uses, plus Montserrat Medium and the dial symbols from LVGL. Both fonts and their licenses are embedded at build time. The firmware stores the full Montserrat file and [public scripts](web/pack_scripts.py) with gzip compression. Webmin sends them directly from flash with `Content-Encoding: gzip` so the browser does the decompression. The browser needs no internet connection.
 
@@ -22,7 +24,7 @@ The [icon builder](web/dial_icons.py) reads the private-use characters from LVGL
 
 An allowed client can request `/`, `/webmin.css`, `/dial.js`, `/knob.js`, `/display.js`, `/ring.js`, `/pages.js`, `/scenes.js`, `/room.js`, `/device_choice.js`, `/ha.js`, `/settings.js`, `/webmin.js`, `/Montserrat-Medium.ttf`, `/dial-icons.woff`, `/OFL.txt` and `/FontAwesome-LICENSE.txt` before signing in. The [page handler](web_page.cpp) supplies only the public interface, time remaining and appearance. All asset requests pass the station, peer, host and origin checks. The [browser client](web/webmin.js) keeps the grant in memory for one change. A lost upload reply triggers one read-only status request. The dial owns the final decision.
 
-In ESP-EMU the listener runs on the emulated chip's loopback interface. The virtual PC shows the same styling and adds test controls. Opening the simulator file on Windows does not expose a web server on the PC or LAN.
+In the offline update rehearsal the listener runs on the emulated chip's loopback interface. The virtual PC shows the same styling and adds test controls. Opening the simulator file on Windows does not expose a web server on the PC or LAN.
 
 ## Home Assistant
 
@@ -34,23 +36,35 @@ The [private enrollment editor](web/ha_editor.js) uses the same session, single 
 
 ## Private settings
 
-From the repository root, run the [setup tool](../../desktop/firmware/webmin.py) in an interactive terminal.
+On a fresh connected puck, open **Settings > Network info**. A local
+[password card](../../hardware/main/room/password_card.h) reveals the password
+for 30 seconds. Browser gestures and the exported drawing commands cannot
+open or read it. [First-run steps](../../docs/live-room.md) apply to the board
+and ESP-EMU.
 
-```powershell
-python .\desktop\firmware\webmin.py
-python .\desktop\firmware\webmin.py --check
-```
+The [P4 generator](credentials.cpp) selects 20 independent characters from
+a 32-symbol alphabet. Hyphens are for readability. The verifier compares
+one SHA-256 digest of the normalized input using Mbed TLS. This is a random
+100-bit credential. Do not use this verifier for human-chosen passwords.
 
-Enter the exact Wi-Fi name, then a separate webmin password twice. The tool writes `webmin.local.json` in the current directory. It prompts without echo, accepts up to 128 UTF-8 bytes and never takes the password as a command argument. Use `--check` to verify a password locally and `--replace` to replace the file. These commands do not provision a board. Keep this ignored file private, including its hash. It stays outside the wheel, exports, factory defaults and signed update files.
+The [private store](../../hardware/main/room/private_store.cpp) keeps one
+device-wrapped copy for local recovery. It is absent from the public wheel,
+drive templates and browser assets. Wrapping protects against accidental
+exposure. Full physical flash access is outside this protection. ESP-EMU also uses Windows DPAPI
+for its flash snapshot.
 
-The [Wi-Fi connection file](../wifi_settings/README.md) is separate. Its network name must match the admin allowlist for webmin to open. Changing Wi-Fi never rewrites this allowlist. The [empty example](../../webmin.example.json) disables access. Only two settings are accepted.
+## Live room sessions
 
-| Setting | Meaning |
-| --- | --- |
-| `wifi_ssid` | The station must be associated with this exact Wi-Fi name. Its current IP and netmask determine which computers may connect. The Wi-Fi password belongs to station setup. |
-| `password_hash` | A single `pbkdf2_sha256$600000$<salt>$<digest>` record. The salt is 16 random bytes encoded as 32 lowercase hex characters. Those ASCII characters are the PBKDF2 salt. The 32-byte result is encoded in standard Base64. |
+The [live server](../../hardware/main/room/web.cpp) listens on HTTPS port
+18443 for the configured station. Login and setup share a rate limit. A
+wrong entry delays the next check by 1, 2, 4, 8 and then 10 seconds. An
+early request receives HTTP 429. Cookies are Secure, HttpOnly and
+SameSite=Strict. Background tabs stop polling. Sessions expire after 15 minutes without requests. Pairing
+requires password confirmation and closes after five minutes. The puck
+generates and retains a self-signed certificate across reboots.
 
-The [verifier](credentials.cpp) uses the SDK's PSA Crypto implementation and Mbed TLS constant-time comparison. The work factor follows [OWASP's PBKDF2-HMAC-SHA256 guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#pbkdf2). The [public test fixture](../../tests/board/peripherals/webmin.test.json) uses 256 iterations to keep emulation interactive. Only `PUCK_OTA_DEMO` accepts that lower cost. The deployment build still needs timing and watchdog measurements on a real board.
+The rest of this document covers the isolated update simulator's temporary
+maintenance portal and its shared display components.
 
 ## Network boundary
 
@@ -86,7 +100,7 @@ Only **Allow control** on the puck enables input. The [browser](web/dial_svg.js)
 
 The [knob](web/dial_knob.js) tracks signed movement around the center. Each six degrees is one step. Grabbing the rim cancels an unfinished swipe and blocks screen gestures until release or cancellation. Dragging through the hub resets the angle reference. Each wheel event uses the pointer coordinates relative to the two visible circles. Inside the screen a scrollable list owns the wheel, even at either end of its range. Over the rim, or anywhere on a page with no scroll range, the wheel turns the knob. Arrow keys on the focused rim always turn it. Saved and draft previews scroll locally.
 
-Prioritize responsive input in Webmin. Keep the same actions, layout and hit regions as the puck. Fonts, outlines and scrollbar positions can differ slightly. Use the [emulator display](../../desktop/room_pc/README.md#what-runs-on-the-p4) to examine exact panel output separately.
+Prioritize responsive input in Webmin. Keep the same actions, layout and hit regions as the puck. Fonts, outlines and scrollbar positions can differ slightly. Use the [emulator display](../../docs/live-room.md#code-layout) to examine exact panel output separately.
 
 The [SVG renderer](web/dial_svg.js) keeps the drawing elements in order. A new frame updates attributes in place and replaces the remaining elements if the layout changes. Settings and remote pictures use one scrolling path. A drag measures the screen once and translates the picture or rows and the thumb together. Earlier replies can arrive during a second swipe. Keep one destination and send only the remaining movement after a matching reply. A scrollbar without a clipped list identifies a row-at-a-time menu, where the puck supplies each new set of rows.
 
@@ -132,11 +146,11 @@ Both POST routes accept that room object. `/api/preview/room` checks it against 
 
 - [Theme tests](../../tests/config/admin_theme.cpp) compare CSS variables to JSON settings, including sparse overrides.
 - [Core tests](tests/test.cpp) exercise subnet boundaries, exact retry deadlines and session reuse.
-- [Setup tests](../../desktop/firmware/tests/test_webmin.py) exercise local generation, verification and replacement with temporary credentials.
+- [Login tests](../../tests/standalone/check_access.mjs) exercise local reveal, sign-in, rate limiting, persistence and separate device identities.
 - [Page restore tests](tests/check_pages.mjs) cover individual pages, shortcuts, reordered menus and cancellation.
 - [Room form tests](tests/check_room.mjs) cover custom groups, absent delays and switching to a minimal document.
 - [Display, button, scene and room tests](../../desktop/firmware/tests/updates/check_web_display.mjs) exercise validation, denial, cancellation, one shared write, a restart, and agreement between HTTPS and the live USB file. They check edits in both directions, reject missing exits, repeated assignments and raw IR, and tap a moved IR button on the running dial.
 - [Knob tests](tests/check_knob.mjs) exercise two revolutions each way, both frame and reply orderings, local interruption and loss of a reply. [Live P4 checks](../../desktop/firmware/tests/updates/check_live.mjs) verify the signed step range and version returned by the HTTPS server.
 - [P4 checks](../../desktop/firmware/tests/updates/check_lan.mjs) compare the TLS peer and dial fingerprints, verify the SDK certificate when `IDF_PATH` is set and check the sign-in page, stylesheet parity with the booted P4, guest refusal, typed passwords, rate limits across reopen, a Wi-Fi change and rejected uploads. [Signed update checks](../../desktop/firmware/tests/updates/check_ota.mjs) exercise staging and recovery after reply loss.
 
-[ADMIN-02](../../docs/backlog.md#optional-work) and [FW-04](../../docs/backlog.md#firmware-updates) track private provisioning, the physical listener lifecycle, end-to-end browser checks over Wi-Fi and hardware tests.
+[ADMIN-02](../../docs/backlog.md#on-device-webmin) and [FW-04](../../docs/backlog.md#firmware-updates) track live Wi-Fi tests and adding a temporary firmware upload window to the same server.

@@ -25,7 +25,6 @@ void RemotePanel::setLayout(const PageBindings& pages) {
 }
 
 void RemotePanel::configure(const Json& choices, int buttonPixels, const PageBindings& pages) {
-    close();
     setLayout(pages);
     minButtonPx = buttonPixels;
     positions = {};
@@ -33,19 +32,17 @@ void RemotePanel::configure(const Json& choices, int buttonPixels, const PageBin
         available[i] = load && choices.contains(handsetRoles[i]);
 }
 
-void RemotePanel::open(Key key) {
+void RemotePanel::request(Key key) {
     const auto role = handsetSlot(key);
-    if (key != Key::fullRemote && (role >= available.size() || !available[role]))
-        return;
-    close();
-    visible = true;
-    if (key != Key::fullRemote)
-        requested = static_cast<int>(role);
+    if (key == Key::pageBack || key == Key::fullRemote || (role < available.size() && available[role]))
+        requested = key;
 }
 
-void RemotePanel::close() {
-    visible = down = viewChanged = false;
-    selected = requested = -1;
+void RemotePanel::close(Face& face) {
+    face.overlay = nullptr;
+    down = viewChanged = false;
+    selected = -1;
+    requested = Key::none;
     highlight = nullptr;
     tap.reset();
     lastFrame.reset();
@@ -236,19 +233,18 @@ void RemotePanel::pointer(lv_event_code_t code, int x, int y) {
         const auto key = picker.at(x, y);
         if (key == Key::none || key != picker.at(startX, startY))
             return;
-        if (key == Key::pageBack)
-            close();
-        else
-            open(key);
+        request(key);
         return;
     }
     auto both = [&](const Rectangle& button) {
         return button.contains(startX - radius, startY - radius) && button.contains(x - radius, y - radius);
     };
     const auto action = both(viewer.left) ? controls.left : both(viewer.right) ? controls.right : Key::none;
-    if (action == Key::pageBack)
-        close();
-    else if (action == Key::handsetZoom)
+    if (action == Key::pageBack) {
+        request(action);
+        return;
+    }
+    if (action == Key::handsetZoom)
         zoom();
     else if (highlight && hit(x, y) == highlight)
         tap = {{(x - position().left) / scale(), (y - position().top) / scale()}};
@@ -258,10 +254,18 @@ void RemotePanel::pointer(lv_event_code_t code, int x, int y) {
     notice.clear();
 }
 
-// Both a touch and a keyboard shortcut can request a new view. Load once, outside LVGL.
-void RemotePanel::updateView(const Json& data) {
-    if (requested >= 0)
-        pick(std::exchange(requested, -1));
+// LVGL can draw between a physical release and the next room tick. Switch the
+// overlay and its contents together here, under the same display lock.
+void RemotePanel::updateView(Face& face, const Json& data) {
+    if (requested != Key::none) {
+        const auto target = requested;
+        close(face);
+        if (target == Key::pageBack)
+            return;
+        if (target != Key::fullRemote)
+            pick(static_cast<int>(handsetSlot(target)));
+        face.overlay = this;
+    }
     if (viewing() && data.contains("remote_views")) {
         const auto& views = data.at("remote_views");
         const auto* role = handsetRoles[selected];

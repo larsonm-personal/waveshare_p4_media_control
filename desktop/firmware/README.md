@@ -1,6 +1,6 @@
 # Waveshare firmware simulator
 
-For **real equipment**, use [Media Puck](../room_pc/README.md) or `.\run.ps1 -Firmware -LiveRoom`. Build it with `.\desktop\firmware\build.ps1 -LiveRoom`. It runs one emulated P4 with the host providing the network and storage adapters.
+For real equipment use the [live P4](../../docs/live-room.md). The other modes on this page are isolated exercises. The firmware owns all device commands and Webmin in the live build.
 
 ## Offline room
 
@@ -94,7 +94,7 @@ Use UTF-8 JSON with `//` or `/* ... */` comments and no trailing commas. Each fi
 
 To try the [stock handsets](../../docs/full-remotes.md#handsets-on-the-p4-usb-drive), open `room.jsonc`, choose a remote such as the Panasonic DP-UB420 and select **Use in draft**. For a custom remote choose **Open pair...** and select `profile.jsonc` and `face.svg` together. Use full lines for `//` comments in the imported profile. Choose the remote before adding inline comments to the room. The virtual PC copies both files to `remotes/<id>/` when you save, replacing any previous files there.
 
-Eject and confirm on the dial to install. For an existing selection, edits to just the map or drawing also trigger review. Cancel keeps the installation intact and leaves the source edits on the drive. After restart, reopen `room.jsonc` to check the saved selection. To try a rejection, change the Panasonic revision to `31` and eject again. The update simulator and the live PC room have independent flash. Use the live room for interactive handset control.
+Eject and confirm on the dial to install. For an existing selection, edits to just the map or drawing also trigger review. Cancel keeps the installation intact and leaves the source edits on the drive. After restart, reopen `room.jsonc` to check the saved selection. To try a rejection, change the Panasonic revision to `31` and eject again. The update simulator and the live emulator have independent flash. Use the live room for interactive handset control.
 
 The [file adapter](../../modules/wheel_files/wheel_files.cpp) uses the existing wheel, page, theme and switch validators. The [P4 store](../../hardware/main/storage/wheel_store.cpp) also reads display preferences from earlier builds. A USB save captures the complete public configuration, so later firmware defaults stay available through the templates. The [drive fixture](../../hardware/main/usb/wheel_drive.cpp) uses ESP-IDF FatFs with a simulated USB host. Explorer and a physical cable still need a board test.
 
@@ -102,7 +102,7 @@ The [file adapter](../../modules/wheel_files/wheel_files.cpp) uses the existing 
 
 Run `.\run.ps1 -Firmware -Ota` or open `build\Media-puck-updates.html`. Use made-up credentials in the simulator. It runs real P4 code with a virtual USB host and no radio.
 
-1. Tap **USB drive** on the dial. The same 8 MiB volume holds `wifi_password_entry.json` and accepts firmware images.
+1. Tap **USB drive** on the dial. The same 10 MiB volume holds `wifi_password_entry.json` and accepts firmware images.
 2. Click **Edit Wi-Fi** on the virtual PC. Enter a test network and password in the blank JSON, choose **Fill sample** or use **Open .json...** to load a test copy. **Download blank** saves the empty [template](../../modules/wifi_settings/wifi_password_entry.template.json) to your PC.
 3. Choose **Save file**, then **Eject drive**. The P4 reads that named file and replaces its contents with the blank template. Compare the proposed network name on the dial. **Save Wi-Fi** stores the [encrypted password](../../modules/wifi_settings/README.md#saved-settings) in private storage. **Cancel** keeps the previous network.
 4. Use **Restart** to check the saved configuration. The Activity log shows `OTA WiFi restored` when the puck can unlock it. Open **USB drive > Edit Wi-Fi** again to check the empty fields. Reloading the browser tab creates a fresh virtual puck.
@@ -147,7 +147,7 @@ Open `build\Media-puck-updates.html` or run `.\run.ps1 -Firmware -Ota`. The sign
 The virtual PC uses the [same styles as webmin](../../modules/local_admin/README.md#display-theme). Its appearance follows the booted dial, including after an upgrade or rollback. To try the [amber palette](../../display.example.json), open [USB drive > Edit settings](#usb-wheel-settings) and replace `theme` in `display.jsonc` with the example's `display.theme` object. Apply it and reopen LAN admin. The package includes the font. The private admin file contains no appearance settings.
 
 1. Tap **LAN admin** on the dial. The P4 opens HTTPS for up to one hour. [Compare the server certificate](#compare-the-server-certificate) before signing in. **Turn off** closes access during setup.
-2. Choose **Type a test password** on the virtual PC. Try a made-up password and watch the countdown. After the wait, enter `offline-trial-only` and choose **Sign in**. The **Admin PC | test account** shortcut supplies the same public password. Never enter a real password here. Choose one operation per sign-in. You can [edit the display](#edit-the-display-in-webmin), [change page buttons](#edit-buttons-in-webmin), [edit scenes](#edit-scenes-in-webmin), [edit the room](#edit-room-in-webmin) or upload firmware.
+2. Choose **Type a test password** on the virtual PC. Try a made-up password and watch the countdown. After the wait, enter `TEST2-TRJAL-ABCD3-45678` and choose **Sign in**. The **Admin PC | test account** shortcut supplies the same public password. Never enter a real password here. Choose one operation per sign-in. You can [edit the display](#edit-the-display-in-webmin), [change page buttons](#edit-buttons-in-webmin), [edit scenes](#edit-scenes-in-webmin), [edit the room](#edit-room-in-webmin) or upload firmware.
 3. To try firmware, select **Trial 1.1.0**, choose **Lose HTTPS reply** and press **Upload**. Look for one staging operation in Serial followed by `OTA HTTPS status 200`. The PC recovers both build IDs without resending the file. The listener closes before the dial asks for approval.
 4. Check the versions and choose **Cancel** or **Verify & install** on the dial. Open LAN admin again for each new attempt.
 
@@ -161,7 +161,7 @@ The virtual PC uses the [same styles as webmin](../../modules/local_admin/README
 | Upload with **Reuse upload grant** | The original offer stays on the dial. The second request gets HTTP 403. |
 | Choose **Network down after upload** | The PC cannot check status. Review the pending file on the dial. |
 
-The [virtual PC](../../tests/board/clients/browser.cpp) and [HTTPS server](../../modules/local_admin/portal.cpp) run inside ESP-EMU. Typed test passwords travel via the emulated SD bus. The firmware verifies the [public fixture](../../tests/board/peripherals/webmin.test.json) with a reduced work factor. Guest addresses and network changes are simulated. The trial never connects to your router or reads [private webmin settings](../../modules/local_admin/README.md#private-settings).
+The [virtual PC](../../tests/board/clients/browser.cpp) and [HTTPS server](../../modules/local_admin/portal.cpp) run inside ESP-EMU. Typed test passwords travel via the emulated SD bus. The simulator uses a [public test login](../../tests/board/peripherals/network.cpp). Guest addresses and network changes are simulated. The trial never connects to your router or reads [private webmin settings](../../modules/local_admin/README.md#private-settings).
 
 ## Compare the server certificate
 
@@ -188,11 +188,11 @@ For [display settings](../../modules/local_admin/web/display_editor.js), the [sh
 4. Try a local knob turn while holding a browser gesture. The puck gives local input priority and drops the stale gesture. Display saves, reset confirmation, outlet link confirmation and draft saves or discard confirmations require the puck.
 5. Tap **Stop** on the indicator at the top of the puck or choose **Stop sharing** on the virtual PC. The listener closes and the dial keeps running. **Network test > Change Wi-Fi** and **Skip to last 5 s** exercise forced disconnects. Use **Restart** to return to setup.
 
-The P4 sends [the current page](../../adapters/display/dial_vectors.cpp) through [authenticated HTTPS](../../modules/local_admin/README.md#live-view). The client waits 250 ms between reads and skips unchanged frames. Quick transitions may be skipped. [The live check](tests/updates/check_live.mjs) checks both local and remote inputs, stale gestures, local priority, confirmation refusal and closure. This test uses loopback and simulated equipment. The physical release still leaves LAN admin disabled.
+The P4 sends [the current page](../../adapters/display/dial_vectors.cpp) through [authenticated HTTPS](../../modules/local_admin/README.md#live-view). The client waits 250 ms between reads and skips unchanged frames. Quick transitions may be skipped. [The live check](tests/updates/check_live.mjs) checks both local and remote inputs, stale gestures, local priority, confirmation refusal and closure. This test uses loopback and simulated equipment. The physical release has its own [room Webmin](../../docs/live-room.md).
 
 ## Preview the dial as SVG
 
-In the update simulator, choose **LAN admin > Sign in > Preview dial**. Select Home, [Favorites](../../modules/page_config/README.md#favorites), Scenes, Keypad, Settings or [Network](../../modules/page_config/README.md#network-info). This build previews Network while waiting for a station reading. The [live room](../room_pc/README.md#find-webmin-and-identify-the-build) supplies Wi-Fi and Webmin status. Swipe inside Settings or turn the rim to browse the saved rows. Previewing leaves the session available for an edit or firmware upload. To see a saved change, approve it on the dial, wait for restart and open a new session.
+In the update simulator, choose **LAN admin > Sign in > Preview dial**. Select Home, [Favorites](../../modules/page_config/README.md#favorites), Scenes, Keypad, Settings or [Network](../../modules/page_config/README.md#network-info). This build previews Network while waiting for a station reading. The [live firmware](../../docs/live-room.md#find-webmin-and-identify-the-build) supplies Wi-Fi and Webmin status. Swipe inside Settings or turn the rim to browse the saved rows. Previewing leaves the session available for an edit or firmware upload. To see a saved change, approve it on the dial, wait for restart and open a new session.
 
 Choose **Edit display**, **Edit buttons** or **Edit scenes**, change a field or the JSON and select **Preview draft**. Try toggling elapsed time or swapping the top two Scenes tiles. The preview opens on the page being edited. After further changes, choose **Preview draft** again to refresh it. If validation fails, the last preview stays visible. **Cancel** discards the edit and reloads the saved preview. **Review on puck** still requires approval on the dial.
 
@@ -221,7 +221,7 @@ To put all supported levels on one button, choose **Right > Denon > Dynamic Comp
 
 Try **Edit JSON** and change `settings.list.height` to `54`, then choose **Preview draft > Settings**. Four shorter rows now fit between y = 125 and y = 341. Touch and drag use the same positions after applying the change. See [readouts and list layout](../../modules/page_config/README.md#readouts-and-list-layout) to move or hide a status field.
 
-The [live PC view](../room_pc/README.md#edit-buttons) uses the same picker. Open **Edit buttons** beside the dial. **Apply buttons** saves directly to the working USB folder.
+The [live firmware](../../docs/live-room.md#use-the-dial) uses the same picker. Open **Edit buttons** beside the dial. **Apply buttons** saves directly to the working USB folder.
 
 One approval saves the complete layout, including [Scenes geometry](../../modules/page_config/README.md#scene-picker) and [Modes](../../modules/page_config/README.md#special-modes). **Cancel** on the dial discards them all. Choose **Restore defaults > All pages and shortcuts** to reset the entire layout, then review and apply. To restore a single page or menu, choose it by name in the form. For a USB reset of just Home, use [USB drive > Edit settings](#usb-wheel-settings) and copy `pages/home.template.jsonc` to `pages/home.jsonc`. Scene definitions remain in `scenes.jsonc`.
 
@@ -436,6 +436,31 @@ Choose **Drop Denon** to lose the receiver alone, or **Drop LAN** for a full out
 
 The [virtual peer](monitor/keyboard.js) sends a report ID and bytes over the simulated UART. The P4 selects the corresponding [example map](../../modules/hid_remote/examples/example_keyboard.h) and runs the [keyboard decoder and matcher](../../modules/hid_remote/hid_input/keyboard.cpp). The result appears in the panel. The shortcut counter ignores unmodified keys. See [player navigation](../../docs/player-navigation.md) for the separate live Shield controls.
 
+## Live P4 with network access
+
+[Set up Media Puck](../../docs/live-room.md) for live control or run this test first.
+
+```powershell
+.\desktop\firmware\build.ps1 -LiveRoom -Check
+```
+
+The [test runner](tests/standalone.py) boots the actual live image on isolated
+virtual stations. The fixtures check Webmin, discovery, USB, paired device
+identities, connection loss, switch feedback and the receiver's write guard.
+The production [emulator host](host/main.mjs) only supplies peripherals, the
+local display, flash, file access and network transport. It never translates
+button commands. Closing a browser tab leaves the emulator running. To stop
+it, select **Quit media puck** on the local display.
+
+### What crosses the link
+
+[Guest lwIP](../../hardware/main/virtual/network.cpp) exchanges IP packets
+with the [virtual network](emulator/network.mjs). It carries both WSS channels
+for LG, Android TV pairing and input, Cast, HEOS, Denon HTTP, Home Assistant
+and the TLS traffic for Webmin. Device discovery uses UDP on the same adapter.
+The host has no access to Webmin sessions or decoded equipment operations
+through the packet relay. Physical firmware uses the board's Wi-Fi station.
+
 ## One Denon step
 
 Run `.\run.ps1 -Firmware -DenonStepDemo` or open `build\Media-puck-step.html` in Edge or Chrome. The P4 runs the Waveshare drivers, an HTTP client and a simulated Denon on its own loopback interface. It reads no room configuration and starts no radio. The separate [read-only receiver](#read-only-denon) still has no write route.
@@ -525,7 +550,7 @@ cmake --build build --config Release --target dial_trace
 .\desktop\firmware\build.ps1 -Check
 ```
 
-The [check](tests/check.mjs) boots the merged image, exercises both input drivers and verifies the log. It compares the resulting panel pixels with 91 native LVGL frames covering startup, playback, volume, navigation, scrolling, linking, replacing and unlinking an outlet, the switch preview, exporting and trying a quiet Roku draft, returning to a paused player via Shield, recovery after the wireless timeout, rapid taps, switching from Phone to Roku and waking twice after a 15 s timeout. The check double-taps Save and verifies one JSON record with the original audio settings, `audio_off` in `before` and an empty `after_route`. It also drops a reply, changes the room during a disconnect and retries a blocked shutdown through the panel. The HDMI-CEC trial checks a TV-triggered wake, rejects a mode change during the guard interval and confirms the Denon returns to Bluetooth after TV standby. A second run compares 15 Settings frames, checks all six saved values after reboot and verifies a confirmed restore after another reboot. The native reference uses `dial_trace frames.rgb565 --board` for a running clock and an in-memory display store. To run just the board test without the Windows reference, use `node desktop/firmware/tests/check.mjs $env:ESP_EMU_DIR hardware/build/board-merged.bin`.
+The [check](tests/check.mjs) boots the merged image, exercises both input drivers and verifies the log. It compares the resulting panel pixels with 91 native LVGL frames covering startup, playback, volume, navigation, scrolling, linking, replacing and unlinking an outlet, the switch preview, exporting and trying a quiet Roku draft, returning to a paused player via Shield, recovery after the wireless timeout, rapid taps, switching from Phone to Roku and waking twice after a 15 s timeout. The check double-taps Save and verifies one JSON record with the original audio settings, `audio_off` in `before` and an empty `after_route`. It also drops a reply, changes the room during a disconnect and retries a blocked shutdown through the panel. The HDMI-CEC trial checks a TV-triggered wake, rejects a mode change during the guard interval and confirms the Denon returns to Bluetooth after TV standby. A second run compares 17 Settings frames, checks all six saved values after reboot and verifies a confirmed restore after another reboot. The native reference uses `dial_trace frames.rgb565 --board` for a running clock and an in-memory display store. To run just the board test without the Windows reference, use `node desktop/firmware/tests/check.mjs $env:ESP_EMU_DIR hardware/build/board-merged.bin`.
 
 To build and check the optional Denon variant, use the same environment and run
 
@@ -564,7 +589,7 @@ To rebuild and test all four signed images, use the same ESP-IDF environment. Th
 .\run.ps1 -Firmware -Ota
 ~~~
 
-The `-Ota -Check` run includes [live and template settings](tests/updates/check_settings.mjs), [USB Wi-Fi setup](tests/updates/check_wifi.mjs), [password setup](tests/test_webmin.py), [LAN access checks](tests/updates/check_lan.mjs), [all four Webmin editors](tests/updates/check_web_display.mjs), [live viewing and control](tests/updates/check_live.mjs), [HA enrollment](tests/updates/check_ha.mjs) over Webmin and [USB](tests/updates/check_ha_usb.mjs), [linked HA scenes](tests/updates/check_ha_scenes.mjs), [standalone HA buttons](tests/updates/check_ha_buttons.mjs), [room continuity](tests/updates/check_room_reset.mjs), [network failures](tests/updates/check_station.mjs), [display wake](tests/updates/check_wake.mjs) and [boot and power faults](tests/updates/check_power.mjs). It compares the entire inactive slot before and after rejected attempts. To repeat the LAN access checks, run `node .\desktop\firmware\tests\updates\check_lan.mjs $env:ESP_EMU_DIR .\hardware\build-ota\board-merged.bin` from the repository root.
+The `-Ota -Check` run includes [live and template settings](tests/updates/check_settings.mjs), [USB Wi-Fi setup](tests/updates/check_wifi.mjs), [LAN access checks](tests/updates/check_lan.mjs), [all four Webmin editors](tests/updates/check_web_display.mjs), [live viewing and control](tests/updates/check_live.mjs), [HA enrollment](tests/updates/check_ha.mjs) over Webmin and [USB](tests/updates/check_ha_usb.mjs), [linked HA scenes](tests/updates/check_ha_scenes.mjs), [standalone HA buttons](tests/updates/check_ha_buttons.mjs), [room continuity](tests/updates/check_room_reset.mjs), [network failures](tests/updates/check_station.mjs), [display wake](tests/updates/check_wake.mjs) and [boot and power faults](tests/updates/check_power.mjs). It compares the entire inactive slot before and after rejected attempts. To repeat the LAN access checks, run `node .\desktop\firmware\tests\updates\check_lan.mjs $env:ESP_EMU_DIR .\hardware\build-ota\board-merged.bin` from the repository root.
 
 The [build script](build_ota.py) signs the apps in `hardware\build-ota` using ESP-IDF's Python tools. The unsigned intermediate, the other-key rejection sample and the merged image are build artifacts. Only the four matching signed apps are offered as files. [The test](tests/updates/check_ota.mjs) can also run on an existing build with `node .\desktop\firmware\tests\updates\check_ota.mjs $env:ESP_EMU_DIR .\hardware\build-ota\board-merged.bin`.
 

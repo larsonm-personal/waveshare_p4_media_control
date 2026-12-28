@@ -8,6 +8,10 @@ I compared two actual snapshots. [Flipper Devices IRDB](https://github.com/flipp
 
 [OpenInfrared's license](https://github.com/openinfrared/database/blob/31929ce275a9addc79d13ef3ca559974ff89e4ec/LICENSE.txt) is GPLv2. The generator keeps the upstream notice beside the generated menu. It records the source and revision in the menu and in each imported button. The ZIP, generated data and private command library stay outside tracked source. Before publishing a pack of derived data, check redistribution terms, source availability and attribution separately from the controller code.
 
+## Links from pictured remotes
+
+[Handset profiles](../modules/image_remote/README.md#protocols-and-buttons) record a default profile at this pinned revision. A key can name a different profile and must give the exact label. Check references and aliases offline with `python -B -m desktop.remotes check --archive PATH_TO_PINNED_ZIP`. The [assignment preview](../modules/image_remote/README.md#check-ir-candidates-and-prepare-assignments) matches worked trials by both origin and waveform. The puck only needs its checked actions and the household's named emitter assignments.
+
 ## What the snapshot actually contains
 
 The dial offers four room shortcuts. The desktop search sees the full archive, including entries under Other. The table covers the four corresponding folders plus three additional Denon remotes and two Panasonic remotes selected from Other. The device-folder choice and menu order live in `desktop/ir/build_ir_menu.py`.
@@ -27,6 +31,19 @@ Leave the Shield on the Android TV / Bluetooth path. A remote that emits IR towa
 
 - **Denon frame length.** DNK-04-01 has 196 labels and 195 distinct frames. All 196 use 46 Pronto pairs, leaving 44 data pairs after a leader and trailer. The [Denon-K reference](https://hifi-remote.com/wiki/index.php/Denon-K) describes 48 data bits. Across the chosen Denon profiles 741 labels show **Check 44-bit frame**. This is a reason to compare with a capture. The importer leaves those pulses unchanged. Compare two short INFO captures and a second key against the database. Inspect leader, number of data pairs, repeats and the remote mode. If they disagree, use the learned frame and keep the discrepancy recorded.
 - **A misleading LG label.** In NEC-04, `power_on` has exactly the same waveform as `POWER TOGGLE`. Uppercase `POWER ON` and `POWER OFF` have distinct waveforms. Preserve exact spelling and compare actual effects from both initial states. Exclude the ambiguous alias from automatic use. Other aliases can be harmless, such as two names for a menu key.
+
+### Catalog coverage in the illustrated remotes
+
+The [six profiles](../modules/image_remote/README.md#protocols-and-buttons) keep exact database labels, including useful references for guarded keys. The editor marks uncertain equivalences with the reason for checking them. Runtime eligibility is independent. A matching trial cannot turn a protected button into an IR fallback.
+
+| Layout | IR references / keys | Notes |
+| --- | ---: | --- |
+| Denon RC-1262 | 41 / 45 | Bluetooth has `INPUT BLUETOOTH`. `INPUT NET` for HEOS and `INPUT V.AUX` for AUX1 are tentative. Main and Zone 2 select a target, the light is local, and Game sound mode differs from `INPUT GAME`. |
+| LG MR26GA / MR23GN | 16 / 24 and 32 / 38 | Both have level and power references. Disney+ and LG Channels are from MR21GC. Its Netflix and Prime frames fail the Pronto reader. |
+| Panasonic UB420 / UB450 | 40 / 46 and 32 / 34 | The N2QAYB000329 recorder provides tentative color, Option and Status matches. UB420 TV keys refer to a separate Panasonic TV code set. A disc subtitle toggle does not establish a CC setup command. |
+| Shield 2019 | 0 / 16 | No matching IR receiver profile. The TV and volume target depend on the installation. |
+
+The Denon `DNS-04` surround mode labels also fail the Pronto reader. The RC1120 Cinema and Music keys and the Pure Direct key may select individual modes. Compare against actual key behavior before assigning them. Denon NET/USB Skip and tuner tuning commands depend on the active source. Use the tuner-specific `TUNER PRESET SKIP/TUNE DOWN` or `TUNER PRESET SKIP/TUNE UP` for a separate capture comparison.
 
 ### Compare handset keys
 

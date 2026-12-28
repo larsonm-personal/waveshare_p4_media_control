@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Literal
 
+from aiohttp import ClientSession, ClientWebSocketResponse
 from aiowebostv import WebOsClient, WebOsTvConnectionError, WebOsTvError, WebOsTvPairError
 
 from . import picture
@@ -168,17 +169,30 @@ class Session:
         return PictureReport(source, settings)
 
 
+class _RemoteSocket(ClientWebSocketResponse):
+    """Identify the remote in webOS hello, before the TV asks for approval."""
+
+    async def send_json(self, data, *args, **kwargs):
+        # aiowebostv sends an empty hello. Keep registration and the saved key
+        # entirely with the library, including its fallback on newer TVs.
+        if data.get("type") == "hello":
+            payload = {**data["payload"], "appName": "Media Puck", "deviceModel": "Media Puck"}
+            data = {**data, "payload": payload}
+        await super().send_json(data, *args, **kwargs)
+
+
 @asynccontextmanager
 async def _connection(host: str, key: str | None) -> AsyncIterator[WebOsClient]:
-    tv = WebOsClient(host, key)
-    try:
-        async with asyncio.timeout(150 if key is None else 12):
-            if not await tv.connect():
-                raise WebOsTvConnectionError("Connection stopped")
-        yield tv
-    finally:
-        # The library shares a background connection task even if connect() was cancelled.
-        await tv.disconnect()
+    async with ClientSession(ws_response_class=_RemoteSocket) as client:
+        tv = WebOsClient(host, key, client_session=client)
+        try:
+            async with asyncio.timeout(150 if key is None else 12):
+                if not await tv.connect():
+                    raise WebOsTvConnectionError("Connection stopped")
+            yield tv
+        finally:
+            # The library shares a background task even if connect() was cancelled.
+            await tv.disconnect()
 
 
 async def pair(host: str) -> Pairing:

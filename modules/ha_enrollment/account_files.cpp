@@ -14,6 +14,9 @@ Json parse(const std::string& text, bool comments) {
 }
 } // namespace
 
+std::string tokenTemplate() {
+    return form;
+}
 const char* resetToken(const char* path, device_secret::Entry* edit) {
     return device_secret::resetEntry(path, form, maxEntry, edit);
 }
@@ -48,6 +51,8 @@ const char* Enrollment::stageFiles(const Roles& roles, const std::string& file, 
             return nullptr;
         auto address = doc.at("origin").get<std::string>();
         doc.erase("origin");
+        const bool allowHttp = doc.value("allow_http", false);
+        doc.erase("allow_http");
         checkAssignments(roles, doc);
         if (address.empty()) {
             if (!doc.at("switches").empty() ||
@@ -60,7 +65,7 @@ const char* Enrollment::stageFiles(const Roles& roles, const std::string& file, 
         }
 
         const char* error = nullptr;
-        if (!connect(address, credential.text, error))
+        if (!connect(address, credential.text, allowHttp, error))
             return error ? error : "Check HA server and token";
         if (!select(roles, doc, proposal))
             return "Check HA assignments";

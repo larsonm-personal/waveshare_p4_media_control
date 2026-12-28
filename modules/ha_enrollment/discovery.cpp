@@ -13,19 +13,25 @@ std::string field(const Json& item, const char* key) {
     return it != item.end() && it->is_string() ? it->get<std::string>() : "";
 }
 
-Discovery parse(const std::string& body) {
+Discovery parse(const std::string& body, Choices choices) {
     Discovery result;
     // Discard each state as it finishes. Don't build a DOM for the whole house.
     auto collect = [&](int depth, Json::parse_event_t event, Json& item) {
         if (depth != 1 || event != Json::parse_event_t::object_end)
             return true;
         auto id = field(item, "entity_id");
-        if (validAccessoryId(id) || validSceneId(id)) {
-            auto attr = item.find("attributes");
+        auto attr = item.find("attributes");
+        const bool emitters = choices == Choices::emitters;
+        if (emitters ? validRemoteId(id) : validAccessoryId(id) || validSceneId(id)) {
+            // Some HA remote entities transmit IR, others use IP. The user
+            // chooses. Infrared receivers alone must not appear as emitters.
+            if (emitters && id.starts_with("infrared.") &&
+                (attr == item.end() || field(*attr, "device_class") != "emitter"))
+                return false;
             auto label = attr == item.end() ? "" : field(*attr, "friendly_name");
             auto state = field(item, "state");
             // A never-activated scene can have unknown state, others report a timestamp.
-            if (validSceneId(id))
+            if (emitters || validSceneId(id))
                 state = state == "unavailable" ? "unavailable" : "ready";
             else if (state != "on" && state != "off")
                 state = "unavailable";
@@ -45,14 +51,16 @@ Discovery parse(const std::string& body) {
 }
 } // namespace
 
-Discovery discover(const std::string& origin, const char* token, const char* ca) {
+Discovery discover(const std::string& origin, const char* token, const char* ca, Choices choices) {
     auto [status, body] = https::Connection(origin, ca).request("/api/states", token, maxBytes);
     if (status == 401 || status == 403)
         return {"Authorization refused", {}};
     if (body.size() > maxBytes)
         return {"State list too large", {}};
     if (status != 200)
-        return {"Check HTTPS address and certificate", {}};
-    return parse(body);
+        return {origin.starts_with("http://") ? "Check the HA address"
+                                              : "Check HTTPS address and certificate",
+                {}};
+    return parse(body, choices);
 }
 } // namespace ha_enrollment

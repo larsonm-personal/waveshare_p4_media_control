@@ -1,3 +1,4 @@
+import { flashLayout } from "../../emulator/recovery.mjs";
 // Exercise the P4's shared USB drive, local review, crypto and NVS.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -11,8 +12,8 @@ const form = readFileSync(
     new URL("../../../../modules/wifi_settings/wifi_password_entry.template.json", import.meta.url),
 );
 const flash = () => Buffer.from(chip.flash_state());
-const drive = () => flash().subarray(0x820000, 0x1020000);
-const appSlots = () => flash().subarray(0x20000, 0x820000);
+const drive = () => flash().subarray(flashLayout.drive, flashLayout.remotes);
+const appSlots = () => flash().subarray(0x20000, flashLayout.drive);
 const ssid = "Test room";
 const password = "Trial-only private credential";
 const make = (name = ssid, secret = password) =>

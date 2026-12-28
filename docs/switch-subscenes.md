@@ -93,7 +93,7 @@ The P4 and the Windows factory wheel offer five simulated outlets. **Demo link**
 ### Save private assignments on Windows
 
 1. In `config.local.json`, add `switch_options` inside the existing `home_assistant` object. Use the [fictional example](examples/home-assistant-links.example.json) for the format. To start with unlinked roles, copy only the list and supply your own IDs. Each entry needs a label and a distinct `switch.*` entity ID. Include any outlets already linked to active roles.
-2. Run `.\run.ps1` normally. Select an outlet on the dial. **Local settings** on the confirmation page means this change will update `home_assistant.switches.<role>.entity_id`. Unlink removes that role's entry. The list, observer assignments and public undo copy stay intact.
+2. Run `.\run.ps1 -NativeDemo`. Select an outlet on the dial. **Local settings** on the confirmation page means this change will update `home_assistant.switches.<role>.entity_id`. Unlink removes that role's entry. The list, observer assignments and public undo copy stay intact.
 3. Check the result offline with `.\build\Release\puck_config.exe links`. Only the configured labels and outlet numbers appear on the wheel. The picker does no discovery, authentication or state reads.
 
 An existing private map without `switch_options` stays read-only. `--config FILE` also leaves private links read-only. **Check links** means the map or editable list needs correction. If another edit changes the list, changes the role's current link or takes the selected outlet before confirmation, the save fails. Reopen the simulator to refresh the list.
@@ -114,7 +114,7 @@ Open **Scenes > Settings > Switches > New scene** in the Windows simulator or th
 Tap **Review draft > Save draft JSON**. Saving never starts the scene.
 
 - In the [P4 monitor](../desktop/firmware/README.md), click **Download draft JSON** to keep `scene-draft.local.json`. The same control works with a custom firmware preview. **Last export** keeps the last snapshot through edits, trials and discards. Save again to update it. Download before restarting the board or reloading the page.
-- In the normal `.\run.ps1` simulator on Windows, Save writes or replaces `scene-draft.local.json` beside the local configuration. The native `--config` preview keeps the draft in memory and hides Save.
+- In the `.\run.ps1 -NativeDemo` simulator on Windows, Save writes or replaces `scene-draft.local.json` beside the local configuration. The native `--config` preview keeps the draft in memory and hides Save.
 
 The file contains one object for the `scenes` array. It includes the source route and audio settings plus the selected group IDs in order. An explicitly empty list stays empty. Private Home Assistant mappings stay out of the file. A custom input name can still identify local equipment.
 
@@ -169,7 +169,7 @@ The [switch test](../tests/desktop/ha_switches.cpp) connects the worker to a [lo
 
 Try [Delay HA state](../desktop/firmware/README.md#run-scenes-with-the-saved-ha-links). A switch can change while the first state read still reports its old value. A retry requires another read started in the new attempt. An older report cannot trigger a duplicate command, even if it arrives after the retry starts. After reconnect, obtain fresh readings for the current links.
 
-A loopback experiment used the [PC client](../desktop/room_pc/equipment/home_assistant.py) and the [HA fixture](../tests/desktop/room_pc/ha_peer.py). A test-only WebSocket supplied a snapshot and changes for one switch, following HA's [filtered entity subscription](https://contributors.home-assistant.io/core/internals/websocket-api/). Both paths observed the same command. The event path requested a fresh GET on change. The ordinary path read immediately and checked again at the four-second retry if needed.
+A loopback experiment used the original desktop client and a test HA server. A test-only WebSocket supplied a snapshot and changes for one switch, following HA's [filtered entity subscription](https://contributors.home-assistant.io/core/internals/websocket-api/). Both paths observed the same command. The event path requested a fresh GET on change. The ordinary path read immediately and checked again at the four-second retry if needed.
 
 | Simulated report | Targeted read | Event followed by targeted read |
 |---|---:|---:|
@@ -218,16 +218,15 @@ The test compares the channel, target and timestamp of every `Sent` line with th
 
 ### Check both outlets on the emulated P4
 
-The [scene tests](../tests/desktop/room_pc/test_live_scenes.py) run the live P4 firmware against local [Home Assistant](../tests/desktop/room_pc/ha_peer.py) and [Denon](../tests/desktop/room_pc/denon_peer.py) servers. After [building the live image and setting up the PC app](../desktop/room_pc/README.md#install-and-check), run them from the repository root.
+The [scene test](../tests/standalone/check_scenes.mjs) runs the live P4 firmware against local [Home Assistant](../tests/standalone/assistant.mjs), [TV](../tests/standalone/tv.mjs) and [Denon](../tests/standalone/receiver.mjs) fixtures. With the [build tools](live-room.md#start-the-emulator) ready, run this from the repository root.
 
 ```powershell
-.\desktop\room_pc\.venv\Scripts\python.exe -B -m unittest discover -s tests/desktop/room_pc -p test_live_scenes.py
+.\desktop\firmware\build.ps1 -LiveRoom -Check
 ```
 
-- Shield to Roku changes the receiver route and leaves both powered outlets alone.
-- With service replies lost and Plug B still reporting its previous state once, the puck confirms both changes without repeating either command.
-- If only B fails the final check, A still reads off. The puck names B and blocks standby. A manual volume step still works. **Retry off** requires fresh reports from both outlets.
-- After shutdown, turning a protected outlet back on or losing its reading withdraws confirmation. Only a manual retry can start another shutdown. The retry skips outlets already off.
+- Cancel while one switch request is in flight. The puck cannot recall that request but must stop the remaining steps.
+- Switch from Disc to Shield. The route changes while the two active outlets stay on.
+- Reboot with the same virtual flash. All three links must resume without starting a scene.
 
 ## One implementation and a baseline
 

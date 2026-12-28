@@ -14,11 +14,8 @@ class BoardInputTests(unittest.TestCase):
         build.check_board_inputs(build.OUT)
         data = (build.OUT / "media_puck.bin").read_bytes()
         inspect_app(data, signed=False)
-        trial = build.BOARD.parent / "tests/board/peripherals/webmin.test.json"
-        fixture = json.loads(trial.read_bytes())
-        for name in ("wifi_ssid", "password_hash"):
-            with self.subTest(field=name):
-                self.assertFalse(fixture[name].encode() in data, f"Test {name} found in board app")
+        for token in (b"Puck test network", b"TEST2-TRJAL-ABCD3-45678"):
+            self.assertFalse(token in data, "Test login found in board app")
         self.assertFalse(b"OTA LAN opened on lo0" in data, "Test loopback listener found in board app")
 
     def setUp(self):
@@ -39,7 +36,7 @@ class BoardInputTests(unittest.TestCase):
 
     def test_embedded_examples_are_rejected_even_without_test_sources(self):
         sources = self.project["build_component_info"]["main"]["sources"]
-        for name in ("webmin.test.json", "cacert.pem", "servercert.pem", "prvtkey.pem"):
+        for name in ("cacert.pem", "servercert.pem", "prvtkey.pem"):
             sources.append(str(Path(self.project["build_dir"]) / (name + ".S")))
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Test input"):
                 self.check_copy()

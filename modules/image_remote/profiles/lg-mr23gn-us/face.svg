@@ -8,7 +8,9 @@
     <linearGradient id="red" x2="0" y2="1"><stop stop-color="#f05750"/><stop offset="1" stop-color="#9e161f"/></linearGradient>
     <style>text {font-family:Arial,sans-serif;text-anchor:middle;font-weight:bold} polygon {stroke:#080a0c;stroke-width:4;stroke-linejoin:round}</style>
   </defs>
-  <path d="M240 6Q463 6 468 152L474 2024C474 2259 6 2259 6 2024L12 152Q17 6 240 6Z" fill="url(#body)" stroke="#07090b" stroke-width="6"/>
+  <g id="case">
+    <path d="M240 6Q463 6 468 152L474 2024C474 2259 6 2259 6 2024L12 152Q17 6 240 6Z" fill="url(#body)" stroke="#07090b" stroke-width="6"/>
+  </g>
   <polygon id="key-power" points="173,72 186,74 197,79 207,89 212,100 214,113 212,126 207,137 197,147 186,152 173,154 160,152 149,147 139,137 134,126 132,113 134,100 139,89 149,79 160,74" fill="url(#red)"/>
   <path d="M0 -19V-3 M-10 -13A17 17 0 1 0 10 -13" transform="translate(173 113) rotate(0) scale(1.167)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
   <circle cx="305" cy="113" r="8" fill="#070b0e" stroke="#52555b" stroke-width="3"/>
@@ -32,29 +34,37 @@
   <text x="372" y="468" fill="#f7f9fb" font-size="43">9</text>
   <polygon id="key-guide" points="108,518 122,520 135,527 145,537 152,550 154,564 152,578 145,591 135,601 122,608 108,610 94,608 81,601 71,591 64,578 62,564 64,550 71,537 81,527 94,520" fill="url(#dark)"/>
   <text x="108" y="571" fill="#f7f9fb" font-size="20">GUIDE</text>
-  <polygon id="key-0" points="240,518 254,520 267,527 277,537 284,550 286,564 284,578 277,591 267,601 254,608 240,610 226,608 213,601 203,591 196,578 194,564 196,550 203,537 213,527 226,520" fill="url(#dark)"/>
-  <text x="240" y="579" fill="#f7f9fb" font-size="43">0</text>
+  <g id="key-0">
+    <polygon points="240,518 254,520 267,527 277,537 284,550 286,564 284,578 277,591 267,601 254,608 240,610 226,608 213,601 203,591 196,578 194,564 196,550 203,537 213,527 226,520" fill="url(#dark)"/>
+    <text x="240" y="579" fill="#f7f9fb" font-size="43">0</text>
+    <text x="240" y="634" fill="#c4cacf" font-size="15">Q. ACCESS</text>
+  </g>
   <polygon id="key-more" points="372,518 386,520 399,527 409,537 416,550 418,564 416,578 409,591 399,601 386,608 372,610 358,608 345,601 335,591 328,578 326,564 328,550 335,537 345,527 358,520" fill="url(#dark)"/>
   <circle cx="350" cy="564" r="6" fill="#fff"/>
   <circle cx="372" cy="564" r="6" fill="#fff"/>
   <circle cx="394" cy="564" r="6" fill="#fff"/>
-  <text x="240" y="634" fill="#c4cacf" font-size="15">Q. ACCESS</text>
   <text x="380" y="634" fill="#c4cacf" font-size="15">AD / SAP</text>
   <rect x="57" y="635" width="102" height="263" rx="51" fill="#0c0f14"/>
   <polygon id="key-volume_up" points="110,638 123,641 136,647 146,657 152,670 154,684 154,716 152,730 146,743 136,753 123,759 110,762 106,762 93,759 80,753 70,743 64,730 62,716 62,684 64,670 70,657 80,647 93,641 106,638" fill="url(#cap)"/>
   <path d="M-14 0H14M0 -14V14" transform="translate(108 700) rotate(0) scale(1.167)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
   <polygon id="key-volume_down" points="110,770 123,773 136,779 146,789 152,802 154,816 154,848 152,862 146,875 136,885 123,891 110,894 106,894 93,891 80,885 70,875 64,862 62,848 62,816 64,802 70,789 80,779 93,773 106,770" fill="url(#cap)"/>
   <path d="M-14 0H14" transform="translate(108 832) rotate(0) scale(1.167)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
-  <rect x="321" y="635" width="102" height="263" rx="51" fill="#0c0f14"/>
-  <polygon id="key-channel_up" points="374,638 387,641 400,647 410,657 416,670 418,684 418,716 416,730 410,743 400,753 387,759 374,762 370,762 357,759 344,753 334,743 328,730 326,716 326,684 328,670 334,657 344,647 357,641 370,638" fill="url(#cap)"/>
-  <path d="M-15 6L0 -8L15 6" transform="translate(372 700) rotate(0) scale(1.167)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
-  <polygon id="key-channel_down" points="374,770 387,773 400,779 410,789 416,802 418,816 418,848 416,862 410,875 400,885 387,891 374,894 370,894 357,891 344,885 334,875 328,862 326,848 326,816 328,802 334,789 344,779 357,773 370,770" fill="url(#cap)"/>
-  <path d="M-15 6L0 -8L15 6" transform="translate(372 832) rotate(180) scale(1.167)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <g id="key-channel_up">
+    <rect x="321" y="635" width="102" height="263" rx="51" fill="#0c0f14"/>
+    <polygon points="374,638 387,641 400,647 410,657 416,670 418,684 418,716 416,730 410,743 400,753 387,759 374,762 370,762 357,759 344,753 334,743 328,730 326,716 326,684 328,670 334,657 344,647 357,641 370,638" fill="url(#cap)"/>
+    <path d="M-15 6L0 -8L15 6" transform="translate(372 700) rotate(0) scale(1.167)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
+  <g id="key-channel_down">
+    <polygon points="374,770 387,773 400,779 410,789 416,802 418,816 418,848 416,862 410,875 400,885 387,891 374,894 370,894 357,891 344,885 334,875 328,862 326,848 326,816 328,802 334,789 344,779 357,773 370,770" fill="url(#cap)"/>
+    <path d="M-15 6L0 -8L15 6" transform="translate(372 832) rotate(180) scale(1.167)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
   <polygon id="key-mute" points="240,718 254,720 267,727 277,737 284,750 286,764 284,778 277,791 267,801 254,808 240,810 226,808 213,801 203,791 196,778 194,764 196,750 203,737 213,727 226,720" fill="url(#cap)"/>
   <path d="M-19 -7H-11L0 -16V16L-11 7H-19Z" transform="translate(240 764) rotate(0) scale(1.104)" fill="#f7f9fb"/>
   <path d="M7 -6L19 6M7 6L19 -6" transform="translate(240 764) rotate(0) scale(1.104)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
-  <polygon id="key-voice" points="240,861 255,863 268,870 279,881 286,894 288,909 286,924 279,937 268,948 255,955 240,957 225,955 212,948 201,937 194,924 192,909 194,894 201,881 212,870 225,863" fill="url(#cap)"/>
-  <path d="M-6 -4V-13A6 6 0 0 1 6 -13V-4A6 6 0 0 1 -6 -4M-14 -5A14 14 0 0 0 14 -5M0 9V19" transform="translate(240 909) rotate(0) scale(1.104)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  <g id="key-voice">
+    <polygon points="240,861 255,863 268,870 279,881 286,894 288,909 286,924 279,937 268,948 255,955 240,957 225,955 212,948 201,937 194,924 192,909 194,894 201,881 212,870 225,863" fill="url(#cap)"/>
+    <path d="M-6 -4V-13A6 6 0 0 1 6 -13V-4A6 6 0 0 1 -6 -4M-14 -5A14 14 0 0 0 14 -5M0 9V19" transform="translate(240 909) rotate(0) scale(1.104)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
+  </g>
   <polygon id="key-home" points="108,926 122,928 135,935 145,945 152,958 154,972 152,986 145,999 135,1009 122,1016 108,1018 94,1016 81,1009 71,999 64,986 62,972 64,958 71,945 81,935 94,928" fill="url(#cap)"/>
   <path d="M-20 -2L0 -18L20 -2M-15 -5V15H-4V4H4V15H15V-5" transform="translate(108 972) rotate(0) scale(1.042)" fill="none" stroke="#f7f9fb" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
   <polygon id="key-input" points="372,926 386,928 399,935 409,945 416,958 418,972 416,986 409,999 399,1009 386,1016 372,1018 358,1016 345,1009 335,999 328,986 326,972 328,958 335,945 345,935 358,928" fill="url(#cap)"/>
@@ -87,20 +97,28 @@
   <path d="M0 -20V-25" transform="translate(372 1371) rotate(315) scale(1.125)" fill="none" stroke="#f7f9fc" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round"/>
   <circle cx="372" cy="1371" r="17" fill="none" stroke="#fafafa" stroke-width="6"/>
   <circle cx="372" cy="1371" r="6" fill="#fafafa"/>
-  <polygon id="key-red" points="122,1428 128,1429 133,1431 137,1435 139,1440 140,1446 140,1454 139,1460 137,1465 133,1469 128,1471 122,1472 74,1472 68,1471 63,1469 59,1465 57,1460 56,1454 56,1446 57,1440 59,1435 63,1431 68,1429 74,1428" fill="#d14649"/>
-  <circle cx="98" cy="1450" r="3" fill="#161b20"/>
-  <polygon id="key-green" points="217,1446 223,1447 228,1449 232,1453 234,1458 235,1464 235,1472 234,1478 232,1483 228,1487 223,1489 217,1490 169,1490 163,1489 158,1487 154,1483 152,1478 151,1472 151,1464 152,1458 154,1453 158,1449 163,1447 169,1446" fill="#309b5a"/>
-  <circle cx="187" cy="1468" r="3" fill="#161b20"/>
-  <circle cx="199" cy="1468" r="3" fill="#161b20"/>
-  <polygon id="key-yellow" points="312,1446 318,1447 323,1449 327,1453 329,1458 330,1464 330,1472 329,1478 327,1483 323,1487 318,1489 312,1490 264,1490 258,1489 253,1487 249,1483 247,1478 246,1472 246,1464 247,1458 249,1453 253,1449 258,1447 264,1446" fill="#edbf35"/>
-  <circle cx="276" cy="1468" r="3" fill="#161b20"/>
-  <circle cx="288" cy="1468" r="3" fill="#161b20"/>
-  <circle cx="300" cy="1468" r="3" fill="#161b20"/>
-  <polygon id="key-blue" points="407,1428 413,1429 418,1431 422,1435 424,1440 425,1446 425,1454 424,1460 422,1465 418,1469 413,1471 407,1472 359,1472 353,1471 348,1469 344,1465 342,1460 341,1454 341,1446 342,1440 344,1435 348,1431 353,1429 359,1428" fill="#4179c4"/>
-  <circle cx="365" cy="1450" r="3" fill="#161b20"/>
-  <circle cx="377" cy="1450" r="3" fill="#161b20"/>
-  <circle cx="389" cy="1450" r="3" fill="#161b20"/>
-  <circle cx="401" cy="1450" r="3" fill="#161b20"/>
+  <g id="key-red">
+    <polygon points="122,1428 128,1429 133,1431 137,1435 139,1440 140,1446 140,1454 139,1460 137,1465 133,1469 128,1471 122,1472 74,1472 68,1471 63,1469 59,1465 57,1460 56,1454 56,1446 57,1440 59,1435 63,1431 68,1429 74,1428" fill="#d14649"/>
+    <circle cx="98" cy="1450" r="3" fill="#161b20"/>
+  </g>
+  <g id="key-green">
+    <polygon points="217,1446 223,1447 228,1449 232,1453 234,1458 235,1464 235,1472 234,1478 232,1483 228,1487 223,1489 217,1490 169,1490 163,1489 158,1487 154,1483 152,1478 151,1472 151,1464 152,1458 154,1453 158,1449 163,1447 169,1446" fill="#309b5a"/>
+    <circle cx="187" cy="1468" r="3" fill="#161b20"/>
+    <circle cx="199" cy="1468" r="3" fill="#161b20"/>
+  </g>
+  <g id="key-yellow">
+    <polygon points="312,1446 318,1447 323,1449 327,1453 329,1458 330,1464 330,1472 329,1478 327,1483 323,1487 318,1489 312,1490 264,1490 258,1489 253,1487 249,1483 247,1478 246,1472 246,1464 247,1458 249,1453 253,1449 258,1447 264,1446" fill="#edbf35"/>
+    <circle cx="276" cy="1468" r="3" fill="#161b20"/>
+    <circle cx="288" cy="1468" r="3" fill="#161b20"/>
+    <circle cx="300" cy="1468" r="3" fill="#161b20"/>
+  </g>
+  <g id="key-blue">
+    <polygon points="407,1428 413,1429 418,1431 422,1435 424,1440 425,1446 425,1454 424,1460 422,1465 418,1469 413,1471 407,1472 359,1472 353,1471 348,1469 344,1465 342,1460 341,1454 341,1446 342,1440 344,1435 348,1431 353,1429 359,1428" fill="#4179c4"/>
+    <circle cx="365" cy="1450" r="3" fill="#161b20"/>
+    <circle cx="377" cy="1450" r="3" fill="#161b20"/>
+    <circle cx="389" cy="1450" r="3" fill="#161b20"/>
+    <circle cx="401" cy="1450" r="3" fill="#161b20"/>
+  </g>
   <polygon id="key-netflix" points="210,1520 218,1522 225,1525 231,1531 234,1538 236,1546 236,1572 234,1580 231,1587 225,1593 218,1596 210,1598 68,1598 60,1596 53,1593 47,1587 44,1580 42,1572 42,1546 44,1538 47,1531 53,1525 60,1522 68,1520" fill="url(#bright)"/>
   <text x="139" y="1567" fill="#b3212a" font-size="24">NETFLIX</text>
   <polygon id="key-prime" points="412,1520 420,1522 427,1525 433,1531 436,1538 438,1546 438,1572 436,1580 433,1587 427,1593 420,1596 412,1598 270,1598 262,1596 255,1593 249,1587 246,1580 244,1572 244,1546 246,1538 249,1531 255,1525 262,1522 270,1520" fill="url(#bright)"/>
@@ -113,7 +131,9 @@
   <text x="139" y="1741" fill="#343b44" font-size="24">Sling</text>
   <polygon id="key-alexa" points="412,1694 420,1696 427,1699 433,1705 436,1712 438,1720 438,1746 436,1754 433,1761 427,1767 420,1770 412,1772 270,1772 262,1770 255,1767 249,1761 246,1754 244,1746 244,1720 246,1712 249,1705 255,1699 262,1696 270,1694" fill="url(#bright)"/>
   <text x="341" y="1741" fill="#167aa6" font-size="24">Alexa</text>
-  <text x="240" y="1849" fill="#a4a9b0" font-size="18" letter-spacing="4">NFC</text>
-  <text x="240" y="2046" fill="#c0c6ca" font-size="46" letter-spacing="4">LG</text>
-  <text x="240" y="2091" fill="#959ca5" font-size="19" letter-spacing="2">MR23GN</text>
-  </svg>
+  <g id="footer">
+    <text x="240" y="1849" fill="#a4a9b0" font-size="18" letter-spacing="4">NFC</text>
+    <text x="240" y="2046" fill="#c0c6ca" font-size="46" letter-spacing="4">LG</text>
+    <text x="240" y="2091" fill="#959ca5" font-size="19" letter-spacing="2">MR23GN</text>
+  </g>
+</svg>

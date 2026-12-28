@@ -6,7 +6,8 @@ import math
 import subprocess
 from pathlib import Path
 
-from desktop.room_pc.paths import READER
+ROOT = Path(__file__).resolve().parents[1]
+READER = ROOT / "build/Release/puck_receiver.exe"
 
 ZONE = {"on", "input", "db", "muted", "sound"}
 SIGNAL = {

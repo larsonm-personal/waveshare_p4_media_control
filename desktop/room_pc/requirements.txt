@@ -1,5 +1,0 @@
-# Generated from third_party/versions.json by third_party/deps.py
--r ../../modules/lg_webos/requirements.txt
--r ../../modules/android_tv/requirements.txt
--r ../../modules/ha_client/requirements.txt
-zeroconf==0.154.1

@@ -3,10 +3,12 @@
 import asyncio
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 import lg_webos
-from aiowebostv import WebOsClient
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from aiowebostv import WebOsClient, WebOsTvPairError
 
 
 class RemoteTests(IsolatedAsyncioTestCase):
@@ -136,9 +138,44 @@ class RemoteTests(IsolatedAsyncioTestCase):
                     await tv.picture("motion")
                 client.input_connection.send_str.assert_awaited_once_with("type:button\nname:ENTER\n\n")
 
-        create.assert_called_once_with("tv.invalid", "saved")
+        create.assert_called_once_with("tv.invalid", "saved", client_session=ANY)
         connect.assert_awaited_once()
         close.assert_awaited_once()
+
+    async def test_name_precedes_the_approval_prompt(self):
+        messages = []
+
+        async def television(request):
+            socket = web.WebSocketResponse()
+            await socket.prepare(request)
+            for reply in (
+                {"type": "hello"},
+                {"type": "response", "payload": {"returnValue": True}},
+                {"type": "response", "payload": {"pairingType": "PROMPT"}},
+            ):
+                messages.append(await socket.receive_json())
+                await socket.send_json(reply)
+            await socket.send_json({"type": "error", "error": "Declined"})
+            return socket
+
+        app = web.Application()
+        app.router.add_get("/", television)
+        async with TestServer(app) as server:
+
+            async def local_socket(client):
+                return await client.client_session.ws_connect(server.make_url("/"))
+
+            with (
+                patch.object(WebOsClient, "_create_main_ws", local_socket),
+                self.assertRaises(WebOsTvPairError),
+            ):
+                await lg_webos.pair("tv.invalid")
+
+        hello, system, register = messages
+        self.assertEqual(hello["type"], "hello")
+        self.assertEqual(hello["payload"], {"appName": "Media Puck", "deviceModel": "Media Puck"})
+        self.assertEqual(system["payload"], {})
+        self.assertEqual(register, WebOsClient("tv.invalid").registration_msg())
 
     async def test_only_explicit_pairing_obtains_a_candidate(self):
         async def approve(client):

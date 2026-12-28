@@ -13,14 +13,17 @@ const { chip, board, wait, tap, restart, scrollToEnd } = await openBoard([emulat
 function boot(slot, pending) {
     for (let i = 0; i < 100 && !board.ready; ++i) wait(50);
     assert.ok(board.ready, board.serial.slice(-600));
-    wait(150);
     const report = "OTA boot " + version + " " + build + " ota_" + slot + " pending=" + Number(pending);
+    for (let i = 0; i < 120 && !board.serial.includes(report); ++i) wait(50);
     assert.ok(board.serial.includes(report), board.serial.slice(-900));
+    wait(250);
     assert.doesNotMatch(board.serial, /Simulated room|^ROOM |OTA state menu|abort\(\)|Guru Meditation/m);
 }
 
 function settings() {
-    tap(233, 411);
+    tap(233, 380); // Unconfigured Wi-Fi starts on Setup & updates. Open the dial.
+    tap(233, 411); // Scenes
+    tap(233, 411); // Settings
     return Buffer.from(board.pixels);
 }
 
@@ -31,8 +34,7 @@ try {
         tap(233, 143); // Change screen timeout.
         const changed = Buffer.from(board.pixels);
         assert.ok(!changed.equals(defaults));
-        scrollToEnd();
-        tap(233, 263); // Save display.
+        // The live dial persists display changes immediately.
         restart();
         boot(0, false);
         assert.ok(settings().equals(changed), "Saved display setting did not survive restart");
@@ -54,9 +56,12 @@ try {
         board.allowRestart = true;
         board.serial = "";
         tap(233, 263); // Restore defaults must restart the board itself.
+        for (let i = 0; i < 50 && !board.serial.includes("OTA reset"); ++i) wait(50);
         board.allowRestart = false;
+        assert.match(board.serial, /OTA defaults requested/);
         assert.match(board.serial, /OTA reset/);
         boot(0, false);
+        assert.match(board.serial, /OTA defaults restored/);
         assert.ok(settings().equals(defaults), "Defaults did not survive restart");
     } else {
         boot(1, true);

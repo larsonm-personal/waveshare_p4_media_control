@@ -18,6 +18,7 @@ python third_party/deps.py check    # Offline check of manifests and direct lock
 | [Board tools](python/board.txt) | esp-bmgr-assist, FontTools, esptool, cryptography. The [USB uploader](python/espp_ota.py) reuses espp/ota. |
 | Python clients | aiowebostv, androidtvremote2, PyChromecast, pyheos, panacotta, aioesphomeapi, aiohttp, zeroconf |
 | [P4 vector graphics](cmake/lvgl_idf.cmake) | LVGL's built-in SVG parser and ThorVG software backend, pinned with LVGL. The P4 build keeps a signed-char warning in the bundled compressor nonfatal. |
+| [ESP-EMU network](../docs/live-room.md#code-layout) | [tcpip.js](https://github.com/chipmk/tcpip.js) supplies a user-space IP peer. [ws](https://github.com/websockets/ws) connects the loopback display and test peers. Install from the [npm lock](web/package-lock.json) with `.\lint-js.ps1 -Install -Check`. |
 | [Lint](lint-tools.ps1) | clang-format, cppcheck, Ruff, ESLint, @eslint/js, globals, html-validate, Prettier, npm bootstrap for pnpm |
 
 The Windows and ESP-IDF builds use the same TinyXML-2 archive. The [desktop helper](cmake/tinyxml2.cmake) supplies a CMake target. The [IDF component](esp_idf/tinyxml2/CMakeLists.txt) compiles the upstream translation unit with the board flags. [External remotes](../docs/module-reuse.md#headless-receiver-example) can supply their own dependencies.
