@@ -235,26 +235,37 @@ void denonTrialChecks(Display& display) {
     disconnected.turn(-1, 5121);
     CHECK(!disconnected.dispatch(5122) && disconnected.snapshot(5122).canArm);
 
-    DenonTrial pending(-45);
-    pending.record(zone, 0, 1);
-    pending.arm(2);
-    pending.turn(-1, 3);
-    CHECK(pending.dispatch(4));
-    auto lost = pending;
+    // Each path owns a fresh trial. An armed session cannot be copied.
+    const auto startTrial = [&](OutputLog log = {}) {
+        DenonTrial pending(-45, std::move(log));
+        pending.record(zone, 0, 1);
+        pending.arm(2);
+        pending.turn(-1, 3);
+        CHECK(pending.dispatch(4));
+        return pending;
+    };
+    auto pending = startTrial();
+    auto lost = startTrial();
     lost.failed("Timeout", 5);
     capture(display, lost.snapshot(6, true), "denon-step-lost");
     lost.record(zone, 5100, 5120);
     CHECK(lost.snapshot(5120).status == "Not confirmed" && !lost.snapshot(5120).canArm);
-    auto skipped = pending;
+    auto skipped = startTrial();
     skipped.skipped(5);
     CHECK(skipped.snapshot(5).status == "No step sent" && skipped.due(5));
-    auto slowGuard = pending;
+    auto slowGuard = startTrial();
     slowGuard.tick(3003);
     slowGuard.skipped(3400);
     CHECK(slowGuard.elapsed() == "3000 ms" && slowGuard.snapshot(3400).status == "No step sent");
-    auto late = pending;
+    std::string messages;
+    auto late = startTrial(OutputLog([&](const auto& line) { messages += line; }));
     late.record(after, 2900, 3004);
     CHECK(late.snapshot(3004).status == "Not confirmed");
+    const auto update = messages.find("Denon now reports -45.5 dB. Controls locked.");
+    CHECK(update != std::string::npos && messages.find("confirmation timed out") < update);
+    late.record(after, 3050, 3070);
+    CHECK(messages.find("Denon now reports", update + 1) == std::string::npos);
+    CHECK(late.elapsed() == "3001 ms" && !late.dispatch(3071));
     for (Millis t : {10, 310, 610})
         pending.record(zone, t, t + 10);
     CHECK(pending.snapshot(620).status == "Not confirmed" && !pending.due(870));
@@ -395,7 +406,7 @@ void denonDemoChecks(Display& display) {
     demo.turn(99, 3000);
     demo.update(3300);
     CHECK(!demo.snapshot().connected && demo.snapshot().face.volume == "--");
-    CHECK(ui::pageFor(demo.snapshot().face).taps.at(55, 233) == Key::none &&
+    CHECK(ui::PageProbe(demo.snapshot().face).at(55, 233) == Key::none &&
           !demo.snapshot().face.controls.volume);
     demo.toggleLink(3400);
     demo.update(3425);

@@ -7,6 +7,11 @@ namespace knob {
 namespace {
 // The board has two active-low direction switches. Release edges do not count.
 std::atomic<int> pending{0};
+void (*notify)(){};
+void changed() {
+    if (notify)
+        notify();
+}
 #if defined(PUCK_OTA_DEMO) || defined(PUCK_BOARD_RELEASE)
 std::atomic<bool> pressed{false};
 #endif
@@ -21,14 +26,27 @@ void connect(const char* name, gpio_isr_t edge) {
 }
 } // namespace
 
-void start() {
-    connect(KNOB_BOARD_PERIPH_KNOB_CW, [](void*) { ++pending; });
-    connect(KNOB_BOARD_PERIPH_KNOB_CCW, [](void*) { --pending; });
+void start(void (*onSwitch)()) {
+    notify = onSwitch;
+    connect(KNOB_BOARD_PERIPH_KNOB_CW, [](void*) {
+        ++pending;
+        changed();
+    });
+    connect(KNOB_BOARD_PERIPH_KNOB_CCW, [](void*) {
+        --pending;
+        changed();
+    });
 #if defined(PUCK_OTA_DEMO) || defined(PUCK_BOARD_RELEASE)
-    connect(KNOB_BOARD_PERIPH_POWER, [](void*) { pressed = true; });
+    connect(KNOB_BOARD_PERIPH_POWER, [](void*) {
+        pressed = true;
+        changed();
+    });
 #endif
 }
 
+bool hasSteps() {
+    return pending.load() != 0;
+}
 int takeSteps() {
     return pending.exchange(0);
 }

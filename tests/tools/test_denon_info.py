@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -55,6 +56,20 @@ class NotesTests(unittest.TestCase):
 class NativeReplayTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(denon_info, "READER", REPLAY))
+
+    def test_no_device_or_conversion_entry_points(self):
+        for args in ([], ["--record"], ["invalid", "model", "--apply"], ["invalid", "model", "--zone"]):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    [REPLAY, *args], input=b"[]", capture_output=True, timeout=5, check=False
+                )
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (2, b"", b""))
+
+    def test_invalid_replay_is_redacted(self):
+        result = subprocess.run(
+            [REPLAY, "--replay"], input=b"private-invalid-line\n", capture_output=True, timeout=5, check=False
+        )
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1, b"", b""))
 
     def test_compare_front_panel_and_separate_input_from_output(self):
         example = ROOT / "denon.example.jsonl"

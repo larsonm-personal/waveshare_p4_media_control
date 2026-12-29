@@ -12,11 +12,11 @@ export function metadata(path) {
 }
 export function source(name) {
     return (
-        !/(^|[\\/])(build[^\\/]*|tests?|\.\w+|node_modules|managed_components|gen_bmgr_codes|__pycache__)([\\/]|$)/.test(
+        !/(^|[\\/])(build(?!\.rs$)[^\\/]*|target|tests?|\.\w+|node_modules|managed_components|gen_bmgr_codes|__pycache__)([\\/]|$)/.test(
             name,
         ) &&
         !name.includes(".local.") &&
-        /\.(c|cpp|h|hpp|cmake|in|json|jsonc|css|html|js|svg|py|csv|yml)$|CMakeLists\.txt$|sdkconfig\.(defaults|live|room)$/.test(
+        /\.(rs|toml|c|cpp|h|hpp|cmake|in|json|jsonc|css|html|js|svg|py|csv|yml)$|Cargo\.lock$|CMakeLists\.txt$|sdkconfig\.(defaults|live|room)$/.test(
             name,
         )
     );
@@ -36,7 +36,7 @@ export function watchImage(image, reload) {
 }
 export function watchFirmware(root, runtime, status, reload) {
     const path = join(runtime, "rebuild.local.json");
-    if (!existsSync(path)) return;
+    if (!existsSync(path)) return undefined;
     const image = join(root, "hardware/build-live/board-merged.bin");
     const changed = watchImage(image, reload);
     async function update() {
@@ -104,8 +104,10 @@ export function watchFirmware(root, runtime, status, reload) {
         clearTimeout(timer);
         timer = setTimeout(fn, 1000);
     }
+    const listeners = [];
     for (const directory of [
         "src",
+        "rust",
         "adapters",
         "modules",
         "hardware",
@@ -113,11 +115,17 @@ export function watchFirmware(root, runtime, status, reload) {
         "desktop/remotes",
         "desktop/firmware/shared",
     ]) {
-        watch(join(root, directory), { recursive: true }, (_, name) => {
-            if (!name) return;
-            if (join(root, directory, name) === image) {
-                if (!building) schedule(update);
-            } else if (source(name)) schedule(rebuild);
-        });
+        listeners.push(
+            watch(join(root, directory), { recursive: true }, (_, name) => {
+                if (!name) return;
+                if (join(root, directory, name) === image) {
+                    if (!building) schedule(update);
+                } else if (source(name)) schedule(rebuild);
+            }),
+        );
     }
+    return () => {
+        clearTimeout(timer);
+        for (const item of listeners) item.close();
+    };
 }

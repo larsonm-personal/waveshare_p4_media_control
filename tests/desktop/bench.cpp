@@ -22,7 +22,8 @@ void level(Json& times) {
     const Json turn{{"action", {{"device", "denon"}, {"key", "turn"}, {"steps", -1}}}};
     const Json event = Json::object();
     const Json receipt{{"level_result", "sent"}};
-    live_room::VolumeControl control;
+    puck::abi::Session session;
+    live_room::VolumeControl control(session);
     constexpr int count = 4000;
     const auto start = Clock::now();
     for (int i = 0; i < count; ++i) {

@@ -3,6 +3,7 @@
 #include "scenes/scene_run.h"
 #include <iterator>
 #include <algorithm>
+#include <stdexcept>
 
 namespace sim {
 namespace {
@@ -104,6 +105,12 @@ std::optional<TvLink> tvLinkFromName(std::string_view name) {
         if (name == tvLinkName(link))
             return link;
     return {};
+}
+
+TvLink parseTvLink(std::string_view value) {
+    if (auto link = tvLinkFromName(value); link && *link != TvLink::independent)
+        return *link;
+    throw std::invalid_argument("Use --tv-link standby or --tv-link both.");
 }
 
 const char* tvLinkDescription(TvLink link) {
@@ -331,16 +338,16 @@ void MockEquipment::submit(const av::Decision& step, const denon::Command* setti
                                           : "Denon model");
 }
 
-void MockEquipment::setLevel(const volume::Command& command, av::Millis now, const puck::OutputLog& log) {
+void MockEquipment::setLevel(const denon::Command& command, av::Millis now, const puck::OutputLog& log) {
     // A lost reply still changes the receiver. A later poll can discover it.
-    if (const auto* change = std::get_if<volume::SetVolume>(&command)) {
+    if (const auto* change = std::get_if<denon::SetVolume>(&command)) {
         log.volume(now, actual.db, change->db);
         actual.db = change->db;
     } else {
-        actual.muted = std::get<volume::SetMute>(command).muted;
+        actual.muted = std::get<denon::SetMute>(command).muted;
         log.mute(now, actual.muted);
     }
-    levelDue = now + (dropNext ? volume::Dial::timeoutMs : 125);
+    levelDue = now + (dropNext ? PK_ENCODER_TIME_TIMEOUT : 125);
     dropNext = false;
 }
 

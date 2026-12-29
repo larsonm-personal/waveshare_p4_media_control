@@ -13,6 +13,9 @@ struct DemoDial {
                       puck::DisplayStore* storage = nullptr, DialDefaults config = factoryDial(),
                       DraftOutput exportDraft = nullptr, const MockEquipment::Snapshot* existing = nullptr);
     ShortcutMenu keyboard;
+    void editShortcuts(ShortcutMenu::Save save) {
+        keyboard.configure(*controller, face, defaults, defaults.shortcuts, std::move(save));
+    }
     void shortcut(page_config::Trigger trigger, puck::Millis now);
     void press(puck::Key key, puck::Millis now);
     bool turn(int detents, puck::Millis now);
@@ -30,14 +33,21 @@ struct DemoDial {
     Buttons buttons;
     HomeStatus home;
     MockEquipment devices;
-    HomeVolume level{defaults.volume};
+
+private:
+    std::unique_ptr<puck::abi::Session> controller = std::make_unique<puck::abi::Session>(PK_MODE_DEMO);
+
+public:
+    HomeVolume level{*controller, defaults.volume};
 
 private:
     puck::DisplayStore* store;
     DraftOutput exportDraft;
     SwitchMenu switches;
     IrPreview ir;
-    DialActions actions() { return {defaults, worker, devices, level, face, switches, ir, buttons}; }
+    DialActions actions() {
+        return {*controller, defaults, worker, devices, level, face, switches, ir, buttons};
+    }
     void reset();
 };
 } // namespace sim

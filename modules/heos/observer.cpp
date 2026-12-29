@@ -33,6 +33,11 @@ Observer::~Observer() {
         esp_transport_destroy(socket);
 }
 bool Observer::open(std::string receiver) {
+    if (socket)
+        esp_transport_destroy(socket);
+    pending.clear();
+    player.clear();
+    current = nullptr;
     host = std::move(receiver);
     socket = esp_transport_tcp_init();
     return socket && esp_transport_connect(socket, host.c_str(), 1255, 2500) >= 0 &&
@@ -104,11 +109,13 @@ bool Observer::poll() {
         return false;
     pending.append(block, size);
     for (auto end = pending.find("\r\n"); end != std::string::npos; end = pending.find("\r\n")) {
+        if (end > 32768)
+            return false;
         auto line = pending.substr(0, end);
         pending.erase(0, end + 2);
         if (!line.empty())
             accept(Json::parse(line));
     }
-    return pending.size() <= 32768;
+    return pending.size() <= 32768 || (pending.size() == 32769 && pending.back() == '\r');
 }
 } // namespace heos

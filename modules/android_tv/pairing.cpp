@@ -50,12 +50,17 @@ bool Pairing::request(unsigned type, std::string_view body, unsigned expected) {
     return message.value(2) == ok && message.find(expected).has_value();
 }
 
-bool Pairing::start(const std::string& host, const std::function<bool()>& cancelled) {
+bool Pairing::start(const std::string& host, const std::string& client,
+                    const std::function<bool()>& cancelled) {
+    tls.close();
+    pending.clear();
+    if (cancelled())
+        return false;
     connection.peer = {host, {}, true};
     const auto encoding = number(1, 3) + number(2, 6); // six hex digits
-    return connection.identity.generate(lan::Identity::Type::rsa2048) && !cancelled() &&
+    return connection.identity.generate(client, lan::Identity::Type::rsa2048) && !cancelled() &&
            tls.open(connection.peer, 6467, &connection.identity) &&
-           request(10, bytes(1, "atvremote") + bytes(2, "Media Puck"), 11) &&
+           request(10, bytes(1, "atvremote") + bytes(2, client), 11) &&
            request(20, bytes(1, encoding) + number(3, 1), 20) &&
            request(30, bytes(1, encoding) + number(2, 1), 31);
 }

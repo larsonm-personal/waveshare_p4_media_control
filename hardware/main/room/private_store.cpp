@@ -94,7 +94,7 @@ bool PrivateStore::webmin(local_admin::Credentials& auth, lan::Identity& tls) {
         return false;
     auto saved = get("tls");
     if (saved.empty()) {
-        if (!tls.generate())
+        if (!tls.generate("Media Puck"))
             return false;
         return save("tls", {{"certificate", tls.certificate}, {"key", tls.key}});
     }

@@ -1,4 +1,6 @@
-#include "room.h"
+#include <mock_equipment.h>
+#include <scenes/scene_run.h>
+#include <scene_config.h>
 #include <scenes/scene_preview.h>
 #include <wheel_files.h>
 #include <fstream>
@@ -32,7 +34,7 @@ struct SwitchTest {
         slot = static_cast<size_t>(it - cfg.switches.begin());
     }
 
-    template <class Equipment> void apply(Equipment& devices) const {
+    void apply(MockEquipment& devices) const {
         if (id.empty())
             return;
         if (initial != av::Power::unknown)
@@ -121,7 +123,11 @@ void compare(const Config& cfg, const std::vector<size_t>& scenes, const SwitchT
 
 bool rehearse(const Config& cfg, const std::vector<size_t>& scenes, const SwitchTest& test,
               Millis interruptMs, TvLink link) {
-    Room room(cfg, {}, link);
+    // A private document session drives this synthetic transport. Running
+    // the headless planner must not construct a dial, browser or renderer.
+    SceneRun run(cfg, {}, link != TvLink::independent);
+    MockEquipment devices(cfg, link);
+    run.tick(devices, 0);
     Millis now = 0;
     std::cout << "Offline simulation   |   125 ms ticks   |   " << cfg.timing.timeout
               << " ms per attempt   |   " << cfg.timing.maxAttempts << " max attempts per step\n";
@@ -132,12 +138,12 @@ bool rehearse(const Config& cfg, const std::vector<size_t>& scenes, const Switch
         const auto& target = cfg.targets[scene];
         std::cout << '\n';
         line(now, i == 0 ? "Start" : "Select") << target.label << '\n';
-        // Room has already sampled the starting scene at time zero.
+        // The worker has already sampled the starting scene at time zero.
         if (i > 0) {
             if (i == 1)
-                test.apply(room);
-            room.select(target.id, now);
-            room.update(now);
+                test.apply(devices);
+            run.select(target, now);
+            run.tick(devices, now);
         }
         const Millis interruptAt = i == 1 && interruptMs ? now + interruptMs : 0;
         Phase previous = Phase::ready;
@@ -145,17 +151,16 @@ bool rehearse(const Config& cfg, const std::vector<size_t>& scenes, const Switch
         std::string last;
         bool reported = false;
         for (;;) {
-            const auto& run = room.sceneRun();
             const auto& resolved = i == 0 ? target : run.target();
             if (!reported && !run.ruleResult().empty()) {
                 line(now, "Rule") << run.ruleResult() << '\n';
                 reported = true;
             }
-            const auto& step = room.decision();
-            const auto state = observed(room.seen(), cfg.switches, now);
+            const auto& step = run.status();
+            const auto state = observed(run.seen(), cfg.switches, now);
             const auto device = deviceName(step.command, cfg.switches);
-            if (room.tvChangedReceiver())
-                line(now, "Effect") << "Denon " << power(room.seen().receiver.at(now))
+            if (devices.tvChangedReceiver())
+                line(now, "Effect") << "Denon " << power(run.seen().receiver.at(now))
                                     << " with TV power change\n";
             if (step.phase == Phase::failed) {
                 line(now, "Stopped") << device << " timed out\n";
@@ -164,7 +169,7 @@ bool rehearse(const Config& cfg, const std::vector<size_t>& scenes, const Switch
             }
             if (step.phase == Phase::ready) {
                 for (const auto& setting : resolved.audio) {
-                    if (!denon::matches(room.receiver(), setting.value).has_value())
+                    if (!denon::matches(devices.receiver(), setting.value).has_value())
                         line(now, "Skipped") << setting.label << " unavailable\n";
                 }
                 line(now, "Ready") << state << '\n';
@@ -183,13 +188,13 @@ bool rehearse(const Config& cfg, const std::vector<size_t>& scenes, const Switch
                     line(now, "Wait") << "Earlier " << device << " request still in flight  [up to "
                                       << step.remaining << " ms]\n";
                 if (step.phase == Phase::missing && step.command.device == av::Device::tvInput) {
-                    line(now, "Wait") << tvIssue(room.seen().activeTvSource(now)) << ". Waiting for "
+                    line(now, "Wait") << tvIssue(run.seen().activeTvSource(now)) << ". Waiting for "
                                       << resolved.equipment.tvInput << "  [" << step.attempt << "/"
                                       << cfg.timing.maxAttempts << "]\n";
                 } else if (step.phase == Phase::missing && step.remaining) {
                     line(now, "Wait") << device << " reading  [up to " << step.remaining << " ms]\n";
                 } else if (step.phase == Phase::missing) {
-                    const bool stale = staleSwitch(step, room.seen(), now);
+                    const bool stale = staleSwitch(step, run.seen(), now);
                     line(now, "Wait") << device << (stale ? " reading stale  [" : " reading missing  [")
                                       << step.attempt << "/" << cfg.timing.maxAttempts << "]\n";
                 }
@@ -212,7 +217,7 @@ bool rehearse(const Config& cfg, const std::vector<size_t>& scenes, const Switch
             previous = step.phase;
             attempt = step.attempt;
             now += 125;
-            room.update(now);
+            run.tick(devices, now);
         }
     }
     return true;

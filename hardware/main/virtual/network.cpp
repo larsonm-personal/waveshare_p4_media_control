@@ -1,6 +1,9 @@
 // ESP-EMU point-to-point IPv4 interface. lwIP owns TCP, retransmission
 // and timeouts. The serial link carries complete IP packets and flow control.
 #include "netif.h"
+#ifdef PUCK_TIMING
+#include "room/timing.h"
+#endif
 #include <esp_event.h>
 #include <esp_netif.h>
 #include <esp_netif_net_stack.h>
@@ -12,11 +15,12 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
-#include <unistd.h>
+#include <driver/uart.h>
 
 namespace virtual_lan {
 namespace {
 constexpr unsigned mtu = 1500;
+constexpr auto port = static_cast<uart_port_t>(CONFIG_ESP_CONSOLE_UART_NUM);
 esp_netif_t* station{};
 std::atomic<int> status{};
 constexpr char digits[] = "0123456789abcdef";
@@ -24,6 +28,9 @@ constexpr char digits[] = "0123456789abcdef";
 esp_err_t transmit(const void* buffer, size_t size) {
     if (size > mtu)
         return ESP_ERR_INVALID_SIZE;
+#ifdef PUCK_TIMING
+    live_room::timing::packet(buffer, size);
+#endif
     // Only the TCP/IP task calls this. Keep the line off its small stack.
     static char line[2 * mtu + 1];
     auto* data = static_cast<const unsigned char*>(buffer);
@@ -71,12 +78,21 @@ void receive(void*) {
     // Each line starts with '+' (more) or '=' (last). One line per
     // acknowledgement keeps the emulated UART's 128 byte FIFO bounded.
     char prefix = 0;
+    char fragment[128];
+    int next = 0, end = 0;
     for (;;) {
-        char c;
-        if (read(STDIN_FILENO, &c, 1) != 1) {
-            vTaskDelay(1);
-            continue;
+        if (next == end) {
+            // Block only for the first byte. A short last fragment must not
+            // wait for bytes from a packet we have yet to acknowledge.
+            if (uart_read_bytes(port, fragment, 1, portMAX_DELAY) != 1)
+                std::abort();
+            const auto extra = uart_read_bytes(port, fragment + 1, sizeof(fragment) - 1, 0);
+            if (extra < 0)
+                std::abort();
+            next = 0;
+            end = 1 + extra;
         }
+        const char c = fragment[next++];
         if (c == '\r')
             continue;
         if (c == '\n') {
@@ -142,6 +158,10 @@ void startNetwork(const char* ip, unsigned prefix, const char* gateway) {
     if (!station)
         std::abort();
     esp_netif_action_start(station, nullptr, 0, nullptr);
+    // Wake on a fragment rather than polling once per RTOS tick. The
+    // virtual cable never sends the next fragment until this one is read.
+    ESP_ERROR_CHECK(uart_driver_install(port, 512, 0, 0, nullptr, 0));
+    ESP_ERROR_CHECK(uart_set_rx_full_threshold(port, 1));
     if (!esp_netif_is_netif_up(station) ||
         xTaskCreate(receive, "net-in", 4096, nullptr, 4, nullptr) != pdPASS)
         std::abort();

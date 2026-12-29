@@ -12,9 +12,11 @@ class Shield final : public Driver {
     struct Prompt {
         Pairing pair;
         std::string owner, host, id;
+        uint64_t generation{};
         Time expires{};
         bool matches(const Json& data) const {
-            return data.at("owner") == owner && data.at("host") == host && data.at("attempt") == id;
+            return data.at("configuration") == generation && data.at("owner") == owner &&
+                   data.at("host") == host && data.at("attempt") == id;
         }
     };
     std::unique_ptr<Prompt> prompt;
@@ -23,10 +25,11 @@ class Shield final : public Driver {
         Response result;
         prompt.reset();
         auto next = std::make_unique<Prompt>();
+        data.at("configuration").get_to(next->generation);
         data.at("owner").get_to(next->owner);
         data.at("attempt").get_to(next->id);
         data.at("host").get_to(next->host);
-        if (!next->pair.start(next->host, cancelled)) {
+        if (!next->pair.start(next->host, "Media Puck", cancelled)) {
             result.error = "No Shield pairing prompt. Check Android TV Remote Service.";
             return result;
         }
@@ -84,7 +87,9 @@ public:
             remote.open(connection);
         if (job.op == Op::send && job.shown.contains("shield") && !cancelled()) {
             const auto revision = job.shown.at("shield").value("revision", 0u);
-            const auto sent = remote.press(job.data.at("key").get<std::string>(), revision);
+            const auto sent = remote.press(job.data.at("key").get<std::string>(), revision, [&] {
+                return cancelled() || (job.expires && nowMs() >= job.expires);
+            });
             if (sent == Remote::Delivery::sent)
                 result.delivery = "sent";
             if (sent == Remote::Delivery::uncertain)
@@ -97,6 +102,7 @@ public:
         } else {
             delay = 45;
             const auto& status = remote.status();
+            sample.source = status.revision;
             sample.value = {{"model", status.model.empty() ? "Shield" : status.model},
                             {"app_id", status.app},
                             {"revision", status.revision}};

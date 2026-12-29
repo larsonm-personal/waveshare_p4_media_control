@@ -21,7 +21,7 @@ struct Connection {
 };
 class Pairing final : private Channel {
 public:
-    bool start(const std::string& host, const std::function<bool()>& cancelled);
+    bool start(const std::string& host, const std::string& client, const std::function<bool()>& cancelled);
     std::optional<Connection> finish(std::string_view code);
 
 private:
@@ -44,7 +44,7 @@ public:
     const Status& status() const { return current; }
     std::vector<std::string> keys() const;
     enum class Delivery { blocked, sent, uncertain };
-    Delivery press(std::string_view action, unsigned revision);
+    Delivery press(std::string_view action, unsigned revision, const std::function<bool()>& cancelled = {});
 
 private:
     bool receive(std::string_view frame);

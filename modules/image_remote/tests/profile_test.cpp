@@ -1,11 +1,16 @@
 #include "image_remote.h"
+#ifdef PUCK_TEST_ARTWORK
 #include "artwork.h"
+#endif
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
 #include <nlohmann/json.hpp>
+#ifdef PROFILE_TEST_ADAPTER
+#include PROFILE_TEST_ADAPTER
+#endif
 
 namespace {
 using namespace image_remote;
@@ -45,6 +50,7 @@ Json sample() {
     return readDocument(input);
 }
 
+#ifdef PUCK_TEST_ARTWORK
 void testVisibility() {
     const std::string svg =
         R"(<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
@@ -82,8 +88,13 @@ void testVisibility() {
     reject([&] { prepareArtwork(doc, drawing, Json::array()); });
 }
 
+#endif
+
 void testTaps() {
     const auto p = parse(sample());
+#ifdef PROFILE_TEST_ADAPTER
+    regions_check::compare(p);
+#endif
     check(p.buttonArea().smallestSpan == 30, "Rocker width limits zoom");
     auto single = p;
     single.buttons = {p.buttons[1]};
@@ -184,6 +195,9 @@ void testPolygons() {
     auto& shape = doc["buttons"][1]["polygon"];
     auto invalid = [&](const Json& vertices) {
         shape = vertices;
+#ifdef PROFILE_TEST_ADAPTER
+        regions_check::bad(doc);
+#endif
         reject([&] { parse(doc); });
     };
     invalid({{12, 14}, {12, 20}});
@@ -213,10 +227,14 @@ void testIllustrations() {
         std::ifstream file(folder.path() / "profile.jsonc");
         auto doc = readDocument(file);
         const auto p = parse(doc);
+#ifdef PUCK_TEST_ARTWORK
         std::ifstream face(folder.path() / "face.svg", std::ios::binary);
         std::string svg(std::istreambuf_iterator<char>{face}, {});
         auto preview = doc;
         auto picture = svg;
+#ifdef PROFILE_TEST_ADAPTER
+        regions_check::stock_cases(doc, svg);
+#endif
         check(prepareArtwork(preview, picture, Json::array()) && preview["buttons"] == doc["buttons"] &&
                   parse(preview).image.height < p.image.height,
               "Fit the footer without moving any keys");
@@ -261,6 +279,7 @@ void testIllustrations() {
             invalid.insert(invalid.find("</svg>"), item);
             reject([&] { prepareArtwork(doc, invalid, {"app_shortcut"}); });
         }
+#endif
         for (const auto& button : p.buttons) {
             double x = 0, y = 0;
             for (const auto& pt : button.polygon) {
@@ -481,7 +500,9 @@ void testSchema() {
 int main() {
     try {
         testTaps();
+#ifdef PUCK_TEST_ARTWORK
         testVisibility();
+#endif
         testProtocolBindings();
         testPolygons();
         testSchema();
@@ -492,6 +513,9 @@ int main() {
         testShieldKeys();
         testReceiverControls();
         testIllustrations();
+#ifdef PROFILE_TEST_ADAPTER
+        regions_check::finish();
+#endif
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

@@ -173,7 +173,7 @@ int main() {
     }
     model.restore = Restore::confirm;
     dial.show(model);
-    const auto confirm = ui::pageFor(model).taps;
+    const auto confirm = ui::PageProbe(model);
     if (confirm.at(233, 303) != Key::none || confirm.at(233, 143) != Key::confirmDefaults ||
         dial.gesture(233, 143, 233, 143)) {
         std::cerr << "Restore needs a separate local confirmation.\n";

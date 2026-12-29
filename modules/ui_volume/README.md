@@ -2,6 +2,8 @@
 
 A dependency-free C++17 controller for a stepped volume knob and mute key. It keeps an observed level, a requested level and at most one command awaiting confirmation. The caller supplies the clock, observations, bounds and transport. The controller has no device name, networking, display or operating-system dependencies.
 
+The puck uses the [Rust volume dial](../../rust/libs/confirmed-volume/README.md). This standalone C++ implementation remains available to independent consumers and the examples below.
+
 ## Run the tests by themselves
 
 From this directory, with CMake 3.24 or later and a C++17 compiler, run

@@ -1,0 +1,2 @@
+# The generated presenter reports rejected frames through C++ exceptions.
+CONFIG_COMPILER_CXX_EXCEPTIONS=y

@@ -18,6 +18,8 @@
 
 ## Run the Waveshare firmware on Windows
 
+**Building from source.** Install the [pinned Rust tools](rust/README.md) before building the app, the core or planning tests, or any P4 firmware, including the demos. The controller runs on the puck. Using Webmin on a phone or PC needs no Rust installation. See the [architecture diagrams](docs/rust-ownership.md), [measured migration results](docs/rust-results.md#combined-firmware-qualification) and [quick benchmarks](docs/benchmarks.md).
+
 | Command | What opens |
 | --- | --- |
 | `.\run.ps1` | [Live puck](docs/live-room.md) with persistent flash, real Wi-Fi access and HTTPS Webmin |
@@ -123,7 +125,7 @@ Try **Disconnect > Next input > Reconnect** on the [Waveshare board monitor](des
 
 ### Try a volume change
 
-Home starts at -32 dB within the configured demo range. The [dial controller](modules/ui_volume/README.md) collects turns for 75 ms and limits each request to a 3 dB change. The large number stays at the last confirmed level. The mock receiver reports a volume or mute change after 125 ms.
+Home starts at -32 dB within the configured demo range. The [dial controller](rust/libs/confirmed-volume/README.md) collects turns for 75 ms and limits each request to a 3 dB change. The large number stays at the last confirmed level. The mock receiver reports a volume or mute change after 125 ms.
 
 | Experiment | P4 RAM test | Windows simulator |
 |---|---|---|
@@ -264,7 +266,7 @@ Launch `puck.exe` without flags. Open **Switch test** in the side panel. **Previ
 
 ![Missing second plug during shutdown](docs/screenshots/scenes/scene-hold.png)
 
-The [standalone sequencer](modules/sequencer/README.md) compares the chosen scene with current readings on each timer tick. It stops once they match, so the physical remote can take over. Both simulators start with independent TV power by default. [Rehearse a linked TV](#rehearse-tv-power-over-hdmi-cec) to see how the sequence changes. Real HDMI-CEC behavior, outlet assignments and timing still need verification. Only the simulated room uses this sequencer.
+The [Rust scene planner](rust/app/policy/src/scene.rs) compares the chosen scene with current readings on each timer tick. It stops once they match, so the physical remote can take over. Both simulators start with independent TV power by default. [Rehearse a linked TV](#rehearse-tv-power-over-hdmi-cec) to see how the sequence changes. Real HDMI-CEC behavior, outlet assignments and timing still need verification. Live firmware and isolated rehearsals share the planner. Each supplies its own equipment adapter.
 
 ## Try Bluetooth media keys offline
 
@@ -321,7 +323,7 @@ While the screen is dark the demo pauses idle checks. A tap anywhere on the face
 
 <img src="docs/screenshots/denon/denon-wake.png" width="48%" alt="First turn waiting for a fresh level"> <img src="docs/screenshots/denon/denon-wake-expired.png" width="48%" alt="Expired turn with no additional volume request">
 
-The [UI volume dial](modules/ui_volume/README.md) groups turns, applies the configured step and ceiling, and tracks pending changes. The demo translates its requests into absolute volume and mute commands. The [Denon module](modules/denon/README.md) handles those commands alongside input, power, listening mode, compression, Audyssey settings and readback. Either module builds on its own.
+The [UI volume dial](rust/libs/confirmed-volume/README.md) groups turns, applies the configured step and ceiling, and tracks pending changes. The demo translates its requests into absolute volume and mute commands. The [Denon module](modules/denon/README.md) handles those commands alongside input, power, listening mode, compression, Audyssey settings and readback. Either module builds on its own.
 
 ## Observe the Denon directly
 
@@ -625,10 +627,11 @@ Start with [the shared UI](src/ui/) for a page change, [the public parser](modul
 
 ## Format and lint
 
-Run `.\lint-all.ps1` from the repo root in PowerShell to format and check all four languages. It runs every check and reports any failures together. For read-only checks, use `.\lint-all.ps1 -Check`. Each script also works on its own.
+Run `.\lint-all.ps1` from the repo root in PowerShell to format and check the project. It runs every check and reports any failures together. For read-only checks, use `.\lint-all.ps1 -Check`. Each script also works on its own.
 
 ```powershell
 .\lint-cpp.ps1       # clang-format in place, then Cppcheck
+.\lint-rust.ps1      # Workspace rustfmt and offline Clippy
 .\lint-python.ps1    # Ruff safe fixes, formatting and checks
 .\lint-js.ps1        # ESLint fixes, Prettier and ESLint checks
 .\lint-html.ps1      # Prettier and html-validate, including page fragments
@@ -636,8 +639,9 @@ Run `.\lint-all.ps1` from the repo root in PowerShell to format and check all fo
 
 The scripts check tracked and new non-ignored source files, including tests. They also flag non-ASCII text in source files and Markdown. Ignored builds and installed dependencies are skipped. Review the resulting diff before committing.
 
-By default, each script offers to install missing tools. `-Check` fails on findings, formatting drift or missing tools without prompting. Add `-Install` to either mode to accept tool downloads automatically, for example `.\lint-all.ps1 -Check -Install`.
+The C++, Python and web checks offer to install missing tools. `-Check` fails on findings, formatting drift or missing tools without prompting. Add `-Install` to either mode to accept tool downloads automatically, for example `.\lint-all.ps1 -Check -Install`.
 
+- Rust uses the [workspace toolchain](rust/rust-toolchain.toml) through rustup and Python 3.11+. Install rustup first. Use `-Install` to install that version and its components. Clippy checks the host workspace including tests. See [Rust checks](rust/README.md) for the separate target builds and package tests.
 - C++ and Python use the pinned packages in `build/lint`. Installation uses Python 3.11+ with venv and pip.
 - JavaScript and HTML need Node.js 22.22+ on the 22.x line or 24.8+ with npm or pnpm. Both use the same locked npm dependencies under `third_party/web/node_modules`. HTML formatting leaves embedded firmware and script placeholders for the packager. Lint the original JavaScript files before packaging.
 
@@ -655,7 +659,7 @@ Set-Location C:\local\waveshare_p4_media_control
 
 The script looks for CMake on PATH, in Visual Studio and in the local vcpkg tool cache. Close the simulator before relinking. With Python 3 available, CTest also runs a loopback-only mock HA server and checks the compiled HTTP client. The optional LG, Android TV, Cast, HEOS and Panasonic tests run when CMake finds their individual Python environments. Pass `--capture` to `puck_tests` to save PPM snapshots. No ESP-IDF setup is required for the desktop target.
 
-To run the portable input, timing, volume and [headless scene worker](modules/room_sim/README.md#run-without-a-display) tests, use a separate build folder. This skips all downloaded dependencies.
+To run the portable input, timing, volume and [headless scene worker](modules/room_sim/README.md#run-without-a-display) tests, use a separate build folder. This skips downloaded libraries. The headless worker builds the [offline Rust controller](rust/README.md) with the host toolchain and Python 3.11 or newer.
 
 ```powershell
 cmake -S . -B build/core-only -DPUCK_CORE_ONLY=ON
@@ -663,7 +667,7 @@ cmake --build build/core-only --config Release
 ctest --test-dir build/core-only -C Release --output-on-failure
 ```
 
-For just the two offline console tools and portable tests, the only downloaded dependency is nlohmann/json. Python 3 enables the command-line tests.
+For the offline console tools and portable tests, use the same tools plus nlohmann/json. The build generates the host bindings and runs the command-line tests through Python.
 
 ```powershell
 cmake -S . -B build/plan-only -DPUCK_PLAN_ONLY=ON
@@ -772,7 +776,7 @@ For example, replace the `scenes` array in the example file with the array below
 | `playback` | Destination for play, pause, previous and next, and the tile icon. Choose `disc`, `shield`, `roku`, `phone` or `none`. Playback waits for a confirmed route. |
 | `audio` | Optional [Denon preferences](modules/denon/README.md) for mode, loudness, compression, Dynamic EQ and Dynamic Volume. Omitted preferences are left alone. |
 
-Set `receiver` to `on` when specifying an input, requesting subwoofers on or setting audio preferences. Volume and mute stay under manual control. The simulator also accepts custom route names. Versions 1-3 still load. The reader preserves tile order, input mappings and custom delays. It converts `sound: true` to Audio on after routing and `sound: false` to Audio off on entry. Loading a file leaves it unchanged on disk.
+Set `receiver` to `on` when specifying an input, requesting subwoofers on or setting audio preferences. Volume and mute stay under manual control. The simulator also accepts custom route names. The simulator, editor and firmware use version 4 wheel layouts.
 
 The worker checks power, routing and the subwoofer switches first. It then checks each requested setting against the reported value, starting with sound mode. It skips unavailable settings and shows the first one on the dial and side panel. To see this, try `"compression": "high"` in the Phone audio object. The simulated Bluetooth source has no compression setting. The example presets only affect the simulator.
 
@@ -789,7 +793,7 @@ Start `puck.exe` without flags. **Scenes > Settings > Save display** updates the
 | Audio format | `show_audio` | `true` |
 | Video format | `show_video` | `true` |
 
-The last four fields are optional booleans. Older files keep the original defaults. Both **Save display** and the [settings editor](#preview-and-recover-simulator-settings) use the same one-step recovery file. Review `puck_config.exe restore` before using `--save` because recovery includes the previous simulator scenes as well as the display.
+The last four fields are optional booleans. Omitted settings use the factory defaults. Both **Save display** and the [settings editor](#preview-and-recover-simulator-settings) use the same one-step recovery file. Review `puck_config.exe restore` before using `--save` because recovery includes the previous simulator scenes as well as the display.
 
 ### Customize the dial theme
 
@@ -853,11 +857,11 @@ In `pages.scenes`, [choose a scene by ID or position](modules/page_config/README
 
 Run `.\build\Release\puck.exe --config .\docs\examples\shield-keypad.json` or [try the same example on the emulated P4](desktop/firmware/README.md#try-the-player-keypad). Tap **Player keypad** at the top. Use `pages.keypad` to move the four corner buttons or hide one. The `"player keypad"` shortcut opens only for supported players. Back and Home go to the player. **Done** returns to the dial. In the live room and Webmin, [Use PC keys](docs/live-room.md#use-the-dial) lets you navigate straight from Home.
 
-The Home ring accepts [Denon Dynamic Compression buttons](modules/page_config/README.md#equipment-buttons). Assign fixed levels in `pages/home.jsonc` or the offline simulator's **Edit buttons** form. On the live PC puck a tap can change the paired receiver. A disabled button shows the reason. The dial checks the level before retrying and leaves the saved scene alone.
+The Home ring accepts [Denon Dynamic Compression buttons](modules/page_config/README.md#equipment-buttons). Assign fixed levels in `pages/home.jsonc` or the offline simulator's **Edit buttons** form. In the live P4 firmware, a tap can change the paired receiver. A disabled button shows the reason. The dial checks the level before retrying and leaves the saved scene alone.
 
 Home ring positions also accept an [IR button object](modules/page_config/README.md#ir-buttons). Try `.\build\Release\puck.exe --config .\ir-buttons.example.json` to preview Denon Info, Panasonic Top Menu and a synthetic sample press. For the same buttons on the [emulated P4](desktop/firmware/README.md#try-ir-buttons), run `.\desktop\firmware\build.ps1 -Preview .\ir-buttons.example.json` and open `build\Media-puck-preview.html`. Both versions log the selection offline. Neither sends IR.
 
-Older files with `display.player_buttons` still work. Remove that legacy group when adding `pages`. Only in that older group, `play` preserves the historical shortcut to Scenes.
+Use `pages.home` for the four ring positions. Assign `scenes` to open the scene chooser.
 
 In the [live room](docs/live-room.md#use-the-dial), open **Denon receiver > Volume limit** after checking the level on the receiver. The form and `room.jsonc` use the same `volume_ceiling_db` setting. The default `null` keeps volume and mute disabled. A limit from -79.5 to 0 in half-dB steps enables both controls.
 
@@ -893,7 +897,7 @@ Use `candidate.local.json` from [Local configuration](#local-configuration) or m
 
 **Volume permissions stay local.** The offline tool writes `volume_ceiling_db` as `null` in exports and recovery copies. Applying a layout or restoring a backup preserves the current valid wheel's limit, even if an older file carries a higher value. Factory reset and recovery without a valid wheel leave volume control disabled. These commands operate on `config.local.json`. They leave the [running room's USB files](docs/live-room.md#use-the-dial) alone.
 
-To upgrade a version 1, 2 or 3 file in place, preview `.\puck_config.exe apply config.local.json` and repeat with `--save`. A connection-only local file can receive scenes without losing its connection details. In that case there are no previous scenes to back up.
+Start a fresh simulation in an empty folder with `puck_config.exe defaults` or use `--config FILE` with a separate version 4 layout. The editor rejects unsupported wheel versions, including during reset. It leaves the old files alone. An unversioned connection-only file can receive scenes without losing the connection details. That first save has no previous scenes to back up.
 
 A save stages the replacement in the same directory and renames it into place. If the active file is locked, the save restores the previous recovery copy and discards the staged changes. Use one editor at a time. Recovery can repair invalid scene values in a readable JSON object. If the file has broken JSON syntax, fix that first so the tool can preserve unrelated settings. Keep local files private, including the recovery copy with its original route names. To share a rehearsal, export to a new file and run it through the planner.
 

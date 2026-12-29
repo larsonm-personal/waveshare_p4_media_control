@@ -15,7 +15,7 @@ function setupHandsets(chooseRemote) {
         return { button, name: row.querySelector("h3").textContent };
     });
     const views = new Map();
-    let profiles, revision, version, role, pending, timer, mounted;
+    let profiles, revision, version, role, pending, timer, mounted, loading;
     let queued, saveTimer;
 
     function changed(view) {
@@ -57,17 +57,20 @@ function setupHandsets(chooseRemote) {
     function press(region) {
         clear();
         RemoteFace.select(face, region);
-        pending = { handset: role, revision, version };
+        pending = { input: { handset: role, revision, version } };
     }
 
     async function release({ x, y }) {
-        const input = pending;
-        if (input.version !== version) {
+        const contact = pending;
+        if (!contact?.input) return;
+        const input = contact.input;
+        contact.input = null;
+        if (input.version !== version || input.revision !== revision || input.handset !== role) {
             toast("Room changed. Tap again.");
         } else {
             toast("Sending...");
             const message = await sendInput({ ...input, x, y });
-            if (input !== pending) return;
+            if (contact !== pending) return;
             toast(message || "Room busy");
         }
         timer = setTimeout(clear, 1300);
@@ -125,11 +128,24 @@ function setupHandsets(chooseRemote) {
 
     async function loadProfiles() {
         if (profiles) return;
-        const data = await api("remote-view", {});
-        if (data.revision !== revision) throw Error("Remote changed. Try again.");
-        profiles = data.profiles;
-        device.replaceChildren();
-        for (const [name, p] of Object.entries(profiles)) device.add(new Option(p.name, name));
+        // A pan or another viewer update can arrive while the first
+        // download is in flight. Share it only within this installation.
+        if (loading) {
+            await loading;
+            return;
+        }
+        const request = api("remote-view", {}).then((data) => {
+            if (loading !== request || data.revision !== revision) throw Error("Remote changed. Try again.");
+            profiles = data.profiles;
+            device.replaceChildren();
+            for (const [name, p] of Object.entries(profiles)) device.add(new Option(p.name, name));
+        });
+        loading = request;
+        try {
+            await request;
+        } finally {
+            if (loading === request) loading = undefined;
+        }
     }
 
     async function launch(requested) {
@@ -165,6 +181,7 @@ function setupHandsets(chooseRemote) {
             report("status", "Remote changed. Reopen Full remotes.", true);
         }
         profiles = null;
+        loading = undefined;
         views.clear();
         syncViews(installed?.views ?? {});
         revision = installed?.revision;

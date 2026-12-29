@@ -41,6 +41,7 @@ void DemoDial::reset() {
     switches.configure(defaults, {}, std::move(save));
     actions().configure(defaults.settings, defaults.pages, store ? DisplaySave::ready : DisplaySave::hidden,
                         Restore::ready);
+    keyboard.install(defaults.shortcuts);
     buttons = {};
     buttons.bindHome(face, ir, defaults.pages.home, defaults, {});
 }
@@ -49,8 +50,8 @@ void DemoDial::shortcut(page_config::Trigger trigger, Millis now) {
     keyboard.tick(face, now);
     if (keyboard.capture(face, trigger))
         return;
-    const auto& bindings = face.hasShortcuts ? keyboard.saved() : defaults.shortcuts;
-    const auto action = shortcutPress(face, bindings, trigger, now, worker.output);
+    const auto action =
+        shortcutAction(*controller, face, keyboard.find(*controller, face, trigger), now, worker.output);
     if (action.key != Key::none)
         press(action.key, now);
     else if (action.handset)
@@ -70,7 +71,7 @@ void DemoDial::press(Key key, Millis now) {
     if (!keyboard.press(face, key, now) && !actions().press(key, now)) {
         if (key == Key::saveDisplay && store) {
             actions().saveDisplay(now, [this](const Settings& settings) { return store->save(settings); });
-        } else if (key == Key::confirmDefaults && face.restore == Restore::confirm) {
+        } else if (key == Key::confirmDefaults) {
             if (store && !store->clear()) {
                 face.restore = Restore::failed;
                 worker.output.line(now, "Restore defaults failed");

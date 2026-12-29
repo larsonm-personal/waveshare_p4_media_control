@@ -1,4 +1,5 @@
 #include "room.h"
+#include "wake.h"
 #ifdef PUCK_BOARD_RELEASE
 #include "updates/session.h"
 #endif
@@ -66,6 +67,27 @@ Json control(const Json& form) {
 }
 } // namespace
 
+Json Room::dialView() const {
+    // The room owner keeps this revision stable through the copy. Only
+    // font measurement and access to LVGL state require the display lock.
+    if (prepared != picture) {
+        if (!dial->reuseViewer()) {
+            DisplayLock lock;
+            dial->prepareViewer();
+        }
+        timing::Span encode("commands");
+        commands = dial->commands();
+        prepared = picture;
+    }
+    auto view = frame;
+    view["commands"] = commands;
+    view["version"] = std::to_string(version);
+    view["serial"] = published;
+    view["paint"] = picture;
+    view["handsets"] = settings.handsets();
+    return view;
+}
+
 Json Room::state(const Browser& browser) const {
     Json connected = Json::object(), checked = Json::object(), addresses = Json::object();
     const auto now = nowMs();
@@ -81,11 +103,9 @@ Json Room::state(const Browser& browser) const {
         if (device.sample.sampled)
             checked[name] = std::time(nullptr) - int((now - device.sample.sampled) / 1000);
     }
-    Json view = frame;
-    view["version"] = std::to_string(version);
+    auto view = dialView();
     view["output"] = output;
     view["hasSceneHistory"] = !history.empty();
-    view["handsets"] = settings.handsets();
     view["colors"] =
         settings.wheel.at("display").value("theme", Json::object()).value("colors", Json::object());
     Json result{{"connected", std::move(connected)},
@@ -120,15 +140,13 @@ Json Room::input(const Browser& browser, const Json& form) {
     auto event = control(form);
     if (frame.at("page") == "pairing" && !browser.setup && !event.contains("page"))
         throw Problem{"Unlock setup first.", 403};
-    {
-        DisplayLock guard;
-        if (dial->touching())
-            throw Problem{"Puck in use. Try again.", 409};
-    }
-    message.clear();
-    openForm.clear();
-    advance(std::move(event));
-    auto result = state(browser);
+    advance(std::move(event), 0, &browser.id);
+    // Never make acknowledgement wait for an SVG projection or a copy
+    // of the equipment reports. Read the newest public image independently.
+    auto receipt = frame;
+    receipt["version"] = std::to_string(version);
+    receipt["serial"] = published;
+    Json result{{"dial", std::move(receipt)}, {"message", message}, {"pairing", browser.setup}};
     if (!openForm.empty())
         result["setupDevice"] = openForm;
     result["inputVersion"] = result.at("dial").at("version");
@@ -143,6 +161,15 @@ Json Room::volumeLimit() const {
             {"db", settings.wheel.at("volume_ceiling_db")}};
 }
 void Room::remember(Json& result, bool follow) {
+    timing::Span save("localSave");
+    if (result.contains("display") && !result.contains("shortcuts") && !follow) {
+        timing::Span check("encodeWheel");
+        auto edit = Settings::Edit::display(settings.wheel, result.at("display"));
+        check.finish();
+        settings.install(std::move(edit));
+        message = "Settings saved.";
+        return;
+    }
     auto edited = settings.wheel;
     if (result.contains("display"))
         edited["display"].update(result.at("display"));
@@ -154,38 +181,128 @@ void Room::remember(Json& result, bool follow) {
     message = "Settings saved.";
 }
 
-Json Room::buttons(const Json& form, bool post) {
-    Json request;
-    if (post) {
-        if (form.at("revision") != settings.revision)
-            throw Problem{"Reopen Edit buttons.", 409};
-        const auto action = form.at("action").get<std::string>();
-        if ((action != "preview" && action != "apply") ||
-            form.at("draft").get_ref<const std::string&>().size() > 16384)
-            throw Problem{"Check the page definition."};
-        request = {{"draft", form.at("draft")}, {"preview", action == "preview"}, {"network", network}};
-    } else
-        request = {{"denon", !settings.saved.get("denon").empty()},
-                   {"shield", !settings.saved.get("shield").empty()}};
+Json Room::buttons(const Json& form, bool post, std::unique_lock<std::mutex>& lock, timing::Span& span) {
+    // Bind a draft to this boot, the complete saved wheel (including local
+    // edits) and the equipment used to build the button choices. A new
+    // screen timeout need not invalidate the browser's cached handset art.
+    const auto draftVersion = [this] {
+        return settings.revision + "-" + std::to_string(settings.generation) + "-" +
+               std::to_string(editorGeneration);
+    };
+    if (!post) {
+        DisplayLock display;
+        auto editor = dial->buttonForm(settings.wheel, {{"denon", !settings.saved.get("denon").empty()},
+                                                        {"shield", !settings.saved.get("shield").empty()}});
+        editor["revision"] = draftVersion();
+        return editor;
+    }
+    if (form.at("revision") != draftVersion())
+        throw Problem{"Reopen Edit buttons.", 409};
+    const auto action = form.at("action").get<std::string>();
+    if ((action != "preview" && action != "apply") ||
+        form.at("draft").get_ref<const std::string&>().size() > 16384)
+        throw Problem{"Check the page definition."};
+
+    // One HTTPS handler owns the request. A preview sees a point-in-time
+    // public copy. The owner can continue with local touches, worker replies
+    // and deadlines while we validate or build a multi-page preview.
+    const auto generation = editorGeneration;
+    const Json request{{"draft", form.at("draft")},
+                       {"preview", action == "preview"},
+                       {"network", network},
+                       {"base", generation}};
+    auto base = settings.wheel;
+    std::unique_ptr<Dial::PageDraft> draft;
+    {
+        DisplayLock display;
+        draft = std::make_unique<Dial::PageDraft>(*dial);
+    }
+    span.finish();
+    lock.unlock();
     Json result;
     {
-        DisplayLock guard;
-        result = dial->editPages(settings.wheel, request);
+        timing::Span preview("editor");
+        result = draft->evaluate(base, request, [](const auto& measure) {
+            DisplayLock display;
+            measure();
+        });
     }
+    draft.reset();
     if (result.is_null())
         throw Problem{"Check the page actions and exits. Saved buttons are unchanged."};
-    if (!post) {
-        result["revision"] = settings.revision;
-        return result;
+
+    std::optional<Settings::Edit> edit;
+    if (action == "apply") {
+        auto wheel = base;
+        wheel["pages"] = std::move(result);
+        edit = Settings::validate(base, std::move(wheel));
     }
-    if (request.at("preview").get<bool>())
+    timing::Span publish("publish");
+    lock.lock();
+    publish.acquired();
+#ifdef PUCK_BOARD_RELEASE
+    if (maintenance::screen != maintenance::Screen::room)
+        throw Problem{"Finish setup on the puck.", 409};
+#endif
+    if (form.at("revision") != draftVersion() || base != settings.wheel)
+        throw Problem{"Reopen Edit buttons.", 409};
+    if (!edit)
         return result;
-    auto wheel = settings.wheel;
-    wheel["pages"] = std::move(result);
-    settings.apply(std::move(wheel));
+    settings.install(std::move(*edit));
     settings.changed();
     configure();
     return Json::object();
+}
+
+Json Room::limit(const Browser& browser, const Json& form, std::unique_lock<std::mutex>& lock,
+                 timing::Span& span) {
+    if (!browser.setup)
+        throw Problem{"Confirm the Webmin password to change equipment.", 403};
+    const auto current = volumeLimit();
+    if (current.is_null() || form.at("previous") != current)
+        throw Problem{"The receiver or limit changed. Try again.", 409};
+    if (current.at("db") == form.at("db"))
+        return state(browser);
+    auto base = settings.wheel;
+    // Keep the draft tied to the pairing window and its original target
+    // while validation runs without the owner. Call only under the lock.
+    const auto canPublish = [this, &current, &base, &browser, generation = settings.generation,
+                             choices = editorGeneration, window = setupId] {
+        return window == setupId && setupOwner == browser.id && nowMs() < setupUntil &&
+               generation == settings.generation && choices == editorGeneration && current == volumeLimit() &&
+               base == settings.wheel;
+    };
+    span.finish();
+    lock.unlock();
+    auto wheel = base;
+    wheel["volume_ceiling_db"] = form.at("db");
+    auto edit = Settings::validate(base, std::move(wheel));
+
+    timing::Span publish("publish");
+    lock.lock();
+    publish.acquired();
+#ifdef PUCK_BOARD_RELEASE
+    if (maintenance::screen != maintenance::Screen::room)
+        throw Problem{"Finish setup on the puck.", 409};
+#endif
+    if (!canPublish())
+        throw Problem{"The receiver or limit changed. Try again.", 409};
+
+    // Withdraw the old permission before flash work. A preflight can finish
+    // on the receiver task even while this handler owns the controller.
+    devices.at("denon").worker.revoke(dial->levelTicket().operation);
+    dial->cancelLevel(nowMs());
+    pending.erase("level_result");
+    levelEvidence = {};
+    settings.install(std::move(edit));
+    const auto& ceiling = settings.wheel.at("volume_ceiling_db");
+    dial->volumeLimit(ceiling.is_null() ? std::nullopt : std::optional(ceiling.get<double>()));
+    ++controlGeneration;
+    ++version;
+    // As with a full configuration, leave setup on Home. The next
+    // encoder turn now controls the receiver, not the setup list.
+    advance({{"page", "home"}, {"readings", readings}});
+    return state(browser);
 }
 
 void Room::refresh(const std::string& name) {
@@ -194,13 +311,33 @@ void Room::refresh(const std::string& name) {
 }
 
 Json Room::api(const std::string& session, const std::string& action, const Json& form, bool post) {
-    std::lock_guard guard(owner);
+    timing::Span span(action == "state"   ? "state"
+                      : action == "dial"  ? "dial"
+                      : action == "input" ? "input"
+                                          : "api");
+    std::unique_lock guard(owner);
+    span.acquired();
+    // A POST may publish a new deadline while the room task is asleep.
+    // Its wake token survives until the task can acquire the owner.
+    if (post)
+        wake::signal();
     const auto now = nowMs();
     if (setupUntil && now >= setupUntil)
         endSetup();
+    if (capture.active() && now >= capture.deadline())
+        capture.tick(now);
     if (post && action == "logout") {
+        if (session == controlBrowser) {
+            controlBrowser.clear();
+            ++wake::browserEpoch;
+        }
         if (session == setupOwner)
             endSetup();
+        if (attempt && attempt->owner == session) {
+            if (!attempt->complete)
+                bind(attempt->device);
+            cancelAttempt();
+        }
         if (capture.owns(session))
             capture.discard();
         return Json::object();
@@ -215,19 +352,36 @@ Json Room::api(const std::string& session, const std::string& action, const Json
         if (allow || session == setupOwner)
             endSetup();
         if (allow) {
+            const auto window = dial->review({0, 0, 0, PK_REVIEW_OPEN, 0}, now);
+            if (!window.operation)
+                throw Problem{"Could not open setup.", 409};
+            setupId = window.operation;
+            setupUntil = window.deadline_ms;
             setupOwner = session;
-            setupUntil = now + 5 * 60000;
+            ++published;
         }
     }
-    const Browser browser{session, session == setupOwner};
+    const Browser browser{session, setupId && session == setupOwner};
+    if (action == "dial") {
+        if (post)
+            throw Problem{"Read the dial with GET.", 400};
+        // Web::api has already checked the browser session and its scope.
+        if (form.is_string() && form == std::to_string(published))
+            return nullptr;
+        return {{"dial", dialView()}, {"pairing", browser.setup}};
+    }
     if (!post && action == "state")
         return state(browser);
-    if (!post && action == "scene-history")
+    if (!post && action == "scene-history") {
+        timing::Span snapshot("historyRead");
         return {{"events", history}, {"dropped", dropped}};
+    }
     if (action == "buttons")
-        return buttons(form, post);
+        return buttons(form, post, guard, span);
     if (post && action == "input")
         return input(browser, form);
+    if (post && action == "volume-limit")
+        return limit(browser, form, guard, span);
     if (post && action == "remote-view")
         return settings.drawings();
     if (post && action == "remote-position") {
@@ -235,7 +389,11 @@ Json Room::api(const std::string& session, const std::string& action, const Json
             throw Problem{"Reopen the remote.", 409};
         const auto role = form.at("role").get<std::string>();
         settings.remember(role, form.at("view"));
-        settings.flush();
+        ++published;
+        {
+            timing::Span flush("positionSave");
+            settings.flush();
+        }
         if (frame.value("panel_role", "") == role)
             advance({{"remote_views", {{role, form.at("view")}}}});
         return state(browser);
@@ -261,7 +419,7 @@ Json Room::api(const std::string& session, const std::string& action, const Json
         if (watch == active)
             return state(browser);
         watch = active;
-        attempt.reset();
+        cancelAttempt();
         enrollment.reset();
         sceneBusy = false;
         for (const auto& item : devices)

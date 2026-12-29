@@ -41,7 +41,7 @@ A Webmin dial is a rendering of the selected firmware page. The surrounding brow
 
 Each of the 1-4 scenes has an ID and a label. It can set the playback owner, power, input and audio settings, including [conditional compression](#conditional-compression). Use `before` and `after_route` for switch groups. A group is a set of switch goals. The room file defines the roles, groups, shutdown guard, retry budget and initial defaults for new scenes. The actual HA entities and credentials stay in the local enrollment files.
 
-The [live P4 scene picker](live-room.md#run-a-scene) and [rehearsal](../modules/room_sim/) use the same [sequencer](../modules/sequencer/). Live taps can change receiver power, input, audio and Home Assistant switches. The TV adapter reports power and cannot change it. Use a matching TV state or leave TV power alone. The [switch parser](../modules/switch_plan/) accepts `feedback: state`. An HTTP acknowledgement alone never confirms a setting.
+The [live P4 scene picker](live-room.md#run-a-scene) and [rehearsal](../modules/room_sim/) use the same [Rust scene planner](../rust/app/policy/src/scene.rs). Live taps can change receiver power, input, audio and Home Assistant switches. The TV adapter reports power and cannot change it. Use a matching TV state or leave TV power alone. The [switch parser](../modules/switch_plan/) accepts `feedback: state`. An HTTP acknowledgement alone never confirms a setting.
 
 The [Scenes page](../src/defaults/pages/scenes.json) defines the center button for each phase. The following fields belong beside its navigation and tile bindings.
 
@@ -73,7 +73,7 @@ See [button inheritance and validation](../modules/page_config/README.md#home-bu
 
 ## Runtime settings
 
-You can [split the picker between LG and Shield](full-remotes.md#change-the-picker) or [open one role directly](full-remotes.md#open-one-remote-directly). You can [move the viewer controls](full-remotes.md#move-the-viewer-controls) on all four roles. A shared map drives [drawing](../modules/live_room/remote_draw.cpp) and [touch handling](../modules/live_room/remote_panel.cpp). Use [`pages/settings.jsonc`](../modules/page_config/README.md#timer-choices) to change the available timeouts. The selected times stay in `display.jsonc`.
+You can [split the picker between LG and Shield](full-remotes.md#change-the-picker) or [open one role directly](full-remotes.md#open-one-remote-directly). You can [move the viewer controls](full-remotes.md#move-the-viewer-controls) on all four roles. A shared map drives [drawing](../rust/app/policy/src/pages/viewer.rs) and [touch handling](../modules/live_room/remote_panel.cpp). Use [`pages/settings.jsonc`](../modules/page_config/README.md#timer-choices) to change the available timeouts. The selected times stay in `display.jsonc`.
 
 ### Checks for each change
 
@@ -113,7 +113,7 @@ On USB, merge these fields into `pages/scenes.jsonc`. Keep the other region sett
 
 - **Actions.** Extend [the shared vocabulary](../src/ui/action_names.h) and [page parser](../modules/page_config/page_config.cpp). Each name has typed arguments, a caption or icon, allowed contexts and a handler. Feed the same options to the dial, keyboard and Webmin picker. Keep equipment bindings, IR references and learned frames as typed values. An explicit `{"action":"scene.select","scene":"shield"}` always targets Shield. `player.home` goes to the selected source, `page.open` opens a local page and `page.back` pops one local level with Home as the fallback.
 - **Regions.** A named slot uses the geometry in a shared layout. Allow a custom sector, circle with a center point, or rectangle for fixed controls. Resolve all three into one draw and tap map. Reserve header and exit space before filling tiles. Clip rows and touches to the same scrolling window. A drag belongs to one control until release. A gap or disabled control never forwards a tap.
-- **Dynamic lists.** `menu.select` already binds to the displayed item. The [touch handler](../src/face.cpp) checks the list revision and row identity across a press. Keep scroll position, item IDs and highlights transient.
+- **Dynamic lists.** `menu.select` already binds to the displayed item. The [Rust touch handler](../rust/app/policy/src/gestures.rs) receives events from the [face adapter](../src/face.cpp) and checks the list revision and row identity across a press. Keep scroll position, item IDs and highlights transient.
 - **Validation.** Resolve links after loading all files. Reject duplicate IDs, unknown actions, missing targets, conflicting regions and trapped navigation. Allow loops with an exit. Every normal page needs a way back that still works with all equipment offline. Verify the largest factory configuration against the [8 KiB per file and 16 KiB combined limits](../modules/wheel_files/wheel_files.h) before expanding the defaults.
 - **System screens.** The [build step](../hardware/main/updates/compile_layout.py) fixes the action and caption for each control. The [layout checks](../modules/setup_layout/setup_layout.cpp) apply to compiled defaults, USB edits and restored records. Only the active firmware prompt can authorize an operation. Editing a page, assigning a shortcut or sending a Webmin tap cannot manufacture an approval. Sleep, read-only and trial restrictions still apply to every handler.
 

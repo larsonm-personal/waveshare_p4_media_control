@@ -2,31 +2,16 @@
 #include "files.h"
 #include "volume.h"
 #include <image_remote.h>
+#include <scene_config.h>
 #include <artwork.h>
 #include <nlohmann/json.hpp>
-#include <psa/crypto.h>
+#include "../remote_store/handset_digest.h"
 #include <sstream>
 
 namespace maintenance::drive {
 namespace {
 using Json = nlohmann::json;
-std::string checksum(const std::string& data) {
-    uint8_t digest[32];
-    size_t size{};
-    if (psa_crypto_init() != PSA_SUCCESS ||
-        psa_hash_compute(PSA_ALG_SHA_256, reinterpret_cast<const uint8_t*>(data.data()), data.size(), digest,
-                         sizeof(digest), &size) != PSA_SUCCESS ||
-        size != sizeof(digest))
-        throw std::runtime_error("Cannot check drawing");
-    constexpr char hex[] = "0123456789abcdef";
-    std::string actual;
-    actual.reserve(64);
-    for (const auto byte : digest) {
-        actual += hex[byte >> 4];
-        actual += hex[byte & 15];
-    }
-    return actual;
-}
+using remote_store::checksum;
 
 std::string folder(wl_handle_t drive, const Json& choice) {
     // Room validation checks the ID before it becomes part of a path.
@@ -68,13 +53,15 @@ const char* compileHandset(const std::string& role, const Json& choice, std::str
     Json document;
     if (const auto* error = checkHandset(std::move(profile), svg, document))
         return error;
+    std::vector<bool> hidden;
     try {
-        image_remote::bindSelection(document, role, choice);
+        hidden = sim::bindHandset(document, role, choice);
     } catch (const std::exception&) {
         return "Check remote layout";
     }
     try {
-        prepareHandsetArtwork(document, svg, choice.value("hide_tags", Json::array({"app_shortcut"})));
+        if (image_remote::prepareSelected(document, svg, hidden))
+            document.at("image").at("sha256") = checksum(svg);
     } catch (const std::exception&) {
         return "Check SVG artwork";
     }

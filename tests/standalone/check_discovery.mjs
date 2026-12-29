@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { password, openRoom } from "./board.mjs";
 import { receiver } from "./receiver.mjs";
+import { ownerWindow } from "../migration/probe.mjs";
 
 const [folder, image] = process.argv.slice(2);
 const denon = await receiver();
@@ -77,6 +78,49 @@ try {
     console.log(
         "Firmware discovered all four fixtures without pairing, leaving the LAN or sending commands.",
     );
+
+    const picker = async () => {
+        const { dial } = await s.api("state");
+        const next = await s.api("input", { page: "pairing", version: dial.version });
+        assert.equal(next.dial.page, "pairing");
+        return next.dial.version;
+    };
+    const first = "touch 233 143 233 143";
+    await s.api("input", { version: await picker(), gesture: first });
+    await s.api("allow-pairing", { allow: false });
+    await s.advance(650);
+    const denied = await s.api("state");
+    assert.equal(denied.connected.denon, false);
+    assert.match(JSON.stringify(denied.dial.commands), /Setup closed/);
+    await s.api("input", { version: denied.dial.version, gesture: first }, 403);
+    await picker();
+    const tap = async (y) => {
+        s.board.pointer({ x: 233, y });
+        s.board.pointer(null);
+        await s.advance(420);
+    };
+    await tap(143);
+    let current;
+    for (let i = 0; i < 64; ++i) {
+        current = await s.api("state");
+        if (JSON.stringify(current.dial.commands).includes("Open device form")) break;
+        await s.advance(150);
+    }
+    assert.match(JSON.stringify(current.dial.commands), /IP ending in .10/);
+    await tap(143);
+    assert.match(JSON.stringify((await s.api("state")).dial.commands), /Verify and save/);
+    const pairing = await ownerWindow(s, "local-pair");
+    await tap(203);
+    for (let i = 0; i < 32; ++i) {
+        current = await s.api("state");
+        if (current.connected.denon) break;
+        await s.advance(180);
+    }
+    assert.equal(current.connected.denon, true);
+    await pairing?.("pair");
+    assert.equal(current.pairing, false);
+    assert.deepEqual(denon.state.writes, []);
+    console.log("Remote discovery lost its window. Local discovery, review and save remained independent.");
 } catch (error) {
     console.error(traffic, s.board.serial.slice(-500));
     throw error;

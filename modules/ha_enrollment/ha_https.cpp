@@ -1,6 +1,7 @@
 #include "ha_https.h"
 #include <esp_crt_bundle.h>
 #include <mbedtls/platform_util.h>
+#include <netinet/tcp.h>
 
 namespace ha_enrollment::https {
 void Connection::close() {
@@ -53,8 +54,16 @@ Response Connection::request(const std::string& path, const char* token, size_t 
     // The streaming API sends exactly one request, including on a redirect.
     if (ready)
         ready = esp_http_client_open(client, payload.size()) == ESP_OK;
-    if (ready && !payload.empty())
+    if (ready && !payload.empty()) {
+        // IDF streams the header and the short service body separately. A
+        // delayed ACK must not hold up a key press. Keep the same connection
+        // and send the body only once, even if the socket option is unavailable.
+        const int enabled = 1;
+        const auto socket = esp_http_client_get_socket(client);
+        if (socket >= 0)
+            (void)setsockopt(socket, IPPROTO_TCP, TCP_NODELAY, &enabled, sizeof(enabled));
         ready = esp_http_client_write(client, payload.data(), payload.size()) == int(payload.size());
+    }
     Response result;
     if (ready && esp_http_client_fetch_headers(client) >= 0) {
         result.status = esp_http_client_get_status_code(client);

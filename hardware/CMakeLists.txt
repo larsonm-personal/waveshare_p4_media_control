@@ -18,17 +18,30 @@ option(PUCK_HID_DEMO "Simulate Bluetooth peers and media keys without a radio" O
 option(PUCK_DENON_STEP_DEMO "Rehearse one guarded step on the chip's own loopback interface" OFF)
 option(PUCK_OTA_DEMO "Signed firmware trials on virtual flash with simulated hosts" OFF)
 option(PUCK_BOARD_RELEASE "Factory board image for external signing" OFF)
+set(PUCK_GRAPHICS "off" CACHE STRING "Board graphics trial only, see docs/p4-graphics.md")
+if(NOT PUCK_GRAPHICS STREQUAL "off")
+    if(NOT PUCK_BOARD_RELEASE OR NOT PUCK_GRAPHICS MATCHES "^(50|96|128|direct|full)(-ppa)?$")
+        message(FATAL_ERROR "Graphics trials require a board build and 50, 96, 128, direct or full with optional -ppa")
+    endif()
+endif()
 if(PUCK_LIVE_ROOM)
     if(PUCK_BOARD_RELEASE OR PUCK_OTA_DEMO OR PUCK_DENON_LOOPBACK OR PUCK_DENON_STEP_DEMO OR PUCK_HID_DEMO OR PUCK_DIAL_DEFAULTS)
         message(FATAL_ERROR "Use a separate build directory for the live room.")
     endif()
     list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/main/remote_store")
-    set(SDKCONFIG "${CMAKE_BINARY_DIR}/sdkconfig.live")
+    # ESP-IDF keeps previously generated choices ahead of new defaults.
+    # Give changed emulator defaults a fresh output, even on a hot reload.
+    # The board's menuconfig file (including its USB IDs) stays independent.
+    file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.live" live_hash)
+    file(SHA256 "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.room" room_hash)
+    string(SHA256 profile "${live_hash}${room_hash}")
+    string(SUBSTRING "${profile}" 0 12 profile)
+    set(SDKCONFIG "${CMAKE_BINARY_DIR}/sdkconfig.live-${profile}")
     list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.live")
     list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.room")
     list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../modules/ha_discovery")
-    # The source watcher runs an incremental build when the live defaults change.
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.live")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.live" "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.room")
 endif()
 if(PUCK_BOARD_RELEASE AND PUCK_OTA_DEMO)
     message(FATAL_ERROR "Release and simulator firmware are different profiles.")
@@ -56,6 +69,11 @@ if(PUCK_OTA_DEMO OR PUCK_BOARD_RELEASE)
     list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../modules/firmware_update"
          "${CMAKE_CURRENT_LIST_DIR}/../third_party/esp_idf/tinyxml2")
     set(PROJECT_VER "${PUCK_OTA_VERSION}")
+elseif(NOT PUCK_LIVE_ROOM)
+    # The demos use the same checked C++ presenter as the signed images.
+    # Keep older shared sdkconfig settings out of each demo output.
+    set(SDKCONFIG "${CMAKE_BINARY_DIR}/sdkconfig.demo")
+    list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.demo")
 endif()
 if((PUCK_DENON_LOOPBACK AND PUCK_DENON_STEP_DEMO) OR (PUCK_HID_DEMO AND (PUCK_DENON_LOOPBACK OR PUCK_DENON_STEP_DEMO)))
     message(FATAL_ERROR "Select only one simulated equipment variant.")
@@ -72,8 +90,7 @@ elseif(PUCK_HID_DEMO OR PUCK_OTA_DEMO)
 endif()
 list(APPEND EXTRA_COMPONENT_DIRS "${common}/knob_wireless"
      "${CMAKE_CURRENT_LIST_DIR}/../src"
-     "${CMAKE_CURRENT_LIST_DIR}/../modules/room_sim"
-     "${CMAKE_CURRENT_LIST_DIR}/../modules/ui_volume")
+     "${CMAKE_CURRENT_LIST_DIR}/../modules/room_sim")
 # The Waveshare CMake helper starts a new list, so restore Board Manager's
 # generated defaults last, including its bootloader size settings.
 list(APPEND SDKCONFIG_DEFAULTS
@@ -84,14 +101,24 @@ list(APPEND SDKCONFIG_DEFAULTS
 if(PUCK_BOARD_RELEASE)
     set(PUCK_LIVE_ROOM ON)
 endif()
+if(PUCK_LIVE_ROOM)
+    foreach(client lan lg_webos android_tv heos cast_status)
+        list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../modules/${client}")
+    endforeach()
+endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(MINIMAL_BUILD ON)
+if(PUCK_LIVE_ROOM)
+    include(../third_party/cmake/json_idf.cmake)
+    idf_build_set_property(NLOHMANN_JSON_INCLUDE "${PUCK_JSON_INCLUDE}")
+endif()
 idf_build_set_property(PUCK_LIVE_ROOM "${PUCK_LIVE_ROOM}")
 idf_build_set_property(PUCK_DENON_LOOPBACK "${PUCK_DENON_LOOPBACK}")
 idf_build_set_property(PUCK_HID_DEMO "${PUCK_HID_DEMO}")
 idf_build_set_property(PUCK_DENON_STEP_DEMO "${PUCK_DENON_STEP_DEMO}")
 idf_build_set_property(PUCK_OTA_DEMO "${PUCK_OTA_DEMO}")
 idf_build_set_property(PUCK_BOARD_RELEASE "${PUCK_BOARD_RELEASE}")
+idf_build_set_property(PUCK_GRAPHICS "${PUCK_GRAPHICS}")
 if(PUCK_OTA_DEMO OR PUCK_BOARD_RELEASE OR PUCK_LIVE_ROOM)
     idf_build_set_property(DEPENDENCIES_LOCK "${CMAKE_BINARY_DIR}/dependencies.lock")
 endif()
@@ -105,4 +132,7 @@ if(PUCK_OTA_DEMO)
 endif()
 if(PUCK_LIVE_ROOM OR PUCK_BOARD_RELEASE)
     include(../third_party/cmake/lvgl_idf.cmake)
+    # Keep the SDK size profile and optimize the renderer for sustained
+    # touch motion. See the paired comparison in docs/rust-results.md.
+    target_compile_options(${lvgl_lib} PRIVATE -O2)
 endif()

@@ -1,8 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 set(PROJECT_VER "1")
 set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../.."
-                         "${CMAKE_CURRENT_LIST_DIR}/../../../modules/room_sim"
-                         "${CMAKE_CURRENT_LIST_DIR}/../../../modules/ui_volume")
+                         "${CMAKE_CURRENT_LIST_DIR}/../../../modules/room_sim")
 if(PUCK_LVGL_DIR)
     list(APPEND EXTRA_COMPONENT_DIRS "${PUCK_LVGL_DIR}")
 endif()

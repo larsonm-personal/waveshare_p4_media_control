@@ -65,6 +65,7 @@ Json registration(const std::string& key) {
 } // namespace
 
 void Client::close() {
+    ++revision;
     input.close();
     control.close();
     key.clear();
@@ -77,16 +78,15 @@ void Client::close() {
     collecting.clear();
 }
 
-Registration Client::connect(lan::Peer host, const std::string& savedKey,
+Registration Client::connect(lan::Peer host, const std::string& savedKey, const std::string& client,
                              const std::function<bool()>& cancelled) {
     close();
     const bool pairing = savedKey.empty();
     if (pairing && !host.enroll)
         return Registration::rejected;
     peer = std::move(host);
-    const Json hello{{"type", "hello"},
-                     {"id", "hello"},
-                     {"payload", {{"appName", "Media Puck"}, {"deviceModel", "Media Puck"}}}};
+    const Json hello{
+        {"type", "hello"}, {"id", "hello"}, {"payload", {{"appName", client}, {"deviceModel", client}}}};
     if (!control.open(peer, 3001, "/") || !control.send(hello.dump()))
         return Registration::offline;
 
@@ -176,15 +176,18 @@ bool Client::update(const Json& message) {
         const auto url = field(*data, "socketPath");
         if (!url.empty())
             activateInput(url);
-    } else if (id == "power")
-        power = field(*data, "state");
-    else if (id == "foreground")
-        app = field(*data, "appId");
-    else if (id == "system")
+    } else if (id == "power" || id == "foreground") {
+        auto& value = id == "power" ? power : app;
+        auto next = field(*data, id == "power" ? "state" : "appId");
+        if (value != next)
+            ++revision;
+        value = std::move(next);
+    } else if (id == "system")
         model = field(*data, "modelName");
     else if (id == "sound")
         sound = field(*data, "soundOutput");
     else if (id == "inputs" && data->contains("devices") && data->at("devices").is_array()) {
+        const auto before = currentInput();
         inputs.clear();
         appPorts.clear();
         for (const auto& port : data->at("devices")) {
@@ -195,6 +198,8 @@ bool Client::update(const Json& message) {
             if (!appId.empty())
                 appPorts[appId] = name;
         }
+        if (before != currentInput())
+            ++revision;
     } else if (!collecting.empty() && id.starts_with(collecting)) {
         const auto keyName = id.substr(collecting.size());
         if (!settings.contains(keyName))

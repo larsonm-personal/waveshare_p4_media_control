@@ -1,5 +1,6 @@
 #pragma once
 #include "usb/handsets.h"
+#include "storage/wheel_approval.h"
 #include <string>
 
 namespace trial {
@@ -12,6 +13,7 @@ struct SettingsImport {
     std::string proposal, changed;
     drive::Fingerprints sources;
     std::string remotePack;
+    trial::WheelApproval approval;
     void discard();
     void approve() const;
     void draw() const;

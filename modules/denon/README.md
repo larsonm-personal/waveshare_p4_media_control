@@ -85,7 +85,7 @@ The combined diagnostic request includes `GetInputSignal`. The parser follows th
 
 The [compression button](../page_config/README.md#equipment-buttons), `denon_set` and scene worker share the `compressionBlock` check through the Denon module. A receiver can retain a compression level on PCM, in Direct mode or with Dolby Loudness Management off. `matches` returns no value for an unavailable target, even when that stored level matches. DTS can offer fixed levels without Auto. The console also rejects compression readback if the codec changed after the write.
 
-The button checks the current signal, decoder mode, reported controls and Dolby Loudness Management. Its [Windows bridge](../../desktop/denon/pc_status.cpp) reads diagnostics again for each attempt and skips a level that already matches. The same check runs on the P4. An unrecognized codec or mode keeps the button disabled.
+The button checks the current signal, decoder mode, reported controls and Dolby Loudness Management. The [P4 adapter](../../hardware/main/room/commands.cpp) supplies the displayed zone and signal to the receiver guard before a write. A matching level needs no command. An unrecognized codec or mode keeps the button disabled.
 
 Use `sendIfUnchanged(command, expectedZone, deadline)` when another controller might have changed the main zone. This rechecks the receiver model and requires the same active input, listening mode, known volume and known mute state. Both Windows and ESP-IDF return [the same three outcomes](#guarded-commands-on-esp-idf). A failed guard skips the write. If the command was acknowledged or its reply was lost, read the zone again. A later matching level alone cannot prove which remote made the change. The caller owns the desired target, authorization and any decision to retry.
 
@@ -121,7 +121,7 @@ The [stream reader](src/esp_idf.cpp) handles the AVR-X3900H's HTTP/1.0 identity 
 
 ### Guarded commands on ESP-IDF
 
-For a worker that also controls the receiver, construct `denon::EspReceiver` with the same arguments. Call `sendIfUnchanged(command, expectedZone, deadline)` with the observed starting zone and an absolute `std::chrono::steady_clock` deadline. It checks the deadline before polling and again just before dispatch. It rechecks the receiver model and compares the active input, listening mode, volume and mute with the starting zone using the same rules as Windows. A second remote can still intervene between the final read and the command.
+For a worker that also controls the receiver, construct `denon::EspReceiver` with the same arguments. Call `sendIfUnchanged(command, expectedZone, deadline)` with the observed starting zone and an absolute `std::chrono::steady_clock` deadline. It checks the deadline before polling and again just before dispatch. It rechecks the receiver model and compares the active input, listening mode, volume and mute with the starting zone using the same rules as Windows. For a signal-dependent goal, pass the original `Signal` as the optional final argument. A codec change during preflight then skips the write even when both codecs support the selected level. A second remote can still intervene between the final read and the command.
 
 | `denon::SendResult` | What the caller knows |
 | --- | --- |
@@ -157,7 +157,7 @@ All 36 requests passed on ESP-IDF 5.5.4 and 6.1.0 with esp-emu 1.5.0. The [read-
 
 ## Compare saved readings with the front panel
 
-For AVR-02 and SIG-01, run [denon_info](../../tools/denon_info.py) from the Windows checkout with Python 3.11+ and the Release build of `puck_receiver`. It uses only the native reader's `--replay` mode. Each line of the [example](../../denon.example.jsonl) is one completed read, numbered from 1.
+For AVR-02 and SIG-01, run [denon_info](../../tools/denon_info.py) from the Windows checkout with Python 3.11+ and the Release build of `puck_receiver`. The [reader](../../desktop/denon/replay.cpp) accepts only `--replay` and a recording on standard input. Each line of the [example](../../denon.example.jsonl) is one completed read, numbered from 1.
 
 ```powershell
 python -B -m tools.denon_info denon.example.jsonl --check 6 "codec=Dolby Digital | sound=Dolby Surround | hdr_in=HDR10 | hdr_out=SDR" --check 9 "codec=PCM | sound=Dolby Surround"

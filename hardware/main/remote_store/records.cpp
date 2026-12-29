@@ -111,6 +111,23 @@ std::string pack(const Records& records) {
     return bytes;
 }
 
+std::string installed(int bank) {
+    const auto* part =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "remotes");
+    if (!part || part->size != 2 * bankBytes || (bank != 0 && bank != 1))
+        throw std::runtime_error("Remote storage unavailable");
+    const auto base = bank * bankBytes;
+    uint32_t size{};
+    read(part, base, &size, sizeof(size));
+    if (size < 20 || size > bankBytes - sizeof(size))
+        throw std::runtime_error("Invalid remote bank size");
+    std::string bytes(size + sizeof(size), '\0');
+    read(part, base, bytes.data(), bytes.size());
+    if (word(bytes, 0) != size || bytes.compare(sizeof(size), 4, "RMT2") != 0)
+        throw std::runtime_error("Missing approved pack");
+    return bytes;
+}
+
 bool writeVerified(int bank, const std::string& bytes) {
     const auto* part =
         esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "remotes");

@@ -1,7 +1,7 @@
 #pragma once
 #include "home/home_source.h"
 #include <output_log.h>
-#include <volume.h>
+#include <puck_session.hpp>
 #include <array>
 #include <functional>
 #include <map>
@@ -39,6 +39,7 @@ private:
 enum class TvLink { independent, standby, both };
 const char* tvLinkName(TvLink link);
 std::optional<TvLink> tvLinkFromName(std::string_view name);
+TvLink parseTvLink(std::string_view value);
 const char* tvLinkDescription(TvLink link);
 
 // Physical state persists across reconnects. The dial polls the room and player separately.
@@ -73,7 +74,7 @@ public:
     void submit(const av::Decision& step, const denon::Command* setting, av::Millis now,
                 const std::function<void(const char*)>& sent);
     const denon::Reading& receiver() const { return avr; }
-    void setLevel(const volume::Command& command, av::Millis now, const puck::OutputLog& log);
+    void setLevel(const denon::Command& command, av::Millis now, const puck::OutputLog& log);
     bool levelAvailable(av::Millis now) const { return now >= levelDue; }
     void dropLevelReply(av::Millis now, const puck::OutputLog& log);
     bool replyArmed() const { return dropNext; }
@@ -114,7 +115,7 @@ private:
     std::vector<av::Power> outlets;
     denon::Reading avr{};
     double floorDb;
-    volume::Level actual;
+    puck::abi::DemoSample actual;
     av::Millis levelDue = 0;
     bool dropNext = false;
     denon::Command audio{};

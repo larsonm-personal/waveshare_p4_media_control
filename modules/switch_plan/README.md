@@ -15,11 +15,11 @@ ctest --test-dir build/plan-only -C Release -R switch_ --output-on-failure
 
 In the [example room](../../docs/examples/switch-scenes.proposal.json), the Blu-ray scene turns off an optional lamp before setup. Once the route is confirmed, both subwoofers need three seconds of receiver-on time. Shield, Roku and Phone share that audio group. The separate receiver guard requires both plugs off before a power change. Its three-second lead applies to standby.
 
-The command checks only the switch fields of a version 4 document. To exercise the same plan against mock equipment, run the [offline rehearsals](../../docs/switch-subscenes.md#rehearse-switches-offline). The wheel and editor use the same loader. The [legacy converter](../room_config/legacy_scenes.cpp) translates older room files before resolving their switch targets.
+The command checks only the switch fields of a version 4 document. To exercise the same plan against mock equipment, run the [offline rehearsals](../../docs/switch-subscenes.md#rehearse-switches-offline). The wheel and editor use the same loader. Layouts must identify version 4 before resolving their switch targets.
 
 ## Reuse the loader
 
-Call `switch_plan::read(input)` on an input stream. It returns a `Plan` or throws on malformed declarations. Compile [switch_config.cpp](switch_config.cpp) with nlohmann/json and add [switch_output.cpp](switch_output.cpp) for text and header output. The loader needs no other project code.
+Use `switch_plan::resolve(doc)` on a decoded projection. Build the `switch_config` target with its Rust runtime and generated mapping. The [switch compiler](../../rust/app/policy/src/documents/switches.rs) returns ordered steps, guard checks and role indices. The [native reader](../room_config/local_document.h) handles files containing private account sections before projection. The header-only plan and the generated factory output remain independent of the runtime.
 
 - Use stable IDs of up to 64 lowercase letters, digits, underscores or hyphens, with no leading hyphen. Labels allow 1-64 UTF-8 bytes. Switches use `via: home_assistant` and `feedback: state`. State feedback is the default. Entity assignments remain private.
 - List group IDs in execution order. A group's `set` is an object keyed by switch ID. It expands in key order. Groups cannot reference other groups. Within one phase, repeated requests for the same state keep their first position, the longest delay and any required confirmation. Opposite requests in one phase are invalid.

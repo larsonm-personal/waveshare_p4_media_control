@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <cstring>
+#include <cstdio>
 
 namespace live_room {
 using namespace puck;
@@ -17,19 +19,52 @@ void RemotePanel::setLayout(const PageBindings& pages) {
     legend = pages.content().handsets;
     viewer = pages.content().handset;
     controls = pages.handset;
-    picker.layout = TapMap::Layout::tiles;
-    picker.upper = picker.lower = {}; // The picker has no navigation bars over its sectors.
-    picker.ring = pages.handsets.regions;
-    picker.tiles = pages.handsets.tiles;
-    picker.center = pages.handsets.center;
 }
 
-void RemotePanel::configure(const Json& choices, int buttonPixels, const PageBindings& pages) {
+void RemotePanel::configure(const Json& choices, int buttonPixels, const PageBindings& pages,
+                            abi::Session& session) {
+    if (viewing())
+        throw std::logic_error("Close handset before reconfiguration");
+    if (config == UINT32_MAX)
+        throw std::runtime_error("Handset configuration exhausted");
+    ++config;
+    const auto serial = ++attempt;
+    catalog = {};
     setLayout(pages);
     minButtonPx = buttonPixels;
-    positions = {};
-    for (size_t i = 0; i < available.size(); ++i)
-        available[i] = load && choices.contains(handsetRoles[i]);
+    for (size_t i = 0; i < available.size(); ++i) {
+        const auto role = handsetRoles[i];
+        available[i] = load && choices.contains(role);
+        if (!available[i])
+            continue;
+        try {
+            const auto& choice = choices.at(role);
+            const auto expected = choice.at("profile").get<std::string>();
+            const auto revision = choice.at("revision").get<int>();
+            if (choice.at("revision") != revision)
+                continue;
+            auto record = load(role);
+            if (attempt != serial)
+                return;
+            if (!record.valid())
+                continue;
+            abi::reviewBindings(session, role, expected, revision, record.profile);
+            abi::PreparedRegions regions(session, record.profile);
+            if (!record.valid())
+                continue;
+            catalog[i] = std::make_shared<InstalledMap>(InstalledMap{std::move(record), std::move(regions)});
+        } catch (const std::exception&) {
+            // One missing layout must not disable the other roles.
+        }
+    }
+}
+const InstalledMap* RemotePanel::installedMap(std::string_view role) const {
+    for (size_t i = 0; i < catalog.size(); ++i) {
+        const auto& map = catalog[i];
+        if (handsetRoles[i] == role && map && map->record.valid())
+            return map.get();
+    }
+    return nullptr;
 }
 
 void RemotePanel::request(Key key) {
@@ -38,7 +73,13 @@ void RemotePanel::request(Key key) {
         requested = key;
 }
 
-void RemotePanel::close(Face& face) {
+void RemotePanel::close(Face& face, puck::abi::Session& session) {
+    if (viewing()) {
+        PkViewer input{};
+        input.kind = PK_VIEWER_CLOSE;
+        apply(session, input);
+    }
+    ++attempt;
     face.overlay = nullptr;
     down = viewChanged = false;
     selected = -1;
@@ -46,42 +87,71 @@ void RemotePanel::close(Face& face) {
     highlight = nullptr;
     tap.reset();
     lastFrame.reset();
-    handset = {};
+    drawImage = {};
+    queued = 0;
+    outline.clear();
     notice.clear();
 }
 
-void RemotePanel::pick(int index) {
+bool RemotePanel::pick(int index, puck::abi::Session& session) {
+    const auto serial = ++attempt;
     try {
-        handset = load(handsetRoles[index]);
+        if (generation == UINT32_MAX)
+            throw std::runtime_error("Handset identity exhausted");
+        // Pin the map and its opener even if preparation is cancelled.
+        const auto item = catalog.at(index);
+        if (!item || !item->record.valid() || !item->record.open)
+            throw std::runtime_error("Missing handset");
+        auto prepared = item->record.open();
+        if (serial != attempt)
+            return false;
+        if (!prepared || !item->record.valid())
+            throw std::runtime_error("Stale handset");
+        drawImage = std::move(prepared);
         selected = index;
-        // Shrink only when even the smallest key exceeds the target at full width.
-        keys = profile().buttonArea();
-        const int span = keys.smallestSpan;
-        const int width = std::min(diameter, (minButtonPx * profile().image.width + span - 1) / span);
-        auto& p = position();
-        if (p.baseWidth != width) {
-            p = {(diameter - width) / 2, 0, width};
-            p.top = panRange().maxTop;
-        }
-        move(p.left, p.top);
+        ++generation;
+        const auto rect = [](const Rectangle& b) { return PkRect{b.x, b.y, b.width, b.height}; };
+        const bool backLeft = controls.left == Key::pageBack;
+        const auto& image = profile().image;
+        const PkLens lens{geometry().area(),
+                          image.width,
+                          image.height,
+                          minButtonPx,
+                          viewer.headerHeight,
+                          viewer.track.x < 0 ? -viewer.trackEdge() : viewer.trackEdge(),
+                          rect(backLeft ? viewer.left : viewer.right),
+                          rect(backLeft ? viewer.right : viewer.left),
+                          rect(viewer.feedback)};
+        PkViewer input{};
+        input.kind = PK_VIEWER_OPEN;
+        input.spec = abi::borrowed(lens);
+        apply(session, input);
         viewChanged = false;
     } catch (const std::exception&) {
+        if (serial != attempt)
+            return false;
+        selected = -1;
+        drawImage = {};
         notice = "Layout unavailable";
     }
+    return true;
 }
 
 // A stationary handset only needs the previous and new outlines and the toast.
 // Keep drawing the whole view on first open, a change of layout, a pan or a zoom.
 void RemotePanel::invalidate(lv_obj_t* widget) {
+    // The callback only queued input. The owner will publish the new view.
+    if (queued)
+        return;
     if (!viewing()) {
         lv_obj_invalidate(widget);
         return;
     }
-    const auto& pos = position();
+    const auto& pos = view;
     if (!lastFrame || lastFrame->view.left != pos.left || lastFrame->view.top != pos.top ||
-        lastFrame->view.zoom != pos.zoom) {
+        lastFrame->view.scale != pos.scale) {
         lv_obj_invalidate(widget);
-        lastFrame = Frame{pos, highlight, notice};
+        lastFrame = Frame{pos, highlight, notice, damage};
         return;
     }
     if (lastFrame->outline == highlight && lastFrame->feedback == notice)
@@ -90,22 +160,16 @@ void RemotePanel::invalidate(lv_obj_t* widget) {
     lv_area_t area;
     lv_obj_get_coords(widget, &area);
     if (lastFrame->outline != highlight) {
-        const auto ratio = scale();
-        for (const auto* button : {lastFrame->outline, highlight}) {
-            if (!button)
-                continue;
-            lv_area_t box{area.x2, area.y2, area.x1, area.y1};
-            for (const auto& point : button->polygon) {
-                const auto x = area.x1 + pos.left + int(std::lround(point.x * ratio));
-                const auto y = area.y1 + pos.top + int(std::lround(point.y * ratio));
-                box.x1 = std::min(box.x1, x);
-                box.y1 = std::min(box.y1, y);
-                box.x2 = std::max(box.x2, x);
-                box.y2 = std::max(box.y2, y);
-            }
-            lv_area_increase(&box, 4, 4); // Include round line ends and antialiasing.
+        const auto damageOutline = [&](lv_area_t box) {
+            lv_area_move(&box, area.x1, area.y1);
+            lv_area_increase(&box, 4, 4); // Round line ends and antialiasing.
             lv_obj_invalidate_area(widget, &box);
-        }
+        };
+        if (lastFrame->outline)
+            damageOutline(lastFrame->damage);
+        if (highlight)
+            damageOutline(damage);
+        lastFrame->damage = damage;
         lastFrame->outline = highlight;
     }
     if (lastFrame->feedback != notice) {
@@ -118,159 +182,146 @@ void RemotePanel::invalidate(lv_obj_t* widget) {
     }
 }
 
-int RemotePanel::height() const {
-    return std::max(1, int(std::lround(profile().image.height * scale())));
+namespace {
+template <class To, class From> To bits(From value) {
+    static_assert(sizeof(To) == sizeof(From));
+    To out;
+    std::memcpy(&out, &value, sizeof(out));
+    return out;
+}
+} // namespace
+
+double RemotePanel::zoomLevel() const {
+    return bits<double>(view.scale);
 }
 
-PanRange RemotePanel::panRange() const {
-    constexpr int gap = 12;
-    const int side = radius - viewer.trackEdge() + gap;
-    const auto pixel = [ratio = scale()](int value) { return int(std::lround(value * ratio)); };
-    const int left = pixel(keys.left), right = pixel(keys.right);
-    // Keep the outside keys clear of the bezel and the thumb. Lock the
-    // horizontal axis when they all fit, centering the handset where possible.
-    int minX = diameter - side - right, maxX = side - left;
-    if (minX > maxX)
-        minX = maxX = std::clamp((diameter - position().width()) / 2, maxX, minX);
-
-    // Round each end of the visible chord separately. A shorter header
-    // must still leave the first row clear of the curved bezel.
-    const int reach = std::max(radius - (maxX + left), minX + right - radius);
-    const double halfHeight = std::sqrt(radius * radius - reach * reach);
-    const int top = std::max(viewer.headerHeight, int(radius - halfHeight));
-    const int bottom = int(radius + halfHeight);
-    int minY = bottom - gap - pixel(keys.bottom);
-    int maxY = top + gap - pixel(keys.top);
-    if (minY > maxY)
-        minY = maxY = std::clamp(radius - (pixel(keys.top) + pixel(keys.bottom)) / 2, maxY, minY);
-    return {minX, maxX, minY, maxY, 48};
+void RemotePanel::apply(abi::Session& session, PkViewer input) {
+    input.config = config;
+    input.asset = generation;
+    input.role = uint32_t(selected + 1);
+    input.notice = !notice.empty();
+    if (input.kind == PK_VIEWER_DOWN || input.kind == PK_VIEWER_UP) {
+        const auto map = geometry().borrow();
+        input.points = map.points;
+        input.regions = map.regions;
+    }
+    PkView next{};
+    if (session.exchange(PK_EVENT_VIEWER, 0, input, next) != PK_STATUS_OK)
+        throw std::invalid_argument("Handset view changed");
+    view = next;
+    viewChanged |= (view.flags & PK_VFLAG_CHANGED) != 0;
+    down = (view.flags & PK_VFLAG_HELD) != 0;
+    if (view.flags & PK_VFLAG_DISMISS)
+        notice.clear();
+    if (view.flags & PK_VFLAG_BACK)
+        request(Key::pageBack);
+    const auto* button = view.highlight ? &profile().buttons.at(view.highlight - 1) : nullptr;
+    if (button != highlight)
+        mark(session, button);
+    if (view.button && view.button == view.highlight && highlight)
+        tap = {{bits<double>(view.x), bits<double>(view.y)}};
+    if (input.kind == PK_VIEWER_LOST || input.kind == PK_VIEWER_RESTORE || input.kind == PK_VIEWER_TURN)
+        tap.reset();
 }
 
-void RemotePanel::move(int x, int y) {
-    auto& p = position();
-    const auto range = panRange();
-    x = std::clamp(x, range.minLeft, range.maxLeft);
-    y = std::clamp(y, range.minTop, range.maxTop);
-    viewChanged |= x != p.left || y != p.top;
-    p.left = x;
-    p.top = y;
-    highlight = nullptr;
-    notice.clear();
-}
-
-void RemotePanel::zoom() {
-    auto& p = position();
-    const int oldWidth = p.width();
-    p.zoom = p.zoom < 1.5 ? 1.5 : p.zoom < 2 ? 2 : 1;
-    viewChanged = true;
-    // Keep the same point under the dial center. Recenter horizontally at 1x.
-    const double factor = double(p.width()) / oldWidth;
-    move(p.zoom == 1 ? (diameter - p.width()) / 2 : radius - int(std::lround((radius - p.left) * factor)),
-         radius - int(std::lround((radius - p.top) * factor)));
-}
-
-// The dialog and the circular panel have different sizes and pan limits.
-// Restore the same point on the artwork without publishing a clamped copy back.
-void RemotePanel::restore(const Json& view) {
-    down = false;
-    tap.reset();
-    auto& p = position();
-    p.zoom = std::clamp(view.at("scale").get<double>(), 1.0, 2.0);
-    move(radius - int(std::lround(view.at("x").get<double>() * p.width())),
-         radius - int(std::lround(view.at("y").get<double>() * height())));
+void RemotePanel::restore(const Json& saved, abi::Session& session) {
+    PkViewer input{};
+    input.kind = PK_VIEWER_RESTORE;
+    input.scale = bits<uint64_t>(std::clamp(saved.at("scale").get<double>(), 1., 2.));
+    input.cx = bits<uint64_t>(saved.at("x").get<double>());
+    input.cy = bits<uint64_t>(saved.at("y").get<double>());
+    apply(session, input);
     viewChanged = false;
 }
 
-void RemotePanel::turn(int steps) {
-    down = false;
-    if (viewing())
-        move(position().left, position().top - steps * panRange().step);
+void RemotePanel::turn(int steps, abi::Session& session) {
+    if (!viewing())
+        return;
+    PkViewer input{};
+    input.kind = PK_VIEWER_TURN;
+    input.steps = steps;
+    apply(session, input);
 }
 
-const image_remote::Button* RemotePanel::hit(int x, int y) const {
-    const int edge = viewer.track.x < 0 ? radius - x : x - radius;
-    if (!insideDial(x, y) || y < viewer.headerHeight || edge >= viewer.trackEdge())
-        return nullptr;
-    const auto& box = viewer.feedback;
-    if (!notice.empty() && std::abs(x - radius - box.x) <= box.width / 2 &&
-        std::abs(y - radius - box.y) <= box.height / 2)
-        return nullptr;
-    return profile().hit((x - position().left) / scale(), (y - position().top) / scale());
+void RemotePanel::mark(puck::abi::Session& session, const image_remote::Button* button) {
+    highlight = nullptr;
+    outline.clear();
+    if (!button)
+        return;
+    const auto slot = uint32_t(button - profile().buttons.data() + 1);
+    const auto& pos = view;
+    std::array<PkPoint, puck::abi::PreparedRegions::maxVertices> points;
+    const auto count =
+        geometry().project(session, slot, {pos.left, pos.top}, profile().image.width, pos.width, points);
+    if (!count)
+        return;
+    damage = {points[0].x, points[0].y, points[0].x, points[0].y};
+    outline.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        const auto p = points[i];
+        outline.push_back({p.x, p.y});
+        damage.x1 = std::min(damage.x1, p.x);
+        damage.y1 = std::min(damage.y1, p.y);
+        damage.x2 = std::max(damage.x2, p.x);
+        damage.y2 = std::max(damage.y2, p.y);
+    }
+    highlight = button;
 }
 
 void RemotePanel::pointer(lv_event_code_t code, int x, int y) {
-    if (code == LV_EVENT_PRESS_LOST) {
-        down = false;
-        highlight = nullptr;
+    // The LVGL callback owns no Rust state and must not re-enter the room.
+    if (code == LV_EVENT_PRESS_LOST || queued == contacts.size()) {
+        contacts[0] = {LV_EVENT_PRESS_LOST, 0, 0};
+        queued = 1;
         return;
     }
-    if (code == LV_EVENT_PRESSED) {
-        down = insideDial(x, y);
-        drag = false;
-        startX = x;
-        startY = y;
-        if (viewing()) {
-            origin = position();
-            highlight = hit(x, y);
-        }
+    if (queued && code == LV_EVENT_PRESSING && contacts[queued - 1].code == code &&
+        contacts[queued - 1].x == x && contacts[queued - 1].y == y)
         return;
-    }
-    if (!down)
+    contacts[queued++] = {code, x, y};
+}
+
+void RemotePanel::process(puck::abi::Session& session) {
+    const auto count = std::exchange(queued, size_t{});
+    for (size_t i = 0; i < count; ++i)
+        contact(session, contacts[i]);
+}
+
+void RemotePanel::contact(puck::abi::Session& session, const Contact& item) {
+    if (!viewing())
         return;
-    const int dx = x - startX, dy = y - startY;
-    if (std::abs(dx) > 10 || std::abs(dy) > 10)
-        drag = true;
-    if (code == LV_EVENT_RELEASED)
-        down = false;
-    if (drag) {
-        if (viewing())
-            move(origin.left + dx, origin.top + dy);
-        return;
-    }
-    if (down)
-        return;
-    if (!viewing()) {
-        const auto key = picker.at(x, y);
-        if (key == Key::none || key != picker.at(startX, startY))
-            return;
-        request(key);
-        return;
-    }
-    auto both = [&](const Rectangle& button) {
-        return button.contains(startX - radius, startY - radius) && button.contains(x - radius, y - radius);
-    };
-    const auto action = both(viewer.left) ? controls.left : both(viewer.right) ? controls.right : Key::none;
-    if (action == Key::pageBack) {
-        request(action);
-        return;
-    }
-    if (action == Key::handsetZoom)
-        zoom();
-    else if (highlight && hit(x, y) == highlight)
-        tap = {{(x - position().left) / scale(), (y - position().top) / scale()}};
-    else
-        highlight = nullptr;
-    // Keep the banner in the hit test until both ends of the tap are checked.
-    notice.clear();
+    const auto [code, x, y] = item;
+    PkViewer input{};
+    input.kind = code == LV_EVENT_PRESSED      ? PK_VIEWER_DOWN
+                 : code == LV_EVENT_RELEASED   ? PK_VIEWER_UP
+                 : code == LV_EVENT_PRESS_LOST ? PK_VIEWER_LOST
+                                               : PK_VIEWER_MOVE;
+    input.x = x;
+    input.y = y;
+    apply(session, input);
 }
 
 // LVGL can draw between a physical release and the next room tick. Switch the
 // overlay and its contents together here, under the same display lock.
-void RemotePanel::updateView(Face& face, const Json& data) {
+void RemotePanel::updateView(Face& face, const Json& data, puck::abi::Session& session) {
+    if (viewing() && !catalog[selected]->record.valid()) {
+        close(face, session);
+        return;
+    }
     if (requested != Key::none) {
         const auto target = requested;
-        close(face);
+        close(face, session);
         if (target == Key::pageBack)
             return;
-        if (target != Key::fullRemote)
-            pick(static_cast<int>(handsetSlot(target)));
+        if (target != Key::fullRemote && !pick(static_cast<int>(handsetSlot(target)), session))
+            return;
         face.overlay = this;
     }
     if (viewing() && data.contains("remote_views")) {
         const auto& views = data.at("remote_views");
         const auto* role = handsetRoles[selected];
         if (views.contains(role))
-            restore(views.at(role));
+            restore(views.at(role), session);
     }
 }
 
@@ -280,7 +331,7 @@ std::optional<Json> RemotePanel::takePress(const Json& data) {
     const auto [x, y] = *tap;
     tap.reset();
     const auto* role = handsetRoles[selected];
-    if (data.value("panel_role", "") != role || !data.contains("api_keys")) {
+    if (!installedMap(role) || data.value("panel_role", "") != role || !data.contains("api_keys")) {
         feedback("Room busy");
         return {};
     }
@@ -293,16 +344,39 @@ void RemotePanel::feedback(const std::string& message) {
         highlight = nullptr;
 }
 
+void RemotePanel::previewControls() {
+    previewViewer = true;
+    notice = "Feedback";
+}
+
+OverlayFacts RemotePanel::facts() const {
+    OverlayFacts data{};
+    data.feedback = notice;
+    data.installed = available;
+    if (viewing()) {
+        data.view = view;
+        data.slot = uint32_t(selected + 1);
+        data.serial = imageSerial();
+        if (markedKey())
+            data.outline = &outline;
+        data.title = legend.roles[selected].label;
+        std::snprintf(data.scale, sizeof(data.scale), "%.2gx", zoomLevel());
+    } else if (previewViewer) {
+        data.view.top = data.view.max_y = viewer.windowHeight();
+        data.title = "Remote";
+        std::snprintf(data.scale, sizeof(data.scale), "1x");
+    }
+    return data;
+}
+
 void RemotePanel::describe(Json& result) {
     result["page"] = viewing() ? "handset" : "handsets";
     if (!viewing())
         return;
     result["panel_role"] = handsetRoles[selected];
     if (std::exchange(viewChanged, false)) {
-        const auto& p = position();
-        result["remote_view"] = {{"scale", p.zoom},
-                                 {"x", double(radius - p.left) / p.width()},
-                                 {"y", double(radius - p.top) / height()}};
+        result["remote_view"] = {
+            {"scale", zoomLevel()}, {"x", bits<double>(view.cx)}, {"y", bits<double>(view.cy)}};
     }
 }
 } // namespace live_room

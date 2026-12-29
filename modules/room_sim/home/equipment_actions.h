@@ -10,7 +10,10 @@ namespace sim {
 struct CompressionSource {
     denon::Zone zone;
     std::string codec;
-    bool matches(const denon::Reading* reading) const;
+    bool matches(const denon::Reading* reading) const {
+        return reading && denon::sameSignalSource(zone, reading->zone) && reading->signal &&
+               codec == reading->signal->codec;
+    }
 };
 
 // One bounded receiver goal for both taps and shortcuts.

@@ -17,24 +17,58 @@ class Assistant final : public Driver {
     std::optional<enroll::SwitchAccount> account;
     std::unique_ptr<ha::SwitchClient> client;
     Json links;
-    unsigned delay{};
+    Time pollAt{};
+    // Update one public slot in place. Keep the other roles' original
+    // receipt times, including when an explicit request interrupts a poll.
+    bool read(Observation& sample, size_t slot) {
+        const auto& role = roles.switches[slot].id;
+        const auto& id = links.at(role).get_ref<const std::string&>();
+        const auto started = nowMs();
+        const auto reply = client->read(id);
+        sample.received = nowMs();
+        const auto& value = reply.value.state;
+        const bool ok = reply.outcome == ha::Outcome::ok && (value == "on" || value == "off");
+        const auto power = !ok ? PK_POWER_UNKNOWN : value == "on" ? PK_POWER_ON : PK_POWER_OFF;
+        auto& all = sample.switches;
+        auto it = std::lower_bound(all.begin(), all.end(), slot,
+                                   [](const auto& x, size_t n) { return x.slot < n; });
+        if (it == all.end() || it->slot != slot)
+            it = all.emplace(it);
+        *it = {0, started, sample.received, uint32_t(slot), power};
+        sample.value[role] = {{"state", ok ? value : "unavailable"}};
+        if (reply.outcome == ha::Outcome::stopSession || reply.outcome == ha::Outcome::retry) {
+            pollAt = reply.outcome == ha::Outcome::stopSession ? 0 : sample.received + 8000;
+            return false;
+        }
+        return true;
+    }
+
     void observe(Observation& sample) {
-        sample = {};
         sample.sampled = nowMs();
-        delay = 2500;
+        sample.keys = Json::array();
         for (const auto& [role, id] : account->lighting)
             sample.keys.push_back(role);
-        for (const auto& [role, id] : links.items()) {
+        for (size_t slot = 0; slot < roles.switches.size(); ++slot) {
             if (cancelled())
-                break;
-            const auto reply = client->read(id.get<std::string>());
-            const auto& value = reply.value.state;
-            const bool ok = reply.outcome == ha::Outcome::ok && (value == "on" || value == "off");
-            sample.value[role] = {{"state", ok ? value : "unavailable"}};
-            if (reply.outcome == ha::Outcome::stopSession || reply.outcome == ha::Outcome::retry) {
-                delay = reply.outcome == ha::Outcome::stopSession ? 0 : 8000;
-                break;
+                return;
+            if (waiting()) {
+                pollAt = nowMs();
+                return;
             }
+            if (links.contains(roles.switches[slot].id) && !read(sample, slot))
+                return;
+        }
+        pollAt = nowMs() + 2500;
+    }
+
+    void targeted(Observation& sample, const std::string& role) {
+        for (size_t slot = 0; slot < roles.switches.size(); ++slot) {
+            if (roles.switches[slot].id != role || !links.contains(role))
+                continue;
+            sample.sampled = nowMs();
+            if (read(sample, slot) && !pollAt)
+                pollAt = nowMs() + 2500;
+            return;
         }
     }
     static std::string status(ha::Outcome result) {
@@ -129,7 +163,8 @@ public:
     void reset(const Json& config) override {
         client.reset();
         account.reset();
-        delay = 0;
+        pollAt = 0;
+        links.clear();
         if (config.empty())
             return;
         account = enroll::switchAccount(roles);
@@ -137,8 +172,12 @@ public:
             return;
         links = config.at("switches");
         client = std::make_unique<ha::SwitchClient>(*account);
+        pollAt = nowMs();
     }
-    unsigned period() const override { return delay; }
+    unsigned period() const override {
+        const auto now = nowMs();
+        return !pollAt ? 0 : now >= pollAt ? 1 : unsigned(pollAt - now);
+    }
     Response run(const Job& job, Observation& sample) override {
         Response result;
         if (!client) {
@@ -148,10 +187,19 @@ public:
         }
         if (job.op == Op::catalog)
             return catalog(job.data);
-        if (job.op == Op::send) {
-            result = press(job.data);
-            if (job.data.contains("destination") || job.data.at("key") == "activate_scene")
+        if (job.op == Op::send || job.op == Op::guard) {
+            if (cancelled() || (job.expires && nowMs() >= job.expires))
                 return result;
+            if (job.op == Op::guard) {
+                targeted(sample, job.data.at("target").get_ref<const std::string&>());
+                result.delivery = "checked";
+            } else {
+                result = press(job.data);
+                if (!cancelled() && !job.data.contains("destination") &&
+                    (job.data.at("key") == "switch" || job.data.at("key") == "check"))
+                    targeted(sample, job.data.at("target").get_ref<const std::string&>());
+            }
+            return result;
         }
         if (!cancelled())
             observe(sample);
@@ -194,10 +242,11 @@ Json proposal(const Json& form) {
 struct Room::Enrollment {
     enroll::Enrollment session;
     std::string owner, attempt;
+    uint64_t generation;
     Roles roles;
     explicit Enrollment(Room& room)
         : session(lookup, [&room](const auto& host) { return room.local(host); }),
-          roles(room.settings.roles()) {}
+          generation(room.settings.generation), roles(room.settings.roles()) {}
 
     Response match(const Json& form) {
         Response result;
@@ -226,6 +275,58 @@ struct Room::Enrollment {
         return result;
     }
 };
+
+uint32_t Room::service(Link& link, Job& job) {
+    if (!link.linked() || !stillCurrent(job.sources))
+        return PK_GATE_REFUSE;
+    const auto& role = job.data.at("target").get_ref<const std::string&>();
+    const auto& key = job.data.at("key");
+    PkService query{};
+    query.operation = job.direct;
+    query.issued = job.issued;
+    query.expires = job.expires;
+    query.origin = !job.scene ? PK_ORIGIN_DIRECT : job.op == Op::guard ? PK_ORIGIN_GUARDED : PK_ORIGIN_SCENE;
+    if (job.op != Op::guard) {
+        job.sources[3] = link.worker.linkPin();
+        job.sources[4] = {&controlGeneration, controlGeneration.load()};
+    }
+    query.source = job.sources[3].seen;
+    if (key == "activate_scene") {
+        query.service = PK_SERVICE_ACTIVATE;
+        if (link.config.at("lighting_scenes").contains(role))
+            query.binding = PK_BINDING_SCENE;
+    } else {
+        const auto& links = link.config.at("switches");
+        if (!links.contains(role))
+            return PK_GATE_REFUSE;
+        const auto& entity = links.at(role).get_ref<const std::string&>();
+        query.binding = entity.starts_with("light.")    ? PK_BINDING_LIGHT
+                        : entity.starts_with("switch.") ? PK_BINDING_SWITCH
+                                                        : PK_BINDING_ABSENT;
+        const auto& slots = settings.roles().switches;
+        const auto it = std::find_if(slots.begin(), slots.end(), [&](const auto& s) { return s.id == role; });
+        if (it == slots.end())
+            return PK_GATE_REFUSE;
+        query.slot = uint32_t(it - slots.begin());
+        if (key == "check")
+            query.service = PK_SERVICE_CHECK;
+        else if (key == "switch") {
+            const auto& value = job.data.at("value");
+            if (value != "on" && value != "off")
+                return PK_GATE_REFUSE;
+            query.service = value == "on" ? PK_SERVICE_ON : PK_SERVICE_OFF;
+            if (query.origin != PK_ORIGIN_SCENE) {
+                for (const auto& seen : link.sample.switches)
+                    if (seen.slot == query.slot)
+                        query.seen = seen;
+                if (!query.seen.source)
+                    return PK_GATE_REFUSE;
+            }
+        } else
+            return PK_GATE_REFUSE;
+    }
+    return dial->service(query, nowMs());
+}
 
 Json Room::assistantConfig() const {
     auto links = currentLinks(settings.roles());
@@ -297,7 +398,7 @@ Json Room::assistantSetup(const Browser& browser, const std::string& action, con
         return response;
     }
     const auto edit = enrollment;
-    if (!edit || edit->owner != browser.id || edit->attempt != id)
+    if (!edit || edit->owner != browser.id || edit->attempt != id || edit->generation != settings.generation)
         throw Problem{"Start pairing again.", 409};
     const bool save = action == "assign";
     if (save)

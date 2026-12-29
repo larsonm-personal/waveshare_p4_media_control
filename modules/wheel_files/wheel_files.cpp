@@ -1,10 +1,10 @@
 #include "wheel_files.h"
 #include <private_ir.h>
 #include <scene_config.h>
-#include <switch_config.h>
+#include <theme_config.h>
+#include <puck_documents.hpp>
 #include <nlohmann/json.hpp>
 #include <algorithm>
-#include <sstream>
 #include <stdexcept>
 
 namespace wheel_files {
@@ -43,7 +43,7 @@ Json split(Json wheel) {
 }
 
 namespace {
-// Keep the large page tree in place when exporting or comparing sections on the P4.
+// Keep the large page tree in place when exporting sections on the P4.
 Json roomSection(const Json& wheel) {
     Json room = Json::object();
     for (const auto& [name, value] : wheel.items())
@@ -52,45 +52,27 @@ Json roomSection(const Json& wheel) {
     return room;
 }
 
-void fields(const Json& value, std::initializer_list<std::string_view> names) {
-    if (!value.is_object())
-        throw std::runtime_error("Expected a settings object.");
-    for (const auto& [key, item] : value.items())
-        if (std::find(names.begin(), names.end(), key) == names.end())
-            throw std::runtime_error("Unknown setting.");
-}
 } // namespace
 
 Files render(const Json& wheel, bool templates) {
     Files result;
     const auto room = roomSection(wheel);
+    puck::abi::Documents documents;
     for (size_t i = 0; i < result.size(); ++i) {
         const auto& pair = pairs[i];
         const auto& part = std::string_view(pair.key) == "room" ? room : pair.get(wheel);
-        auto& text = result[i];
-        if (templates)
-            text = std::string("// Factory settings. Copy to ") + pair.live + " to edit.\n";
-        else
-            text = "// Current settings. Save, eject, then confirm changes on the puck.\n";
-        text += pair.help;
-        auto body = part.dump(2);
-        if (pair.page() && text.size() + body.size() + 1 > maxFile)
-            body = part.dump();
-        text += body + "\n";
-        if (text.size() > maxFile)
-            throw std::runtime_error("Settings file too large.");
+        result[i] = documents.render(i, part, templates);
     }
     return result;
 }
 
 namespace {
-Json parse(const std::string& text, const char* name, size_t limit = maxFile) {
-    if (text.size() > limit)
+Json parse(puck::abi::Documents& documents, const std::string& text, const char* name) {
+    if (text.size() > maxFile)
         throw std::runtime_error("Settings file too large.");
-    std::istringstream input(text);
     try {
-        return switch_plan::readDocument(input, true);
-    } catch (const std::exception&) {
+        return documents.load(text);
+    } catch (const std::invalid_argument&) {
         throw InvalidJson(name);
     }
 }
@@ -98,29 +80,25 @@ Json parse(const std::string& text, const char* name, size_t limit = maxFile) {
 Json assemble(Json parts) {
     auto doc = std::move(parts.at("room"));
     parts.erase("room");
-    fields(doc, {"version", "properties", "switches", "lighting_scenes", "subscenes", "receiver_guard",
-                 "new_scene_defaults", "all_off", "scene_worker", "volume_ceiling_db", "remotes", "roku_ir",
-                 "demo"});
-    if (doc.at("version") != 4)
-        throw std::runtime_error("Expected wheel version 4.");
-    if (doc.contains("demo"))
-        fields(doc.at("demo"), {"initial_scene", "volume"});
-    if (doc.contains("scene_worker"))
-        fields(doc.at("scene_worker"), {"max_attempts", "timeout_ms"});
+    // Check the room before adding the other sections. A room file
+    // must never be allowed to supply a page or display replacement.
+    puck::abi::Documents documents;
+    documents.check(doc.dump(), PK_SECTION_ROOM, false);
+    documents.check(parts.at("display").dump(), PK_SECTION_DISPLAY, false);
     for (auto& [name, section] : parts.items())
         doc[name] = std::move(section);
-    fields(doc.at("display"), {"dark_after_seconds", "deep_sleep_after_minutes", "elapsed_time",
-                               "volume_ring", "show_audio", "show_video", "remote_min_button_px", "theme"});
     return doc;
 }
 
-Json validate(Json parts) {
-    auto result = sim::sceneSettings(assemble(std::move(parts)));
+Json validate(Json wheel, Files* files = nullptr) {
+    auto result = sim::sceneSettings(wheel);
     const auto& home = result.at("pages").at("home");
     if (!ir_button::privateSignals(home).empty())
         throw std::runtime_error("Keep private IR captures off USB.");
     // Normalization adds omitted defaults. Check that the next export still fits.
-    render(result);
+    auto encoded = render(result);
+    if (files)
+        *files = std::move(encoded);
     if (result.dump().size() > maxRecord)
         throw std::runtime_error("Wheel too large.");
     return result;
@@ -128,34 +106,67 @@ Json validate(Json parts) {
 
 } // namespace
 
+Edit::Edit(const Json& base, Json wheel) : previous(base.dump()) {
+    // Inputs are already public trees. Validate the full document before
+    // normalizing and keep exactly the bytes checked against the file limit.
+    puck::abi::Documents documents;
+    documents.check(wheel.dump(), PK_SECTION_WHEEL, false);
+    Files all;
+    checked = validate(std::move(wheel), &all);
+    mask = documents.publication(base, checked);
+    for (size_t i = 0; i < all.size(); ++i)
+        if (mask & (1u << i))
+            writes.emplace(pairs[i].live, std::move(all[i]));
+}
+
+Edit Edit::display(const Json& base, const Json& settings) {
+    // A local timer/visibility change starts from a validated wheel. Only
+    // the typed display settings may enter it. Keep the approved theme.
+    Edit edit(base);
+    auto& value = edit.checked.at("display");
+    value.update(sim::displaySettings(page_config::readDisplay(settings, true)));
+    puck::abi::Documents documents;
+    edit.mask = documents.publication(base, edit.checked);
+    for (size_t i = 0; i < std::size(pairs); ++i) {
+        if (!(edit.mask & (1u << i)))
+            continue;
+        if (std::string_view(pairs[i].key) != "display")
+            throw std::runtime_error("Unexpected display edit");
+        edit.writes.emplace(pairs[i].live, documents.render(i, value, false));
+    }
+    return edit;
+}
+
 Json read(const Files& files) {
     Json parts;
-    for (size_t i = 0; i < files.size(); ++i)
-        pairs[i].add(parts, parse(files[i], pairs[i].live));
-    return validate(std::move(parts));
+    {
+        puck::abi::Documents documents;
+        for (size_t i = 0; i < files.size(); ++i)
+            pairs[i].add(parts, parse(documents, files[i], pairs[i].live));
+    }
+    return validate(assemble(std::move(parts)));
 }
 
 // Webmin edits a complete section. Validate the same linked wheel as a USB edit.
-Json withSection(const Json& wheel, std::string_view section, const std::string& input) {
-    auto parts = split(wheel);
-    if (!parts.contains(section))
-        throw std::invalid_argument("Unknown settings section");
-    parts.at(section) = parse(input, "Webmin draft", section == "pages" ? maxRecord : maxFile);
-    return validate(std::move(parts));
+Json withSection(const Json& wheel, std::string_view section, const std::string& input, uint64_t base,
+                 uint64_t expected) {
+    Json proposal;
+    {
+        puck::abi::Documents documents;
+        try {
+            proposal = documents.replace(wheel, section, input, base, expected);
+        } catch (const std::invalid_argument&) {
+            const auto issue = documents.result().diagnostic;
+            if (issue >= PK_DIAGNOSTIC_ENCODING && issue <= PK_DIAGNOSTIC_NUMBER)
+                throw InvalidJson("Webmin draft");
+            throw;
+        }
+    }
+    return validate(std::move(proposal));
 }
 
-std::string changes(const Json& current, const Json& next) {
-    std::string result;
-    for (const auto* key : {"display", "pages", "scenes", "room"}) {
-        const bool same = std::string_view(key) == "room" ? roomSection(current) == roomSection(next)
-                                                          : current.at(key) == next.at(key);
-        if (same)
-            continue;
-        if (!result.empty())
-            result += ", ";
-        result += key;
-    }
-    return result;
+std::string changes(const Json& current, const Json& next, uint64_t base, uint64_t expected) {
+    return puck::abi::Documents{}.changes(current, next, base, expected);
 }
 
 sim::DialDefaults dial(const Json& wheel) {

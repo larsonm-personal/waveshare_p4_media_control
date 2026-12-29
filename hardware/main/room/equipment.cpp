@@ -1,4 +1,6 @@
 #include "equipment.h"
+#include "timing.h"
+#include "wake.h"
 #include <esp_timer.h>
 #include <utility>
 
@@ -16,13 +18,32 @@ void Worker::start(const char* name, std::unique_ptr<Driver> handler) {
 void Worker::configure(Json profile) {
     std::lock_guard guard(lock);
     ++version;
+    ++serial;
+    revoked = false;
+    levelOperation = directOperation = 0;
+    sceneOperation = 0;
     config = std::move(profile);
     sample = {};
     updated = true;
+    wake::signal();
     occupied = false;
     next.reset();
     reply.reset();
     refresh();
+}
+void Worker::revoke(uint64_t operation) {
+    std::lock_guard guard(lock);
+    if (operation && operation == levelOperation) {
+        revoked = true;
+        wake::signal();
+    }
+}
+void Worker::withdraw(uint64_t direct, unsigned scene) {
+    std::lock_guard guard(lock);
+    if ((direct && directOperation == direct) || (scene && sceneOperation == scene)) {
+        revoked = true;
+        wake::signal();
+    }
 }
 bool Worker::busy() {
     std::lock_guard guard(lock);
@@ -37,6 +58,9 @@ bool Worker::submit(Job job) {
     if (!task || occupied)
         return false;
     occupied = true;
+    levelOperation = job.level.operation;
+    directOperation = job.direct;
+    sceneOperation = job.scene;
     next = std::move(job);
     refresh();
     return true;
@@ -50,13 +74,27 @@ bool Worker::read(Observation& current, std::optional<Completion>& result) {
     if (reply) {
         result = std::exchange(reply, std::nullopt);
         occupied = false;
+        levelOperation = directOperation = 0;
+        sceneOperation = 0;
+        revoked = false;
     }
     return true;
 }
 void Worker::run() {
+#ifdef PUCK_TIMING
+    timing::watchTask();
+#endif
     unsigned active = 0;
     Observation observed;
-    driver->cancelled = [this, &active] { return version != active; };
+    unsigned lastSource = 0;
+    RoutePins sources{};
+    driver->waiting = [this] {
+        std::lock_guard guard(lock);
+        return next.has_value();
+    };
+    driver->cancelled = [this, &active, &sources] {
+        return version != active || revoked || !stillCurrent(sources);
+    };
     while (true) {
         Job job;
         Json profile;
@@ -74,7 +112,11 @@ void Worker::run() {
                 next.reset();
             }
         }
+        sources = job.sources;
         Response response;
+        const bool sending = job.op == Op::send;
+        if (sending)
+            timing::mark("worker");
         try {
             if (changed)
                 driver->reset(profile);
@@ -93,11 +135,23 @@ void Worker::run() {
             std::lock_guard guard(lock);
             if (active != version)
                 continue;
+            if (lastSource != observed.source) {
+                lastSource = observed.source;
+                ++serial;
+            }
             sample = observed;
+            sample.generation = serial.load();
+            if (response.evidence.operation)
+                response.evidence.source = sample.generation;
+            for (auto& item : sample.switches)
+                item.source = sample.generation;
             updated = true;
             if (job.op != Op::poll)
                 reply = Completion{std::move(job), std::move(response)};
         }
+        if (sending)
+            timing::mark("complete");
+        wake::signal();
         const auto delay = driver->period();
         ulTaskNotifyTake(pdTRUE, delay ? pdMS_TO_TICKS(delay) : portMAX_DELAY);
     }

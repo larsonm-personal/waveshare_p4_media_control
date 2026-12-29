@@ -4,6 +4,11 @@
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
+#ifdef ROOM_TEST_ADAPTER
+#include ROOM_TEST_ADAPTER
+#else
+using Runner = sim::SceneRun;
+#endif
 
 namespace {
 using av::Millis;
@@ -77,7 +82,7 @@ void replaceScene() {
     disc.playback = puck::Scene::disc;
     room.targets = {shield, roku, disc};
     Receiver device;
-    sim::SceneRun run(room, {});
+    Runner run(room, {});
     run.select(shield, 0);
     run.tick(device, 0);
     check(!run.pending() && device.requests.empty(), "The initial scene was already satisfied");
@@ -137,7 +142,7 @@ void outletFeedback() {
     quiet.id = "quiet";
     quiet.equipment.switches.before = {{1, false, true, 0, 0}};
     DelayedReceiver device;
-    sim::SceneRun run(room, {});
+    Runner run(room, {});
     run.select(quiet, 10);
     run.tick(device, 10);
     device.outstanding = {};
@@ -164,7 +169,7 @@ void feedback() {
     cinema.id = "cinema";
     cinema.audio.front().value = Compression::off;
     DelayedReceiver device;
-    sim::SceneRun run(room, {});
+    Runner run(room, {});
     run.tick(device, 0);
     const auto off = sim::previewScene(room, cinema, run.seen(), device.avr, 0);
     const auto high = sim::previewScene(room, night, run.seen(), device.avr, 0);
@@ -229,7 +234,7 @@ void codecTiming() {
     sim::SceneSet room;
     room.timing.maxAttempts = 2;
     room.timing.timeout = 250;
-    sim::SceneRun run(room, {});
+    Runner run(room, {});
     auto goal = conditional();
     DelayedReceiver device;
     const auto sample = [&](Millis at) {
@@ -284,7 +289,7 @@ void codecRetries() {
     room.timing.maxAttempts = 2;
     room.timing.timeout = 250;
     std::vector<std::string> log;
-    sim::SceneRun run(room, puck::OutputLog([&](const auto& line) { log.push_back(line); }));
+    Runner run(room, puck::OutputLog([&](const auto& line) { log.push_back(line); }));
     auto goal = conditional();
     DelayedReceiver device;
     const auto tick = [&](Millis at) {
@@ -319,7 +324,7 @@ void codecRetries() {
 
     // The conditional cannot run ahead of required switch confirmation.
     room.switches = {{"a", "Left"}, {"b", "Right"}};
-    sim::SceneRun guarded(room, {});
+    Runner guarded(room, {});
     goal.equipment.switches.afterRoute = {{1, false, true, 0, 0}};
     guarded.select(goal, 1000);
     for (const auto now : {1000u, 1250u, 1500u}) {
@@ -336,7 +341,7 @@ void compression() {
     sim::SceneSet room;
     room.timing.timeout = 2000;
     room.timing.maxAttempts = 2;
-    sim::SceneRun run(room, {});
+    Runner run(room, {});
     Receiver device;
     auto& control = run.goals.receiver;
     const auto& reading = device.receiver();

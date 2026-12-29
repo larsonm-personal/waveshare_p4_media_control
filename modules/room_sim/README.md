@@ -1,10 +1,14 @@
 # Shared scene controller
 
-The [scene worker](scenes/scene_run.h) accepts a target and observations from a caller. It asks the [sequencer](../sequencer/README.md) for the next action and reports the result. The Windows simulator, console planner and P4 room demo all use this controller.
+The [scene host](scenes/scene_run.h) accepts a target and observations from a caller. Its [typed adapter](scenes/scene_planner.cpp) asks the [Rust scene planner](../../rust/app/policy/src/scene.rs) for the next action. Live firmware, the Windows simulator, the console planner and the P4 room demo share these decisions.
 
 ## Run without a display
 
-Link `room_workers` to use `sim::SceneRun` and [EquipmentActions](home/equipment_actions.h). The [small consumer](../../tests/module_reuse/room_workers.cpp) supplies receiver and switch readings and records the requested writes. From the repository root, run the following commands with CMake and a C++17 compiler.
+Firmware instantiates `SceneHost` with the live planner. It receives
+observations and dispatch receipts separately. The simulator subclass
+`SceneRun` adds the local equipment loop for demos and independent clients.
+
+Link `room_workers` to use `sim::SceneRun` and [EquipmentActions](home/equipment_actions.h). The [small consumer](../../tests/module_reuse/room_workers.cpp) supplies receiver and switch readings and records the requested writes. From the repository root, run the following commands with CMake, a C++17 compiler, Python 3.11 or newer and the [pinned Rust toolchain](../../rust/README.md). The headless consumer uses a private document session with a synthetic clock. A dry decision can reach only the caller's equipment adapter.
 
 ```powershell
 cmake -S . -B build/core-only -DPUCK_CORE_ONLY=ON
@@ -12,7 +16,7 @@ cmake --build build/core-only --config Release --target room_worker_tests
 ctest --test-dir build/core-only -C Release -R "^room_workers$" --output-on-failure
 ```
 
-This target uses the Denon command library, the sequencer and the [media types](../../src/media.h) with their output log. It needs no display, JSON, network client or simulated equipment. Pass the caller's clock to `select` and `tick`. Keep reporting a write through `inFlight()` until the adapter has a fresh observation. A replacement goal waits for the earlier request before acting.
+This target uses the Rust controller, the Denon command library, the standalone C++ sequencer for simulated accessory buttons and the [media types](../../src/media.h) with their output log. It needs no display, JSON, network client or simulated equipment. Pass the caller's clock to `select` and `tick`. Keep reporting a write through `inFlight()` until the adapter has a fresh observation. A replacement goal waits for the earlier request before acting.
 
 For a single receiver setting, use `run.goals.receiver` or construct `sim::EquipmentActions` with the same timeout and attempt policy. `request` takes a typed compression level and the current receiver reading. When using `SceneRun`, `tick` handles the comparison. A separate transport can instead call `poll` directly, report delivery through `sent` and supply a fresh reading before a retry. A changed source cancels the goal. A repeated request for the same level on the same source keeps the existing retry budget.
 
@@ -26,9 +30,9 @@ Stamp `seen.input` with the start of the receiver poll that supplies `receiver()
 
 - `room_panel` adds the [button dispatcher](home/buttons.cpp), [compression picker](home/compression_picker.cpp) and shortcut menu, plus Home and the scene and switch editors. Touch and keyboard input share the same typed goal. [Home](home/home_view.cpp) reads the controller's status and [draws scene tiles](scenes/scene_tiles.h).
 - `room_sim` adds only the demo dial controls and [mock equipment](mock_equipment.h). It records Roku navigation without transmitting IR. Other hosts must set `run.rokuIrReady` when they have a working route.
-- The native and ESP-IDF [live dial](../live_room/dial.cpp) builds share [one source list](../live_room/sources.cmake). Both use [SceneRun](scenes/scene_run.h). The demo passes an equipment adapter to `tick`. The [live scene controller](../live_room/scene_control.cpp) calls `poll` with a fresh sample and `dispatched` on a write receipt. Only a subsequent observation can confirm the change.
+- The native and ESP-IDF [live dial](../live_room/dial.cpp) builds share [one source list](../live_room/sources.cmake). Both use [SceneHost](scenes/scene_run.h). The demo passes an equipment adapter to `tick`. The [live scene controller](../live_room/scene_control.cpp) calls `poll` with a fresh sample and `dispatched` on a write receipt. Only a subsequent observation can confirm the change.
 
-[AccessoryButtons](home/accessory_buttons.cpp) runs a single outlet through the same sequencer with all receiver and TV goals left unchanged. A tap starts a fresh comparison. The [simulated HA peer](../../tests/board/equipment/ha_room.cpp) and [live PC adapter](../../hardware/main/room/room.cpp) resolve private assignments and report observed state. The firmware decides whether a write is due. A scene selection cancels a pending manual request.
+In the demo, [AccessoryButtons](home/accessory_buttons.cpp) uses the [standalone C++ sequencer](../sequencer/README.md) for a single simulated outlet. A tap starts a fresh comparison. A scene selection cancels a pending manual request. Live builds omit that sequencer. The [P4 room adapter](../../hardware/main/room/room.cpp) connects the controller to the paired clients. The [simulated HA peer](../../tests/board/equipment/ha_room.cpp) supplies observations in isolated tests.
 
 ## Share the demo across displays
 
@@ -60,7 +64,7 @@ The [HDMI-CEC trial](../../desktop/firmware/README.md#try-hdmi-cec) changes two 
 
 Start with `run.tick(devices, now)`. Until a user calls `select`, the worker observes the room with no goal or retries. The [input map](home/home_source.h) resolves Denon names and codes from the configured scenes. A shared input can identify one player if every matching entry agrees. It never identifies a preset. A handheld input change releases a completed selection.
 
-[Home](home/home_view.cpp) sets `Face::preset` when a chosen scene finishes with fresh playback. This includes trials without a tile. The [player page](../../src/ui/pages/player_page.cpp) shows the label only when it differs from the player name. Equipment notices take priority. The label identifies the last completed choice for that route. The worker does not enforce settings continuously.
+[Home](home/home_view.cpp) sets `Face::preset` when a chosen scene finishes with fresh playback. This includes trials without a tile. The [player page](../../rust/app/policy/src/pages/home.rs) shows the label only when it differs from the player name. Equipment notices take priority. The label identifies the last completed choice for that route. The worker does not enforce settings continuously.
 
 The simulated players keep separate playback clocks and chapters until receiver standby. Changing a preset on the same player keeps its position. When switching inputs, a paused player stays paused and a running sample advances with the room clock. Home still waits for a fresh report before showing the returning player.
 
@@ -94,7 +98,7 @@ To rehearse a fault, set `devices.setPlugTest(sim::MockEquipment::PlugTest::stuc
 
 ## Home volume and mute
 
-[HomeVolume](home/home_volume.h) takes a main-zone observation and updates the [UI dial](../ui_volume/README.md). Pass a null zone to end the input session. Use `levelAvailable = false` while waiting for the current level. The [simulator](dial_actions.cpp) submits any command returned by `update`. Keep ticking while either controller is pending. Call `show` after scene notices so a target never hides a warning.
+[HomeVolume](home/home_volume.h) passes the main-zone observation to the [demo controller](../../rust/app/policy/src/rehearsal.rs), which uses the [shared volume dial](../../rust/libs/confirmed-volume/README.md). Pass a null zone to end the input session. Use `levelAvailable = false` while waiting for the current level. The [simulator](dial_actions.cpp) submits any command returned by `update`. Keep ticking while either controller is pending. Call `show` after scene notices so a target never hides a warning.
 
 The [read-only Denon dial](../../adapters/denon/denon_dial.h) takes complete readings and has no command path. It shares the display key handler, idle policy and LVGL pages. It needs neither a mock player nor a scene worker.
 
@@ -108,4 +112,4 @@ An equipment adapter implements `submit(step, setting, now, sent)`. The optional
 
 Commands start with the elapsed time and mode. Each send includes its destination and the channel used. Repeated polling of the same waiting state produces no extra entries. A read retry can consume a policy interval without dispatching a write. Automatic retries exclude the initial attempt in their numbering. With three attempts, the first retry is `Read retry 1/2` or `Write retry 1/2`. A frozen sample can expire during a write attempt. The wait is reported once and the next retry keeps the same budget. Log messages use public switch and sub-scene labels.
 
-The simulator uses the Denon controls and sequencer libraries, the shared `puck_core` types and logger, and C++17. Maintain the shared source list in [CMakeLists.txt](CMakeLists.txt). The native settings compiler links only the `scene_draft` target from this module. The LVGL dial itself has no dependency on the room simulator.
+The simulator uses the Rust controller, Denon controls, the C++ sequencer for accessory buttons, the shared `puck_core` types and logger, and C++17. Maintain the shared source list in [CMakeLists.txt](CMakeLists.txt). The native settings compiler links only the `scene_draft` target from this module. The LVGL dial itself has no dependency on the room simulator.

@@ -22,12 +22,12 @@ struct Target {
 // coordinate could still pass if drawing and hit testing drifted apart.
 bool matches(const Face& face, std::initializer_list<Target> targets) {
     const auto commands = Json::parse(liveVectors(face));
-    const auto page = ui::pageFor(face);
+    const auto page = ui::PageProbe(face);
     for (const auto& [text, key] : targets) {
         const auto match = std::find_if(commands.begin(), commands.end(), [&](const Json& cmd) {
             return cmd[0] == "text" && cmd[4].get_ref<const std::string&>().find(text) != std::string::npos;
         });
-        if (match == commands.end() || page.taps.at((*match)[1].get<int>(), (*match)[2].get<int>()) != key) {
+        if (match == commands.end() || page.at((*match)[1].get<int>(), (*match)[2].get<int>()) != key) {
             std::printf("OTA layout mismatch %s\n", text);
             return false;
         }

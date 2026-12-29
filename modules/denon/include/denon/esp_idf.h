@@ -2,6 +2,7 @@
 #include "avr.h"
 #include <esp_http_client.h>
 #include <chrono>
+#include <functional>
 #include <cstdint>
 
 namespace denon {
@@ -39,6 +40,8 @@ class EspReceiver final : public EspReader {
 public:
     using EspReader::EspReader;
     SendResult sendIfUnchanged(const Command& command, const Zone& expected,
-                               std::chrono::steady_clock::time_point deadline);
+                               std::chrono::steady_clock::time_point deadline,
+                               const std::function<bool()>& cancelled = {},
+                               const Signal* expectedSignal = nullptr);
 };
 } // namespace denon

@@ -1,5 +1,6 @@
 #pragma once
 #include "private_store.h"
+#include "wake.h"
 #include <ui/content.h>
 #include <lvgl.h>
 #include <optional>
@@ -16,10 +17,15 @@ public:
         lv_obj_remove_flag(tap, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_flag(tap, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_event_cb(
-            tap, [](lv_event_t* e) { static_cast<PasswordCard*>(lv_event_get_user_data(e))->pressed = true; },
+            tap,
+            [](lv_event_t* e) {
+                static_cast<PasswordCard*>(lv_event_get_user_data(e))->pressed = true;
+                wake::fromDisplay();
+            },
             LV_EVENT_CLICKED, this);
     }
 
+    uint64_t wakeAt() const { return label ? deadline : 0; }
     bool due(uint64_t now) const { return pressed || (label && now >= deadline); }
     void update(std::optional<puck::ui::Readout> slot, const PrivateStore& store, uint64_t now) {
         if (!slot || !slot->width) {

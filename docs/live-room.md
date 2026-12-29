@@ -77,7 +77,13 @@ Discovery reads advertisements. Selecting a device is a separate action.
 
 The dial also has **Settings > Pair equipment** for discovery and simple
 approvals. Use Webmin for codes, tokens and replacing saved links.
-Pairing changes take effect in the running room. Closing setup, signing out or opening setup in another browser cancels pending approval requests.
+Pairing changes take effect in the running room. Closing setup, signing out or
+opening setup in another browser cancels pending approval requests. A change
+of network or a saved settings revision also invalidates pending work.
+Search again before approving. A search started on the dial can use your
+current Webmin setup window. The password and any code stay private.
+Replacing a saved receiver requires its current address and clears the
+old receiver's volume limit. Confirm a suitable limit on the new one.
 
 ## Connect Home Assistant
 
@@ -143,7 +149,12 @@ even when the station cannot connect. See the [Wi-Fi format](../modules/wifi_set
 
 In ESP-EMU use **USB settings** on the local panel. Saving an edit reboots the
 guest for import. Templates are read-only. The Windows user account protects
-the virtual flash and drive together at `%LOCALAPPDATA%\MediaPuck\ESP-EMU\flash.dpapi`.
+the virtual flash and drive together at `%LOCALAPPDATA%\MediaPuck\ESP-EMU\controller.dpapi`.
+The controller uses a fresh pre-release profile. It leaves the original
+`flash.dpapi` untouched. Set up Webmin and pair devices on the new puck.
+The firmware stores the selected bank and a digest of its exact contents
+together. If the pack is damaged, it checks the previous approved pair
+and leaves the editable files available for repair.
 There is no checkout USB directory. Use the panel to download a file, replace
 one, or add a handset. Never share a flash snapshot or a filled credential file.
 

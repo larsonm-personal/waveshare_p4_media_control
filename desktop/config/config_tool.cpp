@@ -4,6 +4,7 @@
 #include <switch_links.h>
 #include <scene_properties.h>
 #include <switch_config.h>
+#include <local_document.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -108,9 +109,7 @@ void update(const Json& requested, SettingsAction action, bool save) {
         std::cout << "Set all simulator fields. No usable prior scenes to back up.\n"
                   << preview.dump(2) << '\n';
     } else {
-        auto display = before;
-        display["version"] = active.at("version");
-        if (!showChanges(display, candidate)) {
+        if (!showChanges(before, candidate)) {
             std::cout << "No scene changes.\n";
             return;
         }
@@ -149,7 +148,7 @@ int main(int argc, char** argv) {
             std::ifstream input(argv[2]);
             if (!input)
                 throw std::runtime_error("Cannot open the switch configuration.");
-            auto doc = switch_plan::readDocument(input);
+            auto doc = local_document::read(input);
             sim::expandSceneProperties(doc);
             const auto plan = switch_plan::resolve(doc);
             if (argc == 4)

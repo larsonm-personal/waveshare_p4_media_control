@@ -1,4 +1,8 @@
 #include "remote_drawing.h"
+#include "room/timing.h"
+#ifdef PUCK_TIMING
+#include "../../tests/migration/cache_trial.h"
+#endif
 #include <remote_store.h>
 #include <esp_heap_caps.h>
 #include <array>
@@ -69,10 +73,16 @@ struct Drawing {
 
     // One 466 px viewport spans at most five 128-row strips, even mid-scroll.
     // Only the artwork and legends belong here. The dial draws its overlays last.
-    static constexpr int width = puck::ui::diameter;
+    static constexpr int viewport = puck::ui::diameter;
     static constexpr int rows = 128;
-    static constexpr int count = 5;
-    static_assert(width <= (count - 1) * rows);
+    static_assert(viewport <= (5 - 1) * rows);
+#ifdef PUCK_TIMING
+    timing::CacheTrial trial;
+    const int width = trial.width, count = trial.count;
+    static constexpr int capacity = timing::CacheTrial::capacity;
+#else
+    static constexpr int width = viewport, count = 5, capacity = count;
+#endif
 
     struct Strip {
         std::unique_ptr<lv_obj_t, decltype(&lv_obj_delete)> canvas{nullptr, lv_obj_delete};
@@ -80,55 +90,91 @@ struct Drawing {
         float scale = 0;
     };
     std::unique_ptr<uint8_t, decltype(&heap_caps_free)> pixels{nullptr, heap_caps_free};
-    std::array<Strip, count> strips;
+    std::array<Strip, capacity> strips;
     std::optional<int> origin;
 
     void prepareCache() {
         const size_t bytes = rows * lv_draw_buf_width_to_stride(width, LV_COLOR_FORMAT_RGB565);
         // LVGL needs an extra ARGB8888 surface while painting one RGB565 strip.
-        if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < (count + 2) * bytes + LV_DRAW_BUF_ALIGN)
+        auto available = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM);
+        timing::mark("largest", available);
+#ifdef PUCK_TIMING
+        if (trial.mode == timing::Art::Pressure)
+            available = 0;
+#endif
+        if (available < (count + 2) * bytes + LV_DRAW_BUF_ALIGN)
             return;
         pixels.reset(static_cast<uint8_t*>(heap_caps_malloc(count * bytes, MALLOC_CAP_SPIRAM)));
         if (!pixels)
             return;
         for (int i = 0; i < count; ++i) {
             auto& canvas = strips[i].canvas;
-            canvas.reset(lv_canvas_create(lv_screen_active()));
+#ifdef PUCK_TIMING
+            if (trial.mode != timing::Art::Partial || i != 2)
+#endif
+                canvas.reset(lv_canvas_create(lv_screen_active()));
+            if (!canvas) {
+                // Destroy every LVGL reference before its pixel storage.
+                for (auto& strip : strips)
+                    strip.canvas.reset();
+                pixels.reset();
+                return;
+            }
             lv_obj_add_flag(canvas.get(), LV_OBJ_FLAG_HIDDEN);
             lv_canvas_set_buffer(canvas.get(), pixels.get() + i * bytes, width, rows, LV_COLOR_FORMAT_RGB565);
         }
+        timing::mark("cache", bytes * count);
     }
 
     void paint(lv_layer_t* layer, int left, int top, float scale) {
-        if (!pixels)
-            return render(layer, left, top, scale, width);
+        if (!pixels) {
+            timing::Span draw("uncached");
+            return render(layer, left, top, scale, viewport);
+        }
 
         // Anchor the grid to the opening view. A short swipe back and forth
         // then fits in five strips, including the part just beyond the bezel.
         if (!origin)
             origin = top;
         const int offset = top - *origin;
-        const int first = int(std::floor(double(layer->_clip_area.y1 - offset) / rows));
-        for (int row = first; offset + row * rows <= layer->_clip_area.y2; ++row) {
-            auto& strip = strips[(row % count + count) % count];
-            const int y = offset + row * rows;
-            const int imageTop = top - y;
-            if (strip.scale != scale || strip.left != left || strip.top != imageTop) {
+        auto prepare = [&](int row, bool speculative) -> Strip& {
+            const int slot = (row % count + count) % count;
+            auto& strip = strips[slot];
+            const int imageTop = *origin - row * rows;
+            const bool hit = strip.scale == scale && strip.top == imageTop && strip.left >= left &&
+                             strip.left - left <= width - viewport;
+#ifdef PUCK_TIMING
+            trial.reuse(slot, hit, speculative);
+#endif
+            if (!hit) {
+                timing::Span work(speculative ? "ahead" : "strip");
+                const int imageLeft = left + (width - viewport) / 2;
                 lv_layer_t buffer;
                 lv_canvas_init_layer(strip.canvas.get(), &buffer);
                 lv_draw_buf_clear(buffer.draw_buf, nullptr);
-                render(&buffer, left, imageTop, scale, rows);
+                render(&buffer, imageLeft, imageTop, scale, rows);
                 lv_canvas_finish_layer(strip.canvas.get(), &buffer);
                 strip.scale = scale;
-                strip.left = left;
+                strip.left = imageLeft;
                 strip.top = imageTop;
             }
+            return strip;
+        };
+        const int first = int(std::floor(double(layer->_clip_area.y1 - offset) / rows));
+        for (int row = first; offset + row * rows <= layer->_clip_area.y2; ++row) {
+            const auto& strip = prepare(row, false);
+            const int y = offset + row * rows;
+            const int x = left - strip.left;
             lv_draw_image_dsc_t image;
             lv_draw_image_dsc_init(&image);
             image.src = lv_canvas_get_image(strip.canvas.get());
-            const lv_area_t area{0, y, width - 1, y + rows - 1};
+            const lv_area_t area{x, y, x + width - 1, y + rows - 1};
             lv_draw_image(layer, &image, &area);
         }
+#ifdef PUCK_TIMING
+        if (layer->_clip_area.y2 >= viewport - 1)
+            trial.ahead(left, top, scale, offset, rows, prepare);
+#endif
     }
 
     void render(lv_layer_t* layer, int left, int top, float scale, int height) const {
@@ -154,15 +200,26 @@ struct Drawing {
 } // namespace
 
 Handset loadDrawing(std::string_view role) {
-    auto record = remote_store::load(role);
-    auto drawing = std::make_shared<Drawing>();
-    legends(record.artwork.get(), drawing->labels);
-    drawing->shapes.reset(lv_svg_render_create(record.artwork.get()));
-    if (!drawing->shapes)
-        throw std::runtime_error("Remote artwork unavailable");
-    drawing->prepareCache();
-    return {std::move(record.profile), [drawing](lv_layer_t* layer, int left, int top, float scale) {
-                drawing->paint(layer, left, top, scale);
-            }};
+    timing::Span read("readmap");
+    auto record = remote_store::loadProfile(role);
+    auto source = std::make_shared<const remote_store::Identity>(std::move(record.source));
+    auto open = [source]() -> DrawHandset {
+        timing::Span make("makeart");
+        auto drawing = std::make_shared<Drawing>();
+        {
+            timing::Span parse("parseart");
+            const auto artwork = remote_store::artwork(*source);
+            parse.finish();
+            legends(artwork.get(), drawing->labels);
+            drawing->shapes.reset(lv_svg_render_create(artwork.get()));
+            if (!drawing->shapes)
+                throw std::runtime_error("Remote artwork unavailable");
+        }
+        drawing->prepareCache();
+        return [drawing](lv_layer_t* layer, int left, int top, float scale) {
+            drawing->paint(layer, left, top, scale);
+        };
+    };
+    return {std::move(record.profile), std::move(open), [source] { return source->current(); }};
 }
 } // namespace live_room

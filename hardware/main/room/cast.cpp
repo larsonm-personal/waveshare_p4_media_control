@@ -34,6 +34,7 @@ void Room::watchCast(bool enable) {
     if (!enable) {
         if (castRoute.is_null())
             return;
+        dial->monitor({{}, 0, PK_MONITOR_STOP, 0}, nowMs());
         castRoute = nullptr;
         devices.at("cast").worker.configure(Json::object());
         devices.at("cast").config.clear();
@@ -50,6 +51,11 @@ void Room::watchCast(bool enable) {
     if (!devices.contains("cast"))
         devices["cast"].worker.start("Cast", std::make_unique<CastReader>());
     auto& cast = devices.at("cast");
+    auto pins = routePins(true);
+    pins[4] = {&controlGeneration, controlGeneration.load()};
+    if (!stillCurrent(pins) ||
+        !dial->monitor({epochs(pins, false), 0, PK_MONITOR_WATCH, 0}, nowMs()).watching)
+        throw Problem{"Wait for the paired Shield and receiver.", 409};
     castRoute = std::move(initial);
     cast.config = {{"host", shield.config.at("host")}};
     cast.worker.configure(cast.config);
@@ -58,7 +64,12 @@ void Room::checkCast(Json& values) {
     if (castRoute.is_null())
         return;
     const auto& sample = devices.at("cast").sample;
-    if (!watch || !devices.at("cast").linked() || routeSnapshot(values, true) != castRoute) {
+    auto pins = routePins(true);
+    pins[4] = {&controlGeneration, controlGeneration.load()};
+    const bool eligible = watch && devices.at("cast").linked() && stillCurrent(pins) &&
+                          routeSnapshot(values, true) == castRoute;
+    const PkMonitor update{eligible ? epochs(pins, false) : PkEpoch{}, sample.sampled, PK_MONITOR_UPDATE, 0};
+    if (!dial->monitor(update, nowMs()).watching) {
         castMessage = "Cast stopped. The app, input or connection changed.";
     } else if (sample.value.contains("error")) {
         castMessage = sample.value.at("error").get<std::string>();

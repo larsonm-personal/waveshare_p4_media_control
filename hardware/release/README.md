@@ -60,6 +60,11 @@ Keep both outputs printed by the tool under `hardware/build-release/releases`.
 | `media-puck-VERSION-BUILD.bin` | A single signed application usable with either USB mode. LAN upload still needs the physical station and Webmin provisioning. |
 | `media-puck-VERSION-BUILD-serial.zip` | The same signed app plus bootloader, partition table, initial slot data, `flash_args` and `SHA256SUMS`. Use a trusted local copy for first installation or serial recovery. |
 
+For a deliberate [display comparison](../../docs/p4-graphics.md), append
+`--graphics 50` for an instrumented reference. The optional `96-ppa`,
+`direct` and other trial profiles use separate output folders. Omitting
+the option resets the graphics profile and removes the counters.
+
 ## Check a file independently
 
 Supply only the application and the public key you trust. The file can be renamed. The example assumes a copy named `update.bin`.

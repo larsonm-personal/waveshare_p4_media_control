@@ -41,6 +41,36 @@ inline std::optional<uint64_t> take(std::string_view& data) {
     return {};
 }
 
+enum class Prefix { varint, network32 };
+
+// Consume at most one complete packet. The caller retains any following
+// bytes for its next read, including a partial next length.
+inline bool packet(std::string& pending, Prefix format, std::string& frame) {
+    std::string_view data = pending;
+    uint64_t size{};
+    if (format == Prefix::varint) {
+        const auto count = take(data);
+        if (!count)
+            return false;
+        size = *count;
+    } else {
+        if (data.size() < 4)
+            return false;
+        for (unsigned char value : data.substr(0, 4))
+            size = (size << 8) | value;
+        data.remove_prefix(4);
+        if (!size)
+            throw std::invalid_argument("Empty packet");
+    }
+    if (size > 65536)
+        throw std::invalid_argument("Packet too large");
+    if (data.size() < size)
+        return false;
+    frame.assign(data.substr(0, size));
+    pending.erase(0, pending.size() - data.size() + size);
+    return true;
+}
+
 struct Field {
     uint64_t value{};
     std::string_view data;

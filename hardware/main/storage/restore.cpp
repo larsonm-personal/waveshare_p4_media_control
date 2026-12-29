@@ -9,7 +9,7 @@
 
 namespace trial {
 namespace {
-constexpr char request[] = "restore_bank";
+constexpr char request[] = "restore_bank2";
 
 bool restoreFiles() {
     using namespace maintenance::drive;
@@ -19,6 +19,12 @@ bool restoreFiles() {
 } // namespace
 
 bool WheelStore::clear() {
+    try {
+        if (!protectRecovered())
+            return false;
+    } catch (const std::exception&) {
+        return false;
+    }
     // The touch task has a small stack. Leave the old wheel intact and
     // run the confirmed reset on the startup task, before USB is shared.
     auto storage = nvs::open_nvs_handle(wheel_record::space, NVS_READWRITE);
@@ -52,6 +58,14 @@ bool WheelStore::resumeReset() {
     std::puts(restored ? "OTA defaults restored" : "OTA defaults incomplete");
     return restored;
 }
+// Only the separate local restore action can supply these stock bytes.
+// Never let an editor turn a failed review into a factory repair.
+bool WheelStore::resetStock() {
+    const auto& defaults = sim::factorySettings();
+    const auto pack = maintenance::drive::factoryPack(defaults.value("remotes", nlohmann::json::object()));
+    return !pack.empty() && persist(defaults.dump(), pack) && forgetPrevious() && DisplayNvs{}.clear();
+}
+
 bool WheelStore::restoreDefaults(int target) {
     // A broken settings record must not prevent a confirmed reset.
     if (healthy && !active.empty())
@@ -62,9 +76,7 @@ bool WheelStore::restoreDefaults(int target) {
     if (bank != target) {
         if (target != nextBank())
             return false;
-        const auto& defaults = sim::factorySettings();
-        const auto choices = defaults.value("remotes", nlohmann::json::object());
-        if (!commit(defaults.dump(), maintenance::drive::factoryPack(choices)))
+        if (!resetStock())
             return false;
         active.clear();
         healthy = wheel_record::readRecord(active);
@@ -72,6 +84,6 @@ bool WheelStore::restoreDefaults(int target) {
             return false;
     }
     std::puts("OTA wheel cleared");
-    return DisplayNvs{}.clear() && restoreFiles();
+    return forgetPrevious() && DisplayNvs{}.clear() && restoreFiles();
 }
 } // namespace trial

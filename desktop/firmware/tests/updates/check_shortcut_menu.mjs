@@ -66,6 +66,9 @@ try {
     row(4, /Add shortcut/);
     bind(2);
     row(2, /Add shortcut/, true);
+    const firstSave = board.serial.match(/^OTA shortcut stack (\d+) saved=1/m);
+    assert.ok(firstSave && Number(firstSave[1]) > 0, "Expected a successful first shortcut stack sample");
+    console.log("First shortcut minimum remaining task stack (bytes)", firstSave[1]);
     bind(3);
     assert.match(frames().at(-1)[1], /Compression Medium/);
     assert.match(frames().at(-1)[1], /Compression High/);

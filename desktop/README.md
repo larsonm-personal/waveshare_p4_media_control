@@ -21,7 +21,7 @@ Use `./run.ps1 -Firmware` for the [Waveshare simulator](firmware/README.md). It 
 | [ir](ir/) | Remote browser, Beamhound picker, menu generators and capture listener |
 | [remotes](remotes/) | [Illustrated handset gallery](../modules/image_remote/README.md), image checks and Labelme import |
 
-Keep the dial's [shared pages](../src/ui/pages/) and [factory settings](../src/defaults/) in `src`. Place reusable protocol and equipment logic in [modules](../modules/). For example, the [scene sequencer](../modules/sequencer/) decides what to request, [room_sim](../modules/room_sim/) supplies synthetic feedback and [Room](simulator/room.cpp) connects those to the desktop controls.
+Keep the dial's [shared pages](../rust/app/policy/src/pages/) in Rust and the [factory settings](../src/defaults/) in `src`. Place reusable protocol and equipment logic in [modules](../modules/). For example, the [Rust scene planner](../rust/app/policy/src/scene.rs) decides what to request, [room_sim](../modules/room_sim/) supplies synthetic feedback and [Room](simulator/room.cpp) connects those to the desktop controls.
 
 ## Build and tests
 

@@ -1,0 +1,617 @@
+{
+  "screen": 466,
+  "lines": 32,
+  "runs": 11,
+  "plain_us": 34015.0,
+  "traced_us": 34020.1,
+  "rows": {
+    "unchanged": {
+      "result": {
+        "case": "unchanged",
+        "page": "home",
+        "tick": 100,
+        "effect": "",
+        "pixels": 13047258317552588984,
+        "reply": 11946102198555178651,
+        "changed": 0
+      },
+      "bands": 0,
+      "invalidated": 0,
+      "submitted": 0,
+      "new_calls": 1011,
+      "new_bytes": 79187,
+      "owner_us": [
+        123.5,
+        146.5
+      ],
+      "first_us": [
+        0.0,
+        0.0
+      ],
+      "last_us": [
+        0.0,
+        0.0
+      ],
+      "total_us": [
+        124.1,
+        147.6
+      ]
+    },
+    "level": {
+      "result": {
+        "case": "level",
+        "page": "home",
+        "tick": 200,
+        "effect": "",
+        "pixels": 3320484605829985395,
+        "reply": 185389127261632824,
+        "changed": 1289
+      },
+      "bands": 15,
+      "invalidated": 217188,
+      "submitted": 217156,
+      "new_calls": 1011,
+      "new_bytes": 79187,
+      "owner_us": [
+        116.3,
+        134.4
+      ],
+      "first_us": [
+        365.9,
+        394.5
+      ],
+      "last_us": [
+        4503.1,
+        4851.0
+      ],
+      "total_us": [
+        4503.6,
+        4851.6
+      ]
+    },
+    "home": {
+      "result": {
+        "case": "home",
+        "page": "home",
+        "tick": 300,
+        "effect": "",
+        "pixels": 13047258317552588984,
+        "reply": 11946102198555178651,
+        "changed": 1289
+      },
+      "bands": 15,
+      "invalidated": 217188,
+      "submitted": 217156,
+      "new_calls": 1011,
+      "new_bytes": 79187,
+      "owner_us": [
+        119.1,
+        132.8
+      ],
+      "first_us": [
+        371.6,
+        407.5
+      ],
+      "last_us": [
+        4531.2,
+        4920.1
+      ],
+      "total_us": [
+        4531.8,
+        4920.6
+      ]
+    },
+    "three detents": {
+      "result": {
+        "case": "three detents",
+        "page": "home",
+        "tick": 400,
+        "effect": "volume",
+        "pixels": 13047258317552588984,
+        "reply": 13398552162251682163,
+        "changed": 0
+      },
+      "bands": 0,
+      "invalidated": 0,
+      "submitted": 0,
+      "new_calls": 1042,
+      "new_bytes": 79954,
+      "owner_us": [
+        134.1,
+        155.2
+      ],
+      "first_us": [
+        0.0,
+        0.0
+      ],
+      "last_us": [
+        0.0,
+        0.0
+      ],
+      "total_us": [
+        135.2,
+        156.4
+      ]
+    },
+    "late response": {
+      "result": {
+        "case": "late response",
+        "page": "home",
+        "tick": 800,
+        "effect": "",
+        "pixels": 2385792429007659066,
+        "reply": 2346914213743670974,
+        "changed": 2353
+      },
+      "bands": 15,
+      "invalidated": 217188,
+      "submitted": 217156,
+      "new_calls": 1026,
+      "new_bytes": 79851,
+      "owner_us": [
+        130.3,
+        145.5
+      ],
+      "first_us": [
+        391.4,
+        424.2
+      ],
+      "last_us": [
+        4500.0,
+        4916.8
+      ],
+      "total_us": [
+        4500.5,
+        4917.3
+      ]
+    },
+    "lost": {
+      "result": {
+        "case": "lost",
+        "page": "home",
+        "tick": 900,
+        "effect": "volume",
+        "pixels": 2385792429007659066,
+        "reply": 7186592294473644935,
+        "changed": 0
+      },
+      "bands": 0,
+      "invalidated": 0,
+      "submitted": 0,
+      "new_calls": 1042,
+      "new_bytes": 79953,
+      "owner_us": [
+        129.1,
+        160.5
+      ],
+      "first_us": [
+        0.0,
+        0.0
+      ],
+      "last_us": [
+        0.0,
+        0.0
+      ],
+      "total_us": [
+        130.2,
+        161.9
+      ]
+    },
+    "uncertain": {
+      "result": {
+        "case": "uncertain",
+        "page": "home",
+        "tick": 1000,
+        "effect": "",
+        "pixels": 2385792429007659066,
+        "reply": 10897721702956136253,
+        "changed": 0
+      },
+      "bands": 0,
+      "invalidated": 0,
+      "submitted": 0,
+      "new_calls": 1023,
+      "new_bytes": 79771,
+      "owner_us": [
+        117.5,
+        128.4
+      ],
+      "first_us": [
+        0.0,
+        0.0
+      ],
+      "last_us": [
+        0.0,
+        0.0
+      ],
+      "total_us": [
+        118.0,
+        129.0
+      ]
+    },
+    "no retry": {
+      "result": {
+        "case": "no retry",
+        "page": "home",
+        "tick": 1100,
+        "effect": "",
+        "pixels": 2385792429007659066,
+        "reply": 6080695687546768358,
+        "changed": 0
+      },
+      "bands": 0,
+      "invalidated": 0,
+      "submitted": 0,
+      "new_calls": 1011,
+      "new_bytes": 79187,
+      "owner_us": [
+        110.0,
+        146.1
+      ],
+      "first_us": [
+        0.0,
+        0.0
+      ],
+      "last_us": [
+        0.0,
+        0.0
+      ],
+      "total_us": [
+        110.5,
+        147.8
+      ]
+    },
+    "settings": {
+      "result": {
+        "case": "settings",
+        "page": "settings",
+        "tick": 1200,
+        "effect": "",
+        "pixels": 14411817864479651514,
+        "reply": 4824735111243185462,
+        "changed": 162035
+      },
+      "bands": 15,
+      "invalidated": 217188,
+      "submitted": 217156,
+      "new_calls": 649,
+      "new_bytes": 44419,
+      "owner_us": [
+        87.8,
+        94.5
+      ],
+      "first_us": [
+        179.9,
+        201.0
+      ],
+      "last_us": [
+        1013.9,
+        1072.9
+      ],
+      "total_us": [
+        1014.4,
+        1073.3
+      ]
+    },
+    "scroll": {
+      "result": {
+        "case": "scroll",
+        "page": "settings",
+        "tick": 1300,
+        "effect": "",
+        "pixels": 4045578101901690701,
+        "reply": 13122306757037141834,
+        "changed": 13654
+      },
+      "bands": 15,
+      "invalidated": 217188,
+      "submitted": 217156,
+      "new_calls": 651,
+      "new_bytes": 44472,
+      "owner_us": [
+        92.9,
+        104.9
+      ],
+      "first_us": [
+        184.2,
+        209.3
+      ],
+      "last_us": [
+        1008.9,
+        1059.8
+      ],
+      "total_us": [
+        1009.4,
+        1060.2
+      ]
+    },
+    "reverse": {
+      "result": {
+        "case": "reverse",
+        "page": "settings",
+        "tick": 1400,
+        "effect": "",
+        "pixels": 14411817864479651514,
+        "reply": 4824735111243185462,
+        "changed": 13654
+      },
+      "bands": 15,
+      "invalidated": 217188,
+      "submitted": 217156,
+      "new_calls": 651,
+      "new_bytes": 44472,
+      "owner_us": [
+        88.8,
+        100.6
+      ],
+      "first_us": [
+        177.2,
+        193.2
+      ],
+      "last_us": [
+        992.9,
+        1043.4
+      ],
+      "total_us": [
+        993.3,
+        1043.8
+      ]
+    },
+    "return": {
+      "result": {
+        "case": "return",
+        "page": "home",
+        "tick": 1500,
+        "effect": "",
+        "pixels": 2385792429007659066,
+        "reply": 6080695687546768358,
+        "changed": 162035
+      },
+      "bands": 15,
+      "invalidated": 217188,
+      "submitted": 217156,
+      "new_calls": 999,
+      "new_bytes": 78131,
+      "owner_us": [
+        109.6,
+        125.5
+      ],
+      "first_us": [
+        368.3,
+        386.2
+      ],
+      "last_us": [
+        4534.8,
+        4872.2
+      ],
+      "total_us": [
+        4535.3,
+        4872.7
+      ]
+    },
+    "first open": {
+      "result": {
+        "case": "first open",
+        "page": "handset",
+        "tick": 1600,
+        "effect": "",
+        "pixels": 2711212142392982245,
+        "reply": 6591338076253395330,
+        "changed": 173335
+      },
+      "bands": 15,
+      "invalidated": 217188,
+      "submitted": 217156,
+      "new_calls": 244,
+      "new_bytes": 13364,
+      "owner_us": [
+        51.7,
+        64.0
+      ],
+      "first_us": [
+        87.7,
+        107.9
+      ],
+      "last_us": [
+        406.9,
+        491.0
+      ],
+      "total_us": [
+        407.3,
+        491.4
+      ]
+    },
+    "first key": {
+      "result": {
+        "case": "first key",
+        "page": "handset",
+        "tick": 1700,
+        "effect": "up",
+        "pixels": 6218771343490091065,
+        "reply": 9475677158241415631,
+        "changed": 928
+      },
+      "bands": 1,
+      "invalidated": 4556,
+      "submitted": 4489,
+      "new_calls": 321,
+      "new_bytes": 16679,
+      "owner_us": [
+        53.3,
+        78.8
+      ],
+      "first_us": [
+        75.0,
+        113.4
+      ],
+      "last_us": [
+        75.6,
+        114.2
+      ],
+      "total_us": [
+        76.0,
+        114.8
+      ]
+    },
+    "feedback": {
+      "result": {
+        "case": "feedback",
+        "page": "handset",
+        "tick": 1800,
+        "effect": "",
+        "pixels": 3157938383825327734,
+        "reply": 2996681127575665190,
+        "changed": 11812
+      },
+      "bands": 1,
+      "invalidated": 12100,
+      "submitted": 12056,
+      "new_calls": 305,
+      "new_bytes": 16930,
+      "owner_us": [
+        37.9,
+        50.3
+      ],
+      "first_us": [
+        81.8,
+        100.6
+      ],
+      "last_us": [
+        82.4,
+        101.3
+      ],
+      "total_us": [
+        82.8,
+        101.9
+      ]
+    },
+    "back": {
+      "result": {
+        "case": "back",
+        "page": "home",
+        "tick": 1900,
+        "effect": "",
+        "pixels": 2385792429007659066,
+        "reply": 6080695687546768358,
+        "changed": 173611
+      },
+      "bands": 15,
+      "invalidated": 217188,
+      "submitted": 217156,
+      "new_calls": 1001,
+      "new_bytes": 78182,
+      "owner_us": [
+        118.8,
+        124.3
+      ],
+      "first_us": [
+        372.0,
+        393.5
+      ],
+      "last_us": [
+        4507.2,
+        4961.5
+      ],
+      "total_us": [
+        4507.7,
+        4962.0
+      ]
+    },
+    "repeat open": {
+      "result": {
+        "case": "repeat open",
+        "page": "handset",
+        "tick": 2000,
+        "effect": "",
+        "pixels": 2711212142392982245,
+        "reply": 6591338076253395330,
+        "changed": 173335
+      },
+      "bands": 15,
+      "invalidated": 217188,
+      "submitted": 217156,
+      "new_calls": 244,
+      "new_bytes": 13364,
+      "owner_us": [
+        45.4,
+        59.4
+      ],
+      "first_us": [
+        80.0,
+        95.0
+      ],
+      "last_us": [
+        393.5,
+        426.8
+      ],
+      "total_us": [
+        393.8,
+        427.2
+      ]
+    },
+    "return home": {
+      "result": {
+        "case": "return home",
+        "page": "home",
+        "tick": 2100,
+        "effect": "",
+        "pixels": 2385792429007659066,
+        "reply": 6080695687546768358,
+        "changed": 173335
+      },
+      "bands": 15,
+      "invalidated": 217188,
+      "submitted": 217156,
+      "new_calls": 999,
+      "new_bytes": 78131,
+      "owner_us": [
+        112.6,
+        127.3
+      ],
+      "first_us": [
+        363.8,
+        377.4
+      ],
+      "last_us": [
+        4507.5,
+        5062.6
+      ],
+      "total_us": [
+        4508.0,
+        5063.2
+      ]
+    },
+    "editor": {
+      "result": {
+        "case": "editor",
+        "page": "preview",
+        "tick": 2200,
+        "effect": "",
+        "pixels": 2385792429007659066,
+        "reply": 8944153943733251061,
+        "changed": 0
+      },
+      "bands": 0,
+      "invalidated": 0,
+      "submitted": 0,
+      "new_calls": 20129,
+      "new_bytes": 1322082,
+      "owner_us": [
+        2358.0,
+        2501.4
+      ],
+      "first_us": [
+        0.0,
+        0.0
+      ],
+      "last_us": [
+        0.0,
+        0.0
+      ],
+      "total_us": [
+        2360.3,
+        2502.7
+      ]
+    }
+  }
+}

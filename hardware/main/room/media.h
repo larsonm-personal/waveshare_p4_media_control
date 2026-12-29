@@ -17,5 +17,11 @@ struct Media {
     bool mount();
     bool publish(const Files& changes);
     static void sync();
+#ifdef PUCK_EMULATOR
+
+private:
+    Files stale;
+    void rememberFailures(const Files& changes, bool failed);
+#endif
 };
 } // namespace live_room

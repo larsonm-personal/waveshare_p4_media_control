@@ -110,8 +110,16 @@ void resolveBindings(Json& doc, const Profile& profile, BindingView view) {
 }
 } // namespace
 
+void resolveProfile(Json& doc, BindingView view) {
+    resolveBindings(doc, parse(doc), view);
+}
 void describeBindings(Json& doc) {
-    resolveBindings(doc, parse(doc), BindingView::Preview);
+    resolveProfile(doc, BindingView::Preview);
+}
+void replaceBinding(Json& button, const Json& binding) {
+    for (auto* name : {"action", "unavailable", "ip", "ir", "ir_allowed"})
+        button.erase(name);
+    button.update(binding);
 }
 
 void bindSelection(Json& doc, const std::string& role, const Json& choice, BindingView view) {
@@ -133,12 +141,7 @@ void bindSelection(Json& doc, const std::string& role, const Json& choice, Bindi
     if (choice.contains("overrides")) {
         for (const auto& [id, binding] : choice.at("overrides").items()) {
             auto& button = find(id);
-            button.erase("action");
-            button.erase("unavailable");
-            button.erase("ip");
-            button.erase("ir");
-            button.erase("ir_allowed");
-            button.update(binding);
+            replaceBinding(button, binding);
         }
     }
 }

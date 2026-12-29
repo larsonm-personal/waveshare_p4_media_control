@@ -52,19 +52,36 @@ std::optional<Command> command(const Json& data) {
 class Receiver final : public Driver {
     std::unique_ptr<EspReceiver> avr;
     std::string model;
-    unsigned delay{};
-    void observe(Observation& sample, const std::optional<Reading>& reading, Time start) {
+    unsigned delay{}, revision{};
+    std::optional<Reading> previous;
+    Time diagnostics{};
+    void observe(Observation& sample, std::optional<Reading> reading, Time start, bool zoneOnly = false) {
+        const bool same = previous && reading && sameSignalSource(previous->zone, reading->zone);
+        if (!same && (previous || reading))
+            ++revision;
+        if (zoneOnly && same) {
+            reading->signal = std::move(previous->signal);
+        } else {
+            diagnostics = reading && reading->signal ? start : 0;
+        }
+        if (!reading || !reading->signal)
+            diagnostics = 0;
+        previous = std::move(reading);
         sample = {};
         sample.sampled = start;
-        if (!reading) {
+        sample.received = nowMs();
+        sample.source = revision;
+        sample.signalAt = diagnostics;
+        if (!previous) {
             sample.value = {{"error", "Receiver unavailable. Power unknown."}};
             delay = 4000;
             return;
         }
-        sample.value = zoneStatus(*reading, model);
-        if (reading->zone.power == Power::on)
+        sample.value = zoneStatus(*previous, model);
+        if (previous->zone.power == Power::on)
             sample.keys = {"input", "volume_up", "volume_down", "mute", "compression", "menu"};
-        delay = 2000;
+        // A stream of level-only reads must not starve diagnostics forever.
+        delay = zoneOnly && (!diagnostics || sample.received - diagnostics >= 3000) ? 250 : 2000;
     }
     Response send(const Job& job) {
         Response reply;
@@ -78,7 +95,10 @@ class Receiver final : public Driver {
         if (!goal || !shown || job.expires <= now || cancelled())
             return reply;
         const auto due = std::chrono::steady_clock::now() + std::chrono::milliseconds(job.expires - now);
-        const auto result = avr->sendIfUnchanged(*goal, shown->zone, due);
+        if (std::holds_alternative<Compression>(*goal) && !shown->signal)
+            return reply;
+        const auto result = avr->sendIfUnchanged(*goal, shown->zone, due, cancelled,
+                                                 shown->signal ? &*shown->signal : nullptr);
         if (result == SendResult::acknowledged)
             reply.delivery = "sent";
         if (result == SendResult::uncertain)
@@ -89,6 +109,9 @@ class Receiver final : public Driver {
 public:
     void reset(const Json& config) override {
         avr.reset();
+        previous.reset();
+        diagnostics = 0;
+        ++revision;
         delay = 0;
         if (config.empty())
             return;
@@ -120,17 +143,18 @@ public:
         const auto key = job.data.value("key", "");
         const bool level = key == "volume" || key == "mute" || key == "level_read";
         if (level || job.op == Op::route) {
-            const auto zone = avr->readZone();
-            const auto last = sim::readDenon(job.shown);
+            auto zone = avr->readZone();
+            const auto exact = puck::abi::readLevel(zone ? &*zone : nullptr);
             std::optional<Reading> reading;
             if (zone) {
                 if (job.op == Op::route && zone->power == Power::on && !zone->input.empty())
                     reply.delivery = "checked";
-                reading = Reading{*zone, {}};
-                if (last && sameSignalSource(last->zone, *zone))
-                    reading->signal = last->signal;
+                reading = Reading{std::move(*zone), {}};
             }
-            observe(sample, reading, start);
+            observe(sample, std::move(reading), start, true);
+            // Pin the solicited result at its origin, independently of the background poll slot.
+            if (job.level.operation)
+                reply.evidence = {job.level.operation, start, start, sample.received, exact};
         } else
             observe(sample, avr->read(), start);
         return reply;

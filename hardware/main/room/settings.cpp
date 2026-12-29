@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "timing.h"
 #include <account_files.h>
 #include "usb/handsets.h"
 #include <remote_store.h>
@@ -81,34 +82,54 @@ std::string Settings::prepare(const Json& selected, const Files& replacements) c
 void Settings::select(Json candidate, bool review, const Files& replacements) {
     const bool remotes = review || candidate.at("remotes") != wheel.at("remotes");
     const auto pack = remotes ? prepare(candidate.at("remotes"), replacements) : std::string{};
-    // Review the whole selection before replacing even one edited file.
-    if (!replacements.empty()) {
-        if (media.reviewOnEject) {
-            Volume drive;
-            if (!drive.mount())
-                throw std::runtime_error("Drive unavailable");
-            for (const auto& [path, bytes] : replacements) {
-                if (!path.ends_with("/profile.jsonc"))
-                    continue;
-                const auto id = path.substr(8, path.rfind('/') - 8);
-                if (!publishHandsets(drive.handle, HandsetFiles::restoreStock, id))
-                    throw std::runtime_error("Cannot restore handset");
-            }
-        }
-        publish(replacements);
-    }
-    if (candidate != wheel || !pack.empty()) {
-        auto record = candidate;
-        setup_layout::store(record, storage.setupPages());
-        if (!storage.commit(record.dump(), pack))
+    const bool modified = candidate != wheel || !pack.empty();
+    if (modified) {
+        const auto proposal = [&] {
+            auto record = candidate;
+            setup_layout::store(record, storage.setupPages());
+            return record.dump();
+        }();
+        const auto approval = storage.reviewKey(proposal, pack);
+        if (approval.empty())
+            throw std::runtime_error("Settings changed");
+        timing::Span commit("commit");
+        if (!storage.commit(proposal, pack, approval))
             throw std::runtime_error("Cannot save settings");
+        commit.finish();
+        timing::Span reload("reload");
         storage.boot();
-        Media::sync();
+        if (!storage.valid() || storage.recovered() || storage.document() != candidate)
+            throw std::runtime_error("Cannot reload selected settings");
         wheel = std::move(candidate);
+        if (!remotes)
+            ++generation;
     }
     if (remotes) {
         remote_store::useBank(storage.handsetBank());
         recollect();
+    }
+    // Repair selected public copies only after the approved bank and
+    // settings are readable. A USB error must not cause a second commit.
+    try {
+        if (!replacements.empty()) {
+            if (media.reviewOnEject) {
+                Volume drive;
+                if (!drive.mount())
+                    throw std::runtime_error("Drive unavailable");
+                for (const auto& [path, bytes] : replacements) {
+                    if (!path.ends_with("/profile.jsonc"))
+                        continue;
+                    const auto id = path.substr(8, path.rfind('/') - 8);
+                    if (!publishHandsets(drive.handle, HandsetFiles::restoreStock, id))
+                        throw std::runtime_error("Cannot restore handset");
+                }
+            }
+            publish(replacements);
+        }
+    } catch (const std::exception&) {
+        if (!modified)
+            throw;
+        warning = "Settings saved. Check the edited handset files on USB.";
     }
 }
 void Settings::recollect() {
@@ -122,6 +143,7 @@ void Settings::recollect() {
     changed();
 }
 void Settings::changed() {
+    ++generation;
     revision = std::to_string(esp_random());
 }
 bool Settings::open() {
@@ -139,16 +161,25 @@ bool Settings::open() {
         }
         // USB on the board is reviewed on eject. Only consume the saved
         // bank there, even if the host disconnected with unfinished edits.
-        if (media.reviewOnEject && storage.handsetBank() >= 0) {
+        if (!storage.valid() || storage.recovered()) {
+            // Leave the failed edit untouched until a new, explicit review.
+            warning = storage.recovered() ? "Handset storage damaged. Using the previous approved settings."
+                                          : "Check handset storage. Confirm a stock restore on the puck.";
             remote_store::useBank(storage.handsetBank());
             recollect();
-        } else
+        } else if (media.reviewOnEject && storage.handsetBank() >= 0) {
+            remote_store::useBank(storage.handsetBank());
+            recollect();
+        } else {
             select(wheel_files::read(sources), true);
+            Media::sync();
+        }
         Files missing;
         for (const auto& [name, value] : publicFiles(wheel, false))
             if (!media.files.contains(name))
                 missing[name] = value;
-        publish(missing);
+        if (!media.publish(missing) && warning.empty())
+            warning = "Using saved settings. Check USB space and reconnect.";
     } catch (const std::exception& e) {
         // Never replace a failed edit with defaults. Keep the approved wheel and bank.
         warning = "Check the edited files. Using saved settings.";
@@ -158,15 +189,33 @@ bool Settings::open() {
     }
     return true;
 }
+Settings::Edit Settings::validate(const Json& base, Json edited) {
+    timing::Span check("encodeWheel");
+    return Edit(base, std::move(edited));
+}
 void Settings::apply(Json edited, const Files& replacements) {
-    auto checked = wheel_files::read(wheel_files::render(edited));
-    if (checked == wheel && replacements.empty())
+    install(validate(wheel, std::move(edited)), replacements);
+}
+void Settings::install(Edit edit, const Files& replacements) {
+    if (!edit.matches(wheel))
+        throw std::runtime_error("Settings changed");
+    if (edit.value() == wheel && replacements.empty())
         return;
-    const auto before = publicFiles(wheel, false);
-    auto after = publicFiles(checked, false);
-    std::erase_if(after, [&](const auto& pair) { return before.at(pair.first) == pair.second; });
-    select(std::move(checked), !replacements.empty(), replacements);
-    publish(after);
+    if (replacements.empty() && !edit.reload() && storage.handsetBank() >= 0 && !storage.recovered()) {
+        timing::Span commit("editCommit");
+        if (!storage.saveEdit(edit))
+            throw std::runtime_error("Cannot save settings");
+        wheel = std::move(edit).take();
+        ++generation;
+    } else {
+        select(std::move(edit).take(), !replacements.empty(), replacements);
+    }
+    timing::Span sync("writeFiles");
+    // Activation has already succeeded. The public copy can be retried.
+    // Snapshot the virtual partitions only after the write or its receipt.
+    if (!media.publish(edit.files()))
+        warning = "Settings saved. Check USB space and reconnect.";
+    Media::sync();
 }
 void Settings::assistantFiles(bool replace) {
     namespace ha = ha_enrollment;
@@ -181,10 +230,19 @@ void Settings::restore() {
     // On physical flash the journal survives a power loss during reset.
     if (media.reviewOnEject && !storage.clear())
         throw std::runtime_error("Unable to start reset");
+    if (!storage.resetStock())
+        throw std::runtime_error("Cannot reset settings");
+    storage.boot();
+    if (!storage.valid() || storage.recovered())
+        throw std::runtime_error("Cannot reload defaults");
+    wheel = storage.document();
+    remote_store::useBank(storage.handsetBank());
+    recollect();
     stock(true);
-    select(sim::factorySettings(), true);
-    publish(publicFiles(wheel, false));
     warning.clear();
+    if (!media.publish(publicFiles(wheel, false)))
+        warning = "Defaults restored. Check USB space and reconnect.";
+    Media::sync();
 }
 
 void Settings::remember(const std::string& role, const Json& view) {

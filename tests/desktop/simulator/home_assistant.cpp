@@ -142,7 +142,7 @@ Dashboard partialObserver(Display& display) {
     auto d = observed(ep, 3700);
     CHECK(d.connected && d.face.volume == "48" && d.rows[2].value == "Unknown");
     CHECK(d.face.readOnly() && d.status == "Player unavailable");
-    CHECK(d.face.notice == d.status && ui::pageFor(d.face).taps.at(233, 233) == Key::none);
+    CHECK(d.face.notice == d.status && ui::PageProbe(d.face).at(233, 233) == Key::none);
     CHECK(!ep.next(5099) && ep.next(5100) == 0);
     capture(display, d, "observer-partial");
     CHECK(display.tap(830, 580).tool == Tool::none && display.tap(710, 480).tool == Tool::none);

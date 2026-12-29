@@ -49,26 +49,30 @@ void Capture::start(const std::string& user, const std::string& address, bool he
     }
     owner = user;
     compare = heos ? address : "";
-    const Time now = nowMs();
-    until = now + 600000;
-    expire = now + 900000;
+    apply(PK_MONITOR_START, nowMs(), 0, heos);
+}
+void Capture::apply(uint32_t event, Time now, Time sampled, uint32_t value) {
+    window = dial->monitor({{}, sampled, event, value}, now);
 }
 void Capture::observe(const Observation& sample, Time now) {
-    if (!active() || finished || !sample.sampled || now >= until)
+    if (!active() || finished() || !sample.sampled)
         return;
-    if (samples.empty()) {
-        if (!sample.value.value("on", false))
-            return;
-        origin = sample.sampled;
-        until = origin + 60000;
-        if (!compare.empty())
+    tick(now);
+    if (!active() || finished())
+        return;
+    const auto power = !sample.value.contains("on")        ? PK_POWER_UNKNOWN
+                       : sample.value.at("on").get<bool>() ? PK_POWER_ON
+                                                           : PK_POWER_OFF;
+    apply(PK_MONITOR_RECEIVER, now, sample.sampled, power);
+    if (window.samples > samples.size()) {
+        if (samples.empty() && !compare.empty())
             monitor.configure({{"host", compare}});
+        flush();
+        const auto value = sim::readDenon({{"denon", sample.value}});
+        samples.push_back(encoder.line(value, sample.sampled - window.origin, now - window.origin, true));
     }
-    flush();
-    const auto value = sim::readDenon({{"denon", sample.value}});
-    samples.push_back(encoder.line(value, sample.sampled - origin, now - origin, true));
-    if (!sample.value.value("on", true) || samples.size() >= 128)
-        finish();
+    if (finished())
+        stopComparison();
 }
 void Capture::flush() {
     if (compare.empty() || samples.empty())
@@ -80,46 +84,64 @@ void Capture::flush() {
 void Capture::tick(Time now) {
     if (!active())
         return;
-    if (now >= expire) {
+    if (now >= window.expires) {
         discard();
         return;
     }
-    if (finished)
+    if (finished())
         return;
-    if (now >= until) {
+    if (now >= window.until) {
         finish();
         return;
     }
-    if (compare.empty() || samples.empty() || count >= 256)
+    if (compare.empty() || samples.empty() || window.changes >= PK_MONITOR_LIMIT_CHANGES)
         return;
     Observation current;
     std::optional<Completion> unused;
     if (!monitor.read(current, unused) || !current.sampled || current.value == last)
         return;
+    const auto before = window.changes;
+    apply(PK_MONITOR_COMPARISON, nowMs(), current.sampled);
+    if (window.phase == PK_CAPTURE_IDLE)
+        return discard();
+    if (finished())
+        return stopComparison();
+    if (window.changes == before)
+        return;
     last = current.value;
-    if (++count == 256)
+    if (window.changes == PK_MONITOR_LIMIT_CHANGES) {
         last = {{"state", "LIMIT"}};
+        monitor.configure(Json::object());
+    }
     auto event = last;
-    lastAt = now - origin;
+    lastAt = current.sampled - window.origin;
     event["at_ms"] = lastAt;
     changes.push_back(std::move(event));
 }
-void Capture::finish() {
-    if (finished)
-        return;
+void Capture::stopComparison() {
     if (started && !compare.empty())
         monitor.configure(Json::object());
     flush();
-    finished = true;
+}
+void Capture::finish() {
+    if (!active() || finished())
+        return;
+    apply(PK_MONITOR_FINISH, nowMs());
+    stopComparison();
+    if (window.phase == PK_CAPTURE_IDLE)
+        discard();
 }
 void Capture::discard() {
-    finish();
+    if (!active())
+        return;
+    if (!finished())
+        stopComparison();
+    apply(PK_MONITOR_DISCARD, nowMs());
     samples.clear();
+    changes = Json::array();
     encoder = {};
-    count = 0;
     last = nullptr;
-    until = origin = expire = 0;
-    finished = false;
+    lastAt = 0;
     owner.clear();
     compare.clear();
 }
@@ -130,10 +152,10 @@ Json Capture::status(const std::string& user) const {
         return {{"phase", "busy"}};
     const auto now = nowMs();
     const auto phase =
-        finished ? (samples.empty() ? "empty" : "ready") : (samples.empty() ? "waiting" : "recording");
+        finished() ? (samples.empty() ? "empty" : "ready") : (samples.empty() ? "waiting" : "recording");
     Json view{{"phase", phase},
               {"count", samples.size()},
-              {"seconds", now >= until ? 0 : (until - now + 999) / 1000}};
+              {"seconds", now >= window.until ? 0 : (window.until - now + 999) / 1000}};
     if (!compare.empty()) {
         auto report = last;
         if (!report.is_null())
@@ -143,7 +165,7 @@ Json Capture::status(const std::string& user) const {
     return view;
 }
 std::string Capture::download() const {
-    if (!finished || samples.empty())
+    if (!finished() || samples.empty())
         throw Problem{"Finish recording first.", 409};
     std::string text;
     for (const auto& row : samples)

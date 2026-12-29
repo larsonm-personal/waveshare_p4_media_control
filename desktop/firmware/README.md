@@ -525,9 +525,11 @@ The [shared player adapter](../../adapters/denon/player_report.cpp) accepts data
 | [tests](tests/) | Board test harness and checks for each profile. [tests/updates](tests/updates/) exercises signed images, settings, Webmin and recovery. |
 | [usb](usb/) | [USB uploader](usb/README.md) and its test connection to the emulated board. |
 
-Change the dial itself in [src/ui/pages](../../src/ui/pages/). The firmware runs the [equipment and scene logic](../../modules/room_sim/README.md). The [maintenance panel](../../hardware/main/updates/panel.cpp), [drive](../../hardware/main/usb/drive.cpp) and [settings](../../hardware/main/settings/) are shared with the factory build. [Test clients](../../tests/board/clients/) and [virtual peripherals](../../tests/board/peripherals/) provide the simulator side of each connection.
+Change the dial itself in [Rust page plans](../../rust/app/policy/src/pages/). The firmware runs the [equipment and scene logic](../../modules/room_sim/README.md). The [maintenance panel](../../hardware/main/updates/panel.cpp), [drive](../../hardware/main/usb/drive.cpp) and [settings](../../hardware/main/settings/) are shared with the factory build. [Test clients](../../tests/board/clients/) and [virtual peripherals](../../tests/board/peripherals/) provide the simulator side of each connection.
 
 ## Build and check
+
+Install the [pinned Rust toolchain and RV32 target](../../rust/README.md) before building any firmware profile. Include Cargo on PATH before launching the source watcher. The live room and board release link the device controller. Demos and update exercises link the smaller display profile without equipment dispatch or a reverse receiver call.
 
 Follow the [hardware setup](../../hardware/README.md#build-without-connecting-a-device) through the first build. Use its ESP-IDF 6.1 shell, `WAVESHARE_KNOB_DIR`, native configuration compiler and Node.js 24. The [setup script](../../third_party/setup.ps1) checks the pinned ESP-EMU WebAssembly release and sets `ESP_EMU_DIR` to the folder containing `www`.
 

@@ -19,7 +19,7 @@ const host = station.ip + ":18443";
 export async function openRoom(
     folder,
     image,
-    { saved, route = () => null, datagram, drive = new Map(), random = entropy } = {},
+    { saved, route = () => null, datagram, drive = new Map(), random = entropy, acceptWrite } = {},
 ) {
     let flash = saved;
     const media = storage({
@@ -28,6 +28,7 @@ export async function openRoom(
         drive,
         saved,
         write(changes) {
+            if (acceptWrite && !acceptWrite(changes)) return false;
             for (const [name, bytes] of changes) drive.set(name, bytes);
             return true;
         },
@@ -41,7 +42,7 @@ export async function openRoom(
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     let fingerprint;
-    let cookie = "";
+    const main = { cookie: "" };
     const loopControl = new AbortController();
     const loop = (async () => {
         while (!loopControl.signal.aborted) {
@@ -63,8 +64,14 @@ export async function openRoom(
             await delay(8);
         }
     }
-    function http(path, body, extra = {}) {
-        const headers = { Host: host, Origin: "https://" + host, "X-Puck": "1", Cookie: cookie, ...extra };
+    function http(path, body, extra = {}, client = main) {
+        const headers = {
+            Host: host,
+            Origin: "https://" + host,
+            "X-Puck": "1",
+            Cookie: client.cookie,
+            ...extra,
+        };
         const data = body ? Buffer.from(JSON.stringify(body)) : null;
         if (data)
             Object.assign(headers, { "content-type": "application/json", "content-length": data.length });
@@ -85,7 +92,8 @@ export async function openRoom(
                         fingerprint ??= res.socket.getPeerCertificate().fingerprint256;
                         const chunks = [];
                         for await (const bytes of res) chunks.push(bytes);
-                        if (res.headers["set-cookie"]) cookie = res.headers["set-cookie"][0].split(";")[0];
+                        if (res.headers["set-cookie"])
+                            client.cookie = res.headers["set-cookie"][0].split(";")[0];
                         let bytes = Buffer.concat(chunks);
                         if (res.headers["content-encoding"] === "gzip") bytes = gunzipSync(bytes);
                         const content =
@@ -103,8 +111,8 @@ export async function openRoom(
             req.end(data);
         });
     }
-    async function api(name, body, status = 200) {
-        const result = await http("/api/" + name, body);
+    async function api(name, body, status = 200, client = main) {
+        const result = await http("/api/" + name, body, {}, client);
         assert.equal(result.status, status, name + " " + (result.content.error ?? result.status));
         return result.content;
     }
@@ -140,6 +148,10 @@ export async function openRoom(
         http,
         api,
         operation,
+        browser() {
+            const client = { cookie: "" };
+            return (name, body, status) => api(name, body, status, client);
+        },
         async stop() {
             loopControl.abort();
             await loop;

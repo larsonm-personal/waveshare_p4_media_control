@@ -1,24 +1,19 @@
 #include "buttons.h"
+#include <puck_menu.inc>
 
 namespace sim {
 using namespace equipment_button;
 using puck::Millis;
 using puck::View;
 
-ShortcutPress shortcutPress(const puck::Face& face, const page_config::Shortcuts& shortcuts,
-                            page_config::Trigger trigger, Millis now, const puck::OutputLog& log) {
-    if (face.screen != puck::Screen::awake || face.readOnly() || face.restore == puck::Restore::confirm ||
-        (!face.onRing() && face.view != View::scenes && face.view != View::settings &&
-         face.view != View::keypad))
+ShortcutPress shortcutAction(puck::abi::Session& owner, const puck::Face& face,
+                             const page_config::HomeButton* action, Millis now, const puck::OutputLog& log) {
+    if (!action)
         return {};
-    const auto match = page_config::findShortcut(shortcuts, trigger);
-    if (match == shortcuts.end())
-        return {};
-    const auto* action = &match->bind;
     const auto* link = std::get_if<page_config::SceneLink>(action);
     if (link || std::holds_alternative<puck::Key>(*action)) {
         const auto key = link ? link->key : std::get<puck::Key>(*action);
-        const auto enabled = face.homeAction(key);
+        const auto enabled = puck::abi::homeKey(owner, face, key);
         if (enabled == puck::Key::none)
             log.line(now, "Shortcut unavailable. Check the active device.");
         return {enabled, nullptr};
@@ -64,10 +59,13 @@ void Buttons::bindHome(puck::Face& face, IrPreview& ir, const puck::PageBindings
         bind(slot, binding, true);
 }
 
-const char* Buttons::blocked(const Button& button, const ButtonState& state, const LightingButtons& lights,
+const char* Buttons::blocked(const Button& button, const ButtonState& state, ButtonFeedback feedback,
                              Millis now, size_t& outlet) const {
     if (const auto* scene = std::get_if<LightingScene>(&button.command))
-        return lights.blocked(scene->target, state.canLight);
+        return feedback.sending                       ? "Sending"
+               : !feedback.links.count(scene->target) ? "No link"
+               : !state.canLight                      ? "Offline"
+                                                      : nullptr;
     if (const auto* action = std::get_if<Accessory>(&button.command)) {
         if (!state.canSwitch)
             return "No link";
@@ -87,8 +85,7 @@ const char* Buttons::blocked(const Button& button, const ButtonState& state, con
     return denon::compressionBlock(*state.receiver);
 }
 
-void Buttons::show(puck::Face& face, const ButtonState& state, const EquipmentActions& goals,
-                   Millis now) const {
+void Buttons::show(puck::Face& face, const ButtonState& state, ButtonFeedback feedback, Millis now) const {
     size_t outlet = 0;
     if (face.view == View::choices)
         picker.refreshChoices(face, state.receiver);
@@ -96,21 +93,16 @@ void Buttons::show(puck::Face& face, const ButtonState& state, const EquipmentAc
     face.equipmentBlock = ring.block;
     for (size_t i = 0; i < ring.equipment.size(); ++i)
         if (ring.equipment[i])
-            face.equipmentBlock[i] = blocked(*ring.equipment[i], state, goals.lights, now, outlet);
-    if (face.onRing() && face.notice.empty()) {
-        if (goals.lights.noticeRemaining(now))
-            face.notice = goals.lights.message();
-        else if (goals.receiver.noticeRemaining(now))
-            face.notice = goals.receiver.message();
-    }
+            face.equipmentBlock[i] = blocked(*ring.equipment[i], state, feedback, now, outlet);
+    if (face.onRing() && face.notice.empty())
+        face.notice = feedback.notice;
 }
 
-Request Buttons::press(puck::Face& face, puck::Key key, const Button* shortcut, const ButtonState& state,
-                       EquipmentActions& goals, Millis now, const puck::OutputLog& log) {
+Selection Buttons::resolve(puck::Face& face, puck::Key key, const Button* shortcut, const ButtonState& state,
+                           ButtonFeedback feedback, Millis now, const puck::OutputLog& log) {
     if (face.view == View::choices) {
         const auto selected = picker.selection(face, key, state.receiver);
-        return selected && goals.receiver.request(*selected, *state.receiver, now, log) ? Request::compression
-                                                                                        : Request::none;
+        return selected ? Selection{*selected} : Selection{};
     }
     const auto* button = shortcut;
     if (!button) {
@@ -118,26 +110,24 @@ Request Buttons::press(puck::Face& face, puck::Key key, const Button* shortcut, 
         const auto& equipment = (face.view == View::favorites ? favorites : bindings).equipment;
         if (!face.onRing() || slot >= equipment.size() || face.activeRing().ring[slot] != key ||
             !equipment[slot])
-            return Request::none;
+            return {};
         button = &*equipment[slot];
     }
     size_t outlet = 0;
-    if (const auto* reason = blocked(*button, state, goals.lights, now, outlet)) {
+    if (const auto* reason = blocked(*button, state, feedback, now, outlet)) {
         if (shortcut)
             log.line(now, "Shortcut unavailable. " + button->caption() + " / " + reason);
-        return Request::none;
+        return {};
     }
     const auto& command = button->command;
-    if (const auto* scene = std::get_if<LightingScene>(&command)) {
-        goals.lights.press(scene->target, now, log);
-        return Request::lighting;
-    }
+    if (const auto* scene = std::get_if<LightingScene>(&command))
+        return {*scene};
     if (const auto* action = std::get_if<Accessory>(&command))
-        return goals.accessories.press(*action, outlet, now) ? Request::accessory : Request::none;
+        return {*action, outlet};
     if (const auto* level = std::get_if<denon::Compression>(&command))
-        return goals.receiver.request(*level, *state.receiver, now, log) ? Request::compression
-                                                                         : Request::none;
+        return {*level};
     picker.openChoices(face, *state.receiver);
-    return Request::none;
+    return {};
 }
+
 } // namespace sim

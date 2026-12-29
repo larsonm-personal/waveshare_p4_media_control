@@ -1,8 +1,7 @@
 #include "setup_layout.h"
-#include <switch_config.h>
+#include <puck_documents.hpp>
 #include <nlohmann/json.hpp>
-#include <algorithm>
-#include <sstream>
+#include <vector>
 #include <string_view>
 
 namespace setup_layout {
@@ -58,28 +57,18 @@ Json document(const Page& page) {
     return result;
 }
 
-void coordinates(const Json& pair, int& a, int& b) {
-    if (!pair.is_array() || pair.size() != 2 || !std::all_of(pair.begin(), pair.end(), [](const auto& n) {
-            return n.is_number_integer() && n >= -233 && n <= 466;
-        }))
-        throw std::runtime_error("Expected pixel pair");
-    a = pair[0].get<int>();
-    b = pair[1].get<int>();
-}
-
-void readButtons(Page& page, const Json& rows) {
-    if (!rows.is_array() || rows.size() != page.count)
-        throw InvalidPage(page.live);
-    // Match every required action exactly once. Keep the compiled action and
-    // caption together even if someone reordered the file.
-    for (size_t i = 0; i < page.count; ++i) {
-        auto& b = page.buttons[i];
-        const auto entry = std::find_if(rows.begin(), rows.end(),
-                                        [&](const Json& value) { return value.at("action") == b.key; });
-        if (entry == rows.end() || entry->size() != 4 || entry->at("label") != b.label)
-            throw InvalidPage(page.live);
-        coordinates(entry->at("center"), b.x, b.y);
-        coordinates(entry->at("size"), b.width, b.height);
+void collect(const Page& page, unsigned index, std::vector<PkSetupControl>& rows) {
+    for (const auto& b : page) {
+        const auto check = std::string_view(page.name) == "details" && b.action == Details  ? PK_SETUP_BACK
+                           : std::string_view(page.name) == "review" && b.action == Approve ? PK_SETUP_INSTALL
+                                                                                            : PK_SETUP_PLAIN;
+        rows.push_back({puck::abi::token(b.key),
+                        puck::abi::token(b.label),
+                        {b.x, b.y, b.width, b.height},
+                        page.top,
+                        page.bottom,
+                        index,
+                        check});
     }
 }
 } // namespace
@@ -94,17 +83,27 @@ std::string render(const Page& page, bool locked) {
 }
 
 void read(Page& page, const std::string& text) {
-    try {
-        std::istringstream input(text);
-        readButtons(page, switch_plan::readDocument(input, true));
-    } catch (const std::exception&) {
+    std::vector<PkSetupControl> rows;
+    collect(page, 0, rows);
+    const auto positions = puck::abi::Documents().setupPage(text, rows);
+    if (!positions)
         throw InvalidPage(page.live);
+    for (size_t i = 0; i < page.count; ++i) {
+        const auto& rect = positions->at(i);
+        auto& b = page.buttons[i];
+        b.x = rect.x;
+        b.y = rect.y;
+        b.width = rect.width;
+        b.height = rect.height;
     }
 }
 
 void validate(const Layout& pages) {
-    if (const auto* path = invalid(pages))
-        throw InvalidPage(path);
+    std::vector<PkSetupControl> rows;
+    for (size_t i = 0; i < pages.size(); ++i)
+        collect(pages[i], static_cast<unsigned>(i), rows);
+    if (auto index = puck::abi::Documents().checkLayout(rows))
+        throw InvalidPage(pages.at(*index).live);
 }
 
 bool same(const Page& a, const Page& b) {
@@ -134,7 +133,7 @@ void restore(const Json& wheel, Layout& pages) {
     size_t count = 0;
     for (auto& page : pages) {
         if (saved.contains(page.name)) {
-            readButtons(page, saved.at(page.name));
+            read(page, saved.at(page.name).dump());
             ++count;
         }
     }

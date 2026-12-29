@@ -2,6 +2,8 @@
 
 This C++17 library decides when to change the power or input of a receiver, a TV and any configured switches. It takes time and device readings from its caller. It has no protocol, platform, JSON or display dependencies.
 
+The puck uses the [Rust planner](../../rust/app/policy/src/scene.rs) for scenes. This standalone library still serves independent C++ consumers and the simulated accessory buttons. The live and release builds use the shared target types without compiling this sequencer.
+
 ## Build and test
 
 From this directory, run the following with CMake 3.24 or later.

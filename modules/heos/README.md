@@ -4,6 +4,15 @@ The [firmware observer](observer.cpp) reads HEOS status directly on the P4. See 
 
 Read one player through a known HEOS host on the LAN. The observer reports the player's state and available timing. It needs no Home Assistant connection, HEOS login, network search or background service. It never requests playback, changes an input or adjusts the receiver.
 
+## Independent ESP-IDF component
+
+Link `heos` with tcp_transport and set the ESP-IDF build property
+`NLOHMANN_JSON_INCLUDE` to the directory containing `nlohmann/json.hpp`.
+Construct one `heos::Observer` per monitored address, call `open`,
+then `poll`. A false result ends the observation. Opening another
+session drops partial lines and the previous player. This is a read-only
+comparison and never selects a player by list position.
+
 ## Setup and offline checks
 
 Use Python 3.11 or newer. Run these commands from this module's folder.

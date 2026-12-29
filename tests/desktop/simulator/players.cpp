@@ -389,7 +389,7 @@ void observerPreferences(Display& display) {
     bool rejected = false;
     try {
         displayOptions({{"display", {{"elapsed_time", 1}}}});
-    } catch (const std::runtime_error& e) {
+    } catch (const std::invalid_argument& e) {
         rejected = std::string(e.what()).find("display.elapsed_time") != std::string::npos;
     }
     CHECK(rejected);

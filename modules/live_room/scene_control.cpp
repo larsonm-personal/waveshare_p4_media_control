@@ -1,5 +1,6 @@
 #include "scene_control.h"
 #include "scene_report.h"
+#include <scenes/scene_planner.h>
 #include <scenes/scene_tiles.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -55,8 +56,10 @@ void readReceiver(State& seen, denon::Reading& receiver, const Json& ages, Milli
     observe(seen.codec, receiver.signal ? receiver.signal->codec : "", signal, now);
     // A route can change during the diagnostics request. Wait for another
     // observation before using any of the previous decoder's settings.
-    if (receiver.signal && (!signal || *signal < seen.input.since() || *signal < seen.receiver.since()))
-        receiver = {};
+    if (receiver.signal && (!signal || *signal < seen.input.since() || *signal < seen.receiver.since())) {
+        receiver.signal.reset();
+        seen.codec = {};
+    }
 }
 
 Json request(const Command& cmd, const sim::AudioTarget* audio, const sim::Switches& roles) {
@@ -96,7 +99,8 @@ std::string_view SceneControl::homeScene(std::string_view observed) const {
     return run->target().id;
 }
 
-void SceneControl::select(Key key, const sim::SceneSet& config, Millis now, const puck::OutputLog& log) {
+void SceneControl::select(puck::abi::Session& owner, Key key, const sim::SceneSet& config, Millis now,
+                          const puck::OutputLog& log) {
     if (key == Key::cancelScene) {
         if (pending()) {
             run->cancel(now);
@@ -107,6 +111,8 @@ void SceneControl::select(Key key, const sim::SceneSet& config, Millis now, cons
     if (key == Key::retryOff && (!run || !run->shuttingDown() || blocked.empty()))
         return;
     const size_t index = key == Key::off || key == Key::retryOff ? 0 : puck::sceneSlot(key) + 1;
+    if (pending() && selectedSlot == index)
+        return; // A repeated tap cannot refund attempts or renew the deadline.
     if (pending())
         run->cancel(now);
     ++generation;
@@ -114,7 +120,7 @@ void SceneControl::select(Key key, const sim::SceneSet& config, Millis now, cons
     blocked.clear();
     // Treat TV power as potentially linked to receiver power. A selection
     // starts with fresh polls, including a retry of All off.
-    run = std::make_unique<sim::SceneRun>(config, log, true);
+    run = std::make_unique<sim::SceneHost>(config, log, true, std::make_unique<sim::ScenePlanner>(owner));
     run->select(config.targets.at(index), now);
 }
 
@@ -170,6 +176,12 @@ void SceneControl::stop(std::string device, const char* reason, Millis now) {
 void SceneControl::poll(const Json& readings, const Json& sample, const denon::Reading* reading, Millis now,
                         Json& result) {
     auto ages = sample.at("age_ms");
+    // An owner delayed before entering the dial must not rebase a poll on
+    // its later clock. Saturate rather than wrapping a malformed age.
+    const auto at = sample.value("at_ms", now);
+    const auto waited = at <= now ? now - at : maxAge;
+    for (auto& age : ages)
+        age = std::min(age.get<Millis>(), maxAge) + std::min(waited, maxAge);
     if (!reading) {
         ages.erase("denon");
         ages.erase("signal");
@@ -190,7 +202,14 @@ void SceneControl::poll(const Json& readings, const Json& sample, const denon::R
     for (size_t i = 0; i < roles.size(); ++i) {
         const auto value = switches.value(roles[i].id, Json::object()).value("state", "");
         const auto state = value == "on" ? Power::on : value == "off" ? Power::off : Power::unknown;
-        observe(seen.switches[i], state, stamp(ages, "home_assistant", now), now);
+        auto when = stamp(ages, "home_assistant", now);
+        if (sample.contains("switch_times")) {
+            const auto& stamps = sample.at("switch_times");
+            const auto start = stamps.value(roles[i].id, Millis{});
+            when =
+                start && start <= now && now - start < maxAge ? std::optional<Millis>(start) : std::nullopt;
+        }
+        observe(seen.switches[i], state, when, now);
     }
 
     const auto& target = run->target().equipment;
@@ -223,6 +242,11 @@ void SceneControl::poll(const Json& readings, const Json& sample, const denon::R
 
     const auto* setting = run->poll(std::move(seen), receiver, now);
     trace = sceneDecision(*run, shieldPower, now);
+    if (ages.contains("signal")) {
+        trace["signal_age_ms"] = ages["signal"];
+        if (!receiver.signal)
+            trace["signal_guard"] = "expired or older than current input";
+    }
     const auto& step = run->status();
     const auto& cmd = step.command;
     const auto device = sim::deviceName(cmd, roles);

@@ -70,6 +70,59 @@ try {
     assert.ok(drive.has(path + "profile.jsonc"));
     assert.deepEqual(drive.get(other), edit);
     assert.match(drive.get("display.jsonc").toString(), /"remote_min_button_px": 64/);
+    // Use the installed pair on the display as well as in the browser.
+    // This button has moved across a removed row. A mismatched original
+    // profile would highlight a different key (or an empty region).
+    const tap = async (x, y) => {
+        room.board.pointer({ x, y });
+        room.board.pointer(null);
+        await room.advance(650);
+    };
+    const read = async () => (await room.api("state")).dial;
+    await tap(307, 75);
+    assert.equal((await read()).page, "handsets");
+    await tap(133, 333);
+    const panel = await read();
+    assert.equal(panel.panel_role, "disc");
+    const center = [240, 912 - 328];
+    const position = {
+        role: "disc",
+        revision: panel.handsets.revision,
+        view: { x: center[0] / compact.image.width, y: center[1] / compact.image.height, scale: 1 },
+    };
+    await room.api("remote-position", position);
+    const art = (frame) => frame.commands.find((c) => c[0] === "handset");
+    const current = await read();
+    const [, left, top, width, , role] = art(current);
+    assert.equal(role, "disc");
+    const project = ([x, y]) => [
+        left + Math.round(x * (width / compact.image.width)),
+        top + Math.round(y * (width / compact.image.width)),
+    ];
+    const [x, y] = project(center);
+    assert.ok(x >= 100 && x < 366 && y >= 100 && y < 366);
+    room.board.pointer({ x, y });
+    await room.advance(230);
+    const held = await read();
+    assert.deepEqual(art(held)[6], after.polygon.map(project));
+    const selectedKeys = (frame) => frame.output.filter((line) => line.includes("disc / select"));
+    assert.equal(selectedKeys(held).length, 0);
+    room.board.pointer(null);
+    await room.advance(600);
+    const released = await read();
+    assert.equal(selectedKeys(released).length, 1, JSON.stringify(released.output.slice(-3)));
+    assert.match(selectedKeys(released)[0], /API unavailable/);
+    await room.advance(600);
+    assert.equal(selectedKeys(await read()).length, 1);
+    await tap(137, 77);
+    assert.equal((await read()).page, "home");
+    await tap(307, 75);
+    await tap(133, 333);
+    const reopened = await read();
+    assert.equal(reopened.panel_role, "disc");
+    assert.deepEqual(art(reopened).slice(1, 6), art(current).slice(1, 6));
+    await tap(137, 77);
+    console.log("Compacted outline, release, denied key and retained viewport matched the selected map.");
     const flash = room.flash;
     await room.stop();
     const loaded = await boot(flash);

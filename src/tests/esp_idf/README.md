@@ -34,7 +34,7 @@ The browser sends clock ticks while the [scene controller](../../../modules/room
 
 ## Rebuild the HTML
 
-Use a shell with ESP-IDF 5.5.4 activated, CMake 3.24 or later and Node.js 24. Keep `src`, `desktop/firmware/shared`, `modules/room_sim`, `modules/ui_volume`, `modules/sequencer`, `modules/switch_plan` and `modules/denon` in their repository layout. Use the [pinned ESP-EMU package](../../../third_party/README.md) from the repository root.
+Use a shell with ESP-IDF 5.5.4 activated, CMake 3.24 or later and Node.js 24. Install [the pinned Rust toolchain](../../../rust/README.md#prepare-once). Keep `src`, `rust`, `desktop/firmware/shared`, `modules/room_sim`, `modules/ui_volume`, `modules/sequencer`, `modules/switch_plan` and `modules/denon` in their repository layout. Use the [pinned ESP-EMU package](../../../third_party/README.md) from the repository root.
 
 ```powershell
 # The compiler runs on the host. An existing full desktop build also provides it.

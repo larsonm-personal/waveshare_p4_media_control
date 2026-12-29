@@ -2,6 +2,7 @@
 #include "denon_face.h"
 #include "denon_poll.h"
 #include "player_report.h"
+#include <puck_transport.hpp>
 
 namespace puck {
 // Only the display owner calls these methods. The dial accepts observations
@@ -23,6 +24,7 @@ public:
     Face face;
 
 private:
+    std::unique_ptr<abi::Session> menu = std::make_unique<abi::Session>(PK_MODE_DOCUMENTS);
     struct AttachedPlayer {
         std::string input;
         PlayerReport report;

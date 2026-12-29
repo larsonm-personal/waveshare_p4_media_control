@@ -5,15 +5,17 @@
 #include "home/home_view.h"
 #include "switches/switch_menu.h"
 #include <functional>
+#include <puck_transport.hpp>
 
 namespace sim {
 // Borrow the room for one input or tick. The host owns the clock and any local menus.
 struct DialActions {
-    DialActions(const SceneSet& room, SceneRun& run, MockEquipment& equipment, HomeVolume& volume,
-                puck::Face& display, SwitchMenu& menu, IrPreview& preview, Buttons& panel)
-        : config(room), worker(run), devices(equipment), level(volume), face(display), switches(menu),
-          ir(preview), buttons(panel) {}
+    DialActions(puck::abi::Session& owner, const SceneSet& room, SceneRun& run, MockEquipment& equipment,
+                HomeVolume& volume, puck::Face& display, SwitchMenu& menu, IrPreview& preview, Buttons& panel)
+        : controller(owner), config(room), worker(run), devices(equipment), level(volume), face(display),
+          switches(menu), ir(preview), buttons(panel) {}
 
+    puck::abi::Session& controller;
     const SceneSet& config;
     SceneRun& worker;
     MockEquipment& devices;

@@ -40,6 +40,9 @@ try {
     assert.ok(!before.equals(s.board.pixels), "Local tap did not show the password");
     const visible = await s.api("state");
     clean(JSON.stringify(visible));
+    const publicView = await s.api("dial");
+    clean(JSON.stringify(publicView));
+    assert.deepEqual(view.dial.commands, publicView.dial.commands);
     assert.deepEqual(view.dial.commands, visible.dial.commands);
     await tap();
     assert.ok(before.equals(s.board.pixels), "Second local tap did not hide the password");
@@ -49,6 +52,24 @@ try {
     await s.api("input", { version: back.dial.version, page: "network" });
     await s.advance(350);
     assert.ok(before.equals(s.board.pixels), "Password remained visible across page changes");
+    await tap();
+    await s.advance(28000);
+    assert.ok(!before.equals(s.board.pixels), "Local password closed early");
+    await s.advance(2300);
+    assert.ok(before.equals(s.board.pixels), "Local password survived its 30-second window");
+    // Opt in separately. These use the guest clock without altering the
+    // installed timeouts or giving the firmware a PC time service.
+    if (process.argv.includes("--expiry")) {
+        const setup = await s.api("allow-pairing", { allow: true, password });
+        assert.ok(setup.pairing);
+        await s.advance(301000);
+        assert.equal((await s.api("dial")).pairing, false);
+        await s.api("discover", { device: "all" }, 403);
+        console.log("Five-minute setup window expired without browser polls.");
+        await s.advance(901000);
+        await s.api("state", undefined, 401);
+        console.log("Idle login expired without browser polls.");
+    }
     clean(s.board.serial);
     for (const bytes of drive.values()) clean(bytes.toString());
     clean(s.flash.nvs);

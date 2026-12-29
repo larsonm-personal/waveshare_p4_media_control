@@ -53,6 +53,14 @@ def firmware(folder, profile):
         or (profile == "live" and flags.get("PUCK_BOARD_RELEASE") == "ON")
     ):
         raise ValueError(f"Wrong firmware profile in {folder}")
+    # The probes add code, static storage or a different display backend.
+    # Keep their sizes out of the six-case reference run.
+    if profile == "live":
+        for option in ("PUCK_TIMING", "PUCK_CHECK_ADAPTERS"):
+            if flags.get(option, "").upper() not in {"", "OFF", "0", "NO", "FALSE", "N"}:
+                raise ValueError(f"Rebuild the ordinary live image with {option}=OFF in {folder}")
+    elif flags.get("PUCK_GRAPHICS", "off") != "off":
+        raise ValueError(f"Rebuild the ordinary release image with PUCK_GRAPHICS=off in {folder}")
     if image.stat().st_mtime_ns < elf.stat().st_mtime_ns:
         raise ValueError(f"Rebuild the outdated image in {folder}")
     data = image.read_bytes()

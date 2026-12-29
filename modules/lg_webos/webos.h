@@ -14,7 +14,7 @@ enum class Delivery { unavailable, submitted, uncertain, unchanged, confirmed };
 // the returned client key privately and publish only the public observation.
 class Client {
 public:
-    Registration connect(lan::Peer host, const std::string& savedKey,
+    Registration connect(lan::Peer host, const std::string& savedKey, const std::string& client,
                          const std::function<bool()>& cancelled = {});
     bool poll(int waitMs = 0);
     void close();
@@ -22,6 +22,7 @@ public:
     const std::string& clientKey() const { return key; }
     const std::string& fingerprint() const { return peer.fingerprint; }
     Json observation() const;
+    unsigned routeRevision() const { return revision; }
     Json keys() const;
     const Json& ports() const { return inputs; }
     Delivery press(std::string_view name);
@@ -42,7 +43,7 @@ private:
     std::string key, model, power, app, sound;
     Json inputs = Json::object(), appPorts = Json::object();
     Clock::time_point nextPing{}, nextInput{};
-    unsigned serial = 0;
+    unsigned serial = 0, revision = 0;
     std::string collecting;
     Json settings;
 };

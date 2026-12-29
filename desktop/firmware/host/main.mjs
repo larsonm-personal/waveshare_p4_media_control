@@ -102,7 +102,7 @@ try {
             station,
             folder: emulator,
             image: join(root, "hardware/build-live/board-merged.bin"),
-            path: join(process.env.LOCALAPPDATA, "MediaPuck/ESP-EMU/flash.dpapi"),
+            path: join(process.env.LOCALAPPDATA, "MediaPuck/ESP-EMU/controller.dpapi"),
         },
         report,
     );

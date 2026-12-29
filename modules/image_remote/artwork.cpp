@@ -254,6 +254,21 @@ void removeKeys(XMLElement& parent, const std::set<string>& hidden) {
 } // namespace
 
 bool prepareArtwork(Json& document, string& svg, const Json& hideTags) {
+    std::vector<bool> hidden;
+    for (const auto& key : document.at("buttons")) {
+        bool hide = false;
+        if (key.contains("tags")) {
+            const auto& tags = key.at("tags");
+            hide = std::any_of(tags.begin(), tags.end(), [&](const Json& tag) {
+                return std::find(hideTags.begin(), hideTags.end(), tag) != hideTags.end();
+            });
+        }
+        hidden.push_back(hide);
+    }
+    return prepareSelected(document, svg, hidden);
+}
+
+bool prepareSelected(Json& document, string& svg, const std::vector<bool>& selections) {
     auto& image = document.at("image");
     const string width = std::to_string(image.at("width").get<int>());
     const string height = std::to_string(image.at("height").get<int>());
@@ -272,15 +287,16 @@ bool prepareArtwork(Json& document, string& svg, const Json& hideTags) {
     check(*root, 0, keys);
     auto& buttons = document.at("buttons");
     std::set<string> hidden;
-    for (const auto& key : buttons) {
-        if (!key.contains("tags") || key.at("tags").empty())
+    require(selections.size() == buttons.size(), "Mismatched drawing selection");
+    for (size_t i = 0; i < buttons.size(); ++i) {
+        const auto& key = buttons.at(i);
+        if (!key.contains("tags") || key.at("tags").empty()) {
+            require(!selections[i], "An untagged key cannot be hidden");
             continue;
+        }
         const auto id = "key-" + key.at("id").get<string>();
         require(keys.count(id), "Missing SVG artwork for " + id);
-        const auto& tags = key.at("tags");
-        if (std::any_of(tags.begin(), tags.end(), [&](const Json& tag) {
-                return std::find(hideTags.begin(), hideTags.end(), tag) != hideTags.end();
-            }))
+        if (selections[i])
             hidden.insert(id);
     }
     require(hidden.size() < buttons.size(), "Keep at least one button visible");

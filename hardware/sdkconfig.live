@@ -1,6 +1,5 @@
 # The JSON configuration parser reports invalid documents with exceptions.
 CONFIG_COMPILER_CXX_EXCEPTIONS=y
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=32768
 
 # Dense SVGs left under 1 KiB of internal heap in ESP-EMU even without
 # caching. Prefer PSRAM for larger allocations in the live build.

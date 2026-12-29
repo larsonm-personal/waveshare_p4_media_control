@@ -2,42 +2,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { element } from "./dial_dom.mjs";
 
 const source = (name) => readFileSync(new URL("../web/" + name, import.meta.url), "utf8");
-function element(_namespace, localName) {
-    return {
-        localName,
-        children: [],
-        attrs: {},
-        classList: { add() {}, toggle() {}, remove() {} },
-        closest() {
-            return null;
-        },
-        append(child) {
-            child.parentNode = this;
-            this.children.push(child);
-        },
-        remove() {
-            const siblings = this.parentNode.children;
-            siblings.splice(siblings.indexOf(this), 1);
-        },
-        getAttribute(name) {
-            return this.attrs[name];
-        },
-        replaceChildren() {
-            this.children = [];
-        },
-        querySelector() {
-            return this.children.find((c) => c.attrs["aria-pressed"] === "true");
-        },
-        click() {
-            this.onclick();
-        },
-        setAttribute(name, value) {
-            this.attrs[name] = value;
-        },
-    };
-}
 const timers = new Map();
 function expire(ms) {
     const callback = timers.get(ms);
@@ -335,6 +302,22 @@ view.live(at(95), "settled");
 assert.equal(savedRows.attrs.transform, "translate(0,0)");
 assert.equal(sent.length, 0);
 
+// The visible list target is absolute and bound to the acknowledged frame.
+// A delayed GET must not silently roll it back like expired wheel detents.
+view.live(settings, "slow-a");
+svg.onpointerdown(finger(300));
+svg.onpointerup(finger(250));
+svg.onpointerdown(finger(280));
+svg.onpointerup(finger(240));
+assert.deepEqual(sent.splice(0), [["slow-a", "touch 234 300 234 250"]]);
+now += 2500;
+view.live(at(50), "slow-b");
+view.inputResult(204, "slow-b");
+assert.deepEqual(sent.splice(0), [["slow-b", "touch 233 253 233 213"]]);
+view.inputResult(204, "slow-c");
+view.live(at(90), "slow-c");
+assert.equal(sent.length, 0);
+
 // Mouse and touch can both be primary. The ring owns the gesture even
 // between turn acknowledgements, when the transport is no longer busy.
 view.live(settings, "c");
@@ -574,3 +557,18 @@ assert.equal(nodes.output.textContent, "Swipe or turn the rim | 48%");
 assert.notEqual(rotation, beforeScroll);
 assert.equal(sent.length, 0);
 console.log("Saved preview retains a partial scroll without sending input.");
+
+// A new clock label keeps the physical target. A replacement cancels it.
+view.live([["text", 233, 233, 100, "1:00", 16, 0, 0, 0]], "held");
+sent.length = 0;
+svg.onpointerdown(finger(233));
+view.live([["text", 233, 233, 100, "1:01", 16, 0, 0, 0]], "held");
+svg.onpointerup(finger(233));
+assert.deepEqual(sent.splice(0), [["held", "touch 234 233 234 233"]]);
+view.inputResult(204, "held");
+svg.onpointerdown(finger(233));
+view.live([], "replacement");
+svg.onpointerup(finger(233));
+assert.equal(sent.length, 0);
+view.close();
+console.log("Clock repaint held the press and replacement canceled it.");

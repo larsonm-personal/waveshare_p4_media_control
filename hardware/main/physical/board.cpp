@@ -1,4 +1,5 @@
 #include "room/room.h"
+#include "room/wake.h"
 #include "knob.h"
 #include "settings/account.h"
 #include "updates/signed_app.h"
@@ -33,7 +34,10 @@ bool startStation(wifi_config_t& wifi) {
         esp_event_loop_create_default() != ESP_OK || !esp_netif_create_default_wifi_sta())
         return false;
     wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
-    auto lostWifi = [](void*, esp_event_base_t, int32_t, void*) { disconnected = true; };
+    auto lostWifi = [](void*, esp_event_base_t, int32_t, void*) {
+        disconnected = true;
+        wake::signal();
+    };
     // Never let the radio save a second plaintext copy of the Wi-Fi password.
     config.nvs_enable = 0;
     return esp_wifi_init(&config) == ESP_OK &&
@@ -97,6 +101,7 @@ bool Media::mount() {
         radio = startStation(wifi);
         if (radio)
             disconnected = true;
+        wake::signal();
     }
     mbedtls_platform_zeroize(&wifi, sizeof(wifi));
     // The local UI and USB setup stay available even without a radio.
@@ -169,6 +174,12 @@ void Room::pollBoard() {
     web.stop();
     std::lock_guard guard(owner);
     endSetup();
+    cancelAttempt();
+    candidates.clear();
+    pending.erase("pairing");
+    capture.discard();
+    controlBrowser.clear();
+    ++wake::browserEpoch;
     {
         std::lock_guard lease(leaseLock);
         disk.station = std::move(station);
@@ -180,7 +191,6 @@ void Room::pollBoard() {
             device.sample = {};
             device.config.clear();
         }
-        attempt.reset();
         enrollment.reset();
         sceneBusy = false;
         network = {{"hint", "Waiting for Wi-Fi"}};

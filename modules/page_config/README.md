@@ -85,7 +85,7 @@ Edit `regions` in `pages/home.jsonc` or choose **Edit buttons > Edit JSON** in W
 - Omitted fields use the [factory geometry](../../src/defaults/pages/home.json). Gaps do nothing. Set a ring button to `"none"` to let a neighbor use its space. Keep the remaining buttons clear of each other and the center readout. Its radius must be at least 137 pixels.
 - Each sector needs at least 30 degrees and 44 pixels of painted thickness. The face reserves three pixels at the inner edge and stops the paint at radius 212 for the volume meter. The touch area can extend through the meter. Check long labels in the preview.
 
-The same [typed regions](../../src/ui/radial.h) control [painting](../../src/ui/widgets.cpp) and [taps](../../src/ui/touch.cpp). The scene picker and the special modes below reuse the same shapes. See the [screen inventory and next steps](../../docs/json-controls.md) for the other pages.
+The same [typed regions](../../src/ui/radial.h) control [painting](../../rust/app/policy/src/pages/home.rs) and [taps](../../rust/app/policy/src/gestures.rs). The scene picker and the special modes below reuse the same shapes. See the [screen inventory and next steps](../../docs/json-controls.md) for the other pages.
 
 ## Scene picker
 
@@ -444,4 +444,4 @@ if (display.contains("theme"))
 auto normalizedTheme = page_config::writeTheme(face.settings.theme);
 ```
 
-The parser supplies typed actions, layout geometry and menu bindings. Hosts supply the rows and handle selection. Existing files with `display.player_buttons` load through the legacy reader. Remove that field when supplying `pages`. The older ring value `play` retains its historical meaning of opening Scenes only in that legacy field.
+The parser supplies typed actions, layout geometry and menu bindings. Hosts supply the rows and handle selection. Only `pages.home` assigns ring positions. The action `scenes` opens the scene chooser.

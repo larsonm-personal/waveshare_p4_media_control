@@ -1,6 +1,6 @@
 #pragma once
 #include <denon/avr.h>
-#include <sequence.h>
+#include <cstdint>
 #include <vector>
 #include <optional>
 #include <string>
@@ -15,14 +15,13 @@ struct CodecRule {
 };
 
 struct AudioTarget;
-// Read a codec only from diagnostics taken after selection on this input.
+// Native labels and typed compression levels for the selected Rust branch.
 struct CodecChoice {
     std::string observed;
     std::optional<bool> matches;
     std::optional<denon::Compression> level;
     std::string describe(const CodecRule& rule) const;
 };
-CodecChoice chooseCodec(const CodecRule& rule, const av::State& seen, const denon::Reading& receiver,
-                        av::Millis selectedAt, av::Millis now);
+CodecChoice codecChoice(const CodecRule& rule, uint32_t branch, const std::string& codec);
 void insertCompression(std::vector<AudioTarget>& audio, denon::Compression level);
 } // namespace sim

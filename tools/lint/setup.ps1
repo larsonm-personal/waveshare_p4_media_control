@@ -2,7 +2,7 @@
 
 function Assert-PuckAscii {
     $patterns = @(
-        '*.md', '*.markdown', '*.c', '*.cc', '*.cpp', '*.cxx', '*.h', '*.hh', '*.hpp', '*.hxx',
+        '*.md', '*.markdown', '*.c', '*.cc', '*.cpp', '*.cxx', '*.rs', '*.h', '*.hh', '*.hpp', '*.hxx',
         '*.py', '*.pyw', '*.pyi', '*.js', '*.mjs', '*.cjs', '*.html', '*.htm', '*.css', '*.ps1', '*.sh',
         'CMakeLists.txt', '*/CMakeLists.txt', '*.cmake', '*.in', '*.json', '*.jsonc', '*.jsonl', '*.yaml', '*.yml', '*.toml'
     )

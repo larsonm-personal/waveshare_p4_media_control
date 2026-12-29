@@ -1,0 +1,149 @@
+#pragma once
+#include "puck_abi.h"
+#include <optional>
+#include <limits>
+#include <atomic>
+#include <array>
+#include <cstring>
+#include <vector>
+#include <string_view>
+#include <memory>
+#include <stdexcept>
+#include <type_traits>
+
+namespace puck::abi {
+// The application serializes calls and copies each effect before releasing the lock.
+// Do not relocate a live session, even if the current implementation holds no pointers.
+inline PkBytes bytes(const void* value, size_t n) {
+    return {n ? static_cast<const uint8_t*>(value) : nullptr, n};
+}
+template<class T> PkBytes borrowed(const T& value) {
+    static_assert(std::is_trivially_copyable_v<T>);
+    return bytes(&value, sizeof(T));
+}
+template<class T> PkBuffer writable(T& value) {
+    static_assert(std::is_trivially_copyable_v<T>);
+    return {reinterpret_cast<uint8_t*>(&value), sizeof(T)};
+}
+inline PkBytes token(std::string_view text) { return bytes(text.data(),text.size()); }
+inline std::string_view view(PkBytes text) {
+    if (!text.bytes) return {};
+    return {reinterpret_cast<const char*>(text.data), text.bytes};
+}
+// IDF may provide only four-byte alignment for a heap block. Keep a
+// naturally aligned span even when element alignment exceeds that guarantee.
+template<class T> class Records {
+    static_assert(std::is_trivially_copyable_v<T>);
+public:
+    void reset(size_t count) {
+        if (count > (storage.max_size() - alignof(T)) / sizeof(T))
+            throw std::length_error("Record capacity");
+        storage.resize(count ? count * sizeof(T) + alignof(T) - 1 : 0);
+        used = 0;
+    }
+    void push(const T& item) {
+        if (storage.size() < alignof(T) - 1 || used + sizeof(T) > storage.size() - (alignof(T) - 1))
+            throw std::length_error("Full record buffer");
+        std::memcpy(begin() + used, &item, sizeof(T));
+        used += sizeof(T);
+    }
+    PkBytes span() { return used ? bytes(begin(), used) : PkBytes{}; }
+private:
+    std::vector<uint8_t> storage;
+    size_t used{};
+    uint8_t* begin() {
+        auto space = storage.size();
+        void* ptr = storage.data();
+        return static_cast<uint8_t*>(std::align(alignof(T), sizeof(T), ptr, space));
+    }
+};
+
+class Session {
+    std::atomic<bool> running{false};
+public:
+    Session() : Session(PK_MODE_DEVICE) {}
+    explicit Session(uint32_t mode) {
+        PkLimits limits{};
+        if (pk_query(PK_FINGERPRINT, &limits) != PK_STATUS_OK ||
+            limits.bytes > PK_STATE_BYTES || limits.alignment > PK_STATE_ALIGN ||
+            limits.effects != 1 || limits.cancellations != 1)
+            throw std::runtime_error("Incompatible puck controller");
+        if (pk_init(storage(), PK_STATE_BYTES, mode) != PK_STATUS_OK)
+            throw std::runtime_error("Session init failed");
+    }
+    ~Session() { pk_drop(storage()); }
+    Session(const Session&) = delete;
+    Session& operator=(const Session&) = delete;
+    uint32_t tryStep(const PkBatch& batch, PkReply& reply) {
+        // Room owns serialization. Reject an accidental callback or concurrent
+        // step before constructing a second mutable Rust reference.
+        if (running.exchange(true, std::memory_order_acquire)) return PK_STATUS_UNAVAILABLE;
+        const auto result = pk_step(storage(), &batch, &reply);
+        running.store(false, std::memory_order_release);
+        return result;
+    }
+    uint32_t frame(const PkProjection& request, PkDisplay& output) {
+        if (running.exchange(true, std::memory_order_acquire)) return PK_STATUS_UNAVAILABLE;
+        const auto result = pk_frame(storage(), &request, &output);
+        running.store(false, std::memory_order_release);
+        return result;
+    }
+    template<class In, class Out> uint32_t exchange(uint32_t kind, uint64_t now, const In& data, Out& output) {
+        PkBatch batch{};
+        batch.now_ms = now;
+        batch.kind = kind;
+        batch.payload = borrowed(data);
+        batch.output = writable(output);
+        PkReply reply{};
+        return tryStep(batch,reply);
+    }
+    PkComparison compareScene(uint64_t now,const PkScene& input) {
+        PkComparison result{};
+        PkDocument request{};
+        request.version=PK_FORMAT_DOCUMENTS;
+        request.operation=PK_DOCUMENT_COMPARE;
+        request.section=PK_SECTION_VALUE;
+        request.facts=borrowed(input);
+        request.output=writable(result);
+        PkDocumentReport report{};
+        if(exchange(PK_EVENT_DOCUMENT,now,request,report)!=PK_STATUS_OK ||
+           report.diagnostic || report.bytes!=sizeof(result))
+            throw std::invalid_argument("Invalid scene comparison");
+        return result;
+    }
+    // A rehearsal can return hypothetical decisions only. Its run is
+    // local to a DOCUMENTS session and never enters the device queue.
+    uint32_t rehearse(uint32_t phase,uint64_t now,const PkScene& input,PkDecision& result) {
+        PkDocument request{};
+        request.version=PK_FORMAT_DOCUMENTS;
+        request.operation=PK_DOCUMENT_PLAN;
+        request.section=PK_SECTION_VALUE;
+        request.flags=phase;
+        if(phase!=PK_EVENT_SCENE_CANCEL) {
+            request.facts=borrowed(input);
+            request.output=writable(result);
+        }
+        PkDocumentReport report{};
+        const auto status=exchange(PK_EVENT_DOCUMENT,now,request,report);
+        if(status!=PK_STATUS_OK) return status;
+        return !report.diagnostic && report.bytes==request.output.bytes ? PK_STATUS_OK : PK_STATUS_INVALID;
+    }
+    PkReply step(const PkBatch& batch) {
+        PkReply reply{};
+        if (tryStep(batch,reply) != PK_STATUS_OK)
+            throw std::invalid_argument("Invalid controller batch");
+        return reply;
+    }
+
+private:
+    // The P4 heap can return a 4-byte aligned parent. Align the actual address
+    // inside a byte buffer even when the parent is not naturally 8-byte aligned.
+    uint8_t bytes[PK_STATE_BYTES + PK_STATE_ALIGN - 1]{};
+    uint8_t* storage() {
+        void* address = bytes;
+        size_t space = sizeof(bytes);
+        return static_cast<uint8_t*>(std::align(PK_STATE_ALIGN, PK_STATE_BYTES, address, space));
+    }
+};
+
+} // namespace puck::abi

@@ -1,5 +1,5 @@
 add_executable(core_tests ../src/tests/core.cpp)
-target_link_libraries(core_tests PRIVATE puck_core)
+target_link_libraries(core_tests PRIVATE puck_core puck_runtime)
 add_test(NAME puck_core_logic COMMAND core_tests)
 
 add_executable(admin_access ../modules/local_admin/tests/test.cpp)
@@ -16,7 +16,11 @@ if(PUCK_CORE_ONLY)
 endif()
 
 add_executable(image_remote_tests ../modules/image_remote/tests/profile_test.cpp)
-target_link_libraries(image_remote_tests PRIVATE image_remote_artwork)
+target_link_libraries(image_remote_tests PRIVATE image_remote)
+if(TARGET image_remote_artwork)
+    target_link_libraries(image_remote_tests PRIVATE image_remote_artwork)
+    target_compile_definitions(image_remote_tests PRIVATE PUCK_TEST_ARTWORK=1)
+endif()
 add_test(NAME remote_geometry COMMAND image_remote_tests
     WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/modules/image_remote/profiles")
 
@@ -59,6 +63,87 @@ add_test(NAME live_display COMMAND live_display)
 # Timings are opt-in and never gate the normal test suite.
 add_executable(puck_bench EXCLUDE_FROM_ALL desktop/bench.cpp)
 target_link_libraries(puck_bench PRIVATE live_room)
+add_executable(puck_trace EXCLUDE_FROM_ALL migration/trace.cpp)
+target_link_libraries(puck_trace PRIVATE live_room)
+
+if(TARGET image_remote_artwork)
+    add_executable(regions_compare ../modules/image_remote/tests/profile_test.cpp)
+    target_compile_definitions(regions_compare PRIVATE PUCK_TEST_ARTWORK=1 PROFILE_TEST_ADAPTER="regions.h")
+    target_include_directories(regions_compare PRIVATE migration)
+    target_link_libraries(regions_compare PRIVATE live_room image_remote_artwork)
+    add_test(NAME regions_compare COMMAND regions_compare
+        WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/modules/image_remote/profiles")
+endif()
+
+add_executable(sequence_variations migration/sequence_variations.cpp)
+target_link_libraries(sequence_variations PRIVATE live_room)
+add_test(NAME sequence_variations COMMAND sequence_variations)
+
+add_executable(sequence_compare ../modules/sequencer/tests/sequence_test.cpp)
+target_compile_definitions(sequence_compare PRIVATE SEQUENCE_TEST_ADAPTER="sequence_compare.h")
+target_include_directories(sequence_compare PRIVATE migration)
+target_link_libraries(sequence_compare PRIVATE live_room)
+add_test(NAME sequence_compare COMMAND sequence_compare)
+add_executable(room_compare module_reuse/room_workers.cpp)
+target_compile_definitions(room_compare PRIVATE ROOM_TEST_ADAPTER="room_compare.h")
+target_include_directories(room_compare PRIVATE migration)
+target_link_libraries(room_compare PRIVATE live_room)
+add_test(NAME room_compare COMMAND room_compare)
+
+add_executable(receiver_adapter migration/receiver.cpp)
+target_link_libraries(receiver_adapter PRIVATE live_room)
+add_test(NAME receiver_adapter COMMAND receiver_adapter)
+
+add_executable(session_tests migration/layout.c migration/session.cpp)
+target_compile_features(session_tests PRIVATE c_std_11)
+target_link_libraries(session_tests PRIVATE live_room)
+add_test(NAME controller_session COMMAND session_tests)
+
+add_executable(session_reentry migration/reentry.cpp)
+target_compile_features(session_reentry PRIVATE cxx_std_20)
+target_link_libraries(session_reentry PRIVATE live_room)
+add_test(NAME session_reentry COMMAND session_reentry)
+set_tests_properties(session_reentry PROPERTIES TIMEOUT 20)
+
+add_executable(picture_compare migration/pictures.cpp)
+target_link_libraries(picture_compare PRIVATE live_room dial_vectors)
+add_test(NAME picture_compare COMMAND picture_compare)
+set_tests_properties(picture_compare PROPERTIES TIMEOUT 120)
+
+add_executable(frame_contract migration/frame_contract.cpp)
+target_link_libraries(frame_contract PRIVATE live_room)
+add_test(NAME frame_contract COMMAND frame_contract)
+
+add_executable(handset_contacts migration/contacts.cpp)
+target_link_libraries(handset_contacts PRIVATE live_room)
+add_test(NAME handset_contacts COMMAND handset_contacts)
+
+add_executable(worker_order migration/worker.cpp ../hardware/main/room/equipment.cpp)
+target_compile_features(worker_order PRIVATE cxx_std_20)
+target_include_directories(worker_order PRIVATE migration/rtos ../hardware/main/room ../modules/local_admin ../modules/lan)
+target_link_libraries(worker_order PRIVATE live_room)
+add_test(NAME worker_order COMMAND worker_order)
+set_tests_properties(worker_order PROPERTIES TIMEOUT 30)
+
+add_executable(page_compare migration/page_inputs.cpp)
+target_link_libraries(page_compare PRIVATE live_room)
+add_test(NAME page_compare COMMAND page_compare)
+
+add_executable(gesture_compare migration/gesture.cpp)
+target_link_libraries(gesture_compare PRIVATE live_room)
+add_test(NAME gesture_compare COMMAND gesture_compare)
+
+add_executable(route_compare migration/routing.cpp)
+target_link_libraries(route_compare PRIVATE live_room)
+add_test(NAME route_compare COMMAND route_compare)
+
+add_executable(direct_replay migration/direct.cpp)
+target_link_libraries(direct_replay PRIVATE live_room)
+add_test(NAME direct_replay COMMAND direct_replay)
+
+add_executable(level_replay migration/level.cpp)
+target_link_libraries(level_replay PRIVATE live_room)
+add_test(NAME level_replay COMMAND level_replay "${CMAKE_CURRENT_SOURCE_DIR}/migration/level.txt")
 
 add_library(dial_surface ../src/tests/surface.cpp)
 target_include_directories(dial_surface PUBLIC ../src/tests)

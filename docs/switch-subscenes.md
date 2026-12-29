@@ -1,6 +1,6 @@
 # Reusable switch sub-scenes
 
-**Available now.** The [factory room](../src/defaults/room.json), Windows dial, planner and firmware use version 4 switch groups. The editor and Windows dial also read versions 1-3. These scenes use mock equipment. Home Assistant continues to manage the physical outlets.
+**Available now.** The [factory room](../src/defaults/room.json), Windows dial, planner and firmware use version 4 switch groups. These scenes use mock equipment. Home Assistant continues to manage the physical outlets.
 
 A scene describes the room you want. A sub-scene gives a reusable name to a set of on/off targets. For example, Blu-ray requests **Lamp off** before selecting the source and **Audio on** once the receiver route is ready. Shield, Roku and Phone share **Audio on**. **All off** uses **Audio off**. The two subwoofers belong to the example room. The worker uses the switch list from the room configuration.
 
@@ -47,7 +47,7 @@ $room = '.\docs\examples\switch-scenes.proposal.json'
 .\build\Release\puck_config.exe apply $room
 ```
 
-The short example starts on Blu-ray and uses default display settings. **Apply** replaces the entire public wheel, including the switch definitions and scene list. For a small change to an existing installation, edit a private copy of its complete configuration. The loader converts older scenes in memory. Saving a full configuration writes version 4. A display-only save keeps the original scene format.
+The short example starts on Blu-ray and uses default display settings. **Apply** replaces the entire public wheel, including the switch definitions and scene list. For a small change to an existing installation, edit a private copy of its complete configuration. The loader requires version 4. A display-only save leaves the scene settings alone.
 
 Start with **Scenes > Shield**. Open **Switch test** in the Windows panel and use **Next** to wrap from Subwoofer B to Reading lamp. Select **Stuck on**, then select Blu-ray. The log shows three writes in **Lamp off**, a single warning and the rest of Blu-ray setup. Try **Lost** on either subwoofer and choose All off. Read retries send no switch commands to the missing outlet. Choose **Normal**, then **Retry scene** to finish shutdown.
 
@@ -230,9 +230,9 @@ The [scene test](../tests/standalone/check_scenes.mjs) runs the live P4 firmware
 
 ## One implementation and a baseline
 
-The Windows app, console planner and P4 demo now tick one [scene controller](../modules/room_sim/README.md). The [host comparison](../tests/desktop/scene_hosts.cpp) interrupts shutdown while a plug request is outstanding and again on the last tick before receiver standby. Both hosts keep the accepted write and cancel the pending standby. The planner resolves each group once at load time and passes indexed targets to the same controller. The [sequencer](../modules/sequencer/sequence.cpp) has no JSON, Home Assistant or rendering dependencies.
+The Windows app, console planner and P4 demo now tick one [scene controller](../modules/room_sim/README.md). The [host comparison](../tests/desktop/scene_hosts.cpp) interrupts shutdown while a plug request is outstanding and again on the last tick before receiver standby. Both hosts keep the accepted write and cancel the pending standby. The planner resolves each group once at load time and passes indexed targets to the same controller. The [Rust scene planner](../rust/app/policy/src/scene.rs) has no JSON, Home Assistant or rendering dependencies.
 
-These version 3 baselines still hold with indexed switch readings and the factory settings.
+These baselines use indexed switch readings and the factory settings.
 
 | Planner arguments | Behavior to retain |
 |---|---|

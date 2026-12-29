@@ -354,7 +354,7 @@ Use `{"action":"remote.open","device":"disc"}` for a proposed page link. A devic
 
 ## Scrolling, zoom and feedback
 
-The [round panel](../modules/live_room/remote_panel.cpp) owns the displayed equipment and viewport. The [renderer](../modules/live_room/remote_draw.cpp) draws the installed picture, outline and fixed controls from the same position used for tap coordinates. The existing [profile hit test](../modules/image_remote/geometry.cpp) checks the polygon, including gaps and concave edges.
+The [round panel](../modules/live_room/remote_panel.cpp) owns the displayed equipment and viewport. The [renderer](../rust/app/policy/src/pages/viewer.rs) draws the installed picture, outline and fixed controls from the same position used for tap coordinates. The existing [profile hit test](../modules/image_remote/geometry.cpp) checks the polygon, including gaps and concave edges.
 
 To tune all round-screen remotes, open **Remote layouts** in Webmin and adjust **Smallest button at 1x (px)** before choosing **Save layouts**. The same setting is `remote_min_button_px` in `display.jsonc` ([factory value](../src/defaults/display.json) 58, range 1-466). Lower it to see more keys. Raise it for larger targets. A value of 466 always starts at full width.
 
@@ -461,7 +461,7 @@ Open **USB settings** on the local ESP-EMU panel. Choose **File on puck** to ins
 
 To recover one modified stock handset, select either file and choose **Restore factory pair**. Download both files first to keep your edits. After you confirm, the P4 restores the two originals from firmware on its next boot. It leaves room assignments, private layouts and other handsets alone. The firmware has no factory copy of a private layout.
 
-The Windows emulator keeps the virtual USB files and private partitions in one protected snapshot at `%LOCALAPPDATA%\MediaPuck\ESP-EMU\flash.dpapi`. The local editor sees only the USB files. The snapshot belongs to the current Windows user. Keep it private. A fresh emulated puck needs its own setup and pairings.
+The Windows emulator keeps the virtual USB files and private partitions in one protected snapshot at `%LOCALAPPDATA%\MediaPuck\ESP-EMU\controller.dpapi`. The local editor sees only the USB files. The snapshot belongs to the current Windows user. Keep it private. A fresh emulated puck needs its own setup and pairings.
 
 ### Board and update simulator
 

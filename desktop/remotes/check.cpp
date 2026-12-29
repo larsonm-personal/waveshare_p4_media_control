@@ -13,11 +13,8 @@ int main(int argc, char* argv[]) {
             std::string line;
             std::getline(std::cin, line);
             const auto choice = nlohmann::json::parse(line);
-            image_remote::validateSelections({{argv[2], choice}});
             auto document = image_remote::readDocument(std::cin);
-            using image_remote::BindingView;
-            image_remote::bindSelection(document, argv[2], choice,
-                                        mode == "--describe" ? BindingView::Preview : BindingView::Install);
+            sim::bindHandset(document, argv[2], choice, mode == "--describe");
             std::cout << document.dump() << '\n';
             return 0;
         }

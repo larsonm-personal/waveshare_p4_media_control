@@ -100,6 +100,8 @@ function refused(reason) {
 try {
     see(/OTA state menu/);
     assert.doesNotMatch(board.serial, /OTA LAN opened/);
+    // Mount can report the menu one emulator slice before the complete CSS line.
+    see(/OTA theme [^\r\n]+\r?\n/);
     theme = board.serial.match(/OTA theme (.*)/)?.[1];
     assert.match(theme, /^--fg:#[0-9A-F]{6};.*--meter:\d+px;$/);
     const slot = () => Buffer.from(chip.flash_state().subarray(flashLayout.second, flashLayout.drive));

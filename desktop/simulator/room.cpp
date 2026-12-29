@@ -5,17 +5,11 @@
 #include <utility>
 
 namespace sim {
-TvLink parseTvLink(std::string_view value) {
-    if (auto link = tvLinkFromName(value); link && *link != TvLink::independent)
-        return *link;
-    throw std::invalid_argument("Use --tv-link standby or --tv-link both.");
-}
-
 Room::Room(Config initial, DisplayWriter writer, TvLink link, DefaultsLoader loader, puck::OutputLog output,
            Millis start, MockPlayer::Clock clock)
     : config(std::move(initial)), worker(config, std::move(output), link != TvLink::independent),
       devices(config, link, clock), writeDisplay(std::move(writer)), loadDefaults(std::move(loader)),
-      level(config.volume) {
+      level(*controller, config.volume) {
     startDisplay(start);
 }
 
@@ -102,7 +96,7 @@ void Room::press(Key key, Millis now) {
     }
     switch (key) {
     case Key::confirmDefaults:
-        if (display.restore != puck::Restore::confirm)
+        if (!loadDefaults)
             break;
         try {
             auto next = loadDefaults();

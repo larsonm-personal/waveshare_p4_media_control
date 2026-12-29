@@ -4,13 +4,13 @@
 
 ## Embed in ESP-IDF
 
-Add this folder to `EXTRA_COMPONENT_DIRS` before including ESP-IDF's project file. With the folder named `src`, use `PRIV_REQUIRES src` in the consuming component and include `face.h`. The manifest pins LVGL 9.5.0. Enable the fonts listed below, initialize the display and create `FaceView` on the LVGL thread. The component depends on LVGL and needs no desktop app, device adapters or emulator.
+Keep the sibling [rust](../rust/README.md) directory, install its pinned toolchain and add this folder to `EXTRA_COMPONENT_DIRS` before including ESP-IDF's project file. With the folder named `src`, use `PRIV_REQUIRES src` in the consuming component and include `face.h`. The manifest pins LVGL 9.5.0. Enable the fonts listed below, initialize the display and create `FaceView` on the LVGL thread. The component depends on LVGL and needs no desktop app, device adapters or emulator.
 
 [Run the standalone ESP32-P4 demo](tests/esp_idf/README.md) to try a RAM display and an LVGL pointer on the emulated CPU. Its sample inputs and UART driver live under `tests/` and stay out of the reusable component.
 
 ## Embed in a C++17 project
 
-Copy this directory as `src/` or change the paths below. Configure your own [LVGL 9.5.0](https://github.com/lvgl/lvgl/releases/tag/v9.5.0) target first. Enable Montserrat sizes 14, 16, 18, 20, 22, 24, 28, 32, 36 and 48. The Windows sidebar also uses size 12.
+Use sibling `src/` and `rust/` directories. Install [the pinned toolchain](../rust/README.md#prepare-once) and Python 3.11+. Configure your own [LVGL 9.5.0](https://github.com/lvgl/lvgl/releases/tag/v9.5.0) target first. Enable Montserrat sizes 14, 16, 18, 20, 22, 24, 28, 32, 36 and 48. The Windows sidebar also uses size 12.
 
 ```cmake
 # After creating the lvgl::lvgl target
@@ -97,11 +97,11 @@ Set `face.view = View::keypad` and use `face.source` for the destination or mode
 
 Use `face.playerFilter.block(Key::next)` to disable a player action on Home, Favorites and the keypad, even if a layout moves the button. Start with a fresh `PlayerKeyFilter` when the player changes. A device with separate Play and Pause commands can allow `Key::playOnly` and `Key::pauseOnly` while blocking the toggle (`Key::play`).
 
-The [keypad page](ui/pages/keypad_page.cpp) and touch handler share the [button positions](ui/keypad.h). Gaps are inert. A touch emits one key until release. To show feedback, set `face.highlight` to the pressed key and clear it on the host's next update. The host decides where to send the key and what Back and Home mean.
+The [keypad page](../rust/app/policy/src/pages/controls.rs) and touch handler share the [button positions](ui/keypad.h). Gaps are inert. A touch emits one key until release. To show feedback, set `face.highlight` to the pressed key and clear it on the host's next update. The host decides where to send the key and what Back and Home mean.
 
 ## Bluetooth remote during a LAN outage
 
-Use `View::remote` with a fresh `Face`. Set `source` to a short destination name, `detail` to the connection status and `notice` to a brief sent-key message, if needed. [The page](ui/pages/remote_page.cpp) only emits actions. Your host owns pairing and routing.
+Use `View::remote` with a fresh `Face`. Set `source` to a short destination name, `detail` to the connection status and `notice` to a brief sent-key message, if needed. [The page](../rust/app/policy/src/pages/controls.rs) only emits actions. Your host owns pairing and routing.
 
 | `Face::remote` | Center action | Bottom action |
 | --- | --- | --- |
@@ -114,8 +114,8 @@ Only the active page with `controls.playback` enabled exposes Play/Pause, Previo
 
 ## Add a page
 
-1. Add one source file in [ui/pages](ui/pages/). Start with [player_page.cpp](ui/pages/player_page.cpp). A page returns its draw function and a fresh `TapMap`. Name only the active keys. An unassigned region does nothing. Use `ring` for top, right, bottom and left, `quadrants` for scene tiles or `list` for scrollable rows.
-2. Draw relative to the dial center. Reuse [ui/widgets.cpp](ui/widgets.cpp) for the volume ring and readout. Use the same bindings to decide whether a control looks enabled.
-3. Declare the page in [ui/pages.h](ui/pages.h), select it in `pageFor` in [face.cpp](face.cpp) and list the source in [CMakeLists.txt](CMakeLists.txt). Add a press test for the active and inactive states.
+1. Describe only the input fields the new view reads in [pages.py](../rust/bindings/pages.py). The generator writes both the C++ input adapter and the Rust accessors. Keep private values outside the plan.
+2. Select the view in [picture.cpp](ui/picture.cpp) and add its branch in [pages.rs](../rust/app/policy/src/pages.rs). Use [Home](../rust/app/policy/src/pages/home.rs) for a radial example. Submit hits in priority order before returning from a controls-only pass. Use the same geometry and availability to paint.
+3. Run [the reference inputs](../tests/migration/page_inputs.cpp), [frame checks](../tests/migration/pictures.cpp) and [press tests](tests/press_release.cpp). Add cases for disabled items, interrupted presses, a repeated frame and a change during a hold. Inspect any change in the reference data before updating its expected values.
 
-LVGL delivers press, movement and release events to the widget. [ui/touch.cpp](ui/touch.cpp) maps the local point to the page's active key and rejects taps outside the circle. A dark dial accepts only a wake tap. Deep sleep and read-only pages accept no dial taps. Simulated rim drags, keyboard shortcuts and desktop buttons live in the host.
+LVGL delivers samples to [FaceView](face.cpp). [Rust](../rust/app/policy/src/gestures.rs) resolves contacts on the current revision. A dark dial consumes a wake tap. Deep sleep and read-only pages have no action unless a read-only page exposes local settings. The shared [presenter](ui/presenter.cpp) owns label metrics, dirty rectangles, panel and viewer replay. The standalone view gets one private session on first use. The live room supplies its existing session and consumes samples in the room task.

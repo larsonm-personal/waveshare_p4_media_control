@@ -19,7 +19,10 @@ export async function television(identity, host = "192.0.2.20") {
         if (req.url === "/input/fixture") {
             ++log.inputs;
             input = socket;
-            socket.on("message", (frame) => log.keys.push(frame.toString()));
+            socket.on("message", (frame) => {
+                log.trace?.("key");
+                log.keys.push(frame.toString());
+            });
             return;
         }
         assert.equal(req.url, "/");

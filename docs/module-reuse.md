@@ -1,14 +1,67 @@
 # Reusing the puck's components in other remotes
 
-**Denon is the best first library to share. LG is the best test of how to package a Python client.** I built a small volume control and a TV-only remote outside the checkout. Both worked with simulated equipment and no puck UI, room configuration or other devices.
+The P4 runs its own equipment clients. A headless C++ remote and an ESP-IDF kiosk now build outside this checkout. Each consumer supplies storage, approved addresses and user interaction. Python examples remain useful for separate desktop diagnostics and test fixtures.
 
-Keep the modules in one repository. A consumer should be able to link a CMake target or import a Python package and supply its own screen, controls and storage. Keep the same decision code in the emulated and physical puck.
+For new Rust consumers see the [four independent libraries](rust-ownership.md#extractable-components) and [offline build instructions](../rust/README.md). The C++ examples below remain independently usable. The puck runs its volume and scene policy in Rust.
+
+Keep the modules in one repository. A consumer should be able to link a CMake target, use a Rust crate or import a Python package and supply its own screen, controls and storage. Keep the same decision code in the emulated and physical puck.
 
 [Recommended order](#recommended-order) | [Equipment and firmware](#how-to-compose-a-remote) | [Working C++ example](#headless-receiver-example)
 
+## ESP-IDF clients outside the checkout
+
+[Export the kiosk](../tests/module_reuse/device.py) from an ESP-IDF
+environment. Use an empty external folder and the same nlohmann/json
+3.12 include directory as the firmware. The optional emulator receives
+the already-linked image. No board, credentials, Internet connection or
+Python equipment process is needed.
+
+```powershell
+python -B tests/module_reuse/device.py C:\temp\kiosk build/deps/json-3.12.0/include --emu $env:ESP_EMU_DIR
+python -B tests/module_reuse/export.py --build build
+```
+
+The first command copies a fixed list of headers, sources, manifests,
+tests and READMEs. The [sample application](../tests/module_reuse/device/main/kiosk.cpp)
+links five ordinary IDF components. Use the same names under `components`
+in another app. Set the `NLOHMANN_JSON_INCLUDE` build property before
+`project` and enable the options in [defaults](../tests/module_reuse/device/defaults.txt).
+Each component has its own CMake manifest. The app owns enrollment,
+callbacks, session pins, authorization and the product name. A client
+can never request a fallback by choosing another equipment worker.
+
+| IDF component | Linked flash bytes | RV32 object bytes | Dependencies and behavior |
+| --- | ---: | ---: | --- |
+| [lan](../modules/lan/) | 4,658 | See transport owners | IDF TCP, lwIP, mbedTLS. A failed frame closes the connection. New TLS sessions recheck the leaf. |
+| [lg_webos](../modules/lg_webos/webos.h) | 23,361 | 488 | LAN, JSON. Control and input sockets reconnect for status. A lost input socket never resends a key. Limit 256 KiB per message. |
+| [android_tv](../modules/android_tv/android_tv.h) | 8,271 | 168 remote, 200 pairing | LAN, mbedTLS, esp_timer. Separate pairing and control sockets, revision-checked short keys, 64 KiB packets. Wake remains separate. |
+| [cast_status](../modules/cast_status/monitor.h) | 10,299 | 180 | LAN, JSON. An opt-in read-only watch pins its receiver and discards partial state on failure. Limit 64 KiB. |
+| [heos](../modules/heos/observer.h) | 7,393 | 96 | TCP, JSON. Comparison only. Select a unique matching player, clear prior state on reopen, reject lines above 32 KiB. |
+| [denon](../modules/denon/) | 17,093 | Caller-owned reads | ESP HTTP client and tinyxml2. Separate C++17 controls-only build has no XML or network dependency. |
+
+Figures come from `esp_idf_size --archives` on the integrated live P4
+image immediately after extraction and `sizeof` in the kiosk. LAN also
+has 952 bytes of static DIRAM. Dynamic strings, sockets, TLS contexts,
+stacks, shared library code, history and caller snapshots require separate
+budgets. A change to templates can shift the archive that the linker
+charges. These figures are useful for comparison within this build.
+
+The kiosk tested offline actions, cancellation before pairing, all split
+points on two length formats, oversize rejection, back-to-back frames
+and malformed fields. The [room suite](../tests/standalone/) separately
+supplies synthetic network services, destination changes, dropped replies,
+reconnect and reboot. [Firmware checks](../tests/migration/firmware.py)
+reject host service imports and commands. Use the HA observer and
+enrollment clients with the authorized HTTPS service. IR hardware
+actions use approved HA assignments. Direct ESPHome, Panasonic network
+commands, Bluetooth pairing and Python reference clients have no
+implicit live fallback. HID input and HID output are separate products.
+The native export builds the command-only receiver first, then the public
+consumer and nine offline tests including held-key release on route change.
+
 ## What worked outside the checkout
 
-I exported source and tests to a temporary directory, leaving out local settings, credentials and the top-level build. The tests used cached dependency sources, existing Python environments, synthetic replies and loopback servers. These checks measure reuse on Windows. They do not establish clean installation from a package index, physical device support or standalone ESP-IDF builds.
+I exported source and tests to a temporary directory, leaving out local settings, credentials and the top-level build. The tests used cached dependency sources, existing Python environments, synthetic replies and loopback servers. This earlier exercise measured reuse on Windows. The kiosk above covers ESP-IDF. Physical device qualification and publication remain separate.
 
 | Part | Result | What a consumer needs today |
 | --- | --- | --- |
@@ -46,7 +99,7 @@ Keep input, power, volume, mute, compression, Audyssey, signal formats and readb
 
 - The desktop library accepts a caller-supplied TinyXML-2 target. Windows tools are optional. On the P4, Denon privately requires a `tinyxml2` component. The [puck implementation](../third_party/esp_idf/tinyxml2/CMakeLists.txt) uses the shared [pin](../third_party/versions.json).
 - [Windows](../modules/denon/src/windows.cpp) and [ESP-IDF](../modules/denon/src/esp_idf.cpp) already share parsers and `SendResult`. Keep the platform-specific connection lifetimes. Use the same fixtures for model mismatch, source change between reads, stale volume and a lost write reply. Extract a shared decision function only for logic duplicated by both transports.
-- [pc_status.cpp](../desktop/denon/pc_status.cpp) translates JSON, checks the displayed values, validates compression and performs readback. When the board needs that transaction, move the receiver-specific checks to ordinary typed functions. Leave the volume ceiling, UI messages, process launch and replay files with the caller. The [firmware adapter](../hardware/main/room/commands.cpp) uses the same C++ receiver directly.
+- The [firmware adapter](../hardware/main/room/commands.cpp) checks the displayed source, command, deadline and cancellation, then calls the typed receiver guard with the signal if available. [Offline replay](../desktop/denon/replay.cpp) reads a saved recording on standard input. It has no device or network interface.
 
 ### LG webOS
 
@@ -92,7 +145,7 @@ Keep [typed button actions](../modules/page_config/equipment_button.h) and their
 
 Today the page configuration target links Denon directly. If a second remote wants the page parser without Denon, separate the layout reader from the typed equipment parser and pass the latter in at the binding step. Only introduce another receiver's setting type when a second receiver actually needs it.
 
-A remote that wants the round screen can use the [existing pages](../src/ui/pages/), list scrolling and [SVG renderer](../modules/local_admin/web/dial_svg.js). A different screen can consume readings and decisions directly. Keep the 466-pixel geometry, [scene icons](../src/puck.h), fonts and CSS out of equipment libraries.
+A remote that wants the round screen can use the [existing pages](../rust/app/policy/src/pages/), list scrolling and [SVG renderer](../modules/local_admin/web/dial_svg.js). A different screen can consume readings and decisions directly. Keep the 466-pixel geometry, [scene icons](../src/puck.h), fonts and CSS out of equipment libraries.
 
 ### Pairing, firmware and host services
 

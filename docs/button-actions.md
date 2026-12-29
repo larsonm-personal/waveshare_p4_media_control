@@ -13,7 +13,7 @@ In **Edit buttons**, browse by configured device to see what it can do. Choose a
 - **Activate once** to run a saved lighting scene. Another deliberate tap runs that preset again.
 - **Choose on tap** opens a value list. Try **Home > Right > Denon > Dynamic Compression > Choose on tap**. The saved **DRC** button shows the current level and offers only supported choices. Scroll with the knob or a drag. Tap a level to request it through the same receiver checks and retry policy as a fixed button. Use Up or Down and Enter with a keyboard. **Back** or Esc cancels. Scrolling leaves volume alone.
 
-In `pages/home.jsonc`, the equivalent `right` entry is `{ "device": "denon", "action": "compression", "choose": true }`. The [value list](../src/ui/pages/choices_page.cpp) uses the same scrolling and touch coordinates as Settings. If the receiver changes input or stops reporting the control, the list closes. Open it again to see the new choices.
+In `pages/home.jsonc`, the equivalent `right` entry is `{ "device": "denon", "action": "compression", "choose": true }`. The [value list](../rust/app/policy/src/pages/lists.rs) uses the same scrolling and touch coordinates as Settings. If the receiver changes input or stops reporting the control, the list closes. Open it again to see the new choices.
 
 ## Bind a lamp
 

@@ -1,23 +1,9 @@
 #include "certificate.h"
-#include <psa/crypto.h>
+#include "../lan/leaf.h"
 
 namespace local_admin {
 std::string fingerprint(const mbedtls_x509_crt& leaf) {
-    uint8_t digest[32];
-    size_t size{};
-    if (!leaf.raw.len ||
-        psa_hash_compute(PSA_ALG_SHA_256, leaf.raw.p, leaf.raw.len, digest, sizeof(digest), &size) !=
-            PSA_SUCCESS ||
-        size != sizeof(digest))
-        return {};
-    constexpr char hex[] = "0123456789ABCDEF";
-    std::string result;
-    result.reserve(64);
-    for (auto byte : digest) {
-        result += hex[byte >> 4];
-        result += hex[byte & 15];
-    }
-    return result;
+    return lan::leafFingerprint(leaf);
 }
 
 std::string fingerprint(std::span<const uint8_t> certificate) {

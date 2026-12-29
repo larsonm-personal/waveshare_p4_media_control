@@ -21,7 +21,7 @@ BOARD = Path(__file__).resolve().parents[1]
 OUT = BOARD / "build-release"
 
 
-def build_app(out, version, note, *, trial=False):
+def build_app(out, version, note, *, trial=False, graphics="off"):
     validate_text(version, note)
     out.mkdir(exist_ok=True)
     # The same version may be rebuilt without CMake reconfiguration.
@@ -38,6 +38,8 @@ def build_app(out, version, note, *, trial=False):
             out.name,
             "-D",
             f"{profile}=ON",
+            "-D",
+            f"PUCK_GRAPHICS={graphics}",
             "-D",
             f"PUCK_OTA_VERSION={version}",
             "build",
@@ -104,9 +106,9 @@ def check_keys(key, public_key):
         raise ValueError("Signing key does not match the trusted public key")
 
 
-def package(version, note, key, public_key, dest):
+def package(version, note, key, public_key, dest, *, graphics="off"):
     check_keys(key, public_key)
-    app, data = build_app(OUT, version, note)
+    app, data = build_app(OUT, version, note, graphics=graphics)
     check_config(OUT)
     check_board_inputs(OUT)
     parts = serial_parts(OUT)
@@ -155,8 +157,16 @@ if __name__ == "__main__":
     parser.add_argument("--note", default="")
     parser.add_argument("--key", type=Path, required=True, help="External private PEM")
     parser.add_argument("--public-key", type=Path, required=True, help="Trusted public PEM")
+    parser.add_argument(
+        "--graphics",
+        choices=["off"]
+        + [layout + suffix for layout in ("50", "96", "128", "direct", "full") for suffix in ("", "-ppa")],
+        default="off",
+        help="Instrument a physical display trial (normally off)",
+    )
     args = parser.parse_args()
     try:
-        package(args.version, args.note, args.key, args.public_key, OUT / "releases")
+        destination = "releases" if args.graphics == "off" else "graphics-" + args.graphics
+        package(args.version, args.note, args.key, args.public_key, OUT / destination, graphics=args.graphics)
     except (OSError, ValueError, TypeError, FatalError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Release failed. {error}\n")

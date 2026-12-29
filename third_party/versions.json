@@ -1,4 +1,8 @@
 {
+  "rust": {
+    "channel": "1.99.1",
+    "targets": ["riscv32imafc-unknown-none-elf"]
+  },
   "github": {
     "lvgl": {
       "repo": "lvgl/lvgl",

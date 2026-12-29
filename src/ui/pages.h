@@ -1,37 +1,44 @@
 #pragma once
 #include "touch.h"
 #include "paint.h"
+#include <puck_transport.hpp>
+#include <functional>
 
 namespace puck::ui {
-// Drawing and input use the same snapshot until the next update.
+// Borrowed for one projection. Only the raster callback can be retained.
+using DrawHandset = std::function<void(lv_layer_t*, int, int, float)>;
+struct OverlayFacts {
+    PkView view{};
+    uint32_t slot{}, serial{};
+    std::array<bool, handsetRoles.size()> installed{};
+    std::string_view title, feedback;
+    char scale[16]{};
+    const std::vector<Point>* outline{};
+};
 struct Overlay {
     // After input or a state change, mark only the parts that need painting.
     virtual void invalidate(lv_obj_t* widget) { lv_obj_invalidate(widget); }
-    virtual void draw(const Paint& paint) const = 0;
+    virtual OverlayFacts facts() const = 0;
+    virtual const DrawHandset& drawing() const = 0;
+    virtual int imageWidth() const = 0;
     virtual void pointer(lv_event_code_t code, int x, int y) = 0;
 
 protected:
     ~Overlay() = default;
 };
 
-struct Page {
-    using Draw = void (*)(const Paint&, const Face&, const TapMap&);
-    Draw draw = nullptr;
-    TapMap taps;
+// The layout check and offline tools can interrogate the same target map
+// without a display, asset cache, room controller or equipment connection.
+class PageProbe {
+public:
+    explicit PageProbe(const Face& f);
+    ~PageProbe();
+    Key at(int x, int y) const;
+
+private:
+    struct State;
+    std::unique_ptr<State> state;
 };
 
-Page pageFor(const Face& face);
-Page playerPage(const Face& face);
-Page favoritesPage(const Face& face);
-Page remotePage(const Face& face);
-Page keypadPage(const Face& face);
-Page scenesPage(const Face& face);
-Page settingsPage(const Face& face);
-Page networkPage(const Face& face);
-Page choicesPage(const Face& face);
-Page browserPage(const Face& face);
-Page denonPage(const Face& face);
-Page stepPage(const Face& face);
-Page observerPage(const Face& face);
-Page playbackPage();
+const char* buildLabel();
 } // namespace puck::ui

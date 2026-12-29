@@ -2,6 +2,16 @@
 
 The [C++ client](webos.h) runs on the board and in ESP-EMU. It uses the [firmware WebSocket transport](../lan/websocket.cpp) for the control and input connections. The [TV task](../../hardware/main/room/television.cpp) reconnects for observation and never repeats a key on reconnect. The [firmware tests](../../tests/standalone/check_room.mjs) exercise a separate local webOS peer.
 
+## Independent ESP-IDF component
+
+Link `lg_webos` and its `lan` dependency. Set the ESP-IDF build property
+`NLOHMANN_JSON_INCLUDE` to the directory containing `nlohmann/json.hpp`.
+Each `webos::Client` owns a control and a key socket. Provide a client
+name for the registration dialog, a permitted peer and a cancellation
+function. Store the key and fingerprint only after explicit approval.
+The application decides when to reconnect. An uncertain key must never
+be retried on another connection.
+
 ## Optional Python tool
 
 Use one subscribed webOS connection to follow the current input, send navigation keys and check picture settings. A [TV-only remote](#using-the-client-in-another-program) can use the same package as the room. The caller chooses the TV and owns its credentials. The separate [command line tool](cli.py) pairs and observes a TV without sending remote keys.

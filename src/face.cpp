@@ -1,48 +1,14 @@
 #include "face.h"
+#include "ui/presenter.h"
+#include "ui/touch_surface.h"
+#include "puck_build_info.h"
 #include <utility>
 #include <cstdlib>
 
 namespace puck {
-ui::Page ui::pageFor(const Face& face) {
-    if (face.screen == Screen::asleep)
-        return {};
-    if (face.screen == Screen::dark) {
-        TapMap wake;
-        wake.layout = TapMap::Layout::whole;
-        if (!face.readOnly() || face.observerSettings)
-            wake.center = Key::wake;
-        return {nullptr, wake};
-    }
-    if (face.overlay)
-        return {[](const Paint& p, const Face& f, const TapMap&) { f.overlay->draw(p); }, {}};
-    if (face.view == View::network && face.network)
-        return networkPage(face);
-    if (face.choiceList())
-        return choicesPage(face);
-    if (face.readOnly()) {
-        if (face.view == View::settings && face.observerSettings)
-            return settingsPage(face);
-        return face.view == View::playback ? playbackPage() : observerPage(face);
-    }
-    if (face.view == View::favorites)
-        return favoritesPage(face);
-    if (face.view == View::scenes)
-        return scenesPage(face);
-    if (face.view == View::settings)
-        return settingsPage(face);
-    if (face.view == View::browser || face.view == View::switches)
-        return browserPage(face);
-    if (face.view == View::step)
-        return stepPage(face);
-    if (face.view == View::remote)
-        return remotePage(face);
-    if (face.view == View::keypad)
-        return keypadPage(face);
-    if (face.volumeOnly)
-        return denonPage(face);
-    return playerPage(face);
+const char* ui::buildLabel() {
+    return buildSummary;
 }
-
 FaceView::FaceView(lv_obj_t* parent, int x, int y, OnPress callback)
     : widget(lv_obj_create(parent)), onPress(std::move(callback)) {
     lv_obj_remove_style_all(widget);
@@ -56,20 +22,15 @@ FaceView::FaceView(lv_obj_t* parent, int x, int y, OnPress callback)
     lv_obj_add_event_cb(widget, handle, LV_EVENT_DRAW_MAIN, this);
 }
 
-namespace {
-bool sameItem(const Face& before, const Face& after, Key key) {
-    if (key < Key::row1 || key > Key::row5)
-        return true;
-    const int slot = int(key) - int(Key::row1);
-    const auto* a = before.visibleRow(slot);
-    const auto* b = after.visibleRow(slot);
-    if (!a || !b || a->opens != b->opens || a->localOnly != b->localOnly)
-        return false;
-    if (!a->id.empty() || !b->id.empty())
-        return a->id == b->id;
-    return a->title == b->title && a->note == b->note;
-}
-} // namespace
+// The firmware supplies its own session and callbacks. A demo or headless
+// surface allocates this owner only on the first show().
+struct FaceView::Standalone {
+    abi::Session session;
+    ui::TouchSurface surface{session};
+    ui::Presenter presenter{session};
+};
+
+FaceView::~FaceView() = default;
 
 void FaceView::show(const Face& face) {
     sync(face);
@@ -77,130 +38,73 @@ void FaceView::show(const Face& face) {
 }
 
 void FaceView::sync(const Face& face) {
-    // A redraw can replace a held button or row with another using the same key.
-    const bool changedPage = current.view != face.view || current.screen != face.screen ||
-                             current.overlay != face.overlay || current.homeScene != face.homeScene;
-    if (changedPage ||
-        (listContact && (current.menu.source != face.menu.source || current.menu.title != face.menu.title ||
-                         current.choices.title != face.choices.title || current.restore != face.restore ||
-                         current.listRevision != face.listRevision || !sameItem(current, face, pending)))) {
-        listContact = false;
-        pending = Key::none;
-    }
-    if (listContact && current.list.position() != face.list.position())
-        pending = Key::none;
-    current = face;
-    page = ui::pageFor(current);
-    if (page.taps.layout != ui::TapMap::Layout::list)
-        listContact = false;
+    overlay = face.overlay;
+    if (recorded)
+        return;
+    if (!standalone)
+        standalone = std::make_unique<Standalone>();
+    auto& engine = *standalone;
+    engine.presenter.record(face, &engine.surface);
+    engine.surface.smoothScroll(bool(scrollSettings));
+}
+
+void FaceView::invalidate(lv_area_t local) {
+    lv_area_t area;
+    lv_obj_get_coords(widget, &area);
+    lv_area_move(&local, area.x1, area.y1);
+    lv_obj_invalidate_area(widget, &local);
 }
 
 void FaceView::redraw() {
-    if (current.overlay)
-        current.overlay->invalidate(widget);
+    if (overlay)
+        overlay->invalidate(widget);
     else
         lv_obj_invalidate(widget);
 }
 
+void FaceView::cancelTouch() {
+    if (sample)
+        sample(LV_EVENT_PRESS_LOST, 0, 0);
+    else
+        pointer(LV_EVENT_PRESS_LOST, 0, 0);
+    contact = false;
+}
+
+void FaceView::deliver(const PkMotion& motion) {
+    if (motion.key)
+        onPress(Key(motion.key));
+    if (motion.pixels && scrollSettings)
+        scrollSettings(motion.pixels);
+    for (int i = 0; i < std::abs(motion.rows); ++i)
+        onPress(motion.rows > 0 ? Key::scrollUp : Key::scrollDown);
+}
+
 void FaceView::pointer(lv_event_code_t code, int x, int y) {
-    if (current.overlay) {
-        current.overlay->pointer(code, x, y);
+    if (overlay) {
+        overlay->pointer(code, x, y);
         redraw();
-        return;
-    }
-    const Key key = page.taps.at(x, y);
-    if (code == LV_EVENT_PRESSED) {
-        listContact = page.taps.layout == ui::TapMap::Layout::list && ui::insideDial(x, y);
-        dragging = false;
-        startX = x;
-        dragRemainder = 0;
-        anchorY = y;
-        // Wake immediately and consume the contact on the dark screen.
-        pending = key == Key::wake ? Key::none : key;
-        if (key == Key::wake)
-            onPress(key);
-        return;
-    }
-    // Decide taps on release, even on a page that ignores drags. A swipe
-    // can start and end inside the same large target, such as Play/Pause.
-    const int dy = y - anchorY;
-    if (std::abs(x - startX) > 10 || std::abs(dy) > 10)
-        pending = Key::none;
-    const bool scroll = listContact;
-    if (code == LV_EVENT_RELEASED) {
-        listContact = false;
-        const auto pressed = std::exchange(pending, Key::none);
-        if (pressed != Key::none && pressed == key) {
-            onPress(key);
-            return;
-        }
-    }
-    if (!scroll)
-        return;
-    if (scrollSettings && current.smoothList() && current.restore != Restore::confirm) {
-        if (std::abs(dy) > 10)
-            dragging = true;
-        if (dragging) {
-            anchorY = y;
-            // Keep the fractional part when the page uses shorter or taller rows.
-            const int height = page.taps.list.height;
-            const int delta = dragRemainder - dy * ListWindow::rowHeight;
-            dragRemainder = delta % height;
-            if (delta / height)
-                scrollSettings(delta / height);
-        }
-        return;
-    }
-    const int step = page.taps.list.height * 2 / 3;
-    // Fast drags can cross several rows between reports. Keep the fractional
-    // distance for the next move, including when the finger reverses.
-    const int rows = dy / step;
-    if (rows) {
-        anchorY += rows * step;
-        for (int i = 0; i < std::abs(rows); ++i)
-            onPress(rows > 0 ? Key::scrollUp : Key::scrollDown);
+    } else if (standalone) {
+        auto& surface = standalone->surface;
+        surface.record(code, x, y);
+        const auto edge = surface.take();
+        deliver(surface.event(edge.kind, edge.x, edge.y));
     }
 }
 
 bool FaceView::gesture(int x, int y, int endX, int endY) {
-    if (contact || !ui::insideDial(x, y))
+    if (contact || !standalone || !ui::insideDial(x, y))
         return false;
-    if (current.overlay) {
+    if (overlay) {
         pointer(LV_EVENT_PRESSED, x, y);
         pointer(LV_EVENT_RELEASED, endX, endY);
         return true;
     }
-    const bool drag = std::abs(x - endX) > 10 || std::abs(y - endY) > 10;
-    if (drag && page.taps.layout != ui::TapMap::Layout::list)
+    if (x < -8192 || x > 8192 || y < -8192 || y > 8192 || endX < -8192 || endX > 8192 || endY < -8192 ||
+        endY > 8192)
         return false;
-    if (!drag) {
-        const auto key = page.taps.at(x, y);
-        if (key == Key::none || page.taps.at(endX, endY) != key)
-            return false;
-        switch (key) {
-        case Key::confirmDefaults:
-        case Key::saveDisplay:
-        case Key::connectRemote:
-        case Key::useRemote:
-        case Key::armStep:
-            return false;
-        case Key::row1:
-        case Key::row2:
-        case Key::row3:
-        case Key::row4:
-        case Key::row5: {
-            const auto* row = current.visibleRow(int(key) - int(Key::row1));
-            if (!row || row->localOnly)
-                return false;
-            break;
-        }
-        default:
-            break;
-        }
-    }
-    pointer(LV_EVENT_PRESSED, x, y);
-    pointer(LV_EVENT_RELEASED, endX, endY);
-    return true;
+    const auto motion = standalone->surface.event(PK_EDGE_BROWSER, x, y, endX, endY);
+    deliver(motion);
+    return motion.accepted != 0;
 }
 
 void FaceView::handle(lv_event_t* event) {
@@ -212,24 +116,38 @@ void FaceView::handle(lv_event_t* event) {
     case LV_EVENT_PRESSING:
     case LV_EVENT_RELEASED: {
         // The release callback is still part of this physical touch.
-        view.changed = true;
-        view.contact = true;
         lv_point_t point;
         lv_indev_get_point(lv_event_get_indev(event), &point);
-        view.pointer(lv_event_get_code(event), point.x - area.x1, point.y - area.y1);
+        // LVGL repeats PRESSING even while the finger is stationary.
+        // A threshold, direction change, release or lost edge must pass.
+        if (lv_event_get_code(event) == LV_EVENT_PRESSING && view.contact && point.x == view.lastContact.x &&
+            point.y == view.lastContact.y)
+            break;
+        view.lastContact = point;
+        view.changed = true;
+        view.contact = true;
+        if (view.sample)
+            view.sample(lv_event_get_code(event), point.x - area.x1, point.y - area.y1);
+        else
+            view.pointer(lv_event_get_code(event), point.x - area.x1, point.y - area.y1);
         view.contact = lv_event_get_code(event) != LV_EVENT_RELEASED;
+        if (view.notify)
+            view.notify(lv_event_get_code(event));
         break;
     }
     case LV_EVENT_PRESS_LOST:
         view.changed = true;
         view.cancelTouch();
+        if (view.notify)
+            view.notify(LV_EVENT_PRESS_LOST);
         break;
     case LV_EVENT_DRAW_MAIN: {
-        const Paint p{lv_event_get_layer(event), area.x1 + ui::radius, area.y1 + ui::radius,
-                      view.current.settings.theme};
-        p.circle(0, 0, ui::radius, 0x000000);
-        if (view.page.draw)
-            view.page.draw(p, view.current, view.page.taps);
+        if (view.recorded) {
+            view.recorded(lv_event_get_layer(event), area.x1, area.y1);
+            break;
+        }
+        if (view.standalone)
+            view.standalone->presenter.draw(lv_event_get_layer(event), area.x1, area.y1);
         break;
     }
     default:

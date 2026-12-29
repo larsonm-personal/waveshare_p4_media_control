@@ -15,7 +15,7 @@ class Television final : public Driver {
         Response result;
         Client candidate;
         const auto host = data.at("host").get<std::string>();
-        const auto status = candidate.connect({host, {}, true}, "", cancelled);
+        const auto status = candidate.connect({host, {}, true}, "", "Media Puck", cancelled);
         if (status != Registration::connected || cancelled()) {
             result.error = status == Registration::rejected ? "Pairing was declined."
                                                             : "TV unavailable or pairing expired.";
@@ -76,7 +76,7 @@ public:
             return reply;
         // Only observation reconnects. Never replay a button after a disconnect.
         if (job.op == Op::poll && !tv.connected()) {
-            const auto status = tv.connect(peer, key, cancelled);
+            const auto status = tv.connect(peer, key, "Media Puck", cancelled);
             if (status != Registration::connected) {
                 pause = status == Registration::rejected ? 0 : 5000;
                 sample = {};
@@ -98,7 +98,8 @@ public:
         const bool ready = tv.poll();
         pause = ready ? 30 : 3000;
         const auto now = nowMs();
-        if (!ready || now >= nextSample || job.op != Op::poll) {
+        if (!ready || now >= nextSample || job.op != Op::poll || sample.source != tv.routeRevision()) {
+            sample.source = tv.routeRevision();
             sample.value = tv.observation();
             sample.inputs = tv.ports();
             sample.keys = tv.keys();

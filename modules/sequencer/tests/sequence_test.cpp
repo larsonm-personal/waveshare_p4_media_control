@@ -1,6 +1,9 @@
 #include "sequence.h"
 #include <iostream>
 #include <stdexcept>
+#ifdef SEQUENCE_TEST_ADAPTER
+#include SEQUENCE_TEST_ADAPTER
+#endif
 
 namespace {
 using namespace av;

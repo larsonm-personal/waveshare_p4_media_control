@@ -169,10 +169,12 @@ std::optional<Reading> EspReader::read() {
 }
 
 SendResult EspReceiver::sendIfUnchanged(const Command& command, const Zone& expected,
-                                        std::chrono::steady_clock::time_point deadline) {
+                                        std::chrono::steady_clock::time_point deadline,
+                                        const std::function<bool()>& cancelled,
+                                        const Signal* expectedSignal) {
     using Clock = std::chrono::steady_clock;
     const auto path = commandPath(command);
-    if (!path || Clock::now() >= deadline)
+    if (!path || Clock::now() >= deadline || (cancelled && cancelled()))
         return SendResult::skipped;
 
     reset(); // Force model identification even if a previous read succeeded.
@@ -188,10 +190,12 @@ SendResult EspReceiver::sendIfUnchanged(const Command& command, const Zone& expe
         return SendResult::skipped;
     if (needsSignal(command)) {
         const auto live = readDetails(*current);
-        if (!live || !sameControlState(expected, live->zone) || !matches(*live, command).has_value())
+        if (!live || !sameControlState(expected, live->zone) || !matches(*live, command).has_value() ||
+            (expectedSignal && (!live->signal || expectedSignal->codec != live->signal->codec)))
             return SendResult::skipped;
     }
-    if (Clock::now() >= deadline)
+    // Cancellation and the deadline are checked again after the blocking preflight.
+    if (Clock::now() >= deadline || (cancelled && cancelled()))
         return SendResult::skipped;
 
     if (request({path->c_str(), nullptr}))

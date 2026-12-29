@@ -2,7 +2,9 @@
 #include <scene_properties.h>
 #include "config_store.h"
 #include <switch_config.h>
+#include <local_document.h>
 #include <wheel_files.h>
+#include <puck_documents.hpp>
 #include <home_actions.h>
 #include <fstream>
 #include <iomanip>
@@ -14,12 +16,34 @@ namespace {
 // Read the public build inputs directly. Neither path merges in local settings.
 Json readDefaults(const std::filesystem::path& folder) {
     Json parts;
+    puck::abi::Documents reader;
     for (const auto& pair : wheel_files::pairs) {
         const auto name = pair.source();
-        std::ifstream input(folder / name);
+        std::ifstream input(folder / name, std::ios::binary | std::ios::ate);
         if (!input)
             throw std::runtime_error("Cannot open factory " + name);
-        pair.add(parts, switch_plan::readDocument(input));
+        const auto length = input.tellg();
+        if (length < 0 || length > std::streamoff(wheel_files::maxFile))
+            throw std::runtime_error("Settings file too large: " + name);
+        input.seekg(0);
+        // A local compiler input can include connection overlays and learned
+        // signals. Remove private connections before a public room check.
+        // The Home reader validates captured IR in its native owner.
+        if (name == "room.json" || name == "pages/home.json") {
+            auto item = local_document::read(input);
+            if (name == "room.json") {
+                item.erase("home_assistant");
+                item.erase("denon");
+                reader.check(item.dump(), PK_SECTION_ROOM, false);
+            }
+            pair.add(parts, std::move(item));
+        } else {
+            std::string text(static_cast<size_t>(length), '\0');
+            if (!input.read(text.data(), std::streamsize(length)))
+                throw std::runtime_error("Cannot read factory " + name);
+            pair.add(parts, reader.load(text, false,
+                                        name == "display.json" ? PK_SECTION_DISPLAY : PK_SECTION_VALUE));
+        }
     }
     auto doc = std::move(parts.at("room"));
     parts.erase("room");

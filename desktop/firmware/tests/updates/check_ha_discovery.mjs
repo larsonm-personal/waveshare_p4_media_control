@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
     chip,
     board,
+    wait,
     tap,
     restart,
     origin,
@@ -94,6 +95,11 @@ try {
     console.log("Losing Wi-Fi during a saved-link check closed Webmin and discarded the result.");
     restart();
     see(/OTA state menu/);
+    // The state callback precedes draw(). Inject one tap only after the
+    // restarted panel has actually shown UI pixels.
+    see(/OTA theme [^\r\n]+\r?\n/);
+    for (let i = 0; i < 100 && !board.ready; ++i) wait(10);
+    assert.ok(board.ready, "The setup menu did not appear");
     tap(233, 307);
     see(/OTA state armed 2 USB drive/);
     const file = JSON.parse(see(/^OTA doc home_assistant\.jsonc rw (.+)$/m)[1]);

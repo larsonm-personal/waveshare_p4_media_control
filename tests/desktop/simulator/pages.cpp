@@ -294,8 +294,8 @@ void dialNavigation(Display& display, const Config& cfg) {
     idle.turn(-1, 2);
     CHECK(idle.snapshot(2).face.list.position() == 20 && idle.snapshot(2).status == "Room off");
     idle.press(Key::home, 3);
-    const auto idleMap = ui::pageFor(idle.snapshot(3).face).taps;
-    CHECK(idleMap.center == Key::none && idleMap.bottom == Key::scenes);
+    const auto idleMap = ui::PageProbe(idle.snapshot(3).face);
+    CHECK(idleMap.at(233, 233) == Key::none && idleMap.at(233, 410) == Key::scenes);
 }
 
 void sceneTiles(Display& display) {
@@ -443,7 +443,7 @@ void confirmedDisplay(Display& display, Config cfg) {
     CHECK(pending.face.detail == "Attempt 1 of 3" && pending.face.notice == "Waiting for Denon input");
     CHECK(pending.face.time.empty() && pending.face.progress == -1 && !pending.face.playing);
     CHECK(pending.rows[2].value == "Waiting" && pending.note.find("Chapter") == std::string::npos);
-    const auto pendingTaps = ui::pageFor(pending.face).taps;
+    const auto pendingTaps = ui::PageProbe(pending.face);
     CHECK(pendingTaps.at(233, 55) == Key::mute && pendingTaps.at(233, 233) == Key::none);
     CHECK(pendingTaps.at(233, 410) == Key::scenes && pendingTaps.at(410, 233) == Key::none);
     capture(display, pending, "source-pending");
@@ -469,15 +469,14 @@ void confirmedDisplay(Display& display, Config cfg) {
     room.update(2150);
     const auto ready = room.snapshot(2150);
     CHECK(ready.face.controls.playback && ready.face.playing && ready.face.time == "-43:00");
-    CHECK(ready.face.notice == "Setting Compression" &&
-          ui::pageFor(ready.face).taps.at(233, 233) == Key::play);
+    CHECK(ready.face.notice == "Setting Compression" && ui::PageProbe(ready.face).at(233, 233) == Key::play);
     room.update(2275);
     room.update(2400);
     const auto stale = room.snapshot(7400);
     CHECK(stale.face.volume == "--" && stale.face.time.empty() && stale.face.detail.empty());
     CHECK(stale.face.warning && stale.face.notice == "Reading expired");
     CHECK(!stale.face.controls.playback && !stale.face.controls.volume);
-    const auto staleTaps = ui::pageFor(stale.face).taps;
+    const auto staleTaps = ui::PageProbe(stale.face);
     CHECK(staleTaps.at(233, 410) == Key::scenes && staleTaps.at(233, 55) == Key::none);
     capture(display, stale, "source-stale");
     CHECK(display.tap(710, 420).tool == Tool::none && display.tap(cx, cy - 178).key == Key::none);
@@ -485,7 +484,7 @@ void confirmedDisplay(Display& display, Config cfg) {
     room.applyTest(MockEquipment::PlugTest::offline, 7501);
     const auto partial = room.snapshot(7501);
     CHECK(partial.face.notice == "Plug B unavailable" && partial.face.warning);
-    CHECK(partial.face.controls.volume && ui::pageFor(partial.face).taps.at(233, 233) == Key::play);
+    CHECK(partial.face.controls.volume && ui::PageProbe(partial.face).at(233, 233) == Key::play);
     CHECK(partial.status == "Playing" && partial.face.source == "Roku");
     CHECK(partial.face.time == "-42:55");
     capture(display, partial, "plug-missing");

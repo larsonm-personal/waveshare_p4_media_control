@@ -99,6 +99,10 @@ with TemporaryDirectory() as work:
     typo = deepcopy(example)
     typo["receiver_gaurd"] = typo.pop("receiver_guard")
     preview(typo, error="Unknown field")
+    preview({**example, "private-mistake": {"value": "private-value" * 2000}}, error="Unknown field")
+    # The private overlay must never consume the public Rust input budget.
+    private["home_assistant"]["token"] = "private-token" * 3000
+    assert preview(private) == output
     invalid(["switches", "sub_a", "feedback"], "accepted", "feedback")
     invalid(["switches", "lamp", "entity_id"], "switch.example", "Unknown field")
     invalid(["subscenes", "audio_on", "set"], {}, "empty set")

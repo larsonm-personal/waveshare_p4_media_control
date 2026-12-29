@@ -1,8 +1,8 @@
 """Build-time checks for the self-contained P4 using loopback equipment only."""
 
+import argparse
 import os
 import subprocess
-import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -39,29 +39,60 @@ def fixture(folder, name, key):
     return public, private
 
 
-def check(emulator, firmware):
+def check(emulator, firmware, *, timing=False, combined=False, dial=False):
     def run(name, *args):
         print(f"Checking {name}...", flush=True)
         script = ROOT / "tests" / "standalone" / f"check_{name}.mjs"
-        subprocess.run(["node", script, emulator, firmware, *args], check=True, timeout=240, cwd=ROOT)
+        command = ["node", script, emulator, firmware, *args]
+        if dial:
+            command.append("--dial")
+        if timing:
+            command.append("--timing")
+        subprocess.run(command, check=True, timeout=480 if timing or combined else 240, cwd=ROOT)
 
     with TemporaryDirectory() as scratch:
         folder = Path(scratch)
+        tv = fixture(folder, "tv", ec.generate_private_key(ec.SECP256R1()))
+        shield = fixture(folder, "android-tv", rsa.generate_private_key(65537, 2048))
+        if combined:
+            run("shield", *shield, "--combined", *tv)
+            return
+        if timing:
+            for name in ("level", "discovery", "assistant"):
+                run(name)
+            run("room", *tv)
+            run("scenes", *tv)
+            run("shield", *shield)
+            return
         run("usb")
         run("access")
         run("panel")
+        run("view")
         run("editor")
+        run("export")
         run("remotes")
+        run("activation")
         run("receiver")
+        run("compression")
+        run("level")
         run("discovery")
-        tv = fixture(folder, "tv", ec.generate_private_key(ec.SECP256R1()))
         run("room", *tv)
+        run("ownership", *tv)
         run("scenes", *tv)
         run("assistant")
-        run("shield", *fixture(folder, "android-tv", rsa.generate_private_key(65537, 2048)))
+        run("shield", *shield)
         if os.name == "nt":
             run("host")
 
 
 if __name__ == "__main__":
-    check(*sys.argv[1:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("emulator")
+    parser.add_argument("firmware")
+    parser.add_argument("--timing", action="store_true", help="Measure peer paths on a PUCK_TIMING image")
+    parser.add_argument("--combined", action="store_true", help="Stress all four peers with two viewers")
+    parser.add_argument("--dial", action="store_true", help="Use the lighter viewer in the combined workload")
+    options = parser.parse_args()
+    if options.dial and not options.combined:
+        parser.error("--dial requires --combined")
+    check(**vars(options))

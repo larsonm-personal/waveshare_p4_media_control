@@ -1,7 +1,8 @@
 #include "wheel_files.h"
 #include <scene_config.h>
 #include <page_config.h>
-#include <ui/touch.h>
+#include <puck_documents.hpp>
+#include <tests/tap_reference.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <stdexcept>
@@ -37,6 +38,204 @@ void rejectPages(const Files& files, const std::string& value, const std::string
     throw std::runtime_error("Accepted invalid page edit");
 }
 
+void assetPolicy() {
+    puck::abi::Documents reader;
+    std::string pack(24, 0);
+    pack.replace(4, 4, "RMT2");
+    pack.append("TV-PACK");
+    auto word = [&](size_t at, uint32_t n) {
+        for (unsigned i = 0; i < 4; ++i)
+            pack[at + i] = char(n >> (8 * i));
+    };
+    word(0, uint32_t(pack.size() - 4));
+    word(12, 7);
+    Json selected = {{"tv", {{"profile", "tv-1"}, {"revision", 2}}}};
+    const std::string digest(64, 'b');
+    Json facts = {{"device", "tv"},   {"id", "tv-1"},     {"revision", 2},     {"width", 300},
+                  {"height", 600},    {"buttons", 17},    {"map_bytes", 1024}, {"svg_bytes", 3500},
+                  {"digest", digest}, {"drawing", digest}};
+    int calls{};
+    auto inspect = [&](std::string_view record) {
+        require(record == "TV-PACK");
+        ++calls;
+        return facts;
+    };
+    auto plan = reader.assets(pack, selected, 11, 11, inspect);
+    require(plan.roles == 2 && plan.generation == 12 && plan.bytes == pack.size() && calls == 1);
+    auto bad = [&](uint64_t expected = 11) {
+        try {
+            reader.assets(pack, selected, 11, expected, inspect);
+        } catch (const std::invalid_argument&) {
+            return;
+        }
+        throw std::runtime_error("Accepted invalid remote pack");
+    };
+    bad(10);
+    word(12, 8);
+    bad();
+    word(12, 6);
+    bad();
+    word(12, 0xFFFFFFFFu);
+    bad();
+    word(12, 7);
+    pack[4] = '?';
+    bad();
+    pack[4] = 'R';
+    word(0, 3);
+    bad();
+    require(calls == 1);
+    word(0, uint32_t(pack.size() - 4));
+    word(12, 0);
+    word(8, 7);
+    bad(); // Right bytes, wrong physical slot.
+    word(8, 0);
+    word(12, 7);
+    const auto original = facts;
+    const auto invalid = Json::object({{"device", "receiver"},
+                                       {"id", "other"},
+                                       {"revision", 3},
+                                       {"width", 0},
+                                       {"height", 8193},
+                                       {"buttons", 0},
+                                       {"map_bytes", 65537},
+                                       {"svg_bytes", 131073},
+                                       {"drawing", std::string(64, 'c')}});
+    for (const auto& [field, value] : invalid.items()) {
+        facts[field] = value;
+        bad();
+        facts = original;
+    }
+    selected = Json::object();
+    bad();
+    pack.resize(24);
+    word(0, 20);
+    word(12, 0);
+    require(reader.assets(pack, selected, 12, 12, inspect).roles == 0);
+}
+
+void documentPolicy(const Json& defaults) {
+    static_assert(std::size(pairs) == 23 && PK_LIMIT_DOCUMENT_FILE == maxFile &&
+                  PK_LIMIT_DOCUMENT_RECORD == maxRecord);
+    puck::abi::Documents reader;
+    auto files = render(defaults);
+    for (const bool templates : {true, false}) {
+        Json sections;
+        auto rendered = render(defaults, templates);
+        for (size_t i = 0; i < rendered.size(); ++i) {
+            auto part = reader.load(rendered[i]);
+            require(reader.render(i, part, templates) == rendered[i]);
+            pairs[i].add(sections, std::move(part));
+        }
+        require(sections == split(defaults));
+    }
+    auto expanded = Json::array();
+    for (int i = 0; i < 1600; ++i)
+        expanded.push_back(i % 10);
+    auto compact = reader.render(3, expanded, false);
+    require(compact.size() <= maxFile && reader.load(compact) == expanded);
+    for (size_t i : {0u, 3u}) {
+        try {
+            reader.render(i, i ? Json(std::string(maxFile, 'x')) : expanded, false);
+            require(false);
+        } catch (const std::length_error&) {
+        }
+    }
+    reader.check(R"([{"key":"SPAce","mods":["shift","Alt"],"bind":"play"}])", PK_SECTION_SHORTCUTS);
+    const auto wheel = defaults.dump();
+    require(reader.load(wheel, false, PK_SECTION_WHEEL) == defaults);
+    auto padded = [](std::string s, size_t bytes) {
+        require(s.size() <= bytes);
+        return s.append(bytes - s.size(), ' ');
+    };
+    reader.check(padded(wheel, maxRecord), PK_SECTION_WHEEL);
+    const uint64_t base = UINT64_C(0x123456789);
+    const auto originalSections = split(defaults);
+    for (const auto& [name, part] : originalSections.items()) {
+        auto edit = padded(part.dump(), name == "pages" ? maxRecord : maxFile);
+        require(reader.replace(defaults, name, edit, base, base) == defaults);
+        require(reader.result().base == base && !reader.result().changes);
+        try {
+            reader.replace(defaults, name, edit + " ", base, base);
+            require(false);
+        } catch (const std::length_error&) {
+        }
+        try {
+            reader.replace(defaults, name, "[", base, base + 1);
+            require(false);
+        } catch (const std::invalid_argument&) {
+            require(reader.result().diagnostic == PK_DIAGNOSTIC_STALE && !reader.result().records &&
+                    !reader.result().changes);
+        }
+    }
+    auto changed = defaults;
+    changed["volume_ceiling_db"] = -34.5;
+    changed["display"]["show_video"] = !changed.at("display").at("show_video").get<bool>();
+    require(reader.changes(defaults, changed, base, base) == "display, room");
+    require(reader.result().changes == (PK_DOCUMENT_CHANGE_DISPLAY | PK_DOCUMENT_CHANGE_ROOM));
+    try {
+        reader.changes(defaults, changed, base, base + 1);
+        require(false);
+    } catch (const std::invalid_argument&) {
+        require(reader.result().diagnostic == PK_DIAGNOSTIC_STALE);
+    }
+    reader.check(padded(files[0], maxFile), PK_SECTION_DISPLAY);
+    for (auto section : {PK_SECTION_DISPLAY, PK_SECTION_WHEEL}) {
+        try {
+            if (section == PK_SECTION_WHEEL)
+                reader.check(padded(wheel, maxRecord + 1), section);
+            else
+                reader.check(padded(files[0], maxFile + 1), section);
+            require(false);
+        } catch (const std::length_error&) {
+        }
+    }
+    reader.check(R"({"elapsed_time":true})", PK_SECTION_OPTIONS);
+    auto compare = [&](const char* path, Json value, bool accepted = false) {
+        auto parts = split(defaults);
+        parts[Json::json_pointer(path)] = std::move(value);
+        bool display = std::string_view(path).substr(0, 8) == "/display";
+        const auto* key = display ? "display" : "room";
+        auto input = parts.at(key).dump();
+        auto error = [](auto read) {
+            try {
+                read();
+            } catch (const std::exception& e) {
+                return std::string(e.what());
+            }
+            return std::string{};
+        };
+        auto native = error([&] { withSection(defaults, key, input); });
+        auto candidate = error([&] { reader.check(input, display ? PK_SECTION_DISPLAY : PK_SECTION_ROOM); });
+        if (native.empty() != accepted || candidate != native)
+            throw std::runtime_error(std::string(path) + " mismatched diagnostics [" + native + "] [" +
+                                     candidate + "]");
+    };
+    compare("/display/show_video", 1);
+    compare("/display/remote_min_button_px", 466, true);
+    compare("/display/remote_min_button_px", 467);
+    compare("/display/dark_after_seconds", 0);
+    compare("/display/deep_sleep_after_minutes", 1441);
+    compare("/display/dark_after_seconds", 3600, true);
+    compare("/display/theme/fonts/readout", 48.0);
+    compare("/display/theme/fonts/scene", 26);
+    compare("/display/theme/colors/button", "#a0F310", true);
+    compare("/display/theme/colors/text", "#333");
+    compare("/display/theme/colors/other", "#123456");
+    compare("/display/theme/button_radius", 28);
+    compare("/display/theme/progress_height", 1);
+    compare("/display/unknown", false);
+    compare("/room/wifi", Json::object());
+    compare("/room/scene_worker/timeout_ms", 124);
+    compare("/room/scene_worker/max_attempts", 20, true);
+    compare("/room/scene_worker/max_attempts", 21);
+    compare("/room/volume_ceiling_db", -79.5, true);
+    compare("/room/volume_ceiling_db", -80);
+    compare("/room/volume_ceiling_db", -40.25);
+    compare("/room/volume_ceiling_db", "-40");
+    compare("/room/demo/volume/max_db", -80);
+    compare("/room/demo/volume/min_db", -42.25);
+    compare("/room/demo/volume/max_db", -1.5, true);
+}
 void handsetPicker(Json wheel) {
     const auto files = render(wheel);
     auto& pages = wheel["pages"];
@@ -605,9 +804,9 @@ void shortcuts(Json wheel) {
     require(saved == wheel && read(render(saved)) == saved);
     const auto model = dial(saved);
     require(model.shortcuts.size() == 3);
-    const auto pad = page_config::findShortcut(model.shortcuts, {0x59, true, false});
-    require(pad != model.shortcuts.end() && std::get<puck::Key>(pad->bind) == model.pages.home.center);
-    require(page_config::findShortcut(model.shortcuts, {0x59, true, true}) == model.shortcuts.end());
+    const auto& pad = model.shortcuts.at(1);
+    require(pad.trigger == page_config::Trigger{0x59, true, false} &&
+            std::get<puck::Key>(pad.bind) == model.pages.home.center);
     auto invalid = [&](const char* field, const Json& value, const std::string& path) {
         auto candidate = pages;
         candidate["shortcuts"][0][field] = value;
@@ -740,6 +939,8 @@ void equipmentButtons(const Json& defaults, const Json& choices) {
 
 int main() try {
     const auto& defaults = sim::factorySettings();
+    documentPolicy(defaults);
+    assetPolicy();
     const auto choices = page_config::choices();
     equipmentButtons(defaults, choices);
     fixedPages(defaults);
@@ -802,6 +1003,19 @@ int main() try {
     require(!model.pages.followPlayer);
     require(model.pages.home.center == puck::Key::pauseOnly && model.settings.theme.accent == 0xff7799);
     require(changes(defaults, saved) == "display, pages, scenes, room");
+    const wheel_files::Edit proposal(defaults, input);
+    require(proposal.value() == saved && proposal.reload());
+    require(proposal.matches(defaults) && !proposal.matches(saved));
+    const auto original = render(defaults), expected = render(saved);
+    for (size_t i = 0; i < expected.size(); ++i) {
+        const auto changed = proposal.files().find(pairs[i].live);
+        if (original[i] == expected[i])
+            require(changed == proposal.files().end());
+        else
+            require(changed != proposal.files().end() && changed->second == expected[i]);
+    }
+    const wheel_files::Edit same(saved, input);
+    require(!same.reload() && same.files().empty());
     require(changes(saved, read(render(saved))).empty());
     files[home] = templates[home];
     auto partial = read(files);

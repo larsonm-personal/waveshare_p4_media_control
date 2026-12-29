@@ -60,7 +60,6 @@ struct ListWindow {
     int limit() const { return last() * rowHeight; }
     void scrollPixels(int pixels);
     void scroll(int rows);
-    void turnSettings(int detents) { scrollPixels(-detents * (rowHeight / 3)); }
 };
 
 struct MenuRow {
@@ -120,8 +119,6 @@ struct Face {
 
     Screen screen = Screen::awake;
     View view = View::home;
-    std::vector<View> history; // Only local page links, never a modal or an equipment action.
-    void openPage(View next);
     RemoteState remote = RemoteState::unpaired;
     Key highlight = Key::none;
     Scene active = Scene::off; // Confirmed playback profile.
@@ -132,9 +129,6 @@ struct Face {
     // Present on scene-aware layouts. An empty ID means the ordinary Home bindings.
     std::optional<std::string> homeScene;
     Settings settings;
-    struct TimerStarts {
-        Millis screen = 0, sleep = 0;
-    } timerStarts;
     std::optional<NetworkInfo> network;
     DisplaySave displaySave = DisplaySave::hidden;
     Restore restore = Restore::hidden;
@@ -193,19 +187,7 @@ struct Face {
         pages.home.ring[slot] = irKeys[slot];
     }
     std::array<SceneTile, 4> sceneTiles{};
-    Key homeAction(Key key) const;
-    Key sceneAction(Key key) const {
-        if (key < Key::scene1 || key > Key::scene4)
-            return Key::none;
-        return sceneTiles[sceneSlot(key)].label.empty() ? Key::none : key;
-    }
     bool muted = false, playing = false, playbackKnown = false;
-    // A toggle can name the next action only with playback feedback.
-    Key playbackLabel(Key action) const {
-        if (action != Key::play || !playbackKnown)
-            return action;
-        return playing ? Key::pauseOnly : Key::playOnly;
-    }
     std::string notice;
     bool warning = false;
     std::string source, volume = "--", units, audio, video, detail, time;
@@ -217,8 +199,6 @@ struct Face {
     void showDb(double db, double maximum = 18, double minimum = -80);
     void showPlayback(const Playback& sample, Millis now);
     void refreshPlaybackTime();
-    // Local navigation and display preferences, available even on a read-only dial.
-    bool displayKey(Key key);
 };
 
 } // namespace puck

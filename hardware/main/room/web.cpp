@@ -1,6 +1,10 @@
 #include "web.h"
+#include "timing.h"
 #include <peer.h>
 #include <esp_random.h>
+#include <esp_task.h>
+#include <freertos/task.h>
+#include <optional>
 #include <esp_timer.h>
 #include <lwip/sockets.h>
 #include <algorithm>
@@ -137,6 +141,10 @@ void Web::stop() {
     sessions.clear();
 }
 esp_err_t Web::handle(httpd_req_t* req) {
+    // Small conditional replies and input receipts should not wait
+    // for an ACK of a previous TLS record.
+    const int yes = 1;
+    (void)setsockopt(httpd_req_to_sockfd(req), IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
     httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
     httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
     httpd_resp_set_hdr(req, "Cross-Origin-Resource-Policy", "same-origin");
@@ -176,11 +184,18 @@ void Web::verify(const Json& doc, uint64_t now) {
 }
 
 esp_err_t Web::api(httpd_req_t* req, const std::string& action) {
-    const auto now = uint64_t(esp_timer_get_time() / 1000);
     const bool post = req->method == HTTP_POST;
     const auto data = post ? receive(req) : Json::object();
+    // A slow upload can cross the login or grant deadline.
+    const auto now = uint64_t(esp_timer_get_time() / 1000);
     auto session = readCookie(req);
-    std::erase_if(sessions, [now](const auto& s) { return s.expiry <= now; });
+    for (auto it = sessions.begin(); it != sessions.end();) {
+        if (it->expiry <= now) {
+            dispatch(it->id, "logout", {}, true);
+            it = sessions.erase(it);
+        } else
+            ++it;
+    }
     auto pos = std::find_if(sessions.begin(), sessions.end(), [&](const auto& s) { return session == s.id; });
     if (!post && action == "ready")
         return json(req, {{"build", dashboardVersion}});
@@ -192,7 +207,8 @@ esp_err_t Web::api(httpd_req_t* req, const std::string& action) {
             sessions.erase(old);
         }
         const auto id = token();
-        sessions.push_back({id, now + sessionMs});
+        sessions.push_back(
+            {id, now + sessionMs, std::to_string(esp_random()) + "-" + std::to_string(esp_random())});
         const auto value = "puck_session=" + id + "; Path=/; HttpOnly; Secure; SameSite=Strict";
         httpd_resp_set_hdr(req, "Set-Cookie", value.c_str());
         return json(req, Json::object());
@@ -209,6 +225,44 @@ esp_err_t Web::api(httpd_req_t* req, const std::string& action) {
     pos->expiry = now + sessionMs;
     if (post && action == "allow-pairing" && data.at("allow").get<bool>())
         verify(data, now);
+    if (!post && (action == "dial" || action == "state")) {
+        // Scope validators to one authenticated login. The cookie and any
+        // setup authority stay private. Never let a stale client bypass
+        // authorization, maintenance mode or the automatic setup timeout.
+        const std::string prefix = "\"" + pos->scope + "-";
+        const auto tag = header(req, "If-None-Match");
+        const bool scoped = action == "dial" && tag.starts_with(prefix) && tag.size() > prefix.size() + 1 &&
+                            tag.back() == '"';
+        const auto seen = scoped ? tag.substr(prefix.size(), tag.size() - prefix.size() - 1) : std::string{};
+        const auto result = dispatch(session, action, seen, false);
+#ifdef PUCK_TIMING
+        if (action == "state" && header(req, "X-Puck-Timing") == "drain") {
+            timing::nextArt(header(req, "X-Puck-Artwork"));
+            timing::drain();
+        }
+#endif
+        if (result.is_null()) {
+            httpd_resp_set_hdr(req, "ETag", tag.c_str());
+            httpd_resp_set_status(req, "304 Not Modified");
+            return httpd_resp_send(req, nullptr, 0);
+        }
+        const auto current = prefix + std::to_string(result.at("dial").at("serial").get<uint64_t>()) + "\"";
+        // Equipment reports can change independently of the dial. Do
+        // not give that larger response the dial's entity tag.
+        httpd_resp_set_hdr(req, action == "dial" ? "ETag" : "X-Puck-Dial-Tag", current.c_str());
+        return json(req, result);
+    }
+    // Let the controller and drawing worker run during both preview layout
+    // and the large JSON response. Restore the server priority on every exit,
+    // including a rejected draft. Pairing and input keep the normal priority.
+    struct PreviewPriority {
+        const UBaseType_t normal = uxTaskPriorityGet(nullptr);
+        PreviewPriority() { vTaskPrioritySet(nullptr, ESP_TASK_MAIN_PRIO); }
+        ~PreviewPriority() { vTaskPrioritySet(nullptr, normal); }
+    };
+    std::optional<PreviewPriority> preview;
+    if (post && action == "buttons" && data.value("action", "") == "preview")
+        preview.emplace();
     return json(req, dispatch(session, action, data, post));
 }
 } // namespace live_room

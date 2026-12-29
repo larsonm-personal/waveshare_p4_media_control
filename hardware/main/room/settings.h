@@ -2,6 +2,7 @@
 #include "private_store.h"
 #include "media.h"
 #include "storage/wheel_store.h"
+#include <cstdint>
 #include <optional>
 
 namespace live_room {
@@ -11,8 +12,14 @@ public:
     PrivateStore saved;
     Json wheel;
     std::string revision;
+    // Private monotone base for pending equipment changes, including wheel edits.
+    uint64_t generation = 1;
     std::string warning;
     bool open();
+    using Edit = wheel_files::Edit;
+    // Takes public copies only. The owner must recheck the base before saving.
+    static Edit validate(const Json& base, Json edited);
+    void install(Edit edit, const Files& replacements = {});
     void apply(Json edited, const Files& replacements = {});
     Json remoteMenu() const;
     bool editRemotes(const Json& form);

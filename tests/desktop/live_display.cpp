@@ -25,24 +25,54 @@ int main() {
         LV_EVENT_REFR_REQUEST, &requests);
 
     // The normal header and one key suffice to distinguish a remote from its picker.
-    live_room::Dial dial(lv_screen_active(), [](std::string_view) {
+    live_room::Dial dial(lv_screen_active(), [](std::string_view role) {
         live_room::Handset remote;
+        auto& p = remote.profile;
+        p.id = role == "tv" ? "lg-ai-mr26ga-us" : role == "shield" ? "shield-2019" : "denon-rc1262";
+        p.revision = 1;
+        p.device = role == "tv"       ? image_remote::Device::Tv
+                   : role == "shield" ? image_remote::Device::Shield
+                                      : image_remote::Device::Receiver;
         remote.profile.image = {"test.svg", 100, 180, {}};
-        remote.profile.buttons.push_back({"ok", "OK", {{35, 80}, {65, 80}, {65, 110}, {35, 110}}});
-        remote.draw = [](lv_layer_t*, int, int, float) {};
+        remote.profile.buttons.push_back(
+            {"ok", "OK", {{35, 80}, {65, 80}, {65, 110}, {35, 110}}, image_remote::Action::Key, "select"});
+        remote.open = [] { return [](lv_layer_t*, int, int, float) {}; };
         return remote;
     });
     std::vector<uint16_t> previousPixels(pixels.size());
     Json previousCommands;
     bool ok = true;
-    auto check = [&](const char* step, const Json& input, bool changed) {
+    {
+        live_room::SwitchFeedback feed;
+        puck::abi::Session session;
+        std::vector<switch_plan::Switch> roles{{"a", "First"}, {"b", "Second"}};
+        av::State seen;
+        auto sample = [&](uint64_t started) {
+            feed.accept(session, roles, {{2, started, started + 10, 0, PK_POWER_ON}}, 2, started + 10);
+            feed.bind(seen, roles);
+        };
+        sample(100);
+        sample(3100);
+        ok &= seen.outlet(0).at(5100) == av::Power::on;
+        std::swap(roles[0], roles[1]);
+        feed.bind(seen, roles);
+        ok &= seen.outlet(0).at(5100) == av::Power::unknown;
+        ok &= seen.outlet(1).at(5100) == av::Power::on;
+        ok &= seen.outlet(1).at(8100) == av::Power::unknown;
+        feed.accept(session, roles, {}, 0, 5200);
+        feed.bind(seen, roles);
+        ok &= seen.outlet(1).at(5200) == av::Power::unknown;
+        if (!ok)
+            std::cerr << "Fresh switch evidence was lost or renewed by presentation\n";
+    }
+    auto check = [&](const char* step, const Json& input, bool changed, bool cueOnly = false) {
         requests = flushes = 0;
         auto reply = dial.exchange(input);
         lv_refr_now(display);
         const bool pixelsChanged = pixels != previousPixels;
         const bool commandsChanged = reply.at("commands") != previousCommands;
         if (requests != int(changed) || flushes != int(changed) || pixelsChanged != changed ||
-            commandsChanged != changed) {
+            commandsChanged != (changed && !cueOnly)) {
             std::cerr << step << " expected " << int(changed) << " redraws, got " << requests
                       << " requests and " << flushes << " flushes, pixels changed " << pixelsChanged
                       << ", Webmin changed " << commandsChanged << '\n';
@@ -87,6 +117,21 @@ int main() {
         sample.state = state;
         lv_indev_read(touch);
     };
+    // Distinguish a real held press from a down/up batch. The cue must
+    // disappear even if a replacement uses exactly the same label.
+    // Freeze the frame before check() replaces previousPixels on every sample.
+    const std::vector<uint16_t> unpressed(pixels.begin(), pixels.end());
+    contact(233, 143, LV_INDEV_STATE_PRESSED);
+    check("show local contact", poll, true, true);
+    check("stationary hold", poll, false);
+    check("remove on rebinding", results("replacement"), true, true);
+    if (pixels != unpressed) {
+        std::cerr << "Rebinding left stale contact pixels\n";
+        ok = false;
+    }
+    contact(233, 143, LV_INDEV_STATE_RELEASED);
+    check("no action on replaced release", poll, false);
+
     contact(233, 143, LV_INDEV_STATE_PRESSED);
     check("same label, new target", results("new"), false);
     contact(233, 143, LV_INDEV_STATE_RELEASED);

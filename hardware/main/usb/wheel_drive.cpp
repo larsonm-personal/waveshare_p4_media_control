@@ -112,6 +112,10 @@ bool reviewWheel(Progress& status, wl_handle_t drive, Edit& edit, const device_s
                 if (const auto* error = preparePack(drive, edits.wheel->handsetBank(), saved, selected,
                                                     edits.sources, sources, edits.remotePack))
                     return status.fail(error);
+                edits.approval =
+                    edits.wheel->reviewKey(edits.proposal, edits.remotePack, trial::WheelStore::Review::usb);
+                if (edits.approval.empty())
+                    return status.fail("Settings changed");
             }
         } else {
             return true;

@@ -1,5 +1,6 @@
 #include "dial_actions.h"
 #include <ui/navigation.h>
+#include <puck_menu.inc>
 #include <algorithm>
 
 namespace sim {
@@ -9,6 +10,7 @@ void DialActions::configure(const Settings& settings, const PageBindings& pages,
                             Restore restore) const {
     worker.rokuIrReady = true; // The demo records Roku keys without transmitting IR.
     face = {};
+    abi::navigate(controller, face, PK_MENU_RESET);
     ir = {};
     face.settings = settings;
     face.pages = pages;
@@ -63,7 +65,7 @@ void DialActions::resetGoal(Millis now) const {
     if (outlets)
         outlets->startScene();
     worker.setConnected(online, now);
-    level = HomeVolume(config.volume);
+    level = HomeVolume(controller, config.volume);
     worker.output.line(now, "Restored factory defaults");
 }
 
@@ -81,7 +83,7 @@ void DialActions::turn(int steps, bool waking, Millis now) const {
     if (face.view == View::switches)
         return switches.scroll(face, config, -steps);
     if (face.smoothList()) {
-        face.list.turnSettings(steps);
+        abi::turnList(controller, face, steps);
         return;
     }
     const bool enabled = worker.controls(now).volume;
@@ -106,11 +108,10 @@ void DialActions::equipment(Key key, const equipment_button::Button* shortcut, M
 
 bool DialActions::press(Key key, Millis now) const {
     ir.dismiss();
-    if (face.restore == Restore::confirm) {
-        if (key == Key::cancelDefaults || key == Key::back)
-            face.restore = Restore::ready;
-        return key != Key::confirmDefaults;
-    }
+    if (face.restore == Restore::confirm)
+        return !abi::navigate(controller, face, PK_MENU_PRESS, key).reset;
+    if (key == Key::confirmDefaults)
+        return true;
     if (face.view == View::choices) {
         if (key == Key::scrollUp || key == Key::scrollDown)
             face.list.scroll(key == Key::scrollUp ? -1 : 1);
@@ -144,7 +145,7 @@ bool DialActions::press(Key key, Millis now) const {
     // The desktop draws a snapshot. Check the current route even before its next frame.
     if (key == Key::playerKeypad || key == Key::pageBack)
         face.controls = worker.controls(now);
-    if (face.displayKey(key))
+    if (abi::navigate(controller, face, PK_MENU_PRESS, key).consumed)
         return true;
     switch (key) {
     case Key::equipmentTop:
@@ -178,10 +179,6 @@ bool DialActions::press(Key key, Millis now) const {
     case Key::scene3:
     case Key::scene4:
         select(sceneSlot(key) + 1, now);
-        break;
-    case Key::restoreDefaults:
-        if (face.view == View::settings && face.restore != Restore::hidden)
-            face.restore = Restore::confirm;
         break;
     case Key::mute:
         if (worker.controls(now).volume)

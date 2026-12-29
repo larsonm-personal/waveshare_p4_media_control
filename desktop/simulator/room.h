@@ -11,7 +11,6 @@ using puck::Key;
 using puck::Power;
 using puck::Screen;
 using puck::View;
-TvLink parseTvLink(std::string_view value);
 
 class Room {
 public:
@@ -20,12 +19,9 @@ public:
     explicit Room(Config initial, DisplayWriter writer = {}, TvLink link = TvLink::independent,
                   DefaultsLoader loader = {}, puck::OutputLog output = {}, Millis start = 0,
                   MockPlayer::Clock clock = MockPlayer::Clock::elapsed);
-    // A headless rehearsal selects a target directly and ticks the same worker.
     void select(std::string_view id, Millis now) { actions().select(config.sceneIndex(id), now); }
     void setPlugTest(MockEquipment::PlugTest test) { devices.setPlugTest(test); }
     void setPlugTest(MockEquipment::PlugTest test, size_t slot) { devices.setPlugTest(test, slot); }
-    void setSwitch(size_t slot, av::Power state) { devices.setSwitch(slot, state); }
-    const SceneRun& sceneRun() const { return worker; }
     const av::Decision& decision() const { return worker.status(); }
     void update(Millis now);
     void press(Key key, Millis now);
@@ -59,7 +55,6 @@ public:
     Dashboard snapshot(Millis now) const;
 
     const av::State& seen() const { return worker.seen(); }
-    bool tvChangedReceiver() const { return devices.tvChangedReceiver(); }
     const denon::Reading& receiver() const { return devices.receiver(); }
     Screen screen() const { return power.screen; }
     Scene confirmedPlayer(Millis now) const {
@@ -75,7 +70,10 @@ private:
     SwitchMenu switches;
     IrPreview ir;
     Buttons buttons;
-    DialActions actions() { return {config, worker, devices, level, display, switches, ir, buttons}; }
+    std::unique_ptr<puck::abi::Session> controller = std::make_unique<puck::abi::Session>(PK_MODE_DEMO);
+    DialActions actions() {
+        return {*controller, config, worker, devices, level, display, switches, ir, buttons};
+    }
 
     Config config;
     SceneRun worker;

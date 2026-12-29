@@ -1,5 +1,6 @@
 #ifdef PUCK_LIVE_ROOM
 #include "room/app.h"
+#include "room/wake.h"
 #elif defined(PUCK_DENON_LOOPBACK)
 #include "board_receiver.h"
 #elif defined(PUCK_DENON_STEP_DEMO)
@@ -15,6 +16,9 @@
 #include "equipment/room_memory.h"
 #include "storage/wheel_store.h"
 #include "updates/signed_app.h"
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <cstdio>
 #endif
 #include <face.h>
 #include <knob_board.h>
@@ -59,8 +63,13 @@ void mount(lv_display_t* display) {
 #endif
     static auto& dial = source.dial;
 #ifdef PUCK_OTA_DEMO
-    dial.keyboard.configure(dial.face, dial.defaults, dial.defaults.shortcuts,
-                            [](const auto& shortcuts) { return storage.saveShortcuts(shortcuts); });
+    dial.editShortcuts([](const auto& shortcuts) {
+        const auto saved = storage.saveShortcuts(shortcuts);
+        // Rehearsal only. ESP-IDF reports the lifetime minimum in bytes.
+        std::printf("OTA shortcut stack %u saved=%d\n", unsigned(uxTaskGetStackHighWaterMark(nullptr)),
+                    int(saved));
+        return saved;
+    });
 #endif
 #if !defined(PUCK_HID_DEMO) && !defined(PUCK_DENON_STEP_DEMO)
     dial.power.allowSleep = false; // Panel blanking only. CPU sleep needs verified hardware wake.
@@ -178,7 +187,12 @@ extern "C" void app_main() {
     // The vendor default starts the 466 x 466 AMOLED, touch and LVGL task.
     auto* display = knob_board_display_start(nullptr);
     ESP_ERROR_CHECK(display ? ESP_OK : ESP_FAIL);
+#ifdef PUCK_LIVE_ROOM
+    live_room::wake::init();
+    knob::start(live_room::wake::fromSwitch);
+#else
     knob::start();
+#endif
 #if defined(PUCK_LIVE_ROOM) || defined(PUCK_OTA_DEMO)
     // Leave internal RAM for FreeRTOS task stacks, network buffers and DMA.
     // The many small allocations in the public page tree belong in PSRAM.

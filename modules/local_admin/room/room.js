@@ -1,5 +1,5 @@
-/* global clearPairing, chooseServer, openDeviceForm, sendInput, saveConnection, presentReadings, setupEnrollment, setupInputs, setupRoutes, setupRecording, showDial, showSetup, setupRemoteEditor, setupHandsets */
-/* exported action, api, withSetup, current, display, el, pollState, report, saveFile, show, value, write */
+/* global dialFeed, suspendDial, clearPairing, chooseServer, openDeviceForm, sendInput, saveConnection, presentReadings, setupEnrollment, setupInputs, setupRoutes, setupRecording, showDial, showSetup, setupRemoteEditor, setupHandsets */
+/* exported dialUpdates, action, api, withSetup, current, display, el, pollState, report, saveFile, show, value, write */
 
 "use strict";
 const el = (id) => document.getElementById(id);
@@ -24,26 +24,30 @@ async function api(action, body, signal) {
     return response;
 }
 
-async function request(action, body, signal) {
+async function request(action, body, signal, validator) {
     const headers = { "X-Puck": "1", "X-Puck-Build": document.documentElement.dataset.build };
     // A final remote position may be sent as the tab is hidden or reloaded.
-    const options = { headers, signal, keepalive: action === "remote-position" };
+    const options = { headers, signal, keepalive: action === "remote-position", cache: "no-store" };
+    if (validator) headers["If-None-Match"] = validator;
     if (body) {
         headers["Content-Type"] = "application/json";
         Object.assign(options, { method: "POST", body: JSON.stringify(body) });
     }
     const response = await fetch("/api/" + action, options);
+    if (response.status === 304 && action === "dial") return null;
     const data = await response.json();
     // A reboot ends the session. A wrong setup password also returns 401,
     // but should leave the dashboard and confirmation prompt in place.
     if (
         (response.status === 409 && data.reload) ||
-        (response.status === 401 && action === "state" && current)
+        (response.status === 401 && (action === "state" || action === "dial") && current)
     ) {
+        stopUpdates();
         location.reload();
         throw Error("Reconnecting to the puck...");
     }
     if (!response.ok) throw Error(data.error || "Please try again.");
+    if (data.dial) data.viewTag = response.headers.get(action === "dial" ? "ETag" : "X-Puck-Dial-Tag");
     return data;
 }
 
@@ -84,25 +88,73 @@ function action(id, output, wait, task) {
 const showRoutes = setupRoutes();
 const remoteEditor = setupRemoteEditor();
 const showHandsets = setupHandsets(remoteEditor.open);
-let stateTimer;
-document.addEventListener("visibilitychange", () => {
+let stateTimer, stateJob;
+const dialUpdates = dialFeed(
+    (tag, signal) => request("dial", undefined, signal, tag),
+    (data) => {
+        // A public read cannot grant access to setup. Refresh the full
+        // dashboard separately on a change of scope or installed assets.
+        if (!current || document.hidden) return;
+        const reload =
+            current.pairing !== data.pairing ||
+            current.dial?.handsets?.revision !== data.dial.handsets.revision;
+        if (!data.pairing && current.pairing) {
+            current.pairing = false;
+            for (const node of document.querySelectorAll("[data-pair]")) node.hidden = true;
+            show("endPairing", false);
+        }
+        const frame = {
+            ...data.dial,
+            output: current.dial?.output,
+            hasSceneHistory: current.dial?.hasSceneHistory,
+            colors: current.dial?.colors ?? {},
+        };
+        const handset = showDial({ ...current, dial: frame });
+        current.dial = frame;
+        showHandsets(frame, handset);
+        if (reload) void pollState();
+    },
+    () => report("status", "Waiting for the puck to reconnect...", true),
+);
+function stopUpdates() {
     clearTimeout(stateTimer);
+    stateJob?.abort();
+    stateJob = undefined;
+    dialUpdates.stop();
+    suspendDial();
+}
+document.addEventListener("visibilitychange", () => {
+    stopUpdates();
     if (!document.hidden && current) void pollState();
 });
 async function pollState() {
     if (document.hidden || el("dashboard").hidden) return;
     const previous = current;
+    stateJob?.abort();
+    const job = new AbortController();
+    stateJob = job;
     try {
-        const data = await api("state");
-        if (current === previous) display(data);
+        const data = await api("state", undefined, job.signal);
+        if (stateJob === job && current === previous) display(data);
     } catch {
+        if (stateJob !== job) return;
         report("status", "Waiting for the puck to reconnect...", true);
         clearTimeout(stateTimer);
         stateTimer = setTimeout(pollState, 4000);
+    } finally {
+        if (stateJob === job) stateJob = undefined;
     }
 }
 
 function display(data) {
+    if (document.hidden) return;
+    if (data.dial && !dialUpdates.full(data)) {
+        // A delayed full dashboard cannot restore an earlier control,
+        // login scope or picture after input has been acknowledged.
+        clearTimeout(stateTimer);
+        stateTimer = setTimeout(pollState, 300);
+        return;
+    }
     clearTimeout(stateTimer);
     stateTimer = setTimeout(pollState, data.watch.active ? 1500 : 4000);
     const handset = showDial(data);
@@ -226,7 +278,13 @@ action("login", "loginResult", "Signing in...", async () => {
     return "";
 });
 action("quit", "status", "Signing out...", async () => {
-    await api("logout", {});
+    stopUpdates();
+    try {
+        await api("logout", {});
+    } catch (error) {
+        await pollState();
+        throw error;
+    }
     location.reload();
 });
 

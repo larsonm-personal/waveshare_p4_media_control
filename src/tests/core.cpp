@@ -1,5 +1,6 @@
 #include "puck.h"
-#include "ui/touch.h"
+#include <puck_menu.inc>
+#include "tap_reference.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -35,14 +36,35 @@ void timing() {
     CHECK(!p.accept(29400004 + policy.sleepAfter, Key::wake) && p.screen == Screen::awake);
 }
 
+void homePermissions() {
+    Face face;
+    abi::Session owner(PK_MODE_DEMO);
+    const auto offered = [&](Key key) { return abi::homeKey(owner, face, key) == key; };
+    face.controls = {};
+    face.controls.playback = false;
+    face.controls.navigation = false;
+    face.controls.volume = false;
+    CHECK(offered(Key::settings) && !offered(Key::play) && !offered(Key::mute));
+    CHECK(!offered(Key::navHome) && !offered(Key::playerKeypad));
+    face.controls.volume = face.controls.navigation = face.controls.playback = true;
+    face.playerFilter.block(Key::navBack);
+    face.playerFilter.block(Key::playOnly);
+    CHECK(offered(Key::mute) && offered(Key::navHome) && offered(Key::playerKeypad));
+    CHECK(!offered(Key::navBack) && !offered(Key::playOnly) && offered(Key::pauseOnly));
+    face.handsets[1] = true;
+    CHECK(offered(Key::tvHandset) && offered(Key::fullRemote) && !offered(Key::discHandset));
+    face.sceneTiles[2].label = "Music";
+    face.pages.home.labels[3] = "Menu";
+    face.equipmentBlock[2] = nullptr;
+    CHECK(offered(Key::scene3) && !offered(Key::scene4) && offered(Key::irLeft));
+    CHECK(offered(Key::equipmentBottom) && !offered(Key::equipmentRight));
+    face.view = View::favorites;
+    CHECK(!offered(Key::irLeft));
+}
 void playback() {
     Playback sample{2000, 236000, 100, true};
     Face face;
-    CHECK(face.playbackLabel(Key::play) == Key::play);
-    CHECK(face.playbackLabel(Key::pauseOnly) == Key::pauseOnly);
     face.showPlayback(sample, 1100);
-    CHECK(face.playbackLabel(Key::play) == Key::pauseOnly);
-    CHECK(face.playbackLabel(Key::playOnly) == Key::playOnly);
     CHECK(face.playing && face.time == "-3:53" && face.progress == 1);
     face.settings.elapsed = true;
     face.refreshPlaybackTime();
@@ -50,7 +72,6 @@ void playback() {
     face.settings.elapsed = false;
     sample.toggle(1100);
     face.showPlayback(sample, 12000);
-    CHECK(face.playbackLabel(Key::play) == Key::playOnly);
     CHECK(!face.playing && face.time == "-3:53");
     sample = {118000, 236000, 13000, true}; // New position after a seek.
     face.showPlayback(sample, 13000);
@@ -65,20 +86,22 @@ void playback() {
 
 void preferences() {
     Face face;
-    face.openPage(View::settings);
-    face.displayKey(Key::timeDisplay);
+    abi::Session owner(PK_MODE_DOCUMENTS);
+    auto press = [&](Key key) { return abi::navigate(owner, face, PK_MENU_PRESS, key).consumed; };
+    abi::navigate(owner, face, PK_MENU_OPEN, Key::none, View::settings);
+    press(Key::timeDisplay);
     face.showPlayback({61000, 120000, 1000, false}, 5000);
     CHECK(face.time == "1:01" && face.progress == 50);
-    face.displayKey(Key::screenTimeout);
+    press(Key::screenTimeout);
     CHECK(face.settings.darkAfter == 120000);
-    face.displayKey(Key::sleepTimeout);
+    press(Key::sleepTimeout);
     CHECK(face.settings.sleepAfter == 28800000);
     face.settings.sleepAfter = face.settings.darkAfter;
-    face.displayKey(Key::screenTimeout);
+    press(Key::screenTimeout);
     CHECK(face.settings.darkAfter == 15000);
     face.settings.darkAfter = 3600000;
     face.settings.sleepAfter = 28800000;
-    face.displayKey(Key::sleepTimeout);
+    press(Key::sleepTimeout);
     CHECK(face.settings.sleepAfter == 3600000);
     face.list.scroll(20);
     CHECK(face.list.first == face.list.last());
@@ -88,33 +111,35 @@ void preferences() {
 
 void timeoutChoices() {
     Face face;
+    abi::Session owner(PK_MODE_DOCUMENTS);
+    auto press = [&](Key key) { return abi::navigate(owner, face, PK_MENU_PRESS, key).consumed; };
     auto content = std::make_shared<PageContent>();
     content->settings.screenSeconds = {30, 90, 180};
     content->settings.sleepMinutes = {1, 2, 4};
     face.pages.layout = content;
     face.settings.darkAfter = 75000;
     face.settings.sleepAfter = 120000;
-    face.openPage(View::settings);
+    abi::navigate(owner, face, PK_MENU_OPEN, Key::none, View::settings);
     // The visit includes 75. Sleep at two minutes rules out 180.
     for (int seconds : {90, 30, 75, 90}) {
-        CHECK(face.displayKey(Key::screenTimeout));
+        CHECK(press(Key::screenTimeout));
         CHECK(face.settings.darkAfter == Millis(seconds) * 1000);
     }
-    CHECK(face.displayKey(Key::sleepTimeout));
+    CHECK(press(Key::sleepTimeout));
     CHECK(face.settings.sleepAfter == 240000);
-    CHECK(face.displayKey(Key::screenTimeout));
+    CHECK(press(Key::screenTimeout));
     CHECK(face.settings.darkAfter == 180000);
     face.displaySave = DisplaySave::saved;
-    face.displayKey(Key::sleepTimeout); // No other valid choice.
+    press(Key::sleepTimeout); // No other valid choice.
     CHECK(face.settings.sleepAfter == 240000 && face.displaySave == DisplaySave::saved);
 
-    face.openPage(View::scenes);
-    face.openPage(View::settings);
+    abi::navigate(owner, face, PK_MENU_OPEN, Key::none, View::scenes);
+    abi::navigate(owner, face, PK_MENU_OPEN, Key::none, View::settings);
     for (int seconds : {30, 90}) {
-        face.displayKey(Key::screenTimeout);
+        press(Key::screenTimeout);
         CHECK(face.settings.darkAfter == Millis(seconds) * 1000);
     }
-    face.displayKey(Key::sleepTimeout);
+    press(Key::sleepTimeout);
     CHECK(face.settings.sleepAfter == 120000);
 }
 
@@ -162,6 +187,7 @@ int main() {
     try {
         timing();
         geometry();
+        homePermissions();
         playback();
         preferences();
         timeoutChoices();

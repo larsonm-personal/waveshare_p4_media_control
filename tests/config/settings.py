@@ -383,113 +383,33 @@ with TemporaryDirectory() as tmp:
     run("restore", "--save")
     assert json.loads(active.read_bytes())["display"]["theme"] == exported_theme
 
-    def old_room(version):
-        doc = json.loads(template)
-        doc["version"] = version
-        for section in ("switches", "subscenes", "all_off", "receiver_guard", "new_scene_defaults"):
-            del doc[section]
-        doc["subwoofers"] = {"on_delay_ms": 3000, "off_lead_ms": 3000}
-        for scene in doc["scenes"]:
-            scene["sound"] = bool(scene.pop("after_route"))
-        return doc
-
-    # A v3 Night scene keeps the receiver on while turning both switches off.
-    # Merely loading, exporting or previewing it must not rewrite the old file.
-    v3 = old_room(3)
-    v3["subwoofers"] = {"on_delay_ms": 825, "off_lead_ms": 1475}
-    v3["scenes"][0]["sound"] = False
-    active.write_text(json.dumps(v3), encoding="utf-8")
-    run("check")
-    converted = json.loads(run("export"))
-    assert converted["version"] == 4 and "subwoofers" not in converted
-    assert converted["subscenes"]["audio_on"]["receiver_on_ms"] == 825
-    assert converted["receiver_guard"]["off_lead_ms"] == 1475
-    assert converted["scenes"][0]["before"] == ["audio_off"]
-    assert "after_route" not in converted["scenes"][0]
-    assert converted["scenes"][1]["after_route"] == ["audio_on"]
-    assert all("sound" not in scene for scene in converted["scenes"])
-    assert "/version" in run("apply", active)
-    assert json.loads(active.read_bytes()) == v3
-
-    def timeline():
-        return subprocess.run(
-            [plan, "--config", active, "shield", "disc", "phone", "off"],
-            cwd=folder,
-            timeout=5,
-            capture_output=True,
-            check=True,
-        ).stdout
-
-    before = timeline()
-    run("apply", active, "--save")
-    assert timeline() == before
-    assert json.loads(run("export")) == converted
-    assert "subwoofers" not in json.loads(active.read_bytes())
-
-    old = old_room(1)
-    del old["pages"], old["scenes"]
-    del old["display"]["theme"]
-    for field in ("elapsed_time", "volume_ring", "show_audio", "show_video"):
-        del old["display"][field]
-    old.pop("scene_worker")
-    old["demo"] = {
-        "initial_scene": "phone",
-        "inputs": {"disc": "BD", "shield": "MPLAY", "phone": "BT", "roku": "SAT/CBL"},
-    }
-    active.write_text(json.dumps(old), encoding="utf-8")
-    assert "/version" in run("apply", active)
-    run("apply", active, "--save")
-    upgraded = json.loads(active.read_bytes())
-    assert upgraded["version"] == 4 and "inputs" not in upgraded["demo"]
-    assert upgraded["scenes"][3]["tv"] == "off"
-    assert upgraded["scenes"][1]["input"] == "Media Player"
-    assert upgraded["scene_worker"]["max_attempts"] == 3
+    # Rejected layouts cannot be converted implicitly, including by reset or
+    # through a backup. A connection-only file is unversioned.
+    saved_backup = previous.read_bytes()
+    for version in (1, 2, 3, 4.0, 5, "4", None):
+        proposal = {**factory, "version": version, "denon": connection["denon"]}
+        proposed.write_text(json.dumps(proposal), encoding="utf-8")
+        active.write_text(template, encoding="utf-8")
+        current = active.read_bytes()
+        for operation in ("check", "export", "compile-dial"):
+            run(operation, proposed, ok=False)
+        run("apply", proposed, "--save", ok=False)
+        assert active.read_bytes() == current and previous.read_bytes() == saved_backup
+        for contents in (proposal, {**connection, "version": version}):
+            active.write_text(json.dumps(contents), encoding="utf-8")
+            current = active.read_bytes()
+            run("check", ok=False)
+            run("apply", example, "--save", ok=False)
+            run("restore", "--save", ok=False)
+            run("restore-defaults", "--save", ok=False)
+            assert active.read_bytes() == current and previous.read_bytes() == saved_backup
+        active.write_text(template, encoding="utf-8")
+        current = active.read_bytes()
+        previous.write_bytes(proposed.read_bytes())
+        run("restore", "--save", ok=False)
+        assert active.read_bytes() == current and previous.read_bytes() == proposed.read_bytes()
+        previous.write_bytes(saved_backup)
     defaults = json.loads(template)
-    assert upgraded["display"] == defaults["display"]
-    assert upgraded["pages"] == defaults["pages"]
-    assert upgraded["demo"]["volume"] == defaults["demo"]["volume"]
-
-    # Version 2 used a separate tile order, and sometimes play on the ring.
-    legacy = old_room(2)
-    legacy["demo"]["targets"] = {
-        item["id"]: {k: v for k, v in item.items() if k not in ("id", "label")}
-        for item in legacy.pop("scenes")
-    }
-    legacy["demo"]["targets"]["off"] = {"receiver": "off", "tv": "off", "playback": "none", "sound": False}
-    legacy.pop("pages")
-    legacy["display"]["player_buttons"] = {
-        "top": "play",
-        "right": "mute",
-        "bottom": "next",
-        "left": "previous",
-    }
-    legacy["display"]["scene_buttons"] = {
-        "top_left": "roku",
-        "top_right": "disc",
-        "bottom_left": "phone",
-        "bottom_right": "shield",
-    }
-    active.write_text(json.dumps(legacy), encoding="utf-8")
-    converted = json.loads(run("export"))
-    assert converted["display"] == upgraded["display"]
-    assert converted["pages"]["home"] == {
-        **defaults["pages"]["home"],
-        "top": {"action": "page.open", "page": "scenes"},
-        "right": "mute",
-        "bottom": "next",
-        "left": "previous",
-        "center": "play/pause",
-    }
-    assert converted["scenes"] == [defaults["scenes"][i] for i in (2, 0, 3, 1)]
-    run("apply", active, "--save")
-    migrated = json.loads(active.read_bytes())
-    assert migrated["version"] == 4 and migrated["scenes"] == converted["scenes"]
-    assert "targets" not in migrated["demo"] and "scene_buttons" not in migrated["display"]
-    assert "player_buttons" not in migrated["display"]
-    for bad in ("roku", "private-route"):
-        legacy["display"]["scene_buttons"]["top_right"] = bad
-        proposed.write_text(json.dumps(legacy), encoding="utf-8")
-        run("check", proposed, ok=False)
 
     # Omitting optional fields resets a customized dial.
     changes["scene_worker"] = defaults["scene_worker"]
@@ -501,9 +421,9 @@ with TemporaryDirectory() as tmp:
     proposed.write_text(json.dumps(defaults), encoding="utf-8")
     run("apply", proposed, "--save")
     reset = json.loads(active.read_bytes())
-    assert reset["display"] == upgraded["display"]
-    assert reset["pages"] == upgraded["pages"]
-    assert reset["demo"]["volume"] == upgraded["demo"]["volume"]
+    assert reset["display"] == factory["display"]
+    assert reset["pages"] == factory["pages"]
+    assert reset["demo"]["volume"] == factory["demo"]["volume"]
     run("restore", "--save")
     recovered = json.loads(active.read_bytes())
     assert recovered["display"] == changes["display"]

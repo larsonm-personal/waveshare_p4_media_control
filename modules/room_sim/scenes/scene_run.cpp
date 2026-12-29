@@ -81,26 +81,28 @@ static av::Policy sceneTiming(av::Policy timing, bool linkedTv) {
     return timing;
 }
 
-SceneRun::SceneRun(const SceneSet& room, puck::OutputLog log, bool linkedTv)
-    : output(std::move(log)), goals(room.timing), policy(sceneTiming(room.timing, linkedTv)),
-      switches(room.switches), worker(policy), routes(room) {
+SceneHost::SceneHost(const SceneSet& room, puck::OutputLog log, bool linkedTv,
+                     std::unique_ptr<ScenePlanner> planner)
+    : output(std::move(log)), policy(sceneTiming(room.timing, linkedTv)), switches(room.switches),
+      worker(std::move(planner)), routes(room) {
+    worker->reset(policy);
     std::transform(room.groups.begin(), room.groups.end(), std::back_inserter(groupLabels),
                    [](const auto& group) { return group.label; });
 }
 
-bool SceneRun::changeTvGuard(bool linked) {
+bool SceneHost::changeTvGuard(bool linked) {
     // Keep the last scene and readings. Never reset a running sequence
     // or drop a failed goal's manual retry while changing the test setup.
     if (!canReconfigure())
         return false;
     if (policy.linkedTv != linked) {
         policy.linkedTv = linked;
-        worker = av::Sequence(policy);
+        worker->reset(policy);
     }
     return true;
 }
 
-void SceneRun::setConnected(bool connected, Millis now) {
+void SceneHost::setConnected(bool connected, Millis now) {
     if (online == connected)
         return;
     online = connected;
@@ -113,9 +115,8 @@ void SceneRun::setConnected(bool connected, Millis now) {
     }
     // Forget the intent, including its retry budget. A write already accepted
     // by the equipment can still land and will be observed after reconnect.
-    goals.receiver.cancel(now, output, "Disconnected");
-    goals.accessories.cancel(now, output, "Disconnected");
-    worker = av::Sequence(policy);
+    cancelManual(now, "Disconnected");
+    worker->reset(policy);
     checking = {};
     running = receiverPending = inputPending = false;
     scene = {};
@@ -125,7 +126,7 @@ void SceneRun::setConnected(bool connected, Millis now) {
     player = {};
 }
 
-void SceneRun::discardEarlierReadings() {
+void SceneHost::discardEarlierReadings() {
     // A late reply can still be within its normal five-second lifetime.
     auto discard = [&](auto& reading) {
         if (reading.predates(reconnectedAt))
@@ -140,7 +141,7 @@ void SceneRun::discardEarlierReadings() {
         discard(reading);
 }
 
-void SceneRun::select(const SceneTarget& target, Millis now) {
+void SceneHost::select(const SceneTarget& target, Millis now) {
     if (!online)
         return;
     // The adapter still reports outstanding writes. Do not carry a failed
@@ -153,31 +154,31 @@ void SceneRun::select(const SceneTarget& target, Millis now) {
     start(now, false);
 }
 
-void SceneRun::cancel(Millis now) {
+void SceneHost::cancel(Millis now) {
     if (!running)
         return;
     output.line(now, "Cancelled " + scene.label);
     if (status().phase == Phase::send)
         output.line(now, request(status().command, scene, switches) + " may still take effect.");
-    worker = av::Sequence(policy);
+    worker->reset(policy);
     checking = {};
     running = false;
     scene = {};
     branch.clear();
 }
 
-const AudioTarget* SceneRun::poll(av::State sample, const denon::Reading& receiver, Millis now) {
+const AudioTarget* SceneHost::poll(av::State sample, const denon::Reading& receiver, Millis now) {
     readings = std::move(sample);
     return advance(receiver, {}, false, now);
 }
 
-void SceneRun::dispatched(Millis now, const char* channel) {
+void SceneHost::dispatched(Millis now, const char* channel) {
     checking = status().command;
     sentAt = now;
     report(status(), now, 0, channel);
 }
 
-bool SceneRun::retry(Millis now) {
+bool SceneHost::retry(Millis now) {
     if (status().phase != Phase::failed)
         return false;
     checking = {};
@@ -185,19 +186,16 @@ bool SceneRun::retry(Millis now) {
     return true;
 }
 
-void SceneRun::start(Millis now, bool manualRetry) {
+void SceneHost::start(Millis now, bool manualRetry) {
     const char* event = manualRetry ? "Manual retry of "
                         : running   ? "Replaced pending scene with "
                                     : "Selected ";
     output.line(now, event + scene.label);
     if (outlets)
         outlets->startScene();
-    goals.receiver.cancel(now, output, "Scene selected");
-    goals.accessories.cancel(now, output, "Scene selected");
-    selectedAt = now;
-    codecDeadline = 0;
+    cancelManual(now, "Scene selected");
     // Reserve time for a codec observation and one possible audio target.
-    worker.start(scene.equipment, now, scene.audio.size() + (scene.codecRule ? 2 : 0));
+    worker->start(scene.equipment, now, scene.audio.size() + (scene.codecRule ? 2 : 0));
     running = true;
 }
 
@@ -210,7 +208,7 @@ bool currentAudioSource(const av::State& seen, const denon::Reading& receiver, M
 // An acknowledgement is not a reading. Ignore late matches from before
 // dispatch. Keep cached mismatches so the sequencer can distinguish stale
 // telemetry from a transport that is still busy, including optional outlets.
-void SceneRun::checkFeedback(const denon::Reading& receiver, Millis now) {
+void SceneHost::checkFeedback(const denon::Reading& receiver, Millis now) {
     const auto after = sentAt + 1;
     if (checking.device == av::Device::outlet) {
         const auto& reading = readings.outlet(checking.slot);
@@ -237,40 +235,8 @@ void SceneRun::checkFeedback(const denon::Reading& receiver, Millis now) {
     checking = {};
 }
 
-av::AudioStep SceneRun::nextAudio(const denon::Reading& receiver, Millis now) {
-    using Status = av::AudioStep::Status;
-    if (scene.codecRule) {
-        const auto& rule = *scene.codecRule;
-        if (!codecDeadline)
-            codecDeadline = now + policy.timeout;
-        const auto choice =
-            now > codecDeadline ? CodecChoice{} : chooseCodec(rule, readings, receiver, selectedAt, now);
-        if (!choice.matches && now < codecDeadline)
-            return {"Denon codec", Status::waiting, codecDeadline - now};
-        branch = "Denon codec " + (choice.observed.empty() ? "unknown" : choice.observed) + " (expected " +
-                 rule.equals + ") " + choice.describe(rule);
-        output.line(now, branch);
-        if (!choice.matches && rule.unknown == UnknownCodec::fail)
-            return {"Denon codec", Status::failed};
-        if (choice.level)
-            insertCompression(scene.audio, *choice.level);
-        // Only consume the rule in this selection's private copy. Retries see
-        // the same concrete target even if the soundtrack changes.
-        scene.codecRule.reset();
-    }
-
-    if (!scene.audio.empty() && !currentAudioSource(readings, receiver, now))
-        return {{}, Status::missing};
-    for (const auto& setting : scene.audio) {
-        const auto same = denon::matches(receiver, setting.value);
-        if (same && !*same)
-            return {setting.label};
-    }
-    return {};
-}
-
-const AudioTarget* SceneRun::advance(const denon::Reading& receiver, const av::Command& inFlight,
-                                     bool linkedChange, Millis now) {
+const AudioTarget* SceneHost::advance(const denon::Reading& receiver, const av::Command& inFlight,
+                                      bool linkedChange, Millis now) {
     if (linkedChange)
         output.line(now,
                     std::string("Observed Denon ") + powerName(readings.receiver.at(now)) + " via HDMI-CEC");
@@ -282,7 +248,7 @@ const AudioTarget* SceneRun::advance(const denon::Reading& receiver, const av::C
     const auto& waiting =
         inFlight.device == av::Device::none && checking.device == av::Device::audio ? checking : inFlight;
     const auto previous = status();
-    const auto step = worker.pollWithAudio(readings, now, waiting, [&] { return nextAudio(receiver, now); });
+    const auto step = worker->poll({scene, readings, receiver, now, waiting, branch, output});
     // The same wait can last hundreds of ticks. Only its start belongs in the log.
     running = step.phase != Phase::ready && step.phase != Phase::failed;
     const bool changed = step.phase != previous.phase || step.attempt != previous.attempt ||
@@ -301,7 +267,7 @@ const AudioTarget* SceneRun::advance(const denon::Reading& receiver, const av::C
     return next == scene.audio.end() ? nullptr : &*next;
 }
 
-std::string SceneRun::groupLabel(const av::Decision& step) const {
+std::string SceneHost::groupLabel(const av::Decision& step) const {
     if (step.phase == Phase::lead && !policy.guard.empty() && policy.guard.front().group < groupLabels.size())
         return groupLabels[policy.guard.front().group];
     if (step.command.device == av::Device::outlet && step.command.group < groupLabels.size())
@@ -309,7 +275,7 @@ std::string SceneRun::groupLabel(const av::Decision& step) const {
     return {};
 }
 
-std::string SceneRun::blockedAction(const av::Command& cmd, Millis now) const {
+std::string SceneHost::blockedAction(const av::Command& cmd, Millis now) const {
     if (cmd.device == av::Device::tvInput)
         return tvIssue(readings.activeTvSource(now));
     if (cmd.device != av::Device::outlet || !cmd.required)
@@ -326,7 +292,7 @@ std::string SceneRun::blockedAction(const av::Command& cmd, Millis now) const {
     return {};
 }
 
-void SceneRun::report(const av::Decision& step, Millis now, unsigned previousAttempt, const char* channel) {
+void SceneHost::report(const av::Decision& step, Millis now, unsigned previousAttempt, const char* channel) {
     const bool retry = step.attempt > 1 && step.attempt != previousAttempt;
     const auto& cmd = step.command;
     const auto device = deviceName(cmd, switches);
@@ -397,19 +363,19 @@ void SceneRun::report(const av::Decision& step, Millis now, unsigned previousAtt
     }
 }
 
-std::optional<std::size_t> SceneRun::unconfirmedGuard(const av::State& observed, Millis now) const {
+std::optional<std::size_t> SceneHost::unconfirmedGuard(const av::State& observed, Millis now) const {
     for (const auto& task : policy.guard)
         if (observed.outlet(task.slot).at(now) != av::Power::off)
             return task.slot;
     return {};
 }
 
-bool SceneRun::roomOff(Millis now) const {
+bool SceneHost::roomOff(Millis now) const {
     return readings.receiver.at(now) == av::Power::off && readings.tv.at(now) == av::Power::off &&
            !unconfirmedGuard(readings, now);
 }
 
-std::string_view SceneRun::homeScene(const SceneSet& room, Millis now) const {
+std::string_view SceneHost::homeScene(const SceneSet& room, Millis now) const {
     if (!online || pending() || status().phase != Phase::ready || shuttingDown() || receiverPending ||
         inputPending || !tvRouteMatches(now) || readings.receiver.at(now) != av::Power::on ||
         readings.input.predates(readings.receiver.since()))
@@ -423,7 +389,7 @@ std::string_view SceneRun::homeScene(const SceneSet& room, Millis now) const {
     return scene.id;
 }
 
-puck::Scene SceneRun::route(Millis now) {
+puck::Scene SceneHost::route(Millis now) {
     const auto on = readings.receiver.at(now);
     const auto input = readings.input.at(now);
     const bool fresh = !receiverPending && !inputPending && on == av::Power::on &&
@@ -444,7 +410,7 @@ puck::Scene SceneRun::route(Millis now) {
     return inputChanged || target.input.empty() ? puck::Scene::off : scene.playback;
 }
 
-puck::Navigation SceneRun::navigation(Millis now) const {
+puck::Navigation SceneHost::navigation(Millis now) const {
     if (!online || shuttingDown() || receiverPending || inputPending ||
         readings.receiver.at(now) != av::Power::on || readings.tv.at(now) == av::Power::off ||
         !tvRouteMatches(now) || routes.lookup(readings.input.at(now)) != routed)
@@ -453,7 +419,7 @@ puck::Navigation SceneRun::navigation(Millis now) const {
                                routed == puck::Scene::roku && rokuIrReady);
 }
 
-puck::Controls SceneRun::controls(Millis now) const {
+puck::Controls SceneHost::controls(Millis now) const {
     const bool volume = !shuttingDown() && !receiverPending && readings.receiver.at(now) == av::Power::on;
     const bool playback = volume && !readings.input.at(now).empty() && tvRouteMatches(now) &&
                           player.current(routed, readings, now);

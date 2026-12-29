@@ -2,7 +2,7 @@
 #include "panel/dashboard.h"
 #include "output_log.h"
 #include <denon/avr.h>
-#include <volume.h>
+#include <puck_session.hpp>
 
 namespace sim {
 // An isolated fake main zone. No host, credentials, transport or live reader.
@@ -28,8 +28,9 @@ private:
     static constexpr double ceilingDb = -30;
     puck::OutputLog output;
     puck::Power panel;
-    volume::Dial dial{{-80, ceilingDb}};
-    volume::Level receiver{-45, false};
+    std::unique_ptr<puck::abi::Session> owner = std::make_unique<puck::abi::Session>(PK_MODE_DEMO);
+    puck::abi::Adjustment dial;
+    puck::abi::DemoSample receiver{-45, false};
     struct Settings {
         denon::Input input = denon::Input::mediaPlayer;
         denon::SoundMode mode = denon::SoundMode::automatic;

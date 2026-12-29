@@ -8,10 +8,12 @@ constexpr puck::Millis replyMs = 300;
 using puck::dbText;
 using puck::Key;
 using puck::Screen;
+using puck::abi::adjust;
 } // namespace
 
 DenonDemo::DenonDemo(puck::OutputLog log) : output(std::move(log)) {
-    dial.observe(receiver, 0, 0);
+    adjust(*owner, PK_ENCODER_SELECT, 0, 0, {}, -80, ceilingDb);
+    dial = adjust(*owner, PK_ENCODER_POLL, 0, 0, receiver);
     output.line(0, "Denon HTTP model ready. Volume changes are batched.");
 }
 
@@ -23,7 +25,7 @@ void DenonDemo::waitForReply(puck::Millis now) {
 }
 
 void DenonDemo::clearPending(puck::Millis now) {
-    dial.reset(now);
+    dial = adjust(*owner, PK_ENCODER_CLEAR, now);
     awaiting = dropNext = lost = false;
     message = online ? "Reading state" : "Disconnected";
     note = "Pending turns cleared";
@@ -57,7 +59,10 @@ void DenonDemo::turn(int steps, puck::Millis now) {
     if (!panel.accept(now, Key::none, true) || !online || !powered)
         return;
     if (dark) {
-        if (!awaiting && dial.wakeTurn(steps, now)) {
+        if (awaiting)
+            return;
+        dial = adjust(*owner, PK_ENCODER_WAKE, now, steps);
+        if (dial.accepted) {
             waitForReply(now);
             message = lost ? "Read lost" : "Checking level";
             output.line(now, "Checking Denon volume after wake");
@@ -65,19 +70,18 @@ void DenonDemo::turn(int steps, puck::Millis now) {
         }
         return;
     }
-    if (dial.refreshing()) {
-        dial.turn(steps, now);
+    dial = adjust(*owner, PK_ENCODER_TURN, now, steps);
+    if (dial.wake)
         return;
-    }
-    if (dial.turn(steps, now)) {
-        if (!dial.waiting() && dial.target()->db == dial.confirmed()->db) {
+    if (dial.accepted) {
+        if (!dial.waiting && dial.target->db == dial.seen->db) {
             message = "No change";
             note = "Opposite turns cancelled";
-        } else if (!dial.waiting()) {
+        } else if (!dial.waiting) {
             message = "Collecting turns";
             note = "One request per batch";
         }
-    } else if (dial.confirmed()) {
+    } else if (dial.seen) {
         message = "Limit reached";
         note = "Excess steps discarded";
     }
@@ -86,14 +90,14 @@ void DenonDemo::turn(int steps, puck::Millis now) {
 void DenonDemo::press(Key key, puck::Millis now) {
     const bool dark = panel.screen == Screen::dark;
     if (!panel.accept(now, key)) {
-        if (dark && !awaiting && !dial.pending())
-            dial.reset(now);
+        if (dark && !awaiting && !dial.pending)
+            dial = adjust(*owner, PK_ENCODER_CLEAR, now);
         return;
     }
     if (key == Key::screenOff)
         panel.screen = Screen::dark;
-    if (key == Key::mute && dial.target())
-        dial.setMuted(!dial.target()->muted, now);
+    if (key == Key::mute && dial.target)
+        dial = adjust(*owner, PK_ENCODER_TOGGLE, now);
 }
 
 void DenonDemo::remote(puck::Millis now) {
@@ -103,7 +107,7 @@ void DenonDemo::remote(puck::Millis now) {
     // response, including one with the same level as the last confirmed read.
     receiver.db = std::max(-80.0, receiver.db - 2);
     output.line(now, "Remote changed Denon volume to " + dbText(receiver.db) + " dB");
-    if (panel.screen == Screen::dark && !awaiting && !dial.pending())
+    if (panel.screen == Screen::dark && !awaiting && !dial.pending)
         return;
     clearPending(now);
     if (online) {
@@ -113,7 +117,7 @@ void DenonDemo::remote(puck::Millis now) {
 }
 
 void DenonDemo::cycle(Setting setting, puck::Millis now) {
-    if (setting == Setting::input && dial.refreshing())
+    if (setting == Setting::input && dial.wake)
         clearPending(now);
     if (!online || !powered || awaiting)
         return;
@@ -122,7 +126,7 @@ void DenonDemo::cycle(Setting setting, puck::Millis now) {
     };
     switch (setting) {
     case Setting::input:
-        dial.reset(now); // Never carry a queued turn to a different source.
+        dial = adjust(*owner, PK_ENCODER_CLEAR, now); // Never carry a queued turn to a different source.
         apply(next(actual.input, denon::Input::tuner), now);
         break;
     case Setting::mode:
@@ -178,23 +182,23 @@ bool DenonDemo::update(puck::Millis now) {
     if (!online || !powered)
         return false;
     // Suspend idle polling while dark. Finish any request already in progress.
-    if (panel.screen == Screen::dark && !awaiting && !dial.pending())
+    if (panel.screen == Screen::dark && !awaiting && !dial.pending)
         return false;
     bool changed = false;
     if (awaiting) {
-        const bool checking = dial.refreshing();
-        if (now - sentAt >= volume::Dial::timeoutMs) {
+        const bool checking = dial.wake;
+        if (now - sentAt >= PK_ENCODER_TIME_TIMEOUT) {
             clearPending(now);
             message = checking ? "Turn expired" : "Timed out";
             note = checking ? "No volume request sent" : "Refreshing without retry";
             output.line(now,
-                        "Denon timed out after " + std::to_string(volume::Dial::timeoutMs) + " ms. " + note);
+                        "Denon timed out after " + std::to_string(PK_ENCODER_TIME_TIMEOUT) + " ms. " + note);
             return true;
         }
         if (!lost && now - sentAt >= replyMs) {
             awaiting = false;
             reported = actual;
-            dial.observe(receiver, now, now);
+            dial = adjust(*owner, PK_ENCODER_POLL, now, 0, receiver);
             changed = true;
             message = checking ? "Level checked" : "Confirmed";
             output.line(now, checking ? "Denon level checked" : "Denon confirmed the change");
@@ -202,10 +206,10 @@ bool DenonDemo::update(puck::Millis now) {
                 note = "No volume change";
         }
     } else {
-        const bool recovering = !dial.confirmed();
+        const bool recovering = !dial.seen;
         reported = actual;
-        dial.observe(receiver, now, now);
-        if (recovering && dial.confirmed()) {
+        dial = adjust(*owner, PK_ENCODER_POLL, now, 0, receiver);
+        if (recovering && dial.seen) {
             changed = true;
             if (message == "Reading state")
                 message = "Reconnected";
@@ -217,11 +221,8 @@ bool DenonDemo::update(puck::Millis now) {
     }
     if (awaiting)
         return changed;
-    if (auto command = dial.next(now)) {
-        if (auto level = std::get_if<volume::SetVolume>(&*command))
-            apply(denon::SetVolume{level->db}, now);
-        else
-            apply(denon::SetMute{std::get<volume::SetMute>(*command).muted}, now);
+    if (dial.change) {
+        apply(*dial.change, now);
         changed = true;
     }
     return changed;
@@ -235,9 +236,9 @@ Dashboard DenonDemo::snapshot() const {
     face.screen = panel.screen;
     face.volumeOnly = true;
     face.source = online && powered ? denon::name(reported.input) : "Main zone";
-    const auto& seen = dial.confirmed();
-    const auto& target = dial.target();
-    const bool changing = dial.pending();
+    const auto& seen = dial.seen;
+    const auto& target = dial.target;
+    const bool changing = dial.pending;
     face.controls.volume = seen.has_value();
     if (seen) {
         face.showDb(seen->db);
@@ -245,12 +246,12 @@ Dashboard DenonDemo::snapshot() const {
     }
     face.audio = !online                ? "Offline"
                  : !powered             ? "Standby"
-                 : dial.refreshing()    ? "Reading level"
+                 : dial.wake            ? "Reading level"
                  : awaiting || changing ? "Pending"
                  : !seen                ? "Refreshing"
                                         : denon::name(reported.mode);
-    if (dial.refreshing()) {
-        const double delta = dial.wakeDeltaDb();
+    if (dial.wake) {
+        const double delta = dial.delta;
         face.detail = delta == 0 ? "Turn cancelled"
                                  : std::string("Turn  ") + (delta > 0 ? "+" : "") + dbText(delta) + " dB";
         d.hint = "Keep turning to adjust. A missing reading cancels the change.";

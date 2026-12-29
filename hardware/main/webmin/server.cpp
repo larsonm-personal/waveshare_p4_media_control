@@ -106,7 +106,8 @@ local_admin::SettingsEditor editor{
         const sim::ButtonState state{t.receiver, draft.switches, t.outlets ? *t.outlets : empty,
                                      t.outlets != nullptr, false};
         const sim::EquipmentActions goals(draft.timing);
-        const puck::HomePreview preview{draft, state, goals, t.now, false};
+        const auto feedback = sim::Buttons::feedback(goals, t.now);
+        const puck::HomePreview preview{draft, state, feedback, t.now, false};
         return puck::dialVectors(*t.snapshot, preview, &draft);
     },
     {},
@@ -189,6 +190,13 @@ Screen finishEdit() {
                 job.fail(error);
                 return Screen::failed;
             }
+        }
+    }
+    if (edits.changed != "ha") {
+        edits.approval = edits.wheel->reviewKey(edits.proposal, edits.remotePack);
+        if (edits.approval.empty()) {
+            job.fail("Settings changed");
+            return Screen::failed;
         }
     }
     return Screen::wheelReview;

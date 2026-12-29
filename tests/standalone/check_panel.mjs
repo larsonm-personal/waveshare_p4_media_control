@@ -99,7 +99,28 @@ try {
     await wheel(267, 100, 0, false);
     info.open = false;
 
-    // A swipe that starts and ends on the same shortcut must not open it.
+    // A local hold gets a cue without publishing a new action or drawing
+    // those pixels on the browser. Crossing the drag threshold permanently
+    // cancels the cue, even if the finger returns to the same shortcut.
+    const home = await frame();
+    const initialPixels = Buffer.from(board.pixels);
+    board.pointer({ x: 307, y: 75 });
+    await room.advance(180);
+    const pressed = await frame();
+    assert.equal(pressed.page, "home");
+    assert.deepEqual(pressed.commands, home.commands);
+    assert.ok(!initialPixels.equals(board.pixels), "no local press feedback");
+    board.pointer({ x: 307, y: 98 });
+    await room.advance(180);
+    assert.ok(initialPixels.equals(board.pixels), "drag left the shortcut highlighted");
+    board.pointer({ x: 307, y: 75 });
+    await room.advance(180);
+    assert.ok(initialPixels.equals(board.pixels), "reversal revived the hold");
+    board.pointer(null);
+    await room.advance(500);
+    assert.equal((await frame()).page, "home");
+    assert.ok(initialPixels.equals(board.pixels), "release left a mark on Home");
+    // A quick swipe can also start and end on the same shortcut.
     board.pointer({ x: 307, y: 63 });
     board.pointer({ x: 307, y: 87 });
     board.pointer(null);

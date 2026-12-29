@@ -36,6 +36,21 @@ class BenchmarkTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 bench.compare(run(), run() | change)
 
+    def test_size_rejects_instrumented_images(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for profile, build, probe in (
+                ("live", "PUCK_LIVE_ROOM", "PUCK_TIMING:BOOL=ON"),
+                ("live", "PUCK_LIVE_ROOM", "PUCK_CHECK_ADAPTERS:UNINITIALIZED=1"),
+                ("release", "PUCK_BOARD_RELEASE", "PUCK_GRAPHICS:STRING=direct-ppa"),
+            ):
+                with self.subTest(probe=probe):
+                    (folder / "CMakeCache.txt").write_text(
+                        f"IDF_TARGET:STRING=esp32p4\n{build}:BOOL=ON\n{probe}\n", encoding="ascii"
+                    )
+                    with self.assertRaisesRegex(ValueError, probe.split(":")[0]):
+                        bench.firmware(folder, profile)
+
     def test_code_excludes_assets_and_debug(self):
         header = bytearray(52)
         header[:6] = b"\x7fELF\x01\x01"

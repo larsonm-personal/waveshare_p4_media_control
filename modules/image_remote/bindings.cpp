@@ -1,4 +1,4 @@
-#include "schema.h"
+#include "key_catalog.h"
 
 namespace image_remote {
 bool validTvInputId(const std::string& id) {
@@ -9,43 +9,6 @@ bool validTvInputId(const std::string& id) {
 
 namespace schema {
 namespace {
-bool volumeKey(const string& name) {
-    return oneOf(name, {"volume_up", "volume_down", "mute"});
-}
-
-// These are short key intents, never client commands or proof of support.
-bool key(Device target, const string& name) {
-    if (oneOf(name, {"up", "down", "left", "right", "select", "back"}))
-        return true;
-    if (target != Device::Receiver && name == "home")
-        return true;
-    if ((target == Device::Receiver || target == Device::Tv) && volumeKey(name))
-        return true;
-    if (target == Device::Disc || target == Device::Tv) {
-        if (oneOf(name, {"red", "green", "yellow", "blue"}) ||
-            (name.size() == 1 && name[0] >= '0' && name[0] <= '9'))
-            return true;
-    }
-    switch (target) {
-    case Device::Receiver:
-        return oneOf(name, {"info", "option", "setup", "setup_open", "setup_close", "page_up", "page_down",
-                            "previous", "next", "toggle", "movie", "music", "game", "pure", "hdmi_out", "usb",
-                            "internet_radio"});
-    case Device::Tv:
-        return oneOf(name, {"guide", "more", "channel_up", "channel_down", "home_hub", "input", "settings",
-                            "netflix", "prime", "wheel_up", "wheel_down", "tv_cc", "info", "exit", "play",
-                            "pause", "stop", "rewind", "forward"});
-    case Device::Disc:
-        return oneOf(name, {"audio", "cc", "disc_menu", "status", "playback_info", "internet", "space",
-                            "cancel", "rewind", "play", "forward", "previous", "pause", "next", "stop",
-                            "popup_menu", "hdr", "top_menu", "option"});
-    case Device::Shield:
-        return oneOf(name, {"toggle", "forward", "rewind", "play", "pause", "previous", "next", "app_menu",
-                            "settings", "captions_toggle"});
-    }
-    return false;
-}
-
 struct Key {
     const char* command;
     const char* intent;
@@ -151,9 +114,7 @@ void checkProtocols(const Json& doc, Device target) {
 
 // Shared vocabulary for physical button tags and room visibility filters.
 void checkTags(const Json& tags) {
-    constexpr std::string_view names[] = {
-        "app_shortcut", "numeric_keypad", "color_key",    "secondary_device", "voice",        "handset_only",
-        "multi_zone",   "preset",         "broadcast_tv", "sound_mode",       "disc_specific"};
+    constexpr auto& names = visibilityTags;
     require(tags.is_array() && tags.size() <= std::size(names), "Expected a list of visibility tags");
     for (auto it = tags.begin(); it != tags.end(); ++it) {
         const auto& tag = it->get_ref<const string&>();
@@ -219,8 +180,7 @@ void readBinding(const Json& obj, Device target, Button& b) {
         fields(a, {"action", "value"});
         b.action = Action::ReceiverCompression;
         b.value = text(a, "value");
-        require(oneOf(b.value, {"off", "low", "medium", "high", "auto"}),
-                "Unknown receiver compression level for " + b.id);
+        require(compressionKey(b.value), "Unknown receiver compression level for " + b.id);
     } else if (kind == "remote.ir") {
         fields(a, {"action"});
         b.action = Action::Infrared;
@@ -233,9 +193,7 @@ void readBinding(const Json& obj, Device target, Button& b) {
         fields(a, {"action", "value"});
         b.action = Action::ReceiverInput;
         b.value = text(a, "value");
-        require(oneOf(b.value, {"BD", "MPLAY", "SAT/CBL", "BT", "TV", "NET", "GAME", "AUX1", "AUX2", "CD",
-                                "PHONO", "TUNER"}),
-                "Unknown receiver input for " + b.id);
+        require(inputKey(b.value), "Unknown receiver input for " + b.id);
     } else {
         throw std::runtime_error("Unknown remote action for " + b.id);
     }
@@ -263,6 +221,22 @@ void checkRouting(const Json& choice) {
     validateIr(choice.at("ir"));
 }
 } // namespace
+
+uint32_t buttonTags(const nlohmann::json& button) {
+    using namespace schema;
+    if (!button.contains("tags"))
+        return 0;
+    const auto& tags = button.at("tags");
+    static_assert(std::size(visibilityTags) <= 32);
+    uint32_t bits = 0;
+    for (const auto& item : tags) {
+        const auto& value = item.get_ref<const string&>();
+        const auto it = std::find(std::begin(visibilityTags), std::end(visibilityTags), value);
+        require(it != std::end(visibilityTags), "Unknown visibility tag: " + value);
+        bits |= uint32_t{1} << (it - std::begin(visibilityTags));
+    }
+    return bits;
+}
 
 void validateIr(const nlohmann::json& ir) {
     using namespace schema;

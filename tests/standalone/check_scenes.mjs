@@ -5,6 +5,7 @@ import { password, openRoom } from "./board.mjs";
 import { television } from "./tv.mjs";
 import { receiver } from "./receiver.mjs";
 import { assistant, token } from "./assistant.mjs";
+import { ownerWindow } from "../migration/probe.mjs";
 
 const [folder, image, cert, key] = process.argv.slice(2);
 const tv = await television({ cert: readFileSync(cert), key: readFileSync(key) });
@@ -77,15 +78,74 @@ try {
     await s.operation("check-links", links);
     await s.operation("assign", links);
     await ready();
+    const capture = (action) => s.api("denon-recording", { action });
+    await capture("start");
+    const history = await ownerWindow(s, "scene-pending");
     ha.control.hold = true;
     await choose(127, 127);
     await s.until(() => ha.control.release, "first outlet request", 12000);
+    const send = ha.traffic.indexOf("write switch.first");
+    assert.ok(send > 0);
+    assert.equal(ha.traffic[send - 1], "read switch.first", "Scene skipped its targeted guard");
+    if (history) {
+        const snapshot = await s.api("scene-history");
+        assert.ok(snapshot.events.length > 0 && snapshot.events.length <= 96);
+        assert.ok(!JSON.stringify(snapshot).includes(token));
+        await history("history", "historyRead");
+    }
     const cancel = await page();
     assert.equal(cancel.dial.scene.state, "pending");
+    const { pages, revision } = await s.api("buttons");
+    const artifacts = structuredClone([...drive].map(([name, contents]) => [name, [...contents]]));
+    [pages.home.left, pages.home.right] = [pages.home.right, pages.home.left];
+    const preview = await s.api("buttons", { action: "preview", revision, draft: JSON.stringify(pages) });
+    assert.equal(preview.Home.length, 1);
+    assert.equal((await page()).dial.scene.state, "pending");
+    assert.equal(ha.traffic.filter((line) => line.startsWith("write ")).length, 1);
+    assert.equal(denon.state.writes.length, 0);
+    assert.equal(tv.log.keys.length, 0);
+    assert.deepEqual(
+        [...drive].map(([name, contents]) => [name, [...contents]]),
+        artifacts,
+    );
     const stop = { gesture: "touch 233 233 233 233", version: cancel.dial.version };
     const after = await s.api("input", stop);
     assert.ok(!after.dial.scene);
     await s.api("input", stop, 409);
+    // Keep HA blocked while exercising unrelated input and observation.
+    const { dial } = await s.api("state");
+    const reads = denon.state.reads;
+    await s.api("input", {
+        version: dial.version,
+        handset: "tv",
+        revision: dial.handsets.revision,
+        x: 240,
+        y: 518,
+    });
+    await s.until(() => tv.log.keys.length === 1, "LG Up during HA delay", 2200);
+    assert.equal(tv.log.keys[0], "type:button\nname:UP\n\n");
+    // Wait for the single key receipt to publish its next input version.
+    let actual;
+    for (let i = 0; i < 12; ++i) {
+        actual = await s.api("state");
+        if (actual.dial.output.some((line) => line.includes("API sent"))) break;
+        await s.advance(90);
+    }
+    assert.ok(actual.dial.output.some((line) => line.includes("API sent")));
+    await s.api("input", { page: "settings", version: actual.dial.version });
+    await s.advance(220);
+    const beforeScroll = Buffer.from(s.board.pixels);
+    s.board.turn(-5);
+    await s.advance(360);
+    assert.ok(!beforeScroll.equals(s.board.pixels), "Settings stopped scrolling while HA was waiting");
+    await s.api("refresh", {});
+    await s.until(() => denon.state.reads > reads, "receiver poll while HA was waiting", 3500);
+    assert.ok((await s.api("state")).denonRecording.count > 0);
+    assert.equal((await capture("finish")).phase, "ready");
+    assert.ok((await capture("download")).text.length);
+    await capture("discard");
+    assert.equal(ha.devices["switch.first"], "off");
+    console.log("LG, receiver recording, Webmin and local scrolling continued during a stalled HA write.");
     ha.control.hold = false;
     ha.control.release();
     await s.advance(880);
@@ -113,6 +173,6 @@ try {
     console.log("A restart restored all three credentials without running any scene.");
     process.exit(0);
 } catch (e) {
-    console.error(e.message, s?.board.serial.slice(-1330), ha.writes, denon.state.writes);
+    console.error(e.stack, s?.board.serial.slice(-1330), ha.writes, denon.state.writes);
     process.exit(1);
 }

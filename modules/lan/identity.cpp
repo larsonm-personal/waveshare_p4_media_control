@@ -38,7 +38,7 @@ struct Issuer {
         psa_destroy_key(handle);
         return ok;
     }
-    bool issue(Identity::Type type) {
+    bool issue(const std::string& name, Identity::Type type) {
         unsigned char serial[16];
         if (psa_generate_random(serial, sizeof(serial)) != PSA_SUCCESS || !createKey(type))
             return false;
@@ -47,9 +47,9 @@ struct Issuer {
         mbedtls_x509write_crt_set_md_alg(&crt, MBEDTLS_MD_SHA256);
         mbedtls_x509write_crt_set_subject_key(&crt, &key);
         mbedtls_x509write_crt_set_issuer_key(&crt, &key);
-        constexpr auto name = "CN=Media Puck";
-        return !mbedtls_x509write_crt_set_issuer_name(&crt, name) &&
-               !mbedtls_x509write_crt_set_subject_name(&crt, name) &&
+        const auto subject = "CN=" + name;
+        return !mbedtls_x509write_crt_set_issuer_name(&crt, subject.c_str()) &&
+               !mbedtls_x509write_crt_set_subject_name(&crt, subject.c_str()) &&
                !mbedtls_x509write_crt_set_serial_raw(&crt, serial, sizeof(serial)) &&
                !mbedtls_x509write_crt_set_validity(&crt, "20260101000000", "20460101000000") &&
                !mbedtls_x509write_crt_set_basic_constraints(&crt, 0, -1) &&
@@ -57,10 +57,10 @@ struct Issuer {
     }
 };
 } // namespace
-bool Identity::generate(Type type) {
+bool Identity::generate(const std::string& name, Type type) {
     Issuer signer;
     std::array<unsigned char, 2048> bytes{};
-    if (psa_crypto_init() != PSA_SUCCESS || !signer.issue(type) ||
+    if (psa_crypto_init() != PSA_SUCCESS || !signer.issue(name, type) ||
         mbedtls_x509write_crt_pem(&signer.crt, bytes.data(), bytes.size()))
         return false;
     certificate = reinterpret_cast<const char*>(bytes.data());

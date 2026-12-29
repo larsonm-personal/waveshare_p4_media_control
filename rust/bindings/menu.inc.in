@@ -1,0 +1,67 @@
+#pragma once
+#include <puck_transport.hpp>
+#include <puck.h>
+#include <algorithm>
+
+namespace puck::abi {
+@ASSERT@
+static_assert(sizeof(int)==sizeof(int32_t) && ListWindow::rowHeight==60 && ListWindow::visible==4);
+
+inline Key homeKey(Session& owner,const Face& face,Key key) {
+    static_assert(handsetKeys.size()==4 && int(Key::pauseOnly)-int(Key::navUp)==11);
+    PkHomeKey query{};
+    query.key=uint32_t(key);
+    for(unsigned i=0;i<4;++i) {
+        const auto bit=1u<<i;
+        if(face.handsets[i]) query.assigned|=bit;
+        if(!face.activeRing().labels[i].empty()) query.ir|=bit;
+        if(!face.sceneTiles[i].label.empty()) query.scenes|=bit;
+        if(face.equipmentBlock[i]) query.blocked|=bit;
+    }
+    for(unsigned i=0;i<12;++i)
+        if(face.playerFilter.allows(Key(uint32_t(Key::navUp)+i))) query.player|=1u<<i;
+    query.flags=(face.controls.volume?PK_KEY_FLAG_VOLUME:0u)|
+        (face.controls.navigation?PK_KEY_FLAG_NAVIGATION:0u)|
+        (face.controls.playback?PK_KEY_FLAG_PLAYBACK:0u);
+    uint32_t selected=0;
+    if(owner.exchange(PK_EVENT_HOME_KEY,0,query,selected)!=PK_STATUS_OK)
+        throw std::invalid_argument("Invalid Home key");
+    return Key(selected);
+}
+
+// The firmware supplies the visible model. The session keeps the edit origin
+// and page stack, including when a worker replaces the current observation.
+inline PkEdited navigate(Session& owner, Face& f,uint32_t kind, Key key=Key::none,View destination=View::home,int delta=0){
+    const auto& timers=f.pages.content().settings;
+    const auto& s=f.settings;
+    auto span=[](const auto& v){return bytes(v.data(),v.size()*sizeof(int32_t));};
+    const uint32_t flags=(f.controls.navigation?PK_PREF_NAVIGATION:0u)|(f.network?PK_PREF_NETWORK:0u)|
+        (s.elapsed?PK_PREF_ELAPSED:0u)|(s.volumeRing?PK_PREF_VOLUME:0u)|
+        (s.showAudio?PK_PREF_AUDIO:0u)|(s.showVideo?PK_PREF_VIDEO:0u);
+    const PkSelection current{s.darkAfter,s.sleepAfter,uint32_t(f.view),f.list.position(),flags,
+        uint32_t(f.restore),uint32_t(f.displaySave),uint32_t(f.list.count)};
+    const PkMenu input{current,key==Key::screenTimeout?span(timers.screenSeconds):PkBytes{},
+        key==Key::sleepTimeout?span(timers.sleepMinutes):PkBytes{},kind,uint32_t(key),uint32_t(destination),delta};
+    PkEdited reply{};
+    if(owner.exchange(PK_EVENT_MENU,0,input,reply)!=PK_STATUS_OK)
+        throw std::invalid_argument("Invalid menu edit");
+    const auto& out=reply.state;
+    f.view=View(out.view);
+    f.restore=Restore(out.restore);
+    f.displaySave=DisplaySave(out.save);
+    f.list.first=out.position/ListWindow::rowHeight;
+    f.list.offset=out.position%ListWindow::rowHeight;
+    f.settings.darkAfter=out.dark;
+    f.settings.sleepAfter=out.sleep;
+    f.settings.elapsed=out.flags&PK_PREF_ELAPSED;
+    f.settings.volumeRing=out.flags&PK_PREF_VOLUME;
+    f.settings.showAudio=out.flags&PK_PREF_AUDIO;
+    f.settings.showVideo=out.flags&PK_PREF_VIDEO;
+    return reply;
+}
+inline void turnList(Session& owner,Face& face,int steps) {
+    // Clamp before scaling so even a very large encoder batch cannot overflow.
+    const auto delta=-std::clamp(steps,-200000,200000)*(ListWindow::rowHeight/3);
+    navigate(owner,face,PK_MENU_SCROLL,Key::none,View::home,delta);
+}
+} // namespace puck::abi

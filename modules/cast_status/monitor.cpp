@@ -1,4 +1,3 @@
-#include <numeric>
 #include "monitor.h"
 #include <proto.h>
 #include <chrono>
@@ -72,16 +71,8 @@ void Monitor::connect(std::string_view target) {
     send(target, connection, {{"type", "CONNECT"}, {"origin", Json::object()}});
 }
 std::string Monitor::frame() {
-    if (buffer.size() < 4)
-        return {};
-    const auto size = std::accumulate(buffer.begin(), buffer.begin() + 4, size_t{},
-                                      [](size_t length, unsigned char byte) { return (length << 8) | byte; });
-    if (!size || size > 65536)
-        throw std::runtime_error("Invalid Cast frame");
-    if (buffer.size() < 4 + size)
-        return {};
-    auto packet = buffer.substr(4, size);
-    buffer.erase(0, 4 + size);
+    std::string packet;
+    lan::proto::packet(buffer, lan::proto::Prefix::network32, packet);
     return packet;
 }
 

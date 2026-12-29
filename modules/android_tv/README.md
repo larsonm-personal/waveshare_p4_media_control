@@ -2,6 +2,21 @@
 
 The [P4 remote](android_tv.h) pairs with Android TV Remote Service using a TV code. It reads app and power reports and sends short keys. The [firmware](../../hardware/main/room/shield.cpp) stores its own client identity. Run the [Shield test](../../tests/standalone/check_shield.mjs) as part of the [live checks](../../docs/live-room.md#start-the-emulator).
 
+The optional cancellation predicate on `Remote::press` runs after
+draining any ready status messages, immediately before encoding the key.
+An obsolete revision, missing capability or withdrawn request emits no
+key. An uncertain send is final for that press.
+
+## Independent ESP-IDF component
+
+Link `android_tv` with `lan`, esp_timer and mbedTLS. Enable the client
+identity and transport options in the LAN component. `Pairing::start`
+takes a host, the application's public name and a cancellation callback.
+Approve the displayed code with `finish`, then save that connection
+privately. `Remote::press` needs the revision of the displayed app.
+A disconnect or app change invalidates that revision. A new socket does
+not deliver an earlier key.
+
 ## Optional Python client
 
 The [standalone observer](android_tv.py) and [command line tool](cli.py) use a separate pairing. Other Python remotes can [import the client](#using-the-client-in-another-program).

@@ -10,26 +10,19 @@ namespace {
 void targets(Json example) {
     const auto cfg = parseConfig(example);
     const char* routes[] = {"", "Blu-ray", "Media Player", "CBL/SAT", "Bluetooth"};
-    auto legacy = example;
-    legacy["version"] = 1;
-    for (const auto* key : {"switches", "subscenes", "new_scene_defaults", "all_off", "receiver_guard"})
-        legacy.erase(key);
-    legacy["subwoofers"] = {{"on_delay_ms", 3000}, {"off_lead_ms", 3000}};
-    legacy.erase("scene_worker");
-    legacy.erase("scenes");
-    legacy["demo"]["inputs"] = {
-        {"disc", "Blu-ray"}, {"shield", "Media Player"}, {"roku", "CBL/SAT"}, {"phone", "Bluetooth"}};
-    auto previous = parseConfig(legacy);
-    CHECK(previous.timing.maxAttempts == 3 && previous.timing.timeout == 4000);
+    auto withoutTiming = example;
+    withoutTiming.erase("scene_worker");
+    const auto defaults = parseConfig(withoutTiming);
+    CHECK(defaults.timing.maxAttempts == 3 && defaults.timing.timeout == 4000);
+    CHECK(cfg.targets.size() == std::size(routes));
     for (size_t i = 0; i < cfg.targets.size(); ++i) {
         const auto scene = static_cast<Scene>(i);
         const auto& t = cfg.targets[i];
-        const auto& old = previous.targets[i];
-        CHECK(t.playback == scene && t.playback == old.playback);
-        CHECK(t.equipment.input == routes[i] && t.equipment.input == old.equipment.input);
-        CHECK(t.equipment.switches.afterRoute.empty() == (i == 0));
-        CHECK(t.equipment.switches.afterRoute.size() == old.equipment.switches.afterRoute.size());
-        CHECK(t.equipment.receiver == old.equipment.receiver && t.equipment.tv == old.equipment.tv);
+        CHECK(t.playback == scene);
+        CHECK(t.equipment.input == routes[i]);
+        CHECK(t.equipment.switches.afterRoute.size() == (i == 0 ? 0u : 2u));
+        CHECK(t.equipment.receiver == (i == 0 ? av::Goal::off : av::Goal::on));
+        CHECK(t.equipment.tv == (i == 0 || scene == Scene::phone ? av::Goal::off : av::Goal::on));
         Config initial = cfg;
         initial.initial = i;
         Room room(initial);
@@ -50,7 +43,7 @@ void targets(Json example) {
         bool rejected = false;
         try {
             parseConfig(example);
-        } catch (const std::runtime_error& e) {
+        } catch (const std::invalid_argument& e) {
             rejected = std::string(e.what()).find("scenes[3].input") != std::string::npos;
         }
         CHECK(rejected);
@@ -276,10 +269,10 @@ Dashboard sceneFaults(const Config& cfg) {
     Room cancelled(cfg);
     cancelled.press(Key::off, 20);
     auto pending = cancelled.snapshot(20).face;
-    const auto cancel = ui::pageFor(pending).taps.at(233, 233);
+    const auto cancel = ui::PageProbe(pending).at(233, 233);
     CHECK(cancel == Key::cancelScene);
     pending.pages.scenes.cancel = Key::none;
-    CHECK(ui::pageFor(pending).taps.at(233, 233) == Key::none);
+    CHECK(ui::PageProbe(pending).at(233, 233) == Key::none);
     cancelled.press(cancel, 30);
     cancelled.update(10000);
     CHECK(cancelled.seen().receiver.at(10000) == P::on);
@@ -297,18 +290,18 @@ Dashboard sceneFaults(const Config& cfg) {
     CHECK(held.retry && held.status == "Plug B timed out");
     CHECK(held.face.view == View::scenes && held.face.warning && held.face.notice == "Plug B" &&
           held.face.detail == "Timed out");
-    const auto heldTaps = ui::pageFor(held.face).taps;
+    const auto heldTaps = ui::PageProbe(held.face);
     CHECK(heldTaps.at(233, 233) == Key::retryOff && heldTaps.at(330, 130) == Key::scene2);
     auto noCenter = held.face;
     noCenter.pages.scenes.center = Key::none;
-    CHECK(ui::pageFor(noCenter).taps.at(233, 233) == Key::none);
+    CHECK(ui::PageProbe(noCenter).at(233, 233) == Key::none);
     CHECK(room.seen().receiver.at(12225) == P::on && room.seen().tv.at(12225) == P::on);
 
     room.applyTest(MockEquipment::PlugTest::stuck,
                    12300); // Stuck on. Recovery alone does not restart a failed scene.
     CHECK(room.snapshot(12300).retry);
     room.press(heldTaps.at(233, 233), 12400);
-    CHECK(ui::pageFor(room.snapshot(12400).face).taps.at(233, 233) == Key::cancelScene);
+    CHECK(ui::PageProbe(room.snapshot(12400).face).at(233, 233) == Key::cancelScene);
     room.update(12525);
     room.applyTest(MockEquipment::PlugTest::normal,
                    12600); // Normal again. The retry should finish shutdown unaided.
@@ -574,7 +567,7 @@ void sceneAudio(Display& display, Json example) {
     bool rejected = false;
     try {
         parseConfig(example);
-    } catch (const std::runtime_error&) {
+    } catch (const std::invalid_argument&) {
         rejected = true;
     }
     CHECK(rejected);
@@ -596,7 +589,7 @@ void checkScenes(Display& display, const Config& cfg, const Json& example) {
     bool rejected = false;
     try {
         parseConfig(changed);
-    } catch (const std::runtime_error&) {
+    } catch (const std::invalid_argument&) {
         rejected = true;
     }
     CHECK(rejected);

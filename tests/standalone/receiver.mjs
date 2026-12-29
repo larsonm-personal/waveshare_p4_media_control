@@ -21,8 +21,10 @@ export async function receiver() {
     };
     const server = createServer(async (req, res) => {
         const path = req.url;
+        state.trace?.("headers", path);
         let raw = "";
         for await (const bytes of req) raw += bytes;
+        state.trace?.("body", path);
         if (state.offline) return res.destroy();
         if (path === "/goform/Deviceinfo.xml") {
             if (state.truncate) {
@@ -32,7 +34,15 @@ export async function receiver() {
             }
             return res.end(samples.sources);
         }
-        if (path === "/goform/AppCommand0300.xml") return res.end(samples.info);
+        if (path === "/goform/AppCommand0300.xml") {
+            state.diagnostics = (state.diagnostics ?? 0) + 1;
+            if (state.skipSignal) return res.destroy();
+            return res.end(
+                samples.info
+                    .replace(">PCM<", ">" + (state.codec ?? "PCM") + "<")
+                    .replace('name="dyncomp">2', 'name="dyncomp">' + (state.compression ?? 2)),
+            );
+        }
         if (path === "/goform/AppCommand.xml") {
             if (!raw.includes("GetAllZonePowerStatus")) return res.end(samples.labels);
             ++state.reads;
@@ -51,6 +61,11 @@ export async function receiver() {
         if (path.includes("AppPower.xml?1+")) state.on = path.endsWith("PowerOn");
         if (path.endsWith("SIMPLAY")) state.input = "MPLAY";
         if (path.endsWith("SIBD")) state.input = "BD";
+        if (path.includes("PSDRC%20") && !state.ignoreCompression) {
+            state.compression = { OFF: 0, LOW: 1, MID: 2, HI: 3, AUTO: 4 }[path.split("%20").at(-1)];
+            assert.ok(Number.isInteger(state.compression));
+        }
+        state.trace?.(state.dropReply ? "drop" : "ack", path);
         if (state.dropReply) return res.destroy();
         return res.end();
     });

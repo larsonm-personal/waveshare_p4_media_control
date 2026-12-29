@@ -1,11 +1,12 @@
-/* global withSetup, openDeviceForm, keyboardUsage, api, current, dialPreview, display, el, pollState, report, settingsEditor, show, write */
-/* exported showDial, sendInput */
+/* global dialUpdates, withSetup, openDeviceForm, keyboardUsage, api, current, dialPreview, el, pollState, report, settingsEditor, show, write */
+/* exported showDial, sendInput, suspendDial */
 
 "use strict";
 
 let dial,
     showPlayerKeys,
     sending = false,
+    generation = 0,
     releaseGuide = false;
 
 function localKeyHint(page) {
@@ -169,6 +170,12 @@ function bindEditor() {
     }
 }
 
+function suspendDial() {
+    ++generation;
+    sending = false;
+    dial?.close();
+    releaseGuide = false;
+}
 function showDial(data) {
     const frame = data.dial;
     show("editButtons", Boolean(frame));
@@ -201,10 +208,9 @@ function showDial(data) {
     })) {
         if (color) document.documentElement.style.setProperty("--" + name, color);
     }
-    // Only compare clock frames when the input version alone cannot tell us to repaint.
+    // A clock tick changes paint without canceling a held control.
     const changed = frame.version !== current?.dial?.version || el("dialPreview").hidden;
-    const clock = data.readings.cast || current?.readings.cast;
-    if (changed || (clock && JSON.stringify(frame.commands) !== JSON.stringify(current?.dial?.commands))) {
+    if (changed || frame.paint !== current?.dial?.paint) {
         dial.live(frame.commands, frame.version);
     }
     const output = frame.output || [];
@@ -295,13 +301,17 @@ async function sendInput(input) {
         withSetup(() => el("dialPreview").scrollIntoView({ block: "center" }));
         return "Finish pairing";
     }
+    const active = generation;
+    let releaseAt;
     sending = true;
     const out = input.remote ? input.remote + "Feedback" : "feedback";
     report(out, "Sending...");
     try {
         const data = await api("input", { version: current.dial.version, ...input });
+        if (active !== generation) return "";
+        if (current.dial.serial <= data.dial.serial) releaseAt = data.inputVersion;
         sending = false;
-        display(data);
+        dialUpdates.receipt(data.dial.serial);
         // Suppress the next queued turn after a timeout or remote takeover.
         if (input.gesture) dial.inputResult(204, data.inputVersion, data.message);
         report(out, data.message);
@@ -310,15 +320,16 @@ async function sendInput(input) {
             withSetup(() => el("dialPreview").scrollIntoView({ block: "center" }));
         return data.message;
     } catch (error) {
+        if (active !== generation) return "";
         sending = false;
         if (input.gesture) dial.inputResult(409);
         report(out, error.message, true);
         await pollState();
         return error.message;
     } finally {
-        if (releaseGuide && !sending) {
+        if (active === generation && releaseGuide && !sending) {
             releaseGuide = false;
-            sendInput({ guide: false });
+            sendInput({ guide: false, version: releaseAt ?? current.dial.version });
         }
     }
 }

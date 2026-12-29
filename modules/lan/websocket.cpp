@@ -86,7 +86,7 @@ Read WebSocket::receive(std::string& message, int waitMs) {
         if (opcode == WS_TRANSPORT_OPCODES_TEXT || opcode == WS_TRANSPORT_OPCODES_CONT) {
             if (!remaining)
                 remaining = esp_transport_ws_get_read_payload_len(ws);
-            if (remaining >= size_t(count) && fragment.size() + remaining <= maxMessage) {
+            if (remaining >= size_t(count) && remaining <= maxMessage - fragment.size()) {
                 fragment.append(chunk, count);
                 remaining -= count;
                 if (remaining || !esp_transport_ws_get_fin_flag(ws))

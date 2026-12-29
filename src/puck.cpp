@@ -2,53 +2,6 @@
 #include <algorithm>
 
 namespace puck {
-Key Face::homeAction(Key key) const {
-    if (const auto role = handsetSlot(key); role < handsets.size())
-        return handsets[role] ? key : Key::none;
-    switch (key) {
-    case Key::mute:
-    case Key::quieter:
-    case Key::louder:
-        return controls.volume ? key : Key::none;
-    case Key::fullRemote:
-        return hasHandsets() ? key : Key::none;
-    case Key::screenOff:
-    case Key::home:
-    case Key::favorites:
-    case Key::pageBack:
-    case Key::scenes:
-    case Key::settings:
-        return key;
-    case Key::navHome:
-    case Key::navBack:
-    case Key::playerKeypad:
-        return controls.navigation && playerFilter.allows(key) ? key : Key::none;
-    case Key::irTop:
-    case Key::irRight:
-    case Key::irBottom:
-    case Key::irLeft:
-        return activeRing().labels[irSlot(key)].empty() ? Key::none : key;
-    case Key::equipmentTop:
-    case Key::equipmentRight:
-    case Key::equipmentBottom:
-    case Key::equipmentLeft:
-        return equipmentBlock[equipmentSlot(key)] ? Key::none : key;
-    case Key::scene1:
-    case Key::scene2:
-    case Key::scene3:
-    case Key::scene4:
-        return sceneAction(key);
-    case Key::playOnly:
-    case Key::pauseOnly:
-    case Key::play:
-    case Key::previous:
-    case Key::next:
-        return controls.playback && playerFilter.allows(key) ? key : Key::none;
-    default:
-        return Key::none;
-    }
-}
-
 void Face::showDb(double db, double maximum, double minimum) {
     volume = dbText(db);
     units = "dB";

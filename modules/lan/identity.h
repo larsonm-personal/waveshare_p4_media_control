@@ -6,6 +6,6 @@ namespace lan {
 struct Identity {
     std::string certificate, key;
     enum class Type { p256, rsa2048 };
-    bool generate(Type type = Type::p256);
+    bool generate(const std::string& name, Type type = Type::p256);
 };
 } // namespace lan

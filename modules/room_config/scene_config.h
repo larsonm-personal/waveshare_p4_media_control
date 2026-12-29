@@ -29,6 +29,9 @@ struct Config : SceneSet {
 Settings displayOptions(const Json& doc);
 // Also used by the offline emitter checker on a standalone room.jsonc.
 void validateRemoteSettings(const Json& doc);
+// Resolve a checked source in place. Return one visibility decision per original key.
+std::vector<bool> bindHandset(Json& document, const std::string& role, const Json& choice,
+                              bool preview = false);
 // Read the public wheel without consulting private Home Assistant links.
 Config parseWheel(const Json& doc);
 // The factory image is independent of the working directory and local files.

@@ -92,11 +92,17 @@ struct Paint {
             return;
         if (drawing)
             return drawing->text(x + cx, y + cy, width, s, font.line_height, color, align, spacing);
+        fitted(cx, cy, width, s.c_str(), font, color, align, spacing, true);
+    }
+    // Owned labels stay valid through draw completion. Temporary labels
+    // request a separate LVGL-owned copy when the draw task is made.
+    void fitted(int cx, int cy, int width, const char* line, const lv_font_t& font, Ink color,
+                lv_text_align_t align, int spacing, bool copy) const {
         lv_draw_label_dsc_t d;
         lv_draw_label_dsc_init(&d);
         d.font = &font;
-        d.text = s.c_str();
-        d.text_local = 1;
+        d.text = line;
+        d.text_local = copy;
         d.color = lv_color_hex(color);
         d.letter_space = spacing;
         d.align = align;

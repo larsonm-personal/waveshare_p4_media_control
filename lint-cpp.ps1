@@ -36,8 +36,21 @@ try {
         '--check-level=exhaustive','--enable=warning,style,performance,portability','--inconclusive',
         '--error-exitcode=1','--template=gcc','-j','6'
     )
-    & $analyzer @checks @includes @units
-    if ($LASTEXITCODE -or $formatFailed) { throw 'C/C++ checks failed.' }
+    # These two translation units intentionally reject the wrong target.
+    # Match their actual CMake profiles and keep both guards in the build.
+    $profiles = @{
+        'hardware/main/physical/graphics.c' = @('-DPUCK_BOARD_RELEASE=1')
+        'tests/migration/timing.cpp' = @('-DPUCK_EMULATOR=1', '-DPUCK_TIMING=1')
+    }
+    $common = @($units | Where-Object { -not $profiles.ContainsKey($_) })
+    & $analyzer @checks @includes @common
+    $failed = $LASTEXITCODE -ne 0
+    foreach ($file in $profiles.Keys) {
+        $flags = $profiles[$file]
+        & $analyzer @checks @includes @flags $file
+        if ($LASTEXITCODE) { $failed = $true }
+    }
+    if ($failed -or $formatFailed) { throw 'C/C++ checks failed.' }
 } finally {
     Pop-Location
 }

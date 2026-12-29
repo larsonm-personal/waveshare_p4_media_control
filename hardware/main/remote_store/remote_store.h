@@ -5,16 +5,23 @@
 #include <string_view>
 
 namespace remote_store {
-// The drawing and hit polygons share the SVG viewBox. Use (and release)
-// the parsed tree while holding the display lock.
-struct Handset {
-    image_remote::Profile profile;
-    std::unique_ptr<lv_svg_node_t, decltype(&lv_svg_node_delete)> artwork{nullptr, lv_svg_node_delete};
+// Only the storage owner changes banks. Every selection revokes the
+// previous tickets, even if a public revision or bank number is reused.
+struct Identity {
+    std::string role;
+    uint32_t epoch{};
+    std::string digest;
+    bool current() const;
 };
+struct Selection {
+    image_remote::Profile profile;
+    Identity source;
+};
+using Artwork = std::unique_ptr<lv_svg_node_t, decltype(&lv_svg_node_delete)>;
 
-// Select once on boot, before opening any layouts.
 void useBank(int bank);
-image_remote::Profile loadProfile(std::string_view role);
-Handset load(std::string_view role);
+Selection loadProfile(std::string_view role);
+// Open and destroy artwork under the display lock.
+Artwork artwork(const Identity& source);
 nlohmann::json measure(std::string_view role);
 } // namespace remote_store

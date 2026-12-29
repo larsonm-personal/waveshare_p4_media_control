@@ -1,6 +1,5 @@
 #pragma once
 #include "home_bindings.h"
-#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -20,8 +19,4 @@ struct Shortcut {
 };
 using Shortcuts = std::vector<Shortcut>;
 
-inline Shortcuts::const_iterator findShortcut(const Shortcuts& shortcuts, Trigger trigger) {
-    return std::find_if(shortcuts.begin(), shortcuts.end(),
-                        [&](const Shortcut& shortcut) { return shortcut.trigger == trigger; });
-}
 } // namespace page_config

@@ -49,6 +49,7 @@ public:
     bool predates(Millis when) const { return !last || *last < when; }
     bool expired(Millis now) const { return last && now >= *last && now - *last >= maxAge; }
     Millis since() const { return changed; }
+    std::optional<Millis> started() const { return last; }
 
 private:
     T data{};

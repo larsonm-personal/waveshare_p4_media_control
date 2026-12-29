@@ -51,7 +51,7 @@ static const char* phaseName(Phase phase) {
     return "unknown";
 }
 
-Json sceneDecision(const sim::SceneRun& run, Power shield, Millis now) {
+Json sceneDecision(const sim::SceneHost& run, Power shield, Millis now) {
     // The worker can invalidate samples that predate an accepted write.
     auto sample = sceneSample(run.seen(), run.target().equipment, shield, now);
     const auto& step = run.status();

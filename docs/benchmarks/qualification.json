@@ -1,0 +1,80 @@
+{
+  "source_excluding_docs": {
+    "sha256": "9df066e7513bef7b617820e724e70321093b0bd1f9e8adf47b808d17f5929f5a",
+    "pins": "54938b99cc7c27fda09ff50ccc8f00faf5dc3b8d0d1480760509b4a7d948edea"
+  },
+  "abi": "940a99ace05ce9cc",
+  "controller": "1.99.1 riscv32imafc-unknown-none-elf",
+  "idf": "6.1",
+  "emulator": "1.5.0",
+  "release": {
+    "version": "0.1.0",
+    "stamp": "2026-12-28 00:00 UTC",
+    "note": "Migration test",
+    "graphics": "off"
+  },
+  "merged_before": "d7d08cff1b67ee8d5f4d4d5dc4d582da58544742d460b2db0b95f61945ecb7d0",
+  "merged_timing": "6fd8f2b74d0f8d8bbc0bd30044033e286280cba409bb200918e7c58b489fa0d2",
+  "first": {
+    "live": {
+      "media_puck.bin": "64557ece86998822ed6bcf8ae3b0a461f3793d82ff02cd55aff705aa9cc34de2",
+      "media_puck.elf": "66f8459858dd73ba8deb790080b574b99f1d7200109fe4e7eacbdf9c72144c23",
+      "media_puck.map": "0b7532b6177c2e4da220d3278ef648af7caa65765a81e7c278a2e5dd7188ded4",
+      "compile_commands.json": "4c246b90368c8c40ccaa2150bf1179a2296b9f77192f43f728d2b3051e17d2bb",
+      "config/sdkconfig.json": "020b76fb65137d7ef522b0d08b3d84d9788d358090a040e8dfa60fbf3be9e04a",
+      "dependencies.lock": "c375fd09d6d2f249553ef6fb685fa40a088b5867334597c0fd75b4948ac2ba7c",
+      "board-merged.bin": "c8b95ca711363ea2d629448db3563009c51c70a9ada9b2c0dd3fe27f3b291a14"
+    },
+    "release": {
+      "media_puck.bin": "7adc43778f161597ef3b1c4cc299f2190d3976e53aa870af948908711c9fbff8",
+      "media_puck.elf": "74465284bc8ed18e0e5f0359ef7e05c8898e95113313f420472baa79a5055238",
+      "media_puck.map": "dfb3b4a41939fc00d7b7dff240ceeb8f26f166fa9a2e547cac67e83987cb9cce",
+      "compile_commands.json": "acf725ce899ef99b641041d20c46239b3d687ba21d8ff826eb192aa1252600d4",
+      "config/sdkconfig.json": "ad55754e26041bf71b66f47d1601379ecf8767dd4ee14be9118c4de9b582e06a",
+      "dependencies.lock": "029e1748cfae55f5fa97f12ba2f49a21c4ac35e87228624a963220f1293dbdbf"
+    }
+  },
+  "repeat": {
+    "live": {
+      "media_puck.bin": "a1abc77034b2764b7feb3d636bde9021e9a6c50e6ff75c3e5126aef5f6aaa6b1",
+      "media_puck.elf": "f86c6af8e2cfcbcab62151d8ee390e4c1e63094e6c48a49abe9c871d323c5268",
+      "media_puck.map": "aabdf4c07f2b4817ad887955857ccad6083499e7f628bcf5b04f506263461780",
+      "compile_commands.json": "cd7a3b672b7b06bccb965c0fc294e5a5dbdfac685b3b8e1e606ba6d7ab1554f9",
+      "config/sdkconfig.json": "020b76fb65137d7ef522b0d08b3d84d9788d358090a040e8dfa60fbf3be9e04a",
+      "dependencies.lock": "c375fd09d6d2f249553ef6fb685fa40a088b5867334597c0fd75b4948ac2ba7c",
+      "board-merged.bin": "27d61494e961c7e9cf39b7cf142f359de6a90b0fd46ff51cdad65c200d0911af"
+    },
+    "release": {
+      "media_puck.bin": "55e660d54aed3190e913f5b9428a93f326e4c4e0b4e8c230856b033b4cb82686",
+      "media_puck.elf": "5086d1e29f9c8a611ade067067a681c97794697386945592252d926dc80002d9",
+      "media_puck.map": "157d0ab03feeaf5c75c0a03a8f9447e5041f8a0ac980d3fc5d36c94eee01884e",
+      "compile_commands.json": "2e2b73309432cf4784d48c9921c3784f23d094571ced42325f87287df8b4228f",
+      "config/sdkconfig.json": "ad55754e26041bf71b66f47d1601379ecf8767dd4ee14be9118c4de9b582e06a",
+      "dependencies.lock": "029e1748cfae55f5fa97f12ba2f49a21c4ac35e87228624a963220f1293dbdbf"
+    }
+  },
+  "final_build_graph": {
+    "source_excluding_docs_sha256": "346b8e2bb0d554219e87d85e83e75b213064c8ffebb89acc646f2292a91266e3",
+    "repeat_compile_commands_sha256": {
+      "live": "5678a9156c85a140aecb52e2a7977b014456bebaab28ba69ff7ad758d1718dda",
+      "release": "d2df712cb6ffbbd2bed6caca137895a41e269fba06b3263d6d2467754a309d13"
+    },
+    "live": {
+      "config/sdkconfig.json": "020b76fb65137d7ef522b0d08b3d84d9788d358090a040e8dfa60fbf3be9e04a",
+      "media_puck.elf": "c5425a34127a2fa412f3380243a65ea8d84ecc360f8fed9da57813ec4417531e",
+      "media_puck.map": "8b776533edfcd77b3070341d16ef7a87df6d969af3ef460a21b2f8e339c16dc1",
+      "media_puck.bin": "caae22e41306cb64650181705f8334321a3903cf206c74f8fce89c1b25a3e3e7",
+      "compile_commands.json": "3f8daa879780f5f54110d930dbabbba9a8524812205da1d262c5c2f3de9c125b",
+      "dependencies.lock": "c375fd09d6d2f249553ef6fb685fa40a088b5867334597c0fd75b4948ac2ba7c",
+      "board-merged.bin": "1538a369013b37ae898615afd67c198cf465b24ce4c147116680034af2fc3e3b"
+    },
+    "release": {
+      "config/sdkconfig.json": "ad55754e26041bf71b66f47d1601379ecf8767dd4ee14be9118c4de9b582e06a",
+      "media_puck.elf": "79c6afbd1d5228bbc93c56a93b836fc75f4f1294bcf8cc5aea902287a1f6c15e",
+      "media_puck.map": "4c21a256bc11545fb3dd906d1458c8fce5c7835fc5e145c73b173f337e30956e",
+      "media_puck.bin": "5d37880cb1dbd22980636fd25b8b5df16546f41d695c627bf87ba77d23a860f2",
+      "compile_commands.json": "744815594372def1f371e09e316854b2a01a1d7ad2a43c53fe89a2c5c3701c27",
+      "dependencies.lock": "029e1748cfae55f5fa97f12ba2f49a21c4ac35e87228624a963220f1293dbdbf"
+    }
+  }
+}

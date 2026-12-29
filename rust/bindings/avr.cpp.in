@@ -1,0 +1,122 @@
+// Generated pure receiver adapter. All owning native temporaries unwind on failure.
+#include "puck_session.hpp"
+#include <array>
+#include <denon/avr.h>
+#include <cstring>
+#include <optional>
+#include <stdexcept>
+#include <string_view>
+#include <string>
+namespace {
+using namespace denon;
+
+std::string_view view(PkBytes s) {
+    if (!s.bytes) return {};
+    if (!s.data || s.bytes>PK_AVR_TOKEN || std::memchr(s.data,0,s.bytes))
+        throw std::invalid_argument("token");
+    return {reinterpret_cast<const char*>(s.data),s.bytes};
+}
+// Return only literals or immutable static names owned by the receiver library.
+PkBytes literal(const char* text) {
+    if (!text || !*text) return {};
+    return {reinterpret_cast<const uint8_t*>(text),uint32_t(std::strlen(text))};
+}
+bool flag(uint32_t value) {
+    if (value!=0 && value!=1) throw std::invalid_argument("flag");
+    return value!=0;
+}
+std::optional<bool> tri(int v) {
+    if (v==-1) return {};
+    return flag(static_cast<uint32_t>(v));
+}
+template<class T> std::optional<T> optionalSetting(const char* property,PkBytes token) {
+    if (!token.bytes) return {};
+    auto x=parseSetting(property,view(token));
+    if (!x || !std::holds_alternative<T>(*x)) throw std::invalid_argument("reading");
+    return std::get<T>(*x);
+}
+Reading decode(const PkReceiver& x) {
+    Reading r{};
+    r.zone.power=flag(x.power)?Power::on:Power::standby;
+    r.zone.input=std::string(view(x.input));
+    r.zone.listeningMode=std::string(view(x.mode));
+    if (flag(x.has_db)) {
+        if (x.half_db<puck::abi::minLevel || x.half_db>puck::abi::maxLevel)
+            throw std::invalid_argument("level");
+        r.zone.volumeDb=double(x.half_db)*0.5;
+    }
+    r.zone.muted=tri(x.muted);
+    if (flag(x.signal)) {
+        auto& s=r.signal.emplace();
+        s.codec=std::string(view(x.codec));
+        s.compression=optionalSetting<Compression>("compression",x.compression);
+        s.dynamicVolume=optionalSetting<DynamicVolume>("dynamic-volume",x.dynamic_volume);
+        s.loudness=tri(x.loudness);
+        s.dynamicEq=tri(x.dynamic_eq);
+    }
+    return r;
+}
+std::optional<Command> option(const PkOption& o) {
+    const auto t=view(o.token);
+    switch (o.property) {
+@PARSE@
+    default: break;
+    }
+    return {};
+}
+PkBytes canonical(const Command& c) {
+@CANONICAL@
+    return {};
+}
+
+using ExpectedCommand = std::variant<@VARIANTS@>;
+static_assert(std::is_same_v<Command, ExpectedCommand>, "Unmapped Denon command");
+static_assert(std::is_same_v<decltype(&denon::parseSetting),
+    std::optional<Command> (*)(std::string_view, std::string_view)>);
+static_assert(std::is_same_v<decltype(&denon::matches),
+    std::optional<bool> (*)(const Reading&, const Command&)>);
+static_assert(std::is_same_v<decltype(&denon::compressionBlock),
+    const char* (*)(const Reading&, std::optional<Compression>)>);
+} // namespace
+
+extern "C" uint32_t pk_avr_eval(const PkReceiver* current,const PkReceiver* previous,
+        const PkOption* choices,uint32_t count,PkFacts* facts,PkVerdict* results) {
+    if (!facts || count>PK_AVR_LIMIT || (count && (!choices || !results))) return PK_STATUS_INVALID;
+    try {
+        std::optional<denon::Reading> r;
+        PkFacts result{};
+        if (current && current->present) {
+            r=decode(*current);
+            result.readable=denon::canReadSignal(r->zone);
+            result.blocked=literal(denon::compressionBlock(*r));
+            if (previous && previous->present) {
+                auto expected=decode(*previous);
+                result.same_source=denon::sameSignalSource(expected.zone,r->zone);
+                result.same_control=denon::sameControlState(expected.zone,r->zone);
+            }
+        }
+        // Publish all outputs together. A later bad token must not leak a partial result.
+        std::array<PkVerdict,PK_AVR_LIMIT> batch;
+        result.count=count;
+        for (uint32_t i=0;i<count;++i) {
+            PkVerdict v{{},{},0,-1};
+            if (auto c=option(choices[i])) {
+                v.known=1;
+                v.canonical=canonical(*c);
+                if (r) {
+                    if (auto m=denon::matches(*r,*c)) v.matched=int(*m);
+                    if (auto level=std::get_if<denon::Compression>(&*c))
+                        v.blocked=literal(denon::compressionBlock(*r,*level));
+                }
+            }
+            batch[i]=v;
+        }
+        if (count) std::memcpy(results,batch.data(),count*sizeof(PkVerdict));
+        *facts=result;
+        return PK_STATUS_OK;
+    } catch (const std::invalid_argument&) {
+        return PK_STATUS_INVALID;
+    } catch (...) {
+        return PK_STATUS_UNAVAILABLE;
+    }
+}

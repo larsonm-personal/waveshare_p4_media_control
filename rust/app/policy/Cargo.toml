@@ -1,0 +1,11 @@
+[package]
+name = "puck-policy"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+confirmed-volume = { path = "../../libs/confirmed-volume" }
+guarded-sequence = { path = "../../libs/guarded-sequence" }
+touch-regions = { path = "../../libs/touch-regions" }
+bounded-json = { path = "../../libs/bounded-json" }

@@ -4,7 +4,7 @@ param([switch]$Check, [switch]$Install)
 
 $ErrorActionPreference = 'Stop'
 $failed = @()
-foreach ($language in 'cpp', 'python', 'js', 'html') {
+foreach ($language in 'cpp', 'rust', 'python', 'js', 'html') {
     $script = "lint-$language.ps1"
     try {
         & "$PSScriptRoot/$script" @PSBoundParameters

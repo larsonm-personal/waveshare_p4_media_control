@@ -1,133 +1,50 @@
 #include "theme_config.h"
+#include <puck.h>
+#include <puck_documents.hpp>
 #include <charconv>
 #include <cstdio>
-#include <stdexcept>
 #include <string>
-#include <nlohmann/json.hpp>
 
 namespace page_config {
-namespace {
 using Json = nlohmann::json;
 using puck::Ink;
 using puck::Theme;
 
-Ink rgb(const Json& value, const std::string& name) {
-    if (value.is_string()) {
-        const auto& hex = value.get_ref<const std::string&>();
-        if (hex.size() == 7 && hex[0] == '#') {
-            Ink color;
-            const auto end = hex.data() + hex.size();
-            const auto result = std::from_chars(hex.data() + 1, end, color, 16);
-            if (result.ec == std::errc{} && result.ptr == end)
-                return color;
-        }
-    }
-    throw std::runtime_error("Expected #RRGGBB at display.theme.colors." + name);
+static Ink rgb(const Json& value) {
+    const auto& code = value.get_ref<const std::string&>();
+    Ink color{};
+    std::from_chars(code.data() + 1, code.data() + code.size(), color, 16);
+    return color;
 }
-
-std::string hexColor(Ink color) {
+static std::string hexColor(Ink color) {
     char text[8];
     std::snprintf(text, sizeof text, "#%06X", color);
     return text;
 }
 
-void readColors(Theme& theme, const Json& colors) {
-    if (!colors.is_object())
-        throw std::runtime_error("Expected an object at display.theme.colors");
-    for (const auto& [key, value] : colors.items()) {
-        if (key == "text")
-            theme.text = rgb(value, key);
-        else if (key == "secondary")
-            theme.secondary = rgb(value, key);
-        else if (key == "accent")
-            theme.accent = rgb(value, key);
-        else if (key == "warning")
-            theme.warning = rgb(value, key);
-        else if (key == "background")
-            theme.background = rgb(value, key);
-        else if (key == "button")
-            theme.button = rgb(value, key);
-        else if (key == "highlight")
-            theme.highlight = rgb(value, key);
-        else if (key == "track")
-            theme.track = rgb(value, key);
-        else if (key == "on_accent")
-            theme.onAccent = rgb(value, key);
-        else if (key == "border")
-            theme.border = rgb(value, key);
-        else
-            throw std::runtime_error("Unknown color in display.theme.colors");
-    }
-}
-
-int pixels(const Json& value, const char* name, int low, int high) {
-    if (!value.is_number_integer() || value < low || value > high)
-        throw std::runtime_error(std::string("Expected ") + std::to_string(low) + " to " +
-                                 std::to_string(high) + " pixels at display.theme." + name);
-    return value.get<int>();
-}
-
-void readFonts(Theme& theme, const Json& fonts) {
-    if (!fonts.is_object())
-        throw std::runtime_error("Expected an object at display.theme.fonts");
-    for (const auto& [key, value] : fonts.items()) {
-        if (key == "label") {
-            if (!value.is_number_integer() || (value != 16 && value != 18 && value != 20))
-                throw std::runtime_error("Expected 16, 18 or 20 at display.theme.fonts.label");
-            theme.labelSize = value.get<int>();
-        } else if (key == "scene") {
-            if (!value.is_number_integer() || (value != 18 && value != 20 && value != 22 && value != 24))
-                throw std::runtime_error("Expected 18, 20, 22 or 24 at display.theme.fonts.scene");
-            theme.sceneSize = value.get<int>();
-        } else if (key == "readout") {
-            if (!value.is_number_integer() || (value != 36 && value != 48))
-                throw std::runtime_error("Expected 36 or 48 at display.theme.fonts.readout");
-            theme.readoutSize = value.get<int>();
-        } else
-            throw std::runtime_error("Unknown font role in display.theme.fonts");
-    }
-}
-} // namespace
+// Unpack after Rust checked the exact same tree. The page planner and
+// settings reader share a single generated list of theme properties.
+#include <puck_style.inc>
 
 Theme readTheme(const Json& value) {
-    if (!value.is_object())
-        throw std::runtime_error("Expected an object at display.theme");
-    Theme theme;
-    for (const auto& [key, item] : value.items()) {
-        if (key == "colors")
-            readColors(theme, item);
-        else if (key == "fonts")
-            readFonts(theme, item);
-        else if (key == "button_radius")
-            theme.buttonRadius = pixels(item, "button_radius", 0, 27);
-        else if (key == "progress_height")
-            theme.progressHeight = pixels(item, "progress_height", 2, 10);
-        else
-            throw std::runtime_error("Unknown style in display.theme");
-    }
-    return theme;
+    puck::abi::Documents().check(value.dump(), PK_SECTION_THEME, false);
+    return unpack(value);
 }
 
-Json writeTheme(const Theme& t) {
-    Json colors{{"text", hexColor(t.text)},
-                {"secondary", hexColor(t.secondary)},
-                {"accent", hexColor(t.accent)},
-                {"warning", hexColor(t.warning)}};
-    if (t.background)
-        colors["background"] = hexColor(*t.background);
-    if (t.button)
-        colors["button"] = hexColor(*t.button);
-    if (t.highlight)
-        colors["highlight"] = hexColor(*t.highlight);
-    if (t.track)
-        colors["track"] = hexColor(*t.track);
-    if (t.onAccent)
-        colors["on_accent"] = hexColor(*t.onAccent);
-    if (t.border)
-        colors["border"] = hexColor(*t.border);
-    return {{"colors", colors},
-            {"fonts", {{"label", t.labelSize}, {"scene", t.sceneSize}, {"readout", t.readoutSize}}},
-            {"button_radius", t.buttonRadius},
-            {"progress_height", t.progressHeight}};
+puck::Settings readDisplay(const Json& display, bool timers) {
+    puck::abi::Documents().check(display.dump(), timers ? PK_SECTION_TIMERS : PK_SECTION_OPTIONS, false);
+    puck::Settings settings;
+    if (timers && !display.empty()) {
+        settings.darkAfter = 1000ULL * display.at("dark_after_seconds").get<unsigned>();
+        settings.sleepAfter = 60000ULL * display.at("deep_sleep_after_minutes").get<unsigned>();
+    }
+    settings.elapsed = display.value("elapsed_time", settings.elapsed);
+    settings.volumeRing = display.value("volume_ring", settings.volumeRing);
+    settings.showAudio = display.value("show_audio", settings.showAudio);
+    settings.showVideo = display.value("show_video", settings.showVideo);
+    settings.remoteMinButtonPx = display.value("remote_min_button_px", settings.remoteMinButtonPx);
+    if (display.contains("theme"))
+        settings.theme = unpack(display.at("theme"));
+    return settings;
 }
 } // namespace page_config

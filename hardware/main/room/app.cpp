@@ -1,5 +1,6 @@
 #include "room/app.h"
 #include "room.h"
+#include "wake.h"
 #include "remote_drawing.h"
 #include <remote_store.h>
 #include <nvs_flash.h>
@@ -8,7 +9,29 @@
 #include <cstring>
 #include <esp_random.h>
 
+#ifdef PUCK_CHECK_ADAPTERS
+int checkReceiverAdapter();
+#endif
 namespace live_room {
+#ifdef PUCK_TIMING
+namespace timing {
+void watch(lv_display_t* display);
+}
+#endif
+namespace {
+constexpr uint32_t sampleMs = 8;
+constexpr uint32_t frameMs = 16;
+
+void contact(lv_event_code_t code) {
+    if (code == LV_EVENT_PRESSED)
+        ++wake::browserEpoch;
+    timing::mark(code == LV_EVENT_PRESSED      ? "down"
+                 : code == LV_EVENT_RELEASED   ? "up"
+                 : code == LV_EVENT_PRESS_LOST ? "lost"
+                                               : "move");
+    wake::fromDisplay();
+}
+} // namespace
 bool Room::local(const std::string& address) const {
     std::lock_guard guard(leaseLock);
     const auto& station = settings.media.station;
@@ -21,7 +44,19 @@ bool Room::local(const std::string& address) const {
     std::memcpy(&value, ip.data(), sizeof(value));
     return (value & ~mask) != 0 && (value & ~mask) != ~mask;
 }
-void Room::bind(const std::string& name) {
+// The caller may pass attempt->device. Cancellation below destroys it.
+// cppcheck-suppress passedByValue
+void Room::bind(std::string name) {
+    if (attempt && !attempt->complete && attempt->device == name)
+        cancelAttempt();
+    ++editorGeneration;
+    if (name == "home_assistant" && dial)
+        dial->observeSwitches({}, 0, nowMs());
+    if (name == "denon" && dial) {
+        dial->cancelLevel(nowMs());
+        pending.erase("level_result");
+        levelEvidence = {};
+    }
     if (name == "denon" && capture.active())
         capture.finish();
     if (name == "shield")
@@ -65,20 +100,41 @@ void Room::setup() {
         network["bars"] = disk.bars;
 }
 void Room::start(lv_display_t* display) {
+#ifdef PUCK_CHECK_ADAPTERS
+    if (checkReceiverAdapter())
+        throw std::runtime_error("Receiver adapter self-test failed");
+#endif
     if (!settings.open())
         throw std::runtime_error("Cannot load settings");
     const bool firstLogin = settings.saved.get("webmin").empty();
-    setup();
     {
         DisplayLock lock;
         auto* screen = lv_display_get_screen_active(display);
         lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
         password.attach(display);
-        dial = std::make_unique<Dial>(screen, loadDrawing, remote_store::loadProfile);
+        dial = std::make_unique<Dial>(screen, loadDrawing);
+        capture.attach(*dial);
+#ifdef PUCK_TIMING
+        timing::watch(display);
+#endif
+        dial->onContact(contact);
+        for (auto* pointer = lv_indev_get_next(nullptr); pointer; pointer = lv_indev_get_next(pointer)) {
+            if (lv_indev_get_type(pointer) != LV_INDEV_TYPE_POINTER ||
+                lv_indev_get_display(pointer) != display)
+                continue;
+            if (auto* timer = lv_indev_get_read_timer(pointer))
+                lv_timer_set_period(timer, sampleMs);
+        }
+        refreshTimer = lv_display_get_refr_timer(display);
+        if (refreshTimer)
+            lv_timer_set_period(refreshTimer, frameMs);
     }
+    // USB enrollment can start immediately. Its approval belongs to the dial.
+    setup();
     version = esp_random();
     observe(nowMs());
     configure();
+    std::lock_guard guard(owner);
     serveBrowser(firstLogin);
 #ifdef PUCK_BOARD_RELEASE
     mountBoard(display);
@@ -101,6 +157,8 @@ void Room::serveBrowser(bool firstLogin) {
         record("Webmin unavailable. Check network settings.");
 }
 void Room::configure() {
+    ++controlGeneration;
+    ++editorGeneration;
     advance({{"wheel", settings.wheel}, {"readings", readings}});
 }
 void serve(lv_display_t* display) {
@@ -116,8 +174,7 @@ void serve(lv_display_t* display) {
 #ifdef PUCK_BOARD_RELEASE
         room.pollBoard();
 #endif
-        room.tick();
-        vTaskDelay(pdMS_TO_TICKS(20));
+        wake::wait(room.tick());
     }
 }
 } // namespace live_room

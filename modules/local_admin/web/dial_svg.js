@@ -286,7 +286,9 @@ function dialPreview(root, sendInput, now = () => performance.now()) {
     }
     function flush() {
         if (busy || !version || (!pan && !pending)) return;
-        if (!view?.role && now() - lastStep > 1200) {
+        // Only relative turns expire. A pan is the one previewed destination,
+        // still validated against the acknowledged version and viewport.
+        if (!pan && now() - lastStep > 1200) {
             cancelSteps();
             return;
         }

@@ -1,0 +1,287 @@
+{
+  "keys": [
+    "a",
+    "b",
+    "c",
+    "d",
+    "e",
+    "f",
+    "g",
+    "h",
+    "i",
+    "j",
+    "k",
+    "l",
+    "m",
+    "n",
+    "o",
+    "p",
+    "q",
+    "r",
+    "s",
+    "t",
+    "u",
+    "v",
+    "w",
+    "x",
+    "y",
+    "z",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "0",
+    "enter",
+    "escape",
+    "backspace",
+    "tab",
+    "space",
+    "minus",
+    "equal",
+    "left_bracket",
+    "right_bracket",
+    "backslash",
+    "non_us_hash",
+    "semicolon",
+    "quote",
+    "backquote",
+    "comma",
+    "period",
+    "slash",
+    "caps_lock",
+    "f1",
+    "f2",
+    "f3",
+    "f4",
+    "f5",
+    "f6",
+    "f7",
+    "f8",
+    "f9",
+    "f10",
+    "f11",
+    "f12",
+    "print_screen",
+    "scroll_lock",
+    "pause",
+    "insert",
+    "home",
+    "page_up",
+    "delete",
+    "end",
+    "page_down",
+    "right",
+    "left",
+    "down",
+    "up",
+    "num_lock",
+    "pad_divide",
+    "pad_multiply",
+    "pad_minus",
+    "pad_plus",
+    "pad_enter",
+    "pad_1",
+    "pad_2",
+    "pad_3",
+    "pad_4",
+    "pad_5",
+    "pad_6",
+    "pad_7",
+    "pad_8",
+    "pad_9",
+    "pad_0",
+    "pad_decimal",
+    "non_us_backslash",
+    "menu"
+  ],
+  "files": [
+    {
+      "key": "display",
+      "stem": "display",
+      "help": [
+        "// Dark after 1-3600 seconds. Sleep after 1-1440 minutes, at or after dark.",
+        "// remote_min_button_px (1-466) sets the 1x target. Lower it to see more keys.",
+        "// Use #RRGGBB. Font sizes: label 16/18/20, scene 18/20/22/24, readout 36/48."
+      ]
+    },
+    {
+      "key": "scenes",
+      "stem": "scenes",
+      "help": [
+        "// List 1-4 scenes in picker order. Power can be on, off or leave.",
+        "// Use group names from room.jsonc in before and after_route."
+      ]
+    },
+    {
+      "key": "room",
+      "stem": "room",
+      "help": [
+        "// Set volume_ceiling_db to enable Denon volume and mute (-79.5 to 0 in 0.5 dB steps).",
+        "// Use a scene ID from scenes.jsonc or off for demo.initial_scene.",
+        "// Choose a remotes/ profile and revision. Modes: ip_only, ip_first or ir_only.",
+        "// Use hide_tags per remote. The default hides app_shortcut. An empty list shows all keys.",
+        "// IR needs an ir object with destination, device and commands keyed by button ID.",
+        "// Optional roku_ir uses the same fields. Add only tested up, down, left, right, select, back or home keys.",
+        "// Delays are in ms. Link switch roles in home_assistant.jsonc."
+      ]
+    },
+    {
+      "key": "home",
+      "stem": "pages/home",
+      "help": [
+        "// Example: \"by_scene\": {\"shield\":{\"full_remote\":{\"action\":\"handset.open\",\"role\":\"shield\"}}}",
+        "// Change only the buttons you want for a scene ID. The rest follow this page.",
+        "// Home is the entry page. Keep a way to reach Scenes. Center can be play/pause, play, pause or none.",
+        "// Sectors use [inner, outer] pixels and [start, end] degrees clockwise from 12.",
+        "// Set a button to \"none\" to reuse its space.",
+        "// Readouts use [x, y, width] from the center. Use false to hide one."
+      ]
+    },
+    {
+      "key": "favorites",
+      "stem": "pages/favorites",
+      "help": [
+        "// Open from a Home wedge or shortcut with {\"action\":\"page.open\",\"page\":\"favorites\"}.",
+        "// Use Home actions on the ring. Keep page.back in the center."
+      ]
+    },
+    {
+      "key": "scenes",
+      "stem": "pages/scenes",
+      "help": [
+        "// Use \"select scene 2\" for list order or {\"action\":\"scene.select\",\"scene\":\"shield\"} for an ID.",
+        "// Use each scene from /scenes.jsonc once at most. Use \"none\" to hide a tile.",
+        "// Hidden tiles free their angles. Navigation bars win over tiles."
+      ]
+    },
+    {
+      "key": "handsets",
+      "stem": "pages/handsets",
+      "help": [
+        "// Swap roles to move remotes. Labels and icons follow the role. Assign profiles in room.jsonc.",
+        "// Use \"none\" to hide a tile. Angles run clockwise from 12. Keep page.back in the center."
+      ]
+    },
+    {
+      "key": "handset",
+      "stem": "pages/handset",
+      "help": [
+        "// Swap left and right to move Back and zoom. Keep one of each inside the header.",
+        "// Header height is measured from the top. Other centers are [x, y] from the dial center.",
+        "// Put the scroll track along either edge. Keep feedback below the header and clear of the track."
+      ]
+    },
+    {
+      "key": "keypad",
+      "stem": "pages/keypad",
+      "help": [
+        "// Keyboard can be follow player or off. Done exits the keypad.",
+        "// Centers are [x, y] pixels from the middle. Right and down are positive.",
+        "// A hidden circle frees its space. Keep both bars clear."
+      ]
+    },
+    {
+      "key": "settings",
+      "stem": "pages/settings",
+      "help": [
+        "// Reorder sections to move menus. display.rows expands the display options.",
+        "// List timer choices in increasing order. Set the active timers in display.jsonc.",
+        "// The list has four rows. Keep the exit below them and use even sizes."
+      ]
+    },
+    {
+      "key": "network",
+      "stem": "pages/network",
+      "help": [
+        "// Readouts use [x, y, width] from the center or false to hide one. Connection details come from the puck.",
+        "// Move regions.back with center and size. Keep page.back to return to Settings."
+      ]
+    },
+    {
+      "key": "receiver",
+      "stem": "pages/receiver",
+      "help": [
+        "// Receiver-only controls. Sector angles run clockwise from 12.",
+        "// Readouts use [x, y, width] from the center. Use false to hide one."
+      ]
+    },
+    {
+      "key": "remote",
+      "stem": "pages/remote",
+      "help": [
+        "// Remote controls. The connection state selects the center action.",
+        "// Readouts use [x, y, width] from the center. Use false to hide one."
+      ]
+    },
+    {
+      "key": "step",
+      "stem": "pages/step",
+      "help": [
+        "// Single-step volume trial. Keep the arm and cancel actions separate.",
+        "// Readouts use [x, y, width] from the center. Use false to hide one."
+      ]
+    },
+    {
+      "key": "observer",
+      "stem": "pages/observer",
+      "help": [
+        "// Read-only view. The optional bottom button opens Settings.",
+        "// Readouts use [x, y, width] from the center. Use false to hide one."
+      ]
+    },
+    {
+      "key": "playback",
+      "stem": "pages/playback",
+      "help": [
+        "// Playback status has no touch controls. Keep buttons empty.",
+        "// Readouts use [x, y, width] from the center. Use false to hide one."
+      ]
+    },
+    {
+      "key": "shortcuts",
+      "stem": "pages/shortcuts",
+      "help": [
+        "// Keyboard example: {\"mods\":[\"ctrl\"],\"key\":\"space\",\"bind\":\"play/pause\"}"
+      ]
+    },
+    {
+      "key": "switches",
+      "stem": "pages/menu_switches",
+      "help": null
+    },
+    {
+      "key": "ir",
+      "stem": "pages/menu_ir",
+      "help": null
+    },
+    {
+      "key": "compression",
+      "stem": "pages/menu_compression",
+      "help": null
+    },
+    {
+      "key": "shortcuts",
+      "stem": "pages/menu_shortcuts",
+      "help": null
+    },
+    {
+      "key": "pairing",
+      "stem": "pages/menu_pairing",
+      "help": null
+    },
+    {
+      "key": "bluetooth",
+      "stem": "pages/menu_bluetooth",
+      "help": null
+    }
+  ],
+  "menuHelp": [
+    "// Keep the source. Use menu.select or none for row, menu.back or menu.close for back.",
+    "// Use even row heights from 54 to 66. Empty labels follow the current menu."
+  ]
+}

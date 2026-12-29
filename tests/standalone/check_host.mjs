@@ -14,7 +14,7 @@ import { source, watchImage } from "../../desktop/firmware/host/watch.mjs";
 const [folder, image] = process.argv.slice(2);
 const path = mkdtempSync(join(tmpdir(), "puck-board-"));
 const station = { ip: "192.0.2.2", prefix: 24, ssid: "Only this test", bars: 4 };
-const options = { folder, image, station, path: join(path, "flash.dpapi") };
+const options = { folder, image, station, path: join(path, "controller.dpapi") };
 let board,
     frames = 0;
 async function boot(restore) {
@@ -67,6 +67,22 @@ try {
     assert.equal(subnet(station).allowed("192.0.2.131"), true);
     assert.equal(subnet(station).allowed("192.0.3.1"), false);
     assert.ok(source("main/room/app.cpp"));
+    for (const name of [
+        "app/ffi/build.rs",
+        "libs/item/src/lib.rs",
+        "Cargo.toml",
+        "Cargo.lock",
+        "rust-toolchain.toml",
+        "bindings/session.hpp.in",
+        "bindings/contract.py",
+    ])
+        assert.ok(source(name), name);
+    for (const name of [
+        "target/release/build/header.h",
+        "libs/item/target/generated.rs",
+        "app/ffi/tests/bad.rs",
+    ])
+        assert.ok(!source(name), name);
     assert.ok(!source("build-live/room.cpp"));
     const testImage = join(path, "test.bin");
     let boots = 0;
@@ -93,7 +109,7 @@ try {
         assert.ok(readFileSync(source).equals(Buffer.from(data, "base64")), name);
     }
     assert.ok(drive.has("room.jsonc"));
-    assert.deepEqual(readdirSync(path), ["flash.dpapi"]);
+    assert.deepEqual(readdirSync(path), ["controller.dpapi"]);
     const original = Buffer.from(drive.get("room.jsonc"), "base64");
     assert.ok(!readFileSync(options.path).includes(original));
     const change = (files) => exchange(board, { action: "write", version, files });
@@ -142,7 +158,7 @@ try {
     for (const [name, bytes] of opened)
         assert.equal(final.get(name), name === map || name === face ? drive.get(name) : bytes, name);
     console.log("Restored only the damaged stock pair from firmware. Private files and room edits survived.");
-    assert.deepEqual(readdirSync(path), ["flash.dpapi"]);
+    assert.deepEqual(readdirSync(path), ["controller.dpapi"]);
     console.log(
         "One protected snapshot retained the P4 identity, six factory pairs, a private handset and edits.",
     );

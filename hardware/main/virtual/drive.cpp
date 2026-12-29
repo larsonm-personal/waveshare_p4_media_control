@@ -1,6 +1,8 @@
 // Only the virtual board has an extra 2 MiB boot window. The persistent
 // partitions have the same offsets and contents as the physical device.
 #include "room/media.h"
+#include "storage/wheel_record.h"
+#include "remote_store/handset_digest.h"
 #include "netif.h"
 #include "entropy.h"
 #include <esp_flash.h>
@@ -13,6 +15,7 @@
 
 namespace live_room {
 namespace {
+constexpr char pendingKey[] = "usb_unwritten";
 constexpr unsigned capacity = 2 * 1024 * 1024, offset = 32 * 1024 * 1024 - capacity;
 void append(std::string& data, const std::string& bytes) {
     const uint32_t size = bytes.size();
@@ -53,6 +56,29 @@ bool Media::mount() {
         auto name = next(data);
         files.emplace(std::move(name), next(data));
     }
+    // Only the virtual board auto-reads a mounted drive at boot. Never
+    // re-import the exact stale bytes of a failed firmware export. A file
+    // edited in the meantime is a fresh proposal for normal validation.
+    std::string pending;
+    if (!wheel_record::readRecord(pending, pendingKey))
+        return false;
+    if (!pending.empty()) {
+        const auto entries = nlohmann::json::parse(pending, nullptr, false);
+        if (!entries.is_object())
+            return false;
+        for (const auto& pair : wheel_files::pairs) {
+            if (!entries.contains(pair.live))
+                continue;
+            const auto old = files.find(pair.live);
+            if (old != files.end() && entries.at(pair.live) == remote_store::checksum(old->second)) {
+                stale.emplace(pair.live, entries.at(pair.live).get<std::string>());
+                files.erase(
+                    old); // Only the in-memory mount. The drive stays intact until a successful write.
+            }
+        }
+        if (entries.size() != stale.size())
+            rememberFailures({}, false);
+    }
     if (wifi.contains("epoch")) {
         const timeval time{wifi.at("epoch").get<time_t>(), 0};
         settimeofday(&time, nullptr);
@@ -71,6 +97,27 @@ bool Media::mount() {
     virtual_lan::startNetwork(ip.c_str(), prefix, peer.c_str());
     return true;
 }
+void Media::rememberFailures(const Files& changes, bool failed) {
+    bool changed = changes.empty();
+    for (const auto& pair : wheel_files::pairs) {
+        if (!changes.contains(pair.live))
+            continue;
+        if (!failed)
+            changed |= stale.erase(pair.live) != 0;
+        else if (const auto old = files.find(pair.live); old != files.end()) {
+            stale[pair.live] = remote_store::checksum(old->second);
+            changed = true;
+        }
+    }
+    if (!changed)
+        return;
+    auto handle = nvs::open_nvs_handle(wheel_record::space, NVS_READWRITE);
+    const auto pending = nlohmann::json(stale).dump();
+    if (!handle || handle->set_blob(pendingKey, pending.data(), pending.size()) != ESP_OK ||
+        handle->commit() != ESP_OK)
+        throw std::runtime_error("Cannot save virtual USB status");
+}
+
 bool Media::publish(const Files& changes) {
     if (changes.empty())
         return true;
@@ -79,7 +126,10 @@ bool Media::publish(const Files& changes) {
         append(bytes, name);
         append(bytes, value);
     }
-    if (bytes.size() > capacity || !virtual_lan::transfer(bytes.data(), bytes.size()))
+    const bool failed = bytes.size() > capacity || !virtual_lan::transfer(bytes.data(), bytes.size());
+    if (failed || !stale.empty())
+        rememberFailures(changes, failed);
+    if (failed)
         return false;
     for (const auto& [name, value] : changes)
         files[name] = value;

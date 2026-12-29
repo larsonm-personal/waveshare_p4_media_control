@@ -11,21 +11,13 @@ namespace live_room {
 using namespace puck;
 using Json = nlohmann::json;
 
-static av::State readOutlets(const sim::Config& config, const Json& readings, Millis now) {
-    av::State result;
-    if (!readings.contains("home_assistant"))
-        return result;
-    const auto& states = readings.at("home_assistant");
-    result.switches.resize(config.switches.size());
-    for (size_t i = 0; i < config.switches.size(); ++i) {
-        const auto entry = states.find(config.switches[i].id);
-        if (entry == states.end() || !entry->is_object())
-            continue;
-        const auto state = entry->value("state", "");
-        if (state == "on" || state == "off")
-            result.switches[i].record(state == "on" ? av::Power::on : av::Power::off, now, now);
-    }
-    return result;
+std::vector<uint32_t> Dial::observeSwitches(const std::vector<PkObservation>& samples, uint64_t generation,
+                                            Millis now) {
+    direct.assistantSource = generation;
+    auto power = switches.accept(session, config.switches, samples, generation, now);
+    switches.bind(outlets, config.switches);
+    sampled = now;
+    return power;
 }
 
 void Dial::showPages(Face& face, const page_config::Definition& pages) {
@@ -84,9 +76,7 @@ void Dial::refresh(const Json& devices, Millis now) {
     const auto view = face.view;
     const auto overlay = face.overlay;
     const auto list = face.list;
-    const auto timerStarts = face.timerStarts;
     auto choices = std::move(face.choices);
-    auto history = std::move(face.history);
     auto network = std::move(face.network);
     const auto revision = face.listRevision;
     const auto restore = face.restore;
@@ -94,11 +84,9 @@ void Dial::refresh(const Json& devices, Millis now) {
     face.restore = restore;
     face.listRevision = revision;
     face.settings = config.policy;
-    face.timerStarts = timerStarts;
     showPages(face, config.pages);
     face.view = view;
     face.overlay = overlay;
-    face.history = std::move(history);
     if (network)
         face.network = std::move(network);
     if (face.choiceList()) {
@@ -127,37 +115,36 @@ void Dial::refresh(const Json& devices, Millis now) {
     player.irReady = devices.value("ir_ready", false);
 
     sampled = now;
-    outlets = readOutlets(config, devices, now);
+    switches.bind(outlets, config.switches);
     scene.follow(receiver ? &*receiver : nullptr, tv, shield, player.source, outlets, now, pending);
     updatePlayer();
     bindHome();
-    goals.lights.linked = devices.value("lighting_scenes", std::set<std::string>{});
+    direct.linked = devices.value("lighting_scenes", std::set<std::string>{});
 }
 
 void Dial::updatePlayer() {
-    const sim::PlayerRoutes routes(config);
-    const auto& input = player.input;
-    // If the route works without a TV reading, an aging TV sample must
-    // not interrupt the adapter's receiver check during a keypress.
-    checkTvInput = !routes.acceptsTv(input, {}, scene.selected());
-    const bool matched = !checkTvInput || routes.acceptsTv(input, player.source, scene.selected());
-    face.active = matched ? routes.lookup(input) : Scene::off;
-    observedScene = matched ? sim::PlayerRoutes::uniqueScene(config, input) : std::string_view{};
+    const auto keys = [&](Scene source) {
+        const auto pad = irKeypads.find(source);
+        return player.irReady && pad != irKeypads.end() ? pad->second.commands : 0u;
+    };
+    const uint32_t flags =
+        (scene.pending() ? PK_ROUTEFLAG_CHANGING : 0u) | (player.tvOff ? PK_ROUTEFLAG_TV_OFF : 0u) |
+        (player.source.app ? PK_ROUTEFLAG_APP : 0u) | (player.inputExpired ? PK_ROUTEFLAG_EXPIRED : 0u) |
+        (player.shieldOn ? PK_ROUTEFLAG_AWAKE : 0u) | (player.shieldHasApp ? PK_ROUTEFLAG_FOREGROUND : 0u);
+    navigation = routing.resolve(player.input, player.source.input, scene.row(), flags, keys(Scene::disc),
+                                 keys(Scene::roku));
+    checkTvInput = navigation.check_tv != 0;
+    face.active = static_cast<Scene>(navigation.active);
+    observedScene = navigation.observed ? config.targets.at(navigation.observed - 1).id : "";
     sim::showSceneTiles(face, config.targets, observedScene);
-    routeIssue = matched ? "" : player.inputExpired ? "Input expired" : sim::tvIssue(player.source);
-
-    // The receiver can still confirm the previous input while a scene is
-    // changing. Keep routed presses out of both players until it settles.
+    routeIssue = !navigation.mismatch  ? ""
+                 : player.inputExpired ? "Input expired"
+                                       : sim::tvIssue(player.source);
     const auto pad = irKeypads.find(face.active);
-    const bool hasIr = player.irReady && pad != irKeypads.end();
-    route =
-        scene.pending() || player.tvOff ? Navigation{} : navigationFor(face.active, player.shieldOn, hasIr);
-    // Only a routed player can open the keypad. A disc with just chapter
-    // keys still has a route, with its unmapped arrows blocked individually.
+    route = navigation.commands ? navigationFor(face.active, true, true) : Navigation{};
     face.controls.navigation = static_cast<bool>(route);
-    face.playerFilter = route && hasIr ? pad->second.keys : PlayerKeyFilter{};
-    face.controls.playback =
-        route && hasIr ? pad->second.playback : route.player == Scene::shield && player.shieldHasApp;
+    face.playerFilter = route && pad != irKeypads.end() ? pad->second.keys : PlayerKeyFilter{};
+    face.controls.playback = (navigation.commands & ~Routing::arrows) != 0;
     if (!castReady())
         player.cast.reset();
     // Display only the measured position. Timing updates do not change the
@@ -170,7 +157,6 @@ void Dial::updatePlayer() {
 }
 
 bool Dial::castReady() const {
-    return route.player == Scene::shield && face.controls.playback && !player.source.app &&
-           !player.inputExpired;
+    return navigation.cast != 0;
 }
 } // namespace live_room

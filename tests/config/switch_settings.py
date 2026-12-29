@@ -33,7 +33,7 @@ with TemporaryDirectory() as tmp:
             "sub_b": {"entity_id": "switch.private-second"},
         }
     }
-    connection = {"home_assistant": links, "version": 3}
+    connection = {"home_assistant": links}
     save(active, connection)
     assert json.loads(run("export")) == factory
     assert json.loads(active.read_bytes()) == connection
@@ -115,6 +115,21 @@ with TemporaryDirectory() as tmp:
     # Preview the same wheel as one file. The local config is still unreadable.
     save(candidate, {**custom, "home_assistant": links})
     assert run("compile-dial", candidate) == generated
+    # Source files and drive files have the same byte budget, including
+    # trailing whitespace. A private field cannot replace a public section.
+    part = folder / "pages" / "network.json"
+    network = part.read_bytes()
+    part.write_bytes(network.ljust(8192, b" "))
+    assert run("compile-dial", folder) == generated
+    part.write_bytes(network.ljust(8193, b" "))
+    assert not run("compile-dial", folder, ok=False)
+    part.write_bytes(b'{"a":1,"\\u0061":2}')
+    assert not run("compile-dial", folder, ok=False)
+    part.write_bytes(network)
+    for key, value in (("display", factory["display"]), ("wifi", {"password": "private-token"})):
+        save(folder / "room.json", {**room, key: value})
+        assert not run("compile-dial", folder, ok=False)
+    save(folder / "room.json", room)
     save(candidate, typo)
     assert not run("compile-dial", candidate, ok=False)
 

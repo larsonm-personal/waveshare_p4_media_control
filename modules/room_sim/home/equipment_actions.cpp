@@ -5,11 +5,6 @@ using denon::Compression;
 using puck::Millis;
 using puck::OutputLog;
 
-bool CompressionSource::matches(const denon::Reading* reading) const {
-    return reading && denon::sameSignalSource(zone, reading->zone) && reading->signal &&
-           codec == reading->signal->codec;
-}
-
 void CompressionGoal::configure(const av::Policy& timing) {
     *this = {};
     limit = timing.maxAttempts;

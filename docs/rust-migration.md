@@ -1,12 +1,12 @@
 # Rust application migration reference
 
-**Start with one decision on the running puck.** Replace the code that turns a verified level and gesture into a bounded volume or mute action and checks the readback. Leave the input devices, UI, firmware workers, transport, storage and final write checks in place. Use these results to decide how far to take the migration. The first runnable deliverable here is the [small native benchmark](benchmarks.md). The Rust work below is planned.
+Read [the implemented architecture](rust-ownership.md) for the current diagrams, ownership, ABI sizes and caller review. The [migration record](rust-results.md) reports what was built and measured. This study preserves the original options, estimates and proposed delivery order for comparison. Use the [quick benchmark](benchmarks.md) to test subsequent changes.
 
 [Delivery order](backlog.md#delivery-order) | [First delivery](#first-delivery) | [Pilot interface](#pilot-interface) | [Runtime owners](#responsibility-map) | [Modules](#module-boundaries) | [Generation](#adapter-generation) | [Queue](#queued-device-interface) | [Expanded ABI](#private-interface) | [Handsets](#handset-layout-parity) | [Checks](#native-qualification-sequence) | [Performance](#responsiveness) | [Memory](#memory-and-flash) | [Callers](#caller-inventory)
 
 ## Destination
 
-**Current software, 28 December 2026.** The physical and virtual builds already have the standalone controller. The PC hosts development tools, the emulator, a framebuffer panel, byte transport and independent equipment peers. The phone loads the dashboard from firmware. The same equipment clients also run when the PC is absent.
+**Before the first switch, 28 December 2026.** The physical and virtual builds already have the standalone controller. The PC hosts development tools, the emulator, a framebuffer panel, byte transport and independent equipment peers. The phone loads the dashboard from firmware. The same equipment clients also run when the PC is absent.
 
 ```text
  Physical board                    Shared P4 firmware                 Development only
@@ -106,7 +106,7 @@ Use one row per capability in RUST-21. For every row record current implementati
 | [LG](../hardware/main/room/television.cpp), [Shield](../hardware/main/room/shield.cpp) | Protected pairing, sockets, approval, subscription and reconnect | Public status, direct or shared key selection, release and cancel. Count messages at peers through an app change. RUST-08/19/23. |
 | [Discovery](../hardware/main/room/discovery.cpp), [HA](../hardware/main/room/assistant.cpp), [HA adapter](../adapters/home_assistant/ha_esp.cpp) | LAN checks, credentials, verified endpoint, read and write, protected assignment commit | Visible candidates, assignments, goals, readiness, deadline and cancellation. Stall HA during direct input. RUST-23/24. |
 | [Cast](../hardware/main/room/cast.cpp), [capture](../hardware/main/room/capture.cpp) | Optional status reader and receiver/HEOS sample collection | Follow only an eligible source, expire or stop on change. Check disabled, disconnected and unrelated controls. RUST-25. |
-| [Live dial](../modules/live_room/dial.cpp), [pages](../src/ui/pages/), [display](../adapters/display/dial_vectors.cpp) | LVGL, fitting, rendering, native overlays, secure input, final browser encoding | Model, gestures, controls, ordered scene description and revisions. Compare pixels, public commands and controls separately. RUST-09/12, PERF-08/11/16. |
+| [Live dial](../modules/live_room/dial.cpp), [pages](../rust/app/policy/src/pages/), [display](../adapters/display/dial_vectors.cpp) | LVGL, fitting, rendering, native overlays, secure input, final browser encoding | Model, gestures, controls, ordered scene description and revisions. Compare pixels, public commands and controls separately. RUST-09/12, PERF-08/11/16. |
 | [Handsets](../hardware/main/room/handsets.cpp), [remote actions](../hardware/main/room/remotes.cpp), [artwork](../modules/image_remote/artwork.cpp) | Asset selection guard, TinyXML-2, bank, drawing, caching, approval | Validated map, filter decisions, visible controls, selection and hit testing. One revision feeds both views and USB. MOD-09/13, RUST-10/11. |
 | [Settings](../hardware/main/room/settings.cpp), [private store](../hardware/main/room/private_store.cpp), [USB](../hardware/main/usb/), [wheel](../modules/wheel_files/) | Files, account protection, approved atomic activation, update and recovery | One parser and validator for public bytes, independent drafts and change summaries. Interrupt save and reboot. RUST-14/16/28. |
 | [Server](../hardware/main/room/web.cpp), [room JS](../modules/local_admin/room/) | HTTPS, login, owner, revocation, response bounds, DOM and browser interactions | Share the public session and dry previews. Preserve conflict rejection without serializing the whole dashboard per gesture. RUST-26, PERF-11/12/17. |
@@ -131,7 +131,7 @@ Keep [diagnostics](live-room.md#compare-the-tv-and-receiver) separate from norma
 
 ## First delivery
 
-**RUST-01 is next.** Use a clean test area with a copy of the current public examples. First deliver two replayable C++ transactions and a before snapshot. A Cargo workspace, live service, board, emulator and production change are unnecessary for this first result. After the C++ capture, take RUST-02, MOD-07, MOD-08 and RUST-06 in that order. Compare a direct Rust test consumer against the same fixture outputs before wiring in FFI. The wider PERF-07 instrumentation can proceed independently. [RUST-01 through RUST-18 in delivery order](backlog.md#delivery-order) define when to integrate each part.
+**The level pilot has run.** See the [measured first switch](rust-results.md) and [build instructions](../rust/README.md). The following checklist describes the original comparison. Use the same checks at each change of owner. See the [current backlog](backlog.md#rust-application-migration) for remaining gates.
 
 ### Before changing a line of product code
 
@@ -730,13 +730,13 @@ A queued receipt echoes operation and source and records when the worker receive
 
 ### Native qualification sequence
 
-These are commands for **future integration runs**. Work in the matching configured environment at the project root. Use independent outputs and temporary test profiles. Coordinate the build mutex, ports and test flash before an emulator run. The default live launcher can operate real equipment. Use the isolated test entry points below, never a live room as an automatic test target.
+Use these commands to repeat the integrated checks. Work in the matching configured environment at the project root. Use independent outputs and temporary test profiles. Coordinate the build mutex, ports and test flash before an emulator run. The default live launcher can operate real equipment. Use the isolated test entry points below, never a live room as an automatic test target.
 
 | Stage | Entry point | Evidence |
 | --- | --- | --- |
 | Fast host | `python -B -m unittest discover -s tests/tools -p test_bench.py` and `python tools/bench.py --save build/before.json` | Fixed-case comparison tests and saved raw samples. Use `--build PATH` for an isolated native configuration. Repeat with `--compare` after each change. |
 | Native regression | `.\run.ps1 -Test` and the configured CTest targets, then `.\run.ps1 -TestAll` with all pinned environments available | Rebuild and test affected C++ consumers, factory generation, controller and editor. Check the normal app separately from plan-only and core-only. Record skipped optional dependencies. |
-| New Rust tests | Proposed `cargo test --locked --manifest-path rust/Cargo.toml --workspace` for host-testable members and a separate locked target build of each portable crate | Keep host-only test harnesses and the freestanding panic/allocator implementation mutually exclusive. Run extraction, ABI generation and both target layout checks. |
+| Rust | From `rust/` run `cargo test --workspace --locked --offline`, `cargo build --workspace --locked --offline --release --target riscv32imafc-unknown-none-elf` and `python -B check.py`. See [pins and additional commands](../rust/README.md). | Check the host and freestanding builds, extraction, ABI generation and both target layouts. |
 | Standalone P4 | `.\desktop\firmware\build.ps1 -LiveRoom -Check` | [Standalone suite](../desktop/firmware/tests/standalone.py) starts independent peer checks. The Windows-only host check and virtual peripherals are development evidence. |
 | Update rehearsal | `.\desktop\firmware\build.ps1 -Ota -Check` | [Signed update tests](../desktop/firmware/tests/updates/). Keep their result and feature set separate from active room operation. |
 | Board offline | `python -B -m hardware.release.tests.check_release` plus the [release rehearsal](../hardware/release/README.md) in its configured environment | Record final release link, package validation, exact sizes and applicable recovery tests. Use disposable approved test keys. No signing material in fixtures or public output. |
@@ -760,7 +760,7 @@ Keep a small artifact set for each profile. Label source/build hashes, features,
 
 | Trial | Before and after evidence |
 | --- | --- |
-| Watcher inputs | [watch.mjs](../desktop/firmware/host/watch.mjs) currently watches selected source directories and extensions. Add the actual Rust and generator roots, `.rs`, Cargo manifests and lockfile, build scripts and schema inputs as consumed. Keep outputs, nested Cargo targets, caches and fixtures out. Check add, delete and rename. Keep the existing interlock and single reload of a changed image. A byte-identical image preserves uptime. A failed build leaves the last good image running. |
+| Watcher inputs | [watch.mjs](../desktop/firmware/host/watch.mjs) includes Rust sources, Cargo manifests and lockfile, build scripts and generator inputs. Run [the watcher test](../tests/migration/watch.mjs). Keep outputs, nested Cargo targets, caches and fixtures out. Check add, delete and rename. Keep the existing interlock and single reload of a changed image. A byte-identical image preserves uptime. A failed build leaves the last good image running. |
 | Fresh setup | Start a disposable empty profile, provision a test network, reveal locally, sign in on a phone-sized client, select authorized synthetic peers, choose a limit and save. Restart. Public files and paired settings survive. The old browser session does not. |
 | First shortcut save | Use [the update regression](../desktop/firmware/tests/updates/check_shortcut_menu.mjs). Change the factory screen timeout from 60 to 120 seconds, then save the first keyboard shortcut. Confirm both after reboot. Avoid reconstructing the whole scene and page graph just to read display settings. Measure stack at this boundary. Exercise the live save separately. |
 | Public editing | Preview and discard, submit an obsolete base from another tab, apply a reviewed proposal, reload and compare the exact public files. Preserve independent pending controls and private state. Reopen the editor after conflict. |
@@ -946,6 +946,8 @@ RUST-01 starts a per-consumer register and RUST-17 closes it. A current direct-i
 
 Use the candidate module families above with `src/ui` and model headers. Leave native artwork review and drawing outside. Track direct callers, actual build profile, intended replacement, temporary mapping if needed, proof, deletion condition and last include. Re-run both an include scan and a clean link. Review generated callers and tests separately. Update the benchmark driver in the same change as any interface it calls, preserving units, input and outcome checks.
 
+The [implementation review](rust-ownership.md#caller-review) accounts for each header below and the new native consumers.
+
 ### Header dispositions
 
 #### Application session - RUST-05 through RUST-13
@@ -1045,7 +1047,7 @@ The isolated study compiled 190 layout checks per target and language for the cu
 
 ## Maintenance review
 
-Start the RUST-20 maintenance record with RUST-06. Record one row per representative feature through at least ten features. Count every changed meaning even if it fits an existing byte range. Distinguish a host-only change from a change shared by both languages.
+See the [measured interface cost and change log](rust-ownership.md#maintenance-review) for the integrated controller. The original estimates below describe the pilot. Continue the RUST-20 record on hardware. Record one row per representative feature through at least ten features. Count every changed meaning even if it fits an existing byte range. Distinguish a host-only change from a change shared by both languages.
 
 | Record for every change | Question |
 | --- | --- |
@@ -1078,4 +1080,4 @@ Old integration estimates covered 940-1,800 nonblank lines across the larger hos
 
 If two routine UI features in ten need new presenter functions, review the design before porting more pages. Also review any case where one ordinary field requires edits in both wrappers, an extracted module needs a product import, a renderer needs to know page names, or a planner starts referencing drivers. Improve the generator or adjust ownership. A tested policy-only result remains usable if a later stage fails.
 
-Return to [the delivery order](backlog.md#delivery-order), [the standalone integration tasks](backlog.md#existing-standalone-firmware), [the performance trials](backlog.md#display-and-viewer-trials) or [the quick benchmark](benchmarks.md).
+Return to [the delivery order](backlog.md#delivery-order), [the standalone integration tasks](done.md#existing-standalone-firmware), [the performance trials](backlog.md#display-and-viewer-trials) or [the quick benchmark](benchmarks.md).

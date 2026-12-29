@@ -1,7 +1,7 @@
 #include "action_json.h"
 #include "equipment_json.h"
 #include "home_actions.h"
-#include <remote_id.h>
+#include <puck_documents.hpp>
 #include "ir_button.h"
 #include <algorithm>
 #include <array>
@@ -17,64 +17,75 @@ struct Destination {
     const char* id = "";
     Key key = Key::none;
 };
-constexpr std::array<Destination, 6> destinations{{{"home", Key::home},
-                                                   {"favorites", Key::favorites},
-                                                   {"scenes", Key::scenes},
-                                                   {"settings", Key::settings},
-                                                   {"handsets", Key::fullRemote},
-                                                   {"keypad", Key::playerKeypad}}};
-constexpr std::array commands{Key::pageBack, Key::navHome,  Key::navBack, Key::navUp,      Key::navDown,
-                              Key::navLeft,  Key::navRight, Key::select,  Key::handsetZoom};
-size_t handsetRole(const Json& value, const std::string& path) {
-    const auto& roles = puck::handsetRoles;
-    if (value.contains("role")) {
-        const auto role = std::find(roles.begin(), roles.end(), value.at("role"));
-        if (role != roles.end())
-            return role - roles.begin();
+#include <puck_actions.inc>
+
+// Convert only checked public values. The result uses stable scene slots,
+// never command strings from the LAN or a private account.
+HomeButton resolved(const Json& value, const SceneIds& ids, PkBinding result) {
+    using namespace equipment_button;
+    const auto i = result.operand;
+    switch (result.kind) {
+    case PK_BIND_KEY:
+        return static_cast<Key>(i);
+    case PK_BIND_SCENE:
+        return SceneLink{ids.at(i), puck::sceneKeys.at(i)};
+    case PK_BIND_HANDSET:
+        return HandsetPress{puck::handsetRoles.at(i), value.at("button").get<std::string>()};
+    default:
+        break;
     }
-    throw std::runtime_error("Expected a handset role at " + path + ".role");
+    const auto label = value.value("label", std::string{});
+    switch (result.kind) {
+    case PK_BIND_SWITCH:
+        return Button{Accessory{value.at("target").get<std::string>(), bool(i)}, label};
+    case PK_BIND_LIGHT:
+        return Button{LightingScene{value.at("target").get<std::string>()}, label};
+    case PK_BIND_CHOOSE:
+        return Button{ChooseCompression{}, label};
+    case PK_BIND_COMPRESS:
+        if (i < std::size(compressionLevels))
+            return Button{compressionLevels[i].value, label};
+        break;
+    default:
+        break;
+    }
+    throw std::logic_error("Unsupported binding projection");
 }
 } // namespace
 
-SceneLink readScene(const Json& value, const std::string& path, const SceneIds& ids) {
-    if (!value.contains("action") || value.at("action") != "scene.select")
-        throw std::runtime_error("Expected scene.select at " + path + ".action");
-    if (value.size() != 2 || !value.contains("scene") || !value.at("scene").is_string())
-        throw std::runtime_error("Expected a scene ID at " + path + ".scene");
-    const auto& id = value.at("scene").get_ref<const std::string&>();
-    const auto found = std::find(ids.begin(), ids.end(), id);
-    if (found == ids.end())
-        throw std::runtime_error("Unknown scene ID at " + path + ".scene");
-    return {id, puck::sceneKeys.at(found - ids.begin())};
+Actions::Actions(const SceneIds& names) : ids(names), request{{"ids", names}, {"actions", Json::array()}} {
+    fixed = request.dump().size();
+    bytes = fixed;
 }
 
-Key readKey(const Json& value, const std::string& path) {
-    if (value.is_string()) {
-        if (auto key = puck::namedAction(value.get_ref<const std::string&>()))
-            return *key;
+void Actions::add(const Json& value, const std::string& path, uint32_t site, Apply use) {
+    if (value.contains("ir") &&
+        (site == PK_SITE_RING || site == PK_SITE_FAVORITE || site == PK_SITE_SHORTCUT)) {
+        if (site != PK_SITE_RING && ir_button::embedsSignal(value))
+            throw std::runtime_error("Use a public IR reference at " + path);
+        use(ir_button::read(value, path));
+        return;
     }
-    if (value.contains("action")) {
-        const auto& action = value.at("action");
-        if (action == "handset.open" && value.size() == 2)
-            return puck::handsetKeys[handsetRole(value, path)];
-        if (action == "page.open") {
-            if (value.size() == 2 && value.contains("page")) {
-                const auto& page = value.at("page");
-                const auto dest = std::find_if(destinations.begin(), destinations.end(),
-                                               [&](const auto& item) { return page == item.id; });
-                if (dest != destinations.end())
-                    return dest->key;
-            }
-            throw std::runtime_error("Expected a known page ID at " + path + ".page");
-        }
-        if (value.size() == 1) {
-            const auto command = std::find_if(commands.begin(), commands.end(),
-                                              [&](Key key) { return action == actionText(key); });
-            if (command != commands.end())
-                return *command;
-        }
-    }
-    throw std::runtime_error("Unknown button action at " + path);
+    Json row = Json::array({site, path, value});
+    // A compact legal shortcut list can grow when we add diagnostic
+    // paths. Split on complete rows, keeping the same scene table.
+    const size_t size = row.dump().size() + 1;
+    if (bytes + size > PK_LIMIT_DOCUMENT_RECORD)
+        finish();
+    bytes += size;
+    request["actions"].push_back(std::move(row));
+    consumers.push_back(std::move(use));
+}
+void Actions::finish() {
+    if (consumers.empty())
+        return;
+    const auto results = puck::abi::Documents().actions(request);
+    auto& rows = request.at("actions");
+    for (size_t i = 0; i < results.size(); ++i)
+        consumers.at(i)(resolved(rows.at(i).at(2), ids, results[i]));
+    consumers.clear();
+    rows.clear();
+    bytes = fixed;
 }
 
 Json writeKey(Key key) {
@@ -93,32 +104,6 @@ Json writeKey(Key key) {
 
 Json sceneAction(const std::string& id) {
     return {{"action", "scene.select"}, {"scene", id}};
-}
-
-HomeButton readBinding(const Json& value, const std::string& path, const SceneIds& ids, BindingSite site) {
-    if (value.contains("action") && value.at("action") == "handset.press") {
-        const auto role = handsetRole(value, path);
-        if (value.size() != 3 || !value.contains("button") || !value.at("button").is_string())
-            throw std::runtime_error("Expected just a handset role and button at " + path);
-        const auto& id = value.at("button").get_ref<const std::string&>();
-        if (!image_remote::validId(id))
-            throw std::runtime_error("Invalid button ID at " + path + ".button");
-        return HandsetPress{puck::handsetRoles[role], id};
-    }
-    if (value.contains("ir"))
-        return ir_button::read(value, path);
-    if (value.contains("device"))
-        return equipment_button::read(value, path);
-    if (value.contains("action") && value.at("action") == "scene.select")
-        return readScene(value, path, ids);
-    const auto key = readKey(value, path);
-    if (site == BindingSite::shortcut &&
-        (key == Key::pageBack || key == Key::home || key == Key::fullRemote ||
-         puck::handsetSlot(key) < puck::handsetKeys.size()))
-        return key;
-    if (std::find(homeKeys.begin(), homeKeys.end(), key) == homeKeys.end())
-        throw std::runtime_error("Action not available at " + path);
-    return key;
 }
 
 Json writeBinding(const HomeButton& button) {

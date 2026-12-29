@@ -17,5 +17,7 @@ std::string record(std::string_view role, int bank);
 std::string inflateRecord(std::string_view packed);
 std::string compressPair(const std::string& layout, const std::string& svg);
 std::string pack(const Records& records);
+// Only the settings owner verifies an entire bank, outside the display loop.
+std::string installed(int bank);
 bool writeVerified(int bank, const std::string& bytes);
 } // namespace remote_store

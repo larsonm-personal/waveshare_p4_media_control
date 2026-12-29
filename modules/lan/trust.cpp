@@ -1,6 +1,6 @@
 #include "trust.h"
 #include <mbedtls/ssl.h>
-#include <certificate.h>
+#include "leaf.h"
 
 namespace lan {
 thread_local Certificate* Certificate::opening = nullptr;
@@ -16,7 +16,7 @@ esp_err_t Certificate::attach(void* config) {
         [](void* context, mbedtls_x509_crt* cert, int depth, uint32_t* flags) {
             if (depth == 0) {
                 auto& check = *static_cast<Certificate*>(context);
-                check.observed = local_admin::fingerprint(*cert);
+                check.observed = leafFingerprint(*cert);
                 if (check.observed.empty() || (!check.expected.empty() && check.expected != check.observed))
                     return MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
                 if (check.expected.empty())

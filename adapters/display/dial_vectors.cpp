@@ -1,6 +1,7 @@
 #include "dial_vectors.h"
 #include <scenes/scene_tiles.h>
-#include <ui/pages.h>
+#include <ui/presenter.h>
+#include <puck_documents.hpp>
 #include <dial_defaults.h>
 #include <home/buttons.h>
 #include <nlohmann/json.hpp>
@@ -49,22 +50,27 @@ struct Commands final : Drawing {
     }
 };
 Json frame(const Face& face) {
-    const auto page = ui::pageFor(face);
-    Commands commands;
-    Paint paint{nullptr, ui::radius, ui::radius, face.settings.theme, &commands};
-    paint.circle(0, 0, ui::radius, 0);
-    if (page.draw)
-        page.draw(paint, face, page.taps);
-    return std::move(commands.items);
+    auto scratch = std::make_unique<abi::Session>();
+    ui::Presenter plan(*scratch);
+    plan.record(face);
+    plan.prepareViewer();
+    return drawCommands(plan);
 }
 } // namespace
+
+nlohmann::json drawCommands(const ui::Presenter& plan) {
+    Commands out;
+    plan.replay(out);
+    return std::move(out.items);
+}
 
 std::string liveVectors(const Face& current) {
     return frame(current).dump(-1, ' ', true);
 }
 
-std::string dialVectors(const Face& current, const HomePreview& preview, const sim::DialDefaults* draft) {
-    // The caller owns the display lock while we measure text.
+nlohmann::json previewCommands(const Face& current, const HomePreview& preview,
+                               const sim::DialDefaults* draft, const MeasurePage& measure,
+                               const HandsetPage& handsets) {
     auto face = std::make_unique<Face>(current);
     face->closeChoices();
     if (draft) {
@@ -80,37 +86,78 @@ std::string dialVectors(const Face& current, const HomePreview& preview, const s
             face->preset = initial.label;
     }
     face->syncSettings();
-    Json result;
-    auto capture = [&](View view, const std::string& name) {
-        face->view = view;
-        result[name].push_back(frame(*face));
+    // One scoped controller and a synthetic, fixed sample time for the
+    // whole draft. The visible device cannot receive an event through it.
+    abi::Documents documents;
+    ui::Presenter draftView(documents.session());
+    std::vector<std::string> homes;
+    for (const auto& [id, unused] : preview.actions.byScene)
+        homes.push_back(id);
+    const auto jobs = documents.preview(homes, face->list.count, bool(handsets), preview.base, preview.base);
+    const auto project = [&](const Face& snapshot) {
+        const auto fit = [&] {
+            draftView.record(snapshot);
+            draftView.prepareViewer();
+        };
+        if (measure)
+            measure(fit);
+        else
+            fit();
+        return drawCommands(draftView);
     };
+    Json result;
     const auto base = face->pages.home;
     sim::IrPreview ir;
     sim::Buttons buttons;
-    const auto home = [&](const std::string& id) {
-        face->view = View::home;
-        buttons.bindHome(*face, ir, base, preview.actions, id, preview.live);
-        buttons.show(*face, preview.state, preview.goals, preview.now);
-        result[id.empty() ? "Home" : "Home / " + id].push_back(frame(*face));
-    };
-    home("");
-    for (const auto& item : preview.actions.byScene)
-        home(item.first);
-    face->view = View::favorites;
-    buttons.show(*face, preview.state, preview.goals, preview.now);
-    capture(View::favorites, "Favorites");
-    capture(View::scenes, "Scenes");
-    capture(View::keypad, "Keypad");
-    for (int row = 0; row <= face->list.last(); ++row) {
-        face->list = {row, face->list.count};
-        capture(View::settings, "Settings");
+    for (const auto& job : jobs) {
+        const Face* snapshot = face.get();
+        std::string title = documents.title(job);
+        switch (job.kind) {
+        case PK_JOB_HOME: {
+            const auto id = job.source ? homes.at(job.source - 1) : std::string{};
+            if (job.source)
+                title += " / " + id;
+            face->view = View::home;
+            buttons.bindHome(*face, ir, base, preview.actions, id, preview.live);
+            buttons.show(*face, preview.state, preview.feedback, preview.now);
+            break;
+        }
+        case PK_JOB_FAVORITES:
+            face->view = View::favorites;
+            buttons.show(*face, preview.state, preview.feedback, preview.now);
+            break;
+        case PK_JOB_SCENES:
+            face->view = View::scenes;
+            break;
+        case PK_JOB_KEYPAD:
+            face->view = View::keypad;
+            break;
+        case PK_JOB_SETTINGS:
+            face->view = View::settings;
+            face->list = {int(job.ordinal), face->list.count};
+            break;
+        case PK_JOB_NETWORK:
+            if (!face->network)
+                face->network.emplace();
+            face->view = View::network;
+            break;
+        case PK_JOB_HANDSETS:
+        case PK_JOB_VIEWER:
+            snapshot = &handsets(job.kind == PK_JOB_VIEWER);
+            break;
+        default:
+            throw std::logic_error("Unknown preview job");
+        }
+        // Materialize a self-contained command list before the next frame.
+        auto& group = result[title];
+        if (group.size() != job.ordinal)
+            throw std::logic_error("Unexpected preview ordinal");
+        group.push_back(project(*snapshot));
     }
-    // A build without a station sample previews the startup state. Do not
-    // add unavailable features to its Settings list.
-    if (!face->network)
-        face->network.emplace();
-    capture(View::network, "Network");
-    return result.dump(-1, ' ', true);
+    return result;
+}
+
+std::string dialVectors(const Face& current, const HomePreview& preview, const sim::DialDefaults* draft) {
+    return previewCommands(current, preview, draft).dump(-1, ' ', true);
 }
 } // namespace puck

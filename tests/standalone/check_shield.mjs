@@ -5,7 +5,11 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:tls";
 import { password, openRoom } from "./board.mjs";
 import { receiver } from "./receiver.mjs";
+import { television } from "./tv.mjs";
+import { checkpoint, exercise } from "../migration/combined.mjs";
+import { begin } from "../migration/device.mjs";
 import { castReceiver } from "./cast.mjs";
+import { assistant, token } from "./assistant.mjs";
 
 const [folder, image, certFile, keyFile] = process.argv.slice(2);
 const cert = readFileSync(certFile),
@@ -77,9 +81,10 @@ const pairing = await server((peer, write) => {
         }
     };
 });
-let changeApp;
+let changeApp, trial;
 const remote = await server((peer, write) => {
-    changeApp = () => write(hex("a2010b0a0962076f72672e6e6577"));
+    changeApp = (original = false) =>
+        write(hex(original ? "a2010b0a0962076f72672e617070" : "a2010b0a0962076f72672e6e6577"));
     assert.ok(approved && approved === peer.fingerprint256);
     write(hex("0a0c082712080a06536869656c64"));
     return (frame) => {
@@ -91,22 +96,38 @@ const remote = await server((peer, write) => {
         } else if (frame[0] === 74) {
             assert.equal(frame.toString("hex"), "4a020823");
             pings++;
-        } else commands.push(frame.toString("hex"));
+        } else {
+            trial?.seen("key");
+            commands.push(frame.toString("hex"));
+        }
     };
 });
+const combined = process.argv.indexOf("--combined");
+const tv =
+    combined < 0
+        ? undefined
+        : await television({
+              cert: readFileSync(process.argv[combined + 1]),
+              key: readFileSync(process.argv[combined + 2]),
+          });
+const ha = await assistant();
 const denon = await receiver();
 denon.state.input = "MPLAY";
 const cast = await castReceiver({ cert, key });
 const route = (ip, port) =>
-    ip === "192.0.2.10" && port === 8080
-        ? denon.target
-        : ip === host && { 6466: remote, 6467: pairing, 8009: cast.target }[port];
+    tv && ip === "192.0.2.20" && port === 3001
+        ? tv.target
+        : ip === "192.0.2.12" && port === 8123
+          ? ha.target
+          : ip === "192.0.2.10" && port === 8080
+            ? denon.target
+            : ip === host && { 6466: remote, 6467: pairing, 8009: cast.target }[port];
 async function boot(saved) {
     s = await openRoom(folder, image, { route, saved });
     await s.until(() => s.board.ready && s.board.serial.includes("Webmin ready"), "startup");
     await s.api("login", { password });
 }
-async function press() {
+async function press(label = "shield-up") {
     await s.until(() => pings > (commands.length ? 1 : 0), "Shield heartbeat", 12000);
     // The task replies to a heartbeat before the dial collects its new observation.
     let view;
@@ -118,6 +139,9 @@ async function press() {
     assert.equal(view.readings.shield.app_id, "org.app");
     assert.equal(view.readings.shield.on, true);
     const count = commands.length;
+    // Combined runs compare the same packet capture with the reference
+    // image, which predates the individual controller dispatch markers.
+    trial = tv ? undefined : await begin(s, label, 6466);
     await s.api("input", {
         version: view.dial.version,
         handset: "shield",
@@ -127,9 +151,14 @@ async function press() {
     });
     await s.until(() => commands.length > count, "Shield Up");
     assert.equal(commands.at(-1), "520408131003");
+    if (trial || tv) await s.advance(130);
+    assert.equal(commands.length, count + 1);
+    await trial?.finish(commands.length - count);
+    trial = undefined;
 }
 try {
     await boot();
+    if (tv) await checkpoint(s, "ready", { at: s.chip.emulated_us() });
     await s.advance(1100);
     await s.api("allow-pairing", { allow: true, password });
     const form = { host, attempt: "test-prompt" };
@@ -141,10 +170,30 @@ try {
         Math.floor((s.chip.emulated_us() - before) / 1000),
         "ms on the P4",
     );
+    if (process.argv.includes("--expiry")) {
+        await s.advance(91000);
+        await s.operation("shield", { ...form, code: passcode }, 400);
+        assert.equal(approved, undefined);
+        await s.operation("shield-start", form);
+        console.log("Expired Shield prompt denied. A fresh prompt was available.");
+    }
     await s.operation("shield", { ...form, attempt: "stale", code: passcode }, 400);
     assert.equal(approved, undefined);
     await s.operation("shield", { ...form, code: passcode });
+    if (tv) {
+        await exercise(s, tv, ha, denon, press, commands);
+        process.exit(0);
+    }
+    const auth = { origin: "http://192.0.2.12:8123", attempt: "independent" };
+    await s.operation("switches", { ...auth, allow_http: true, token });
+    await s.operation("assign", { ...auth, switches: { sub_a: "switch.first", sub_b: "switch.second" } });
+    ha.control.holdRead = "switch.first";
+    await s.api("refresh", {});
+    await s.until(() => ha.control.resume, "held HA poll");
     await press();
+    ha.control.resume();
+    assert.deepEqual(ha.writes, []);
+    console.log("Named Shield Up worked with a pending HA read.");
     await s.api("cast", { action: "start" }, 409);
     await s.operation("denon", { host: "192.0.2.10", model: "AVR-X3900H" });
     const waitFor = async (test) => {
@@ -173,31 +222,91 @@ try {
     s.board.pointer({ x: 233, y: 213 });
     s.board.pointer(null);
     await s.advance(700);
-    assert.equal(commands.length, 1);
+    assert.equal(commands.length, 1, "Wheel motion pressed Play");
     // An approval from the paired player is independent of a routed
     // play/pause. Change the active app while Denon's response is pending.
-    async function holdTap() {
+    async function holdTap(browser = false) {
+        // Begin between full diagnostic polls. A blocked background poll
+        // would not prove the keypad preflight was already in flight.
+        const previous = denon.state.diagnostics ?? 0;
+        await s.api("refresh", {});
+        await s.until(() => denon.state.diagnostics > previous, "fresh full poll before guarded key");
+        await s.advance(140);
         denon.state.hold = true;
         denon.state.resume = null;
-        s.board.pointer({ x: 233, y: 233 });
-        s.board.pointer(null);
+        let form;
+        if (browser) {
+            const { dial } = await s.api("state");
+            form = { version: dial.version, gesture: "touch 233 233 233 233" };
+            await s.api("input", form);
+        } else {
+            s.board.pointer({ x: 233, y: 233 });
+            s.board.pointer(null);
+        }
         await s.until(() => denon.state.resume, "guarded keypad input");
+        return form;
     }
     function release() {
         denon.state.hold = false;
         denon.state.resume();
     }
+    // No HEOS peer exists on this receiver. Keep recording across the
+    // app change without granting a key to either optional observer.
+    const record = (action) => s.api("denon-recording", { action });
+    await record("start-heos");
     await holdTap();
     changeApp();
-    await s.advance(210);
+    const stopped = await waitFor((v) => !v.cast.active && v.readings.shield.app_id === "org.new");
     release();
-    const stopped = await waitFor((v) => !v.cast.active);
     assert.ok(!stopped.readings.cast);
     assert.deepEqual(denon.state.writes, []);
     assert.equal(stopped.readings.shield.app_id, "org.new");
     await s.advance(300);
-    assert.equal(commands.length, 1);
-    console.log("Read-only Cast timeline and heartbeat passed. An app change stopped monitoring.");
+    assert.equal(commands.length, 1, "Replaced app received the held key");
+    const recorded = await record("finish");
+    assert.equal(recorded.phase, "ready");
+    assert.ok(recorded.count > 0);
+    assert.ok((await record("download")).text.length);
+    await record("discard");
+    console.log(
+        "Read-only Cast timeline and heartbeat passed. An app change stopped Cast while receiver recording survived missing HEOS.",
+    );
+    // Wait for both subscription events before releasing the read. The app name alone
+    // is identical to the displayed name when the network read finishes.
+    await holdTap();
+    changeApp(true);
+    changeApp();
+    const back = await waitFor(
+        (v) =>
+            v.readings.shield.revision !== stopped.readings.shield.revision &&
+            v.readings.shield.app_id === "org.new",
+    );
+    assert.ok(back.readings.shield.revision >= stopped.readings.shield.revision + 2);
+    release();
+    await s.advance(400);
+    assert.equal(commands.length, 1, "A-B-A revived a pending press");
+    await holdTap();
+    await s.advance(2150);
+    release();
+    await s.advance(500);
+    assert.equal(commands.length, 1, "An expired preflight gained a new deadline");
+    const old = await holdTap(true);
+    await s.api("input", old, 409);
+    // A complete local swipe takes control without dispatching a player action.
+    s.board.pointer({ x: 233, y: 253 });
+    s.board.pointer({ x: 233, y: 213 });
+    s.board.pointer(null);
+    await s.advance(180);
+    release();
+    await s.advance(400);
+    assert.equal(commands.length, 1, "A withdrawn browser key survived local takeover");
+    await holdTap(true);
+    await s.api("logout", {});
+    release();
+    await s.advance(400);
+    assert.equal(commands.length, 1, "A logged-out user retained the pending key");
+    await s.api("login", { password });
+    console.log("A duplicate input, local takeover and logout left the Shield untouched.");
     await holdTap();
     denon.state.input = "BD";
     release();
@@ -206,10 +315,13 @@ try {
     denon.state.input = "MPLAY";
     await s.api("refresh", {});
     await waitFor((v) => v.dial.castReady);
+    trial = await begin(s, "shield-routed", 6466);
     s.board.pointer({ x: 233, y: 233 });
     s.board.pointer(null);
     await s.until(() => commands.length === 2, "press after reconnect");
     assert.equal(commands.at(-1), "520408551003");
+    await trial?.finish(commands.length - 1);
+    trial = undefined;
     console.log(
         "App and receiver input changes blocked old presses. A fresh tap sent one Play/Pause to the fixture.",
     );
@@ -218,9 +330,13 @@ try {
     await boot(flash);
     await press();
     assert.equal(commands.length, 3);
+    if (process.argv.includes("--timing")) {
+        for (let i = 0; i < 8; ++i) await press("shield-warm");
+        assert.equal(commands.length, 11);
+    }
     console.log("Android TV pairing, approval, app, heartbeat, first tap and reconnect passed.");
     process.exit(0);
 } catch (error) {
-    console.error(error.message, s?.board.serial.slice(-1200));
+    console.error(error, s?.board.serial.slice(-1200));
     process.exit(1);
 }

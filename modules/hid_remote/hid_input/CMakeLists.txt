@@ -8,5 +8,10 @@ else()
     set(input_target hid_input)
 endif()
 
-include("${CMAKE_CURRENT_LIST_DIR}/../../../third_party/cmake/hid_report_parser.cmake")
+# An independent consumer can supply the parser as a normal dependency.
+if(TARGET hid_report_parser::hid_report_parser)
+    target_link_libraries(${input_target} PRIVATE hid_report_parser::hid_report_parser)
+else()
+    include("${CMAKE_CURRENT_LIST_DIR}/../../../third_party/cmake/hid_report_parser.cmake")
+endif()
 target_compile_features(${input_target} PRIVATE cxx_std_20)

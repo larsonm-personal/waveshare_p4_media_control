@@ -1,4 +1,5 @@
 #include "denon_dial.h"
+#include <puck_menu.inc>
 #include <utility>
 
 namespace puck {
@@ -57,7 +58,7 @@ void DenonDial::compose(Millis now) {
 
 void DenonDial::press(Key key, Millis now) {
     if (power.accept(now, key))
-        face.displayKey(key);
+        abi::navigate(*menu, face, PK_MENU_PRESS, key);
     compose(now);
 }
 
@@ -68,7 +69,7 @@ bool DenonDial::turn(int steps, Millis now) {
     face.screen = power.screen;
     if (!face.scrolling())
         return waking;
-    face.list.turnSettings(steps);
+    abi::turnList(*menu, face, steps);
     return true;
 }
 

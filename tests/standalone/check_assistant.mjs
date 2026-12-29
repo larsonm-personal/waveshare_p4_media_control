@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { openRoom, password } from "./board.mjs";
 import { assistant, token } from "./assistant.mjs";
+import { begin } from "../migration/device.mjs";
 const [folder, image] = process.argv.slice(2);
 const ha = await assistant();
 const origin = "http://192.0.2.12:8123";
@@ -47,6 +48,19 @@ async function sample(role, state) {
     }
     throw Error("Missing " + role + " " + state);
 }
+async function lampTrial(label) {
+    const { dial } = await s.api("state");
+    const trial = await begin(s, label, 8123);
+    const count = ha.writes.length;
+    ha.control.trace = trial?.seen;
+    await s.api("input", { version: dial.version, gesture: "touch 401 233 401 233" });
+    if (label !== "ha-unchanged") await sample("lamp", "on");
+    if (label === "ha-lost") await s.advance(1450);
+    if (label === "ha-unchanged") await s.advance(320);
+    ha.control.trace = null;
+    assert.equal(ha.writes.length - count, label === "ha-unchanged" ? 0 : 1);
+    await trial?.finish(ha.writes.length - count);
+}
 async function press(x, y) {
     const { dial } = await s.api("state");
     return s.api("input", { version: dial.version, gesture: `touch ${x} ${y} ${x} ${y}` });
@@ -72,6 +86,7 @@ try {
     assert.equal(preview.states.sub_b, "on");
     const saved = await s.operation("assign", links);
     assert.equal(saved.connected.home_assistant, true);
+    await s.api("assign", links, 409);
     await sample("sub_a", "off");
     assert.equal(ha.writes.length, 0);
     assert.match(drive.get("home_assistant.jsonc").toString(), /switch.first/);
@@ -87,9 +102,19 @@ try {
     assert.ok(!JSON.stringify(catalog).includes("private-state"));
     assert.equal(ha.writes.length, 0);
     console.log("IR discovery excluded receivers. Listing learned buttons transmitted no key.");
-    await press(401, 233);
-    await sample("lamp", "on");
+    await lampTrial("ha-lamp");
     assert.deepEqual(ha.writes, [{ path: "/api/services/light/turn_on", data: { entity_id: "light.lamp" } }]);
+    const lamp = ha.traffic.indexOf("write light.lamp");
+    assert.deepEqual(ha.traffic.slice(lamp - 1, lamp + 2), [
+        "read light.lamp",
+        "write light.lamp",
+        "read light.lamp",
+    ]);
+    await lampTrial("ha-unchanged");
+    assert.equal(ha.writes.length, 1, "An already-on lamp received another write");
+    const page = await s.api("state");
+    await s.api("input", { version: page.dial.version, action: "dim", target: "lamp", brightness: 90 }, 400);
+    assert.equal(ha.writes.length, 1, "An unsupported brightness request reached the fixture");
     await press(60, 233);
     await s.until(() => ha.writes.length >= 2, "movie scene", 2400);
     assert.equal(ha.writes[1].path, "/api/services/scene/turn_on");
@@ -114,11 +139,45 @@ try {
     drive.set(file, Buffer.from(drive.get(file).toString().replace("switch.first", "switch.spare")));
     drive.set("home_assistant_token_entry.json", Buffer.from(JSON.stringify({ version: 1, token })));
     ha.devices["switch.spare"] = "on";
+    ha.devices["light.lamp"] = "off";
     await boot(flash);
     await sample("sub_a", "on");
     assert.equal(JSON.parse(drive.get("home_assistant_token_entry.json")).token, "");
     assert.equal(ha.writes.length, 3);
     console.log("USB replacement and reboot used the same assignment map with no service calls.");
+    await sample("lamp", "off");
+    ha.control.loseReply = "light.lamp";
+    await lampTrial("ha-lost");
+    assert.equal(ha.writes.length, 4, "A lost reply replayed a switch whose state already matched");
+    ha.devices["light.lamp"] = "off";
+    await s.api("refresh", {});
+    await sample("lamp", "off");
+    ha.control.holdRead = "light.lamp";
+    await press(401, 233);
+    await s.until(() => ha.control.resume, "targeted check");
+    const forgotten = await s.api("forget", { device: "home_assistant" });
+    assert.equal(forgotten.connected.home_assistant, false);
+    ha.control.resume();
+    await s.advance(700);
+    assert.equal(ha.writes.length, 4, "Retired assignment caused a write");
+    assert.equal((await s.api("state")).connected.home_assistant, false);
+    await s.operation("switches", form);
+    await s.operation("assign", links);
+    await sample("sub_a", "off");
+    assert.equal(ha.writes.length, 4, "Reassigned roles replayed a pending command");
+    if (process.argv.includes("--timing")) {
+        for (let i = 0; i < 8; ++i) {
+            // The independent peer changes the lamp between approved presses.
+            // Require a new public observation before starting the timer.
+            ha.devices["light.lamp"] = "off";
+            await s.api("refresh", {});
+            await sample("lamp", "off");
+            await lampTrial("ha-warm");
+            assert.deepEqual(ha.writes.at(-1), ha.writes[0]);
+        }
+    }
+    assert.ok(!s.board.serial.includes(token));
+    console.log("Targeted reads, lost replies, retired accounts and fresh assignments passed.");
     process.exit(0);
 } catch (e) {
     console.error(e.message, s?.board.serial.slice(-900), ha.reads.length, ha.writes.length);

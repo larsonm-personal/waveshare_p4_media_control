@@ -6,6 +6,15 @@ Use this optional desktop reader to see what one known Cast device reports befor
 
 The module uses [PyChromecast 14.1.1](https://pypi.org/project/PyChromecast/14.1.1/) ([upstream](https://github.com/home-assistant-libs/pychromecast), MIT) with Python 3.11 or newer. The client handles Cast connection setup and messaging. Keep the virtual environment out of shared files.
 
+## Independent ESP-IDF component
+
+Link `cast_status` with `lan` and set the ESP-IDF build property
+`NLOHMANN_JSON_INCLUDE` to the directory containing `nlohmann/json.hpp`.
+Pass an authorized host to `cast_status::Monitor`. Each `read` returns
+an optional public status. Keep one instance per watch and discard it
+when the watch ends. No launch, playback command or volume write is
+provided. Frames exceeding 64 KiB end the read.
+
 ## Setup and offline checks
 
 From this folder, skip the first two commands if the environment already exists.

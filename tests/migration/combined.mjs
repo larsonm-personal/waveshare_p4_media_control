@@ -1,0 +1,172 @@
+// Reuse the real Shield handshake, ephemeral TV identity and independent
+// HTTP peers. No production service or room credentials are required.
+import assert from "node:assert/strict";
+import { password } from "../standalone/board.mjs";
+import { token } from "../standalone/assistant.mjs";
+import { trackContact } from "./contact.mjs";
+import { sample, summarize } from "./probe.mjs";
+
+const timing = process.argv.includes("--timing");
+export async function checkpoint(room, label, measurements = {}, baseline = true) {
+    const { state, events, heap, stack } = await sample(room, !timing, undefined, baseline);
+    assert.ok(state.dial.commands.length);
+    assert.ok(!JSON.stringify(state).includes(token));
+    const totals = !baseline && timing ? summarize(events) : undefined;
+    // The host can observe a slow first key even when dispatch is fast.
+    // Separate time behind the room owner from time until the TLS write.
+    if (totals && (measurements.sent !== undefined || measurements.keyPort)) {
+        const input = events.find((event) => event.tag === "input");
+        assert.ok(input, "missing Webmin input");
+        const port = measurements.keyPort ?? 3001;
+        const packets = events.filter(
+            (event) => event.tag === "tx" && event.value >>> 16 === port && event.at >= input.at,
+        );
+        assert.ok(packets.length, "missing key data on " + port);
+        measurements.transmit = packets.map((event) => [event.at - input.at, event.value & 65535]);
+    }
+    console.log("combined", JSON.stringify({ label, ...measurements, heap, stack, timing: totals }));
+    return state;
+}
+
+export async function exercise(room, tv, ha, receiver, press, commands) {
+    const { chip, board, until, advance, operation, api } = room;
+    const clock = () => chip.emulated_us();
+    const settle = async (label, ready) => {
+        for (let i = 0; i < 25; i++) {
+            if (ready(await api("state"))) return checkpoint(room, label);
+            await advance(150);
+        }
+        throw Error("No stable observation for " + label);
+    };
+    await settle("shield", (s) => s.readings.shield?.app_id === "org.app");
+    await operation("denon", { host: "192.0.2.10", model: "AVR-X3900H" });
+    await settle("receiver", (s) => s.readings.denon?.signal?.codec === "PCM");
+    await operation("tv", { host: "192.0.2.20" });
+    await settle("television", (s) => s.readings.tv?.model === "Test TV" && tv.log.inputs);
+    const auth = { origin: "http://192.0.2.12:8123", attempt: "combined" };
+    await operation("switches", { ...auth, allow_http: true, token });
+    await operation("assign", { ...auth, switches: { sub_a: "switch.first", sub_b: "switch.second" } });
+    await advance(600);
+    await checkpoint(room, "assistant");
+    const second = room.browser();
+    await advance(1100);
+    await second("login", { password });
+    const read = process.argv.includes("--dial") ? "dial" : "state";
+    const { dial } = await api(read);
+    await api("input", { version: dial.version, page: "settings" });
+    await advance(500);
+    await checkpoint(room, "viewer");
+    const inspect = async () => {
+        let bytes = 0;
+        for (let i = 0; i < 4; ++i) {
+            const view = (await second(read)).dial;
+            assert.ok(view.commands.length);
+            bytes += Buffer.byteLength(JSON.stringify(view.commands));
+            await advance(145);
+        }
+        return bytes;
+    };
+    const up = async () => {
+        const count = tv.log.keys.length;
+        const { dial } = await api("state");
+        const input = {
+            version: dial.version,
+            handset: "tv",
+            revision: dial.handsets.revision,
+            x: 240,
+            y: 518,
+        };
+        const start = clock();
+        let arrived;
+        tv.log.trace = () => (arrived = clock());
+        const response = api("input", input);
+        await until(() => tv.log.keys.length > count, "LG Up during held HA read", 2500);
+        await response;
+        const receipt = clock() - start;
+        tv.log.trace = null;
+        assert.equal(tv.log.keys.at(-1), "type:button\nname:UP\n\n");
+        assert.equal(tv.log.keys.length, count + 1);
+        return { sent: arrived - start, receipt };
+    };
+    // A blocked GET must not stop a key, local scrolling or another viewer.
+    ha.control.holdRead = "switch.first";
+    await api("refresh", {});
+    await until(() => ha.control.resume, "held HA poll");
+    const blocked = clock();
+    const key = await up();
+    const slide = Array.from({ length: 10 }, (_, i) => [40 * i, { x: 232, y: 315 - 17 * i }]);
+    slide.push([400, null]);
+    let bytes;
+    const scroll = await trackContact(room, slide, async () => {
+        bytes = await inspect();
+    });
+    // A small press ring is insufficient. Observe movement away from the
+    // starting point and require a consumed release and actual list travel.
+    assert.ok(scroll.center, "settings did not move while HA was blocked");
+    assert.equal(board.touch.unread, false);
+    const held = clock() - blocked;
+    ha.control.resume();
+    const result = await checkpoint(room, "blocked", { ...key, scroll, held, bytes, read }, false);
+    assert.equal(result.dial.page, "settings");
+    const position = Math.round(result.dial.row * 60);
+    assert.equal(position, 153, "swipe displacement");
+    assert.equal(tv.log.keys.length, 1);
+    assert.deepEqual(commands, []);
+    const reads = ha.reads.length;
+    const pulses = board.pulses;
+    board.turn(3);
+    await advance(500);
+    await api("refresh", {});
+    await until(() => ha.reads.length > reads, "HA polling recovery");
+    const detents = board.pulses - pulses;
+    const recovered = await checkpoint(room, "recovered", { position, detents });
+    assert.equal(detents, 3);
+    assert.equal(recovered.dial.page, "settings");
+    // Positive (clockwise) detents scroll toward the top, 20 units each.
+    assert.equal(Math.round(recovered.dial.row * 60), position - 60, "three detents after the swipe");
+    let replaced;
+    for (let cycle = 1; cycle <= 3; ++cycle) {
+        const inputs = tv.log.inputs;
+        const at = clock();
+        tv.dropInput();
+        await until(() => tv.log.inputs > inputs, "replacement LG input socket", 8000);
+        const arrived = clock();
+        const reconnect = arrived - at;
+        // Count time between successive replacements as well. The LG
+        // client limits request starts, and the drop can move in that window.
+        const interval = replaced === undefined ? undefined : arrived - replaced;
+        replaced = arrived;
+        await advance(400);
+        assert.equal(tv.log.keys.length, cycle, "key replay on reconnect");
+        const key = await up();
+        await advance(450);
+        assert.equal(tv.log.inputs, inputs + 1);
+        assert.equal(tv.log.keys.length, cycle + 1);
+        await checkpoint(room, "cycle" + cycle, { reconnect, interval, ...key }, false);
+    }
+    await second("logout", {});
+    await checkpoint(room, "one-viewer");
+    const beforeKey = clock();
+    await press("combined-shield");
+    await checkpoint(room, "player", { keyPort: 6466, elapsed: clock() - beforeKey }, false);
+    await api("logout", {});
+    await advance(1200);
+    await api("login", { password });
+    const final = await checkpoint(room, "reopened", {
+        tvKeys: tv.log.keys.length,
+        sockets: tv.log.inputs,
+        shieldKeys: commands.length,
+        receiverReads: receiver.state.reads,
+        assistantReads: ha.reads.length,
+    });
+    assert.equal(final.readings.shield.app_id, "org.app");
+    assert.equal(final.readings.tv.model, "Test TV");
+    assert.equal(final.readings.denon.signal.codec, "PCM");
+    assert.equal(tv.log.keys.length, 4);
+    assert.equal(commands.length, 1);
+    assert.deepEqual(ha.writes, []);
+    assert.deepEqual(receiver.state.writes, []);
+    console.log(
+        "Four active clients, held HA read, local swipe, two viewers and three LG reconnects passed.",
+    );
+}

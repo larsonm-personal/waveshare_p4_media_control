@@ -58,6 +58,7 @@ function review(edits, fault) {
 function apply(point = [313, 347]) {
     tap(...point);
     see(/OTA state menu/);
+    see(/OTA theme [^\r\n]+\r?\n/);
     assert.match(board.serial, /OTA wheel restored/);
     assert.doesNotMatch(board.serial, /OTA offer|OTA state installing/);
 }

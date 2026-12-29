@@ -87,7 +87,12 @@ try {
     assert.equal((await s.api("state")).dial.page, "scenes");
     console.log("Touch worked while a guarded request waited. A stale level blocked the write.");
     const record = (action) => s.api("denon-recording", { action });
+    const viewer = s.browser();
+    await viewer("login", { password });
     await record("start-heos");
+    assert.deepEqual((await viewer("state")).denonRecording, { phase: "busy" });
+    for (const action of ["start", "finish", "discard", "download"])
+        await viewer("denon-recording", { action }, 409);
     let observed;
     for (let i = 0; i < 15; ++i) {
         observed = (await s.api("state")).denonRecording.heos?.last;
@@ -97,6 +102,7 @@ try {
     assert.equal(observed?.position_ms, 500);
     assert.equal(observed?.state, "PAUSED");
     assert.equal((await record("finish")).phase, "ready");
+    await viewer("denon-recording", { action: "download" }, 409);
     const { text } = await record("download");
     assert.ok(!text.includes("private-title") && !text.includes(host));
     const rows = text
@@ -108,6 +114,7 @@ try {
     await record("discard");
     await record("start");
     await s.api("logout", {});
+    await s.advance(1100);
     await s.api("login", { password });
     assert.equal((await s.api("state")).denonRecording, undefined, "Recording outlived its session");
     assert.deepEqual(levels(), [-45.5, -47.5, -48]);

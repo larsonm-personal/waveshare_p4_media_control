@@ -1,5 +1,7 @@
 # Waveshare P4 hardware build
 
+Live and release builds include the [Rust controller](../rust/README.md). Prepare the pinned RV32 target and host compiler before building. ESP-IDF still controls the final link and packaging.
+
 This target is for the **ESP32-P4-Knob-Touch-AMOLED-1.75**. It starts the Waveshare display and touch drivers and mounts the same [LVGL pages](../src/README.md) and [demo controller](../modules/room_sim/demo_dial.h) as the emulated dial. The panel uses the vendor LVGL task. The standard build has no browser command parser or test framebuffer.
 
 **The room is simulated.** Tap the middle to pause, select a scene or drag through Settings. The [knob driver](main/knob.cpp) collects direction pulses for volume and scrolling. The [factory JSON files](../src/defaults/README.md) are compiled in. The UART log labels equipment actions `SIM`. The board initializes the wireless coprocessor link after starting the display. It has no network credentials, starts no scan or pairing, and sends no room commands. Physical pulse measurements, sleep and a power-cycle check still need the board.
@@ -37,7 +39,7 @@ In an activated IDF 6.1 shell at the repository root, install the pinned board t
 .\third_party\setup.ps1 -Board
 ```
 
-Set `WAVESHARE_KNOB_DIR` again in a fresh shell. Select the board before the first build or after changing the board package. The [manifest](main/idf_component.yml) and [lockfile](dependencies.lock) pin the managed drivers. The generator creates ignored files in `components/gen_bmgr_codes`.
+Set `WAVESHARE_KNOB_DIR` again in a fresh shell. Select the board before the first build or after changing the board package. The [manifest](main/idf_component.yml) and [lockfile](dependencies.lock) pin the managed drivers. The generator creates ignored files in `components/gen_bmgr_codes`. Unsigned demo builds also use [sdkconfig.demo](sdkconfig.demo) to enable checked C++ presentation and keep their SDK settings in the selected build directory.
 
 ```powershell
 Set-Location hardware

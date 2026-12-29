@@ -14,6 +14,7 @@ export async function assistant() {
         "remote.hall": "unavailable",
     };
     const control = {};
+    const traffic = [];
     const writes = [],
         reads = [];
     const server = createServer(async (req, res) => {
@@ -21,6 +22,7 @@ export async function assistant() {
             res.writeHead(401);
             return res.end();
         }
+        if (req.method === "POST") control.trace?.("headers");
         let body = "";
         for await (const chunk of req) body += chunk;
         function state(entity_id) {
@@ -39,8 +41,19 @@ export async function assistant() {
             reads.push(path);
             if (path === "/api/states") return json(Object.keys(devices).map(state));
             const id = path.slice("/api/states/".length);
-            if (path.startsWith("/api/states/") && id in devices) return json(state(id));
+            if (path.startsWith("/api/states/") && id in devices) {
+                if (id === "light.lamp") control.trace?.("read");
+                traffic.push("read " + id);
+                if (id === control.holdRead) {
+                    delete control.holdRead;
+                    await new Promise((resolve) => {
+                        control.resume = resolve;
+                    });
+                }
+                return json(state(id));
+            }
         } else if (req.method === "POST" && path.startsWith("/api/services/")) {
+            control.trace?.("body");
             const data = JSON.parse(body);
             if (path.includes("/list_commands?"))
                 return json({
@@ -52,6 +65,7 @@ export async function assistant() {
                         devices: { LG: ["Up", "Down"] },
                     },
                 });
+            traffic.push("write " + data.entity_id);
             writes.push({ path, data });
             if (control.hold)
                 await new Promise((resolve) => {
@@ -59,6 +73,12 @@ export async function assistant() {
                 });
             if (path.endsWith("/turn_on")) devices[data.entity_id] = "on";
             if (path.endsWith("/turn_off")) devices[data.entity_id] = "off";
+            if (data.entity_id === control.loseReply) {
+                delete control.loseReply;
+                control.trace?.("drop");
+                return res.destroy();
+            }
+            control.trace?.("ack");
             return json([]);
         }
         res.writeHead(404);
@@ -67,5 +87,12 @@ export async function assistant() {
     server.keepAliveTimeout = 60000;
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
-    return { control, writes, reads, devices, target: { host: "127.0.0.1", port: server.address().port } };
+    return {
+        control,
+        writes,
+        reads,
+        devices,
+        traffic,
+        target: { host: "127.0.0.1", port: server.address().port },
+    };
 }

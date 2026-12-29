@@ -39,15 +39,8 @@ bool Channel::send(const std::string& body) {
 lan::Read Channel::read(std::string& frame, int waitMs) {
     const auto end = now() + waitMs;
     do {
-        std::string_view data = pending;
-        const auto size = take(data);
-        if (size && *size > 64 * 1024)
-            throw std::invalid_argument("Android TV frame too large");
-        if (size && *size <= data.size()) {
-            frame.assign(data.substr(0, *size));
-            pending.erase(0, pending.size() - data.size() + *size);
+        if (packet(pending, Prefix::varint, frame))
             return lan::Read::message;
-        }
         const auto time = now();
         const auto state = tls.receive(pending, time < end ? int(end - time) : 0);
         if (state != lan::Read::message)
@@ -131,13 +124,14 @@ std::vector<std::string> Remote::keys() const {
                 result.emplace_back(key.name);
     return result;
 }
-Remote::Delivery Remote::press(std::string_view action, unsigned revision) {
+Remote::Delivery Remote::press(std::string_view action, unsigned revision,
+                               const std::function<bool()>& cancelled) {
     if (!poll() || revision != current.revision || !current.on.value_or(false) || !(features & 2))
         return Delivery::blocked;
     const auto key = std::find_if(std::begin(buttons), std::end(buttons), [&](const Key& candidate) {
         return action == candidate.name && (!candidate.app || !current.app.empty());
     });
-    if (key == std::end(buttons))
+    if (key == std::end(buttons) || (cancelled && cancelled()))
         return Delivery::blocked;
     return send(bytes(10, number(1, key->code) + number(2, 3))) ? Delivery::sent : Delivery::uncertain;
 }

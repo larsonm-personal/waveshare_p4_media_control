@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <iosfwd>
 #include <nlohmann/json_fwd.hpp>
 #include <string>
@@ -67,6 +68,11 @@ void describeBindings(nlohmann::json& document);
 // only after checking the original buttons, including any hidden app keys.
 // Preview retains catalog provenance. Installation keeps only resolved actions.
 enum class BindingView { Install, Preview };
+// For callers with an external policy, source resolution and mechanical
+// assignment are separate. Pass only validated bindings to replaceBinding.
+void resolveProfile(nlohmann::json& document, BindingView view);
+void replaceBinding(nlohmann::json& button, const nlohmann::json& binding);
+uint32_t buttonTags(const nlohmann::json& button);
 void bindSelection(nlohmann::json& document, const std::string& role, const nlohmann::json& choice,
                    BindingView view = BindingView::Install);
 

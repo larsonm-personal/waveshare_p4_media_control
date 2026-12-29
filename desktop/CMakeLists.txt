@@ -1,21 +1,22 @@
 # Only the host tools edit local files. The room parser also builds on the P4.
 add_library(config_store config/config_store.cpp config/switch_settings.cpp)
 target_include_directories(config_store PUBLIC .)
-target_link_libraries(config_store PUBLIC room_config PRIVATE ha_links)
+target_link_libraries(config_store PUBLIC room_config PRIVATE local_document ha_links puck_runtime)
 add_executable(puck_config config/config_tool.cpp config/dial_defaults.cpp)
-target_link_libraries(puck_config PRIVATE config_store ha_links wheel_documents)
+target_link_libraries(puck_config PRIVATE config_store local_document ha_links wheel_documents)
 
 add_subdirectory(remotes)
 
-# The console and dial share a room with no live transports.
-add_library(simulated_room simulator/room.cpp ir/ir_browser.cpp)
-target_link_libraries(simulated_room PUBLIC config_store room_sim)
 add_executable(puck_plan simulator/plan.cpp)
-target_link_libraries(puck_plan PRIVATE simulated_room wheel_documents)
+target_link_libraries(puck_plan PRIVATE config_store simulated_equipment wheel_documents)
 
 if(PUCK_PLAN_ONLY)
     return()
 endif()
+
+# Only display consumers construct a simulated dial or open an IR browser.
+add_library(simulated_room simulator/room.cpp ir/ir_browser.cpp)
+target_link_libraries(simulated_room PUBLIC config_store room_sim)
 
 add_library(ha_client home_assistant/ha_config.cpp)
 target_include_directories(ha_client PUBLIC .)
@@ -55,7 +56,7 @@ add_library(simulator
     players/shield_remote.cpp
     players/tv_view.cpp
     windows/launch.cpp)
-target_link_libraries(simulator PUBLIC denon_trace simulated_room puck_face ha_client volume_dial hid_sim)
+target_link_libraries(simulator PUBLIC denon_trace simulated_room puck_face ha_client hid_sim)
 
 if(PUCK_BEAMHOUND)
     target_sources(simulator PRIVATE ir/picker_menu.cpp)
@@ -68,9 +69,10 @@ if(WIN32)
     add_executable(puck WIN32 windows/main.cpp windows/startup.cpp windows/output_pane.cpp)
     target_compile_definitions(puck PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_link_libraries(puck PRIVATE simulator denon_windows shell32)
-    add_executable(puck_receiver denon/pc_status.cpp)
-    target_link_libraries(puck_receiver PRIVATE denon_windows denon_trace volume_dial nlohmann_json::nlohmann_json)
 endif()
+
+add_executable(puck_receiver denon/replay.cpp)
+target_link_libraries(puck_receiver PRIVATE denon_trace nlohmann_json::nlohmann_json)
 
 if(Python3_Interpreter_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL 3.11)
     # Opt-in only. The normal build, tests and simulator never fetch a remote catalog.

@@ -1,5 +1,5 @@
 #include "account_files.h"
-#include <switch_config.h>
+#include <local_document.h>
 #include <nlohmann/json.hpp>
 #include <sstream>
 
@@ -10,7 +10,7 @@ extern const char form[] asm("_binary_home_assistant_token_entry_template_json_s
 
 Json parse(const std::string& text, bool comments) {
     std::istringstream input(text);
-    return switch_plan::readDocument(input, comments);
+    return local_document::read(input, comments);
 }
 } // namespace
 

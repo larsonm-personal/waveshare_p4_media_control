@@ -1,0 +1,8 @@
+[package]
+name = "touch-regions"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+description = "Validation, projection and strict hit testing for bounded simple polygons"
+include = ["Cargo.toml", "README.md", "src/**", "examples/**", "tests/**"]

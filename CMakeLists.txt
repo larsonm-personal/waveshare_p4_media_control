@@ -27,6 +27,7 @@ endif()
 if(MSVC)
     add_compile_options(/W4 /utf-8)
 endif()
+set(PUCK_DEVICE_HOST ON)
 add_subdirectory(src)
 
 add_subdirectory(modules/denon)

@@ -4,6 +4,9 @@
 #include <nlohmann/json_fwd.hpp>
 #include <memory>
 
+namespace puck::abi {
+class Session;
+}
 namespace live_room {
 av::TvSource tvSource(const nlohmann::json& tv);
 
@@ -12,9 +15,10 @@ av::TvSource tvSource(const nlohmann::json& tv);
 class SceneControl {
 public:
     bool pending() const { return run && blocked.empty() && run->pending(); }
-    const av::Target* selected() const { return run ? &run->target().equipment : nullptr; }
+    uint32_t row() const { return run ? static_cast<uint32_t>(selectedSlot) + 1 : 0; }
     std::string_view homeScene(std::string_view observed) const;
-    void select(puck::Key key, const sim::SceneSet& config, av::Millis now, const puck::OutputLog& log);
+    void select(puck::abi::Session& owner, puck::Key key, const sim::SceneSet& config, av::Millis now,
+                const puck::OutputLog& log);
     void follow(const denon::Reading* receiver, const nlohmann::json& tv, const nlohmann::json& shield,
                 const av::TvSource& source, const av::State& outlets, av::Millis now, nlohmann::json& result);
     void update(const nlohmann::json& data, const denon::Reading* receiver, av::Millis now,
@@ -22,7 +26,7 @@ public:
     void show(puck::Face& face, const sim::SceneSet& config, av::Millis now, nlohmann::json& result) const;
 
 private:
-    std::unique_ptr<sim::SceneRun> run;
+    std::unique_ptr<sim::SceneHost> run;
     unsigned generation = 0;
     size_t selectedSlot = 0;
     std::string blocked, problem;

@@ -29,6 +29,8 @@ private:
     struct Session {
         std::string id;
         uint64_t expiry{};
+        // Public discriminator unrelated to the authentication cookie.
+        std::string scope;
     };
     std::deque<Session> sessions;
     esp_err_t handle(httpd_req_t* req);

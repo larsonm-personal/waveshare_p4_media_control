@@ -1,5 +1,6 @@
 #include "config_store.h"
-#include <switch_config.h>
+#include <local_document.h>
+#include <puck_documents.hpp>
 #include <fstream>
 #include <stdexcept>
 #include <nlohmann/json.hpp>
@@ -11,10 +12,17 @@ Json readSettings(const fs::path& file) {
     std::ifstream input(file);
     if (!input)
         throw std::runtime_error("Cannot open the requested configuration.");
-    auto doc = switch_plan::readDocument(input);
+    auto doc = local_document::read(input);
     if (!doc.is_object())
         throw std::runtime_error("Expected a JSON object.");
     return doc;
+}
+
+// A reset can repair an invalid field in a current wheel. It must never
+// rewrite an unsupported layout, even when its other fields are absent.
+static void checkLocalVersion(const Json& doc) {
+    if (doc.contains("version"))
+        puck::abi::Documents().check(Json{{"version", doc.at("version")}}.dump(), PK_SECTION_LIMITS, false);
 }
 
 Json readWheel(const fs::path& local) {
@@ -25,13 +33,13 @@ Json readWheel(const fs::path& local) {
         return doc;
     // A connection-only local file can still start the offline wheel.
     auto wheel = factorySettings();
-    doc.erase("version");    // A connection file cannot downgrade the embedded room.
-    doc.erase("subwoofers"); // Older wheel delays belong to a full scene configuration.
+    checkLocalVersion(doc);
     wheel.update(doc, true); // Overlay objects without dropping explicit null connection fields.
     return wheel;
 }
 
 SettingsChange prepareSettings(const Json& current, const Json& requested, SettingsAction action) {
+    checkLocalVersion(current);
     SettingsChange change{replaceScenes(current, requested), nullptr};
     if (current.contains("demo") || current.contains("scenes")) {
         try {
@@ -154,9 +162,6 @@ void saveDisplaySettings(const fs::path& current, const Settings& settings) {
 void saveHomeButton(const fs::path& current, size_t slot, const ir_button::Button& button) {
     auto doc = readWheel(current);
     const auto before = sceneSettings(doc);
-    // Normalize legacy ring positions without migrating scenes or touching connections.
-    if (doc.contains("display") && doc.at("display").erase("player_buttons"))
-        doc["pages"]["home"] = before.at("pages").at("home");
     doc["pages"]["home"][page_config::homeSlots.at(slot)] = ir_button::write(button);
     if (sceneSettings(doc) != before)
         writeSettings(current.parent_path(), doc, before);

@@ -1,0 +1,12 @@
+[workspace]
+members = ["libs/confirmed-volume", "libs/bounded-json", "libs/touch-regions", "libs/guarded-sequence", "app/policy", "app/ffi"]
+resolver = "3"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = "thin"
+opt-level = 3
