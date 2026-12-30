@@ -1,14 +1,11 @@
 use super::*;
-use crate::{
-    config::files::LocalEdit,
-    device::{usb::Volume, wheel::Wheel},
-    platform::{flash::REMOTES, task},
-    sim::{self, Options, switches::Saved},
-};
-use puck_policy::{
-    model::{Key, Restore, Screen as Light},
-    shortcuts::{Modifiers, Trigger},
-};
+use crate::device::usb::Volume;
+use crate::platform::{flash::REMOTES, task};
+use puck_config::files::LocalEdit;
+use puck_dial::model::{Key, Restore, Screen as Light};
+use puck_policy::shortcuts::{Modifiers, Trigger};
+use puck_sim::{self as sim, Options, switches::Saved};
+use puck_storage::wheel::Wheel;
 
 pub struct Room {
     pub dial: Box<sim::Dial>,

@@ -1,13 +1,26 @@
 //! Two distinct views. Editor previews validate user-supplied pairs.
 //! The live view exports only labels, outlines and already selected art.
 use super::{media::Files, settings::Settings};
-use crate::{
-    config::{files, handsets},
-    device::handsets::{self as installed, FACTORY},
-    live::Dial,
-    prelude::*,
-};
+use crate::prelude::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
+use puck_config::{files, handsets};
+use puck_controller::live::{Dial, Handset, Loader};
+use puck_storage::handsets::{self as installed, FACTORY};
+use std::sync::Arc;
+
+pub(super) fn loader(library: &Arc<installed::Library>) -> Loader {
+    let library = Arc::clone(library);
+    Box::new(move |role| {
+        let _read = crate::device::timing::Span::new("readmap");
+        let installed::Selection { profile, source } = library.load(role).ok()?;
+        let identity = source.clone();
+        Some(Handset {
+            profile,
+            current: Some(Arc::new(move || identity.valid())),
+            svg: Arc::new(move || source.svg().ok()),
+        })
+    })
+}
 
 fn picture(svg: &str) -> String {
     const PREFIX: &str = "data:image/svg+xml;base64,";

@@ -65,7 +65,7 @@ pub const COLORS: &[&str] = &[
     "on_accent",
     "border",
 ];
-pub const MENUS: &[&str] = &crate::model::MENU_NAMES;
+pub const MENUS: &[&str] = &puck_dial::model::MENU_NAMES;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Value,

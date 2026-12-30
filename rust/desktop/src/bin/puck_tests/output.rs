@@ -1,12 +1,10 @@
 use super::*;
-use media_clients::denon::{Power as DevicePower, SendResult, Zone};
+use denon_client::{Power as DevicePower, SendResult, Zone};
+use puck_config::files::factory;
 use puck_desktop::device::denon::Model;
-use puck_product::{
-    config::files::factory,
-    receiver::step::{Reply, Step},
-    room::{Log, Phase, Power},
-    sim::{Equipment, Fault, Options, TvLink, switch_trial},
-};
+use puck_monitor::step::{Reply, Step};
+use puck_room::{Log, Phase, Power};
+use puck_sim::{Equipment, Fault, Options, TvLink, switch_trial};
 fn count(log: &Log, needle: &str) -> usize {
     log.lines
         .iter()
@@ -160,7 +158,7 @@ fn diagnostics() {
     assert!(original.fault == Fault::Normal && original.avr.zone.power == DevicePower::On);
 }
 fn volume() {
-    let mut s = Step::new(-45., false).unwrap();
+    let mut s = Step::live(-45., puck_config::files::factory_pages()).unwrap();
     let mut z = Zone {
         power: DevicePower::On,
         input: "private-input".into(),

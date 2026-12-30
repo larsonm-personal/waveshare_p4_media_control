@@ -72,16 +72,20 @@ bool tud_vendor_control_xfer_cb(uint8_t port, uint8_t stage, const tusb_control_
 static void state(tinyusb_event_t* e, void* arg) {
     (void)arg;
     if (e->id == TINYUSB_EVENT_DETACHED)
-        media_usb_event(0);
+        media_usb_event(MEDIA_USB_EVENT_DETACHED);
 }
 // cppcheck-suppress constParameterCallback
 static void ownership(tinyusb_msc_storage_handle_t handle, tinyusb_msc_event_t* e, void* arg) {
     (void)handle;
     (void)arg;
-    if (e->id != TINYUSB_MSC_EVENT_MOUNT_START)
-        media_usb_event(e->id != TINYUSB_MSC_EVENT_MOUNT_COMPLETE         ? 3
-                        : e->mount_point == TINYUSB_MSC_STORAGE_MOUNT_USB ? 1
-                                                                          : 2);
+    if (e->id == TINYUSB_MSC_EVENT_MOUNT_START)
+        return;
+    if (e->id != TINYUSB_MSC_EVENT_MOUNT_COMPLETE)
+        media_usb_event(MEDIA_USB_EVENT_FAILED);
+    else if (e->mount_point == TINYUSB_MSC_STORAGE_MOUNT_USB)
+        media_usb_event(MEDIA_USB_EVENT_HOST);
+    else
+        media_usb_event(MEDIA_USB_EVENT_RETURNED);
 }
 int32_t media_usb_mount(void) {
     const esp_partition_t* p =

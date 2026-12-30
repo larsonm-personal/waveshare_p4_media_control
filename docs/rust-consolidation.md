@@ -313,7 +313,7 @@ the native owner.
   The native receiver library still checks device-specific input,
   compression and menu facts. A failed API send never creates a second
   IR send.
-* [Viewer state](../rust/app/policy/src/viewer.rs) checks the role,
+* [Viewer state](../rust/app/controller/src/live/panel/viewer.rs) checks the role,
   configuration and displayed asset again when consuming a release.
   One call consumes a press and selects its delivery, using the original
   key slot and the current capability bits. Previously C++ made a second

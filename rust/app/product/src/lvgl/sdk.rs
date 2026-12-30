@@ -36,9 +36,9 @@ unsafe extern "C" {
 #[cfg(all(target_os = "espidf", any(feature = "live", feature = "board")))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn media_lv_paint(paint: Handle, layer: Handle) {
-    unsafe {
-        super::artwork::render(paint, layer);
-    }
+    // SAFETY: the strip adapter invokes this callback synchronously with
+    // the caller's artwork and the canvas layer for this band only.
+    unsafe { super::artwork::render(paint, layer) };
 }
 #[cfg(all(target_os = "espidf", feature = "timing"))]
 #[unsafe(no_mangle)]
@@ -88,6 +88,8 @@ unsafe extern "C" {
 #[cfg(target_os = "espidf")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn media_lv_pressed(owner: Handle, id: usize) {
+    // SAFETY: LVGL passes the owning panel's stable click mailbox
+    // while holding the same lock as the panel's destructor.
     unsafe {
         super::admin::click(owner, id);
     }

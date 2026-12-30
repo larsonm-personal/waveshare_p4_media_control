@@ -51,7 +51,9 @@ function dialFeed(read, show, unavailable, clock = () => performance.now()) {
         } finally {
             if (running === job) {
                 running = undefined;
-                const interval = clock() < fastUntil ? 80 : 600;
+                // The tab is visible. A local touch can end a long idle
+                // period without a POST here to prompt an immediate read.
+                const interval = clock() < fastUntil ? 80 : 240;
                 // Pace starts. A slow reader skips intermediate versions.
                 schedule(failed ? 1500 : immediate || last < accepted ? 0 : start + interval - clock());
             }

@@ -1,13 +1,9 @@
 //! Drive All off on a virtual clock using two independent HTTP peers.
-use media_clients::{
-    assistant,
-    denon::{self, Receiver},
-    http::Server,
-};
-use puck_product::{
-    config::files::factory,
-    room::{Command, Device, Host, Phase, Power, on, outlets::Switches},
-};
+use assistant_client as assistant;
+use denon_client::{self as denon, Receiver};
+use media_transport::http::Server;
+use puck_config::files::factory;
+use puck_room::{Command, Host, Phase, Power, on, outlets::Switches};
 use std::{env, process::ExitCode};
 
 fn main() -> ExitCode {
@@ -17,10 +13,7 @@ fn main() -> ExitCode {
     let mut receiver = Receiver::new("127.0.0.1", "AVR-X3900H", args.next().unwrap());
     let server = Server::new("127.0.0.1", args.next().unwrap(), false);
     let cfg = factory().model.clone();
-    let mut switches = Switches::new(
-        &["switch.private_z".into(), "switch.private_a".into()],
-        &cfg,
-    );
+    let mut switches = Switches::new(["switch.private_z".into(), "switch.private_a".into()], &cfg);
     let mut room = Host::new(cfg.clone(), false);
     room.select(&cfg.targets[0], 0, 0);
     let mut reading = denon::Reading::default();
@@ -43,13 +36,13 @@ fn main() -> ExitCode {
                     room.dispatched(now, "Home Assistant HTTP")
                 });
                 switches.record_write(reply);
-            } else if step.command.device == Device::Receiver && step.command.power == Power::Off {
-                let mut sent = Command::default();
+            } else if matches!(step.command, Command::Receiver { on: false }) {
+                let mut sent = false;
                 receiver.send(denon::Command::Power(denon::Power::Standby), None, || {
-                    sent = step.command;
+                    sent = true;
                     room.dispatched(now, "Denon HTTP");
                 });
-                if sent.device != Device::Receiver {
+                if !sent {
                     eprintln!("Check Denon model");
                     return ExitCode::FAILURE;
                 }
@@ -59,7 +52,8 @@ fn main() -> ExitCode {
             }
         }
         if let Some((_, id)) = switches.read(room.status(), now) {
-            switches.record_read(&assistant::desktop_read(&server, &id), now);
+            let reading = assistant::desktop_read(&server, &id);
+            switches.record_read(assistant::switch_state(&reading), now);
         }
         for (at, message) in room.log.drain() {
             println!("OUTPUT [{at} ms] LOOPBACK  {message}");

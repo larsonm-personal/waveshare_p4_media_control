@@ -1,11 +1,9 @@
 //! Receiver traces contain public, aliased telemetry. Replay uses the same
 //! expiry and source-change rules as the connected reader.
 use super::*;
-use media_clients::denon::{Power, Reading, Zone};
-use puck_product::{
-    live::{self, Recorder},
-    receiver::Poll,
-};
+use denon_client::{Power, Reading, Zone};
+use puck_monitor::Poll;
+use puck_room::device::{Recorder, public_reading, read_signal};
 use std::{
     fs::File,
     io::{BufRead, Write},
@@ -52,7 +50,7 @@ impl Recording {
         }
     }
 }
-#[derive(Deserialize)]
+#[derive(serde::Deserialize)]
 struct Event {
     at_ms: u64,
     read_ms: u64,
@@ -63,7 +61,7 @@ struct Event {
     #[serde(default)]
     combined: bool,
 }
-#[derive(Deserialize)]
+#[derive(serde::Deserialize)]
 struct Sample {
     on: bool,
     #[serde(default)]
@@ -92,11 +90,7 @@ impl Event {
                 muted: z.muted,
             };
             let signal = if zone.view().can_read_signal() {
-                self.signal
-                    .as_ref()
-                    .map(live::read_signal)
-                    .transpose()
-                    .ok()?
+                self.signal.as_ref().map(read_signal).transpose().ok()?
             } else {
                 None
             };
@@ -118,7 +112,7 @@ impl Frame {
     pub fn public(&self) -> Json {
         let denon = match self.poll.reading(self.at) {
             Some(r) => {
-                let mut value = live::public_reading(&r);
+                let mut value = public_reading(&r);
                 // Only recorded signal samples include compression limits.
                 if r.signal.is_none()
                     && let Some(fields) = value.as_object_mut()

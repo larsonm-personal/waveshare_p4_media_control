@@ -1,7 +1,10 @@
 //! Parse Webmin equipment requests. All changes pass the setup gate
 //! before they reach an individual device or the handset editor.
 use super::*;
-use media_clients::assistant::remote;
+use assistant_client::remote;
+use equipment::ShieldAttempt;
+use puck_profiles::take_field;
+use puck_webmin::{Account, Inspect, Setup};
 
 fn audio(d: &Json, session: &str) -> Json {
     let s = &d["signal"];
@@ -18,44 +21,52 @@ fn audio(d: &Json, session: &str) -> Json {
         "dynamic_volume",
     ] {
         fields[key] = if s[key].is_null() {
-            obj!("issue"=>"Not reported")
+            json!({ "issue": "Not reported" })
         } else {
-            obj!("value"=>s[key])
+            json!({ "value": s[key] })
         };
     }
-    fields["sound"] = obj!("value"=>d["sound"].text());
+    fields["sound"] = json!({ "value": d["sound"].text() });
     json!({"checked":reports::seconds(),"session":session,"model":d["model"],"input":d["input"],
         "codec":s["codec"].text(),"rate":s["rate"].text(),"compression_limit":d["compression_limit"].text(),"settings":fields})
 }
 
 impl Room {
+    pub(in crate::board) fn inspect_equipment(
+        &mut self,
+        browser: &Browser,
+        action: Inspect,
+        form: &Json,
+    ) -> Answer {
+        match action {
+            Inspect::SceneInputs => self.begin(
+                Requester::Web(browser.id),
+                Endpoint::Denon,
+                Job::new(Op::Inputs),
+            ),
+            Inspect::Picture => self.begin(
+                Requester::Web(browser.id),
+                Endpoint::Tv,
+                Job::new(Op::Picture(form["group"].string())),
+            ),
+            Inspect::DenonAudio => {
+                let receiver = self
+                    .reports
+                    .receiver_report()
+                    .filter(|r| r.contains("signal"))
+                    .ok_or("No active receiver signal.")?;
+                Ok(audio(&receiver, self.settings.revision()))
+            }
+        }
+    }
+
     pub(in crate::board) fn settings_api(
         &mut self,
         browser: &Browser,
-        action: &str,
+        action: Setup,
         form: Json,
     ) -> Answer {
-        match action {
-            "scene-inputs" => {
-                return self.begin(browser, "denon", Job::new(Op::Inputs, Json::Null));
-            }
-            "picture" => {
-                return self.begin(
-                    browser,
-                    "tv",
-                    Job::new(Op::Picture, obj!("group"=>form["group"])),
-                );
-            }
-            "denon-audio" => {
-                let receiver = &self.readings["denon"];
-                if !receiver.contains("signal") {
-                    return Err("No active receiver signal.".into());
-                }
-                return Ok(audio(receiver, self.settings.revision()));
-            }
-            _ => {}
-        }
-        if !browser.setup {
+        if browser.window.is_none() {
             return Err(Problem::new(
                 "Confirm the Webmin password to change equipment.",
                 403,
@@ -63,35 +74,63 @@ impl Room {
         }
         let device = form["device"].text();
         match action {
-            "ir-destinations" | "ir-commands" => {
-                let mut data = Json::object();
-                if action == "ir-commands" {
+            Setup::IrDestinations | Setup::IrCommands => {
+                let entity = if action == Setup::IrCommands {
                     let id = form["entity_id"].text();
                     if !id.starts_with("infrared.") || !remote(id) {
                         return Err("Select a Home Assistant infrared emitter.".into());
                     }
-                    data.set("entity_id", id);
-                }
-                self.begin(browser, "home_assistant", Job::new(Op::Catalog, data))
-            }
-            "remote-settings" => self.remote_settings(browser, &form),
-            "discover" => {
-                let kind = form["device"].text();
-                if !matches!(kind, "all" | "denon" | "tv" | "shield" | "home_assistant") {
-                    return Err("Unknown device type.".into());
-                }
+                    Some(id.to_owned())
+                } else {
+                    None
+                };
                 self.begin(
-                    browser,
-                    "discovery",
-                    Job::new(Op::Discover, obj!("device"=>kind)),
+                    Requester::Web(browser.id),
+                    Endpoint::Assistant,
+                    Job::new(Op::Catalog(entity)),
                 )
             }
-            "switches" | "check-links" | "assign" => self.assistant_setup(browser, action, form),
-            "forget" if device == "home_assistant" => self.assistant_setup(browser, action, form),
-            "cancel-pairing" => self.cancel_pairing(browser, device),
-            "denon" | "tv" | "shield-start" | "shield" => self.pair_device(browser, action, &form),
-            "forget" => self.forget_device(browser, device),
-            _ => Err(Problem::new("This control is unavailable.", 404)),
+            Setup::RemoteSettings => self.remote_settings(browser, &form),
+            Setup::Discover => {
+                let target = if device == "all" {
+                    None
+                } else {
+                    Some(
+                        Endpoint::named(device)
+                            .filter(|id| Endpoint::PAIRABLE.contains(id))
+                            .ok_or("Unknown device type.")?,
+                    )
+                };
+                self.begin(
+                    Requester::Web(browser.id),
+                    Endpoint::Discovery,
+                    Job::new(Op::Discover(target)),
+                )
+            }
+            Setup::Assistant(account) => self.assistant_setup(browser, account, form),
+            Setup::Forget if device == "home_assistant" => {
+                self.assistant_setup(browser, Account::Forget, form)
+            }
+            Setup::CancelPairing => self.cancel_pairing(browser, device),
+            Setup::Denon | Setup::Tv => {
+                let device = if action == Setup::Denon {
+                    Endpoint::Denon
+                } else {
+                    Endpoint::Tv
+                };
+                self.pair_device(
+                    Requester::Web(browser.id),
+                    device,
+                    form["host"].text(),
+                    form["model"].text(),
+                    form["replace"].text(),
+                )
+            }
+            Setup::ShieldStart | Setup::Shield => {
+                self.pair_shield(browser, form, action == Setup::ShieldStart)
+            }
+            Setup::Forget => self.forget_device(browser, device),
+            Setup::Unknown => Err(Problem::new("This control is unavailable.", 404)),
         }
     }
     fn remote_settings(&mut self, browser: &Browser, form: &Json) -> Answer {
@@ -99,9 +138,9 @@ impl Room {
             let mut menu = self.settings.remote_menu()?;
             menu["tv_inputs"] = self
                 .devices
-                .get("tv")
-                .filter(|d| d.sample.inputs.is_object())
-                .map_or_else(Json::object, |d| d.sample.inputs.clone());
+                .get(Endpoint::Tv)
+                .and_then(|d| d.sample.tv())
+                .map_or_else(Json::object, |tv| json!(&*tv.inputs));
             return Ok(menu);
         }
         let (_, light) = self.dial.direct.control.operations();
@@ -121,69 +160,93 @@ impl Room {
         Ok(self.dashboard(browser))
     }
     fn cancel_pairing(&mut self, browser: &Browser, device: &str) -> Answer {
-        if device == "home_assistant" {
-            self.enrollment = None;
+        let Some(device) = Endpoint::named(device) else {
+            return Ok(Json::object());
+        };
+        if device == Endpoint::Assistant {
+            self.pairings.enrollment = None;
         }
         if let Some(a) = self
+            .pairings
             .attempt
             .as_ref()
-            .filter(|a| a.owner == browser.id && a.device == device)
+            .filter(|a| a.source.owns(browser.id) && a.device == device)
         {
             if a.pending() {
                 self.bind(device);
             }
             self.cancel_attempt();
         }
-        if device == "shield" && self.shield_prompt {
-            self.bind("shield");
+        if device == Endpoint::Shield && self.pairings.shield_prompt {
+            self.bind(device);
         }
         Ok(Json::object())
     }
-    fn pair_device(&mut self, browser: &Browser, action: &str, form: &Json) -> Answer {
-        let name = if action == "shield-start" {
-            "shield"
-        } else {
-            action
-        };
-        let host = form["host"].text();
+    fn check_address(&self, device: Endpoint, host: &str, replace: &str) -> Answer<()> {
         if !local(host) {
             return Err("Enter the device IPv4 address on the current Wi-Fi.".into());
         }
-        let old = self.settings.saved.get(name);
-        if !old["host"].text().is_empty() && old["host"] != host && form["replace"] != old["host"] {
+        let old = self.settings.saved.address(device);
+        if !old.is_empty() && old != host && replace != old {
             return Err(Problem::conflict(
                 "Confirm the saved address before replacing it.",
             ));
         }
-        let mut job = Job::new(Op::Pair, obj!("host"=>host));
-        if action == "denon" {
-            let model = form["model"].text();
-            if !(1..=80).contains(&model.len()) {
-                return Err("Enter the receiver model.".into());
+        Ok(())
+    }
+
+    pub(super) fn pair_device(
+        &mut self,
+        source: Requester,
+        device: Endpoint,
+        host: &str,
+        model: &str,
+        replace: &str,
+    ) -> Answer {
+        self.check_address(device, host, replace)?;
+        let op = match device {
+            Endpoint::Denon => {
+                if !(1..=80).contains(&model.len()) {
+                    return Err("Enter the receiver model.".into());
+                }
+                Op::PairDenon {
+                    host: host.into(),
+                    model: model.into(),
+                }
             }
-            job.data.set("model", model);
+            Endpoint::Tv => Op::PairTv(host.into()),
+            _ => return Err("Review change in Webmin.".into()),
+        };
+        self.begin(source, device, Job::new(op))
+    }
+
+    fn pair_shield(&mut self, browser: &Browser, mut form: Json, start: bool) -> Answer {
+        let code = take_field(&mut form, "code").unwrap_or_default();
+        let host = form["host"].text();
+        self.check_address(Endpoint::Shield, host, form["replace"].text())?;
+        let attempt = form["attempt"].text();
+        if !(1..=64).contains(&attempt.len()) {
+            return Err("Request a new code.".into());
         }
-        if name == "shield" {
-            let id = form["attempt"].text();
-            if !(1..=64).contains(&id.len()) {
-                return Err("Request a new code.".into());
-            }
-            job.data.set("configuration", self.settings.generation);
-            job.data.set("owner", browser.id.as_str());
-            job.data.set("attempt", id);
-            if action == "shield-start" {
-                job.op = Op::StartShield;
-            } else {
-                job.data.set("code", form["code"].text());
-            }
-        }
-        self.begin(browser, name, job)
+        let request = Box::new(ShieldAttempt {
+            configuration: self.settings.generation,
+            owner: browser.id,
+            host: host.into(),
+            attempt: attempt.into(),
+        });
+        let op = if start {
+            Op::StartShield(request)
+        } else {
+            Op::PairShield { request, code }
+        };
+        self.begin(Requester::Web(browser.id), Endpoint::Shield, Job::new(op))
     }
     fn forget_device(&mut self, browser: &Browser, device: &str) -> Answer {
-        if matches!(device, "discovery" | "cast") || !self.devices.contains_key(device) {
-            return Err("Unknown equipment.".into());
-        }
-        if device == "denon" {
+        let device = Endpoint::named(device)
+            .filter(|id| matches!(id, Endpoint::Denon | Endpoint::Tv | Endpoint::Shield))
+            .filter(|id| self.devices.get(*id).is_some())
+            .ok_or("Unknown equipment.")?;
+        if device == Endpoint::Denon {
             self.clear_ceiling()?;
         }
         self.settings

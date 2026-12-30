@@ -1,24 +1,19 @@
 //! Only the display owner touches the retained SVG and canvases. The
 //! browser gets immutable text. No draw task outlives its backing store.
 use super::sdk::*;
-use crate::{
-    device::{
-        handsets::Library,
-        records::Pair,
-        timing::{Span, mark},
-    },
-    live::Art,
-    platform::{
-        heap::{Heap, Monitor},
-        micros,
-    },
-    prelude::*,
+use crate::device::timing::{Span, mark};
+use crate::platform::{
+    heap::{Heap, Monitor},
+    micros,
 };
-use puck_policy::{
-    model::{At, DIAMETER},
-    picture::{FONT_SIZES, Font},
-};
+use crate::prelude::*;
+use puck_controller::live::Handset;
+use puck_dial::model::{At, DIAMETER};
+use puck_panel::picture::{FONT_SIZES, Font};
+use puck_storage::handsets::Library;
+use puck_storage::records::Pair;
 mod svg;
+use std::{cell::RefCell, rc::Rc};
 use svg::{Shapes, Tree};
 mod strips;
 use strips::Strips;
@@ -80,39 +75,44 @@ pub(super) unsafe fn render(paint: Handle, layer: Handle) {
     let ctx = unsafe { &*paint.cast::<Paint<'_>>() };
     ctx.draw(layer, ROWS);
 }
-pub(crate) struct Drawing {
-    strips: Option<Strips>,
+struct Drawing {
+    width: i32,
+    strips: RefCell<Option<Strips>>,
     shapes: Shapes,
 }
-impl Drawing {
-    pub(crate) fn open(svg: &str, parse: &mut Span) -> Option<Self> {
-        let tree = Tree::parse(svg.as_bytes())?;
-        parse.finish();
-        let shapes = tree.compile()?;
-        Some(Self {
-            shapes,
-            strips: Strips::create(),
-        })
+
+pub(crate) fn prepare(handset: &Handset) -> Option<Rc<dyn puck_panel::lvgl::Artwork>> {
+    let _make = Span::new("makeart");
+    let mut parse = Span::new("parseart");
+    let svg = (handset.svg)()?;
+    if !handset.valid() {
+        return None;
     }
+    let tree = Tree::parse(svg.as_bytes())?;
+    parse.finish();
+    let shapes = tree.compile()?;
+    Some(Rc::new(Drawing {
+        width: handset.profile.image.width,
+        shapes,
+        strips: RefCell::new(Strips::create()),
+    }))
 }
+
 impl Drop for Drawing {
     fn drop(&mut self) {
-        self.strips.take();
+        self.strips.get_mut().take();
         mark("closed", 0);
     }
 }
-impl puck_panel::lvgl::Artwork for Art {
-    unsafe fn draw(&self, layer: Handle, revision: u32, x: i32, y: i32, width: i32) {
-        if self.serial != revision {
-            return;
-        }
+impl puck_panel::lvgl::Artwork for Drawing {
+    unsafe fn draw(&self, layer: Handle, x: i32, y: i32, width: i32) {
         let view = View {
             x,
             y,
             scale: width as f32 / self.width as f32,
         };
-        let Drawing { shapes, strips } = &mut *self.drawing.borrow_mut();
-        if let Some(strips) = strips {
+        let shapes = &self.shapes;
+        if let Some(strips) = self.strips.borrow_mut().as_mut() {
             strips.paint(shapes, view, layer);
         } else {
             let _span = Span::new("uncached");

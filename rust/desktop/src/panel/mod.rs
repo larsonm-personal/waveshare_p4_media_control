@@ -1,15 +1,12 @@
 //! Windows and the capture runner share an LVGL surface. The circular
 //! widget uses the same gesture recognizer and draw plan as the P4.
 use super::*;
-use puck_policy::model::{DisplaySave, Screen, View};
-use puck_product::{
-    display::{Area, Edge, Point},
-    lvgl::{self, Canvas, Runtime, Shared, Widget, trial},
-};
-use std::{
-    cell::{Ref, RefCell},
-    rc::Rc,
-};
+use puck_dial::model::{DisplaySave, Screen, View};
+use puck_panel::Area;
+use puck_panel::Edge;
+use puck_panel::Point;
+use puck_panel::lvgl::{self, Canvas, Runtime, Widget};
+use std::{cell::RefCell, rc::Rc};
 mod buttons;
 mod draw;
 use buttons::Buttons;
@@ -57,13 +54,13 @@ impl Drag {
 }
 
 struct Panel {
-    frame: Dashboard,
+    frame: Rc<Dashboard>,
     rotation: i32,
     buttons: Buttons,
     hover: Option<usize>,
 }
 pub struct Display<'a> {
-    dial: trial::Display,
+    dial: lvgl::Display,
     back: Widget,
     panel: Rc<RefCell<Panel>>,
     screen: lvgl::Screen<'a>,
@@ -73,24 +70,16 @@ impl<'a> Display<'a> {
     pub fn new(runtime: &'a Runtime) -> Self {
         let screen = lvgl::Screen::new(runtime, WIDTH, HEIGHT, 32, HEIGHT);
         let panel = Rc::new(RefCell::new(Panel {
-            frame: Dashboard::default(),
+            frame: Rc::default(),
             rotation: 0,
             buttons: Buttons::default(),
             hover: None,
         }));
-        // SAFETY: screen is active, and both widgets are dropped before it.
-        let mut back = unsafe {
-            Widget::create(
-                screen.root(),
-                Area::rect(0, 0, WIDTH, HEIGHT),
-                Shared::default(),
-                None,
-            )
-        };
+        let mut back = screen.widget(Area::rect(0, 0, WIDTH, HEIGHT));
         let paint = panel.clone();
         back.extra(Box::new(move |canvas| draw::draw(canvas, &paint.borrow())));
         let mut dial =
-            unsafe { trial::Display::new(Area::FULL.offset(CX - RADIUS, CY - RADIUS), None) };
+            lvgl::Display::new(screen.widget(Area::FULL.offset(CX - RADIUS, CY - RADIUS)));
         // Mouse drags select whole rows on the desktop. The P4 has
         // continuous scrolling and uses the same surface in smooth mode.
         dial.surface.smooth_scroll(false);
@@ -102,7 +91,8 @@ impl<'a> Display<'a> {
             point: Point::default(),
         }
     }
-    pub fn render(&mut self, frame: Dashboard, rotation: i32) -> Ref<'_, [u8]> {
+    pub fn render(&mut self, frame: impl Into<Rc<Dashboard>>, rotation: i32) -> Rc<[u8]> {
+        let frame = frame.into();
         self.screen.select();
         self.dial.show(&frame.face);
         {
@@ -117,7 +107,7 @@ impl<'a> Display<'a> {
     }
     pub fn hover(&mut self, x: i32, y: i32) -> bool {
         let mut panel = self.panel.borrow_mut();
-        let hovered = buttons::at(&panel.buttons, Point { x, y });
+        let hovered = buttons::at(&panel.buttons, Point { x, y }).map(|(i, _)| i);
         let changed = panel.hover != hovered;
         panel.hover = hovered;
         changed
@@ -126,27 +116,18 @@ impl<'a> Display<'a> {
         self.point = Point { x, y };
         self.screen.send(x, y, down);
         self.hover(x, y);
-        let mut tap = Tap::default();
+        let mut tap = Tap::None;
         while let Some((edge, p)) = self.back.take() {
-            if matches!(edge, Edge::Down) {
-                let panel = self.panel.borrow();
-                if let Some(i) = buttons::at(&panel.buttons, p) {
-                    tap = Tap::tool(panel.buttons.0[i].tool);
-                }
+            if matches!(edge, Edge::Down)
+                && let Some((_, tool)) = buttons::at(&self.panel.borrow().buttons, p)
+            {
+                tap = Tap::Tool(tool);
             }
         }
         while let Some((edge, p)) = self.dial.widget.take() {
-            let m = self.dial.surface.pointer(edge, p);
-            if m.key != Key::None {
-                tap = Tap::key(m.key);
-            }
-            if m.rows != 0 {
-                tap = Tap::key(if m.rows > 0 {
-                    Key::ScrollUp
-                } else {
-                    Key::ScrollDown
-                });
-                tap.count = m.rows.unsigned_abs() as usize;
+            let action = Tap::from(self.dial.surface.pointer(edge, p));
+            if action != Tap::None {
+                tap = action;
             }
         }
         tap
@@ -154,11 +135,7 @@ impl<'a> Display<'a> {
     pub fn tap(&mut self, x: i32, y: i32) -> Tap {
         let press = self.touch(x, y, true);
         let release = self.touch(x, y, false);
-        if press.key != Key::None || press.tool != Tool::None {
-            press
-        } else {
-            release
-        }
+        if press != Tap::None { press } else { release }
     }
     pub fn cancel(&mut self) {
         self.dial.widget.cancel();

@@ -82,8 +82,26 @@ try {
         switches: { sub_a: "switch.first", sub_b: "switch.second", lamp: "light.lamp" },
         lighting_scenes: { movie: "scene.movie" },
     };
+    ha.control.discoveryStatus = 503;
+    const failed = await s.operation("check-links", links, 400);
+    assert.ok(!JSON.stringify(failed).includes(token));
+    delete ha.control.discoveryStatus;
+    assert.equal((await s.api("state")).connected.home_assistant, false);
     const preview = await s.operation("check-links", links);
     assert.equal(preview.states.sub_b, "on");
+    ha.control.holdDiscovery = true;
+    const pending = await s.api("assign", links);
+    await s.until(() => !!ha.control.resumeDiscovery, "HA assignment check");
+    await s.api("allow-pairing", { allow: false });
+    ha.control.resumeDiscovery();
+    await s.advance(1100);
+    await s.api("operation", { ticket: pending.operation }, 409);
+    assert.equal((await s.api("state")).connected.home_assistant, false);
+    assert.equal(ha.writes.length, 0);
+    await s.api("allow-pairing", { allow: true, password });
+    await s.api("assign", links, 409);
+    await s.operation("switches", form);
+    console.log("HA preview recovered after 503. Closing setup retired the held assignment and its ticket.");
     const saved = await s.operation("assign", links);
     assert.equal(saved.connected.home_assistant, true);
     await s.api("assign", links, 409);

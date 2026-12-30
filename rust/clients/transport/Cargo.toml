@@ -1,0 +1,15 @@
+[package]
+name = "media-transport"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Monotonic clock, target digest adapter and optional HTTP client"
+
+[dependencies]
+zeroize = { version = "1.8", optional = true }
+
+[features]
+http = ["dep:windows-sys", "dep:zeroize"]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_Networking_WinHttp"] }

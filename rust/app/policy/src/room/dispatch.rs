@@ -2,7 +2,7 @@
 //! recheck. The device adapter owns sockets, actual source pins and queues.
 //! This is a pure projection of an already selected effect. Merely asking
 //! about a worker cannot acquire a press or extend an existing grant.
-use super::Operations;
+use crate::level::session::Ticket;
 use crate::{
     direct::{Direct, Effect, Target},
     level::{self, Command, Decision},
@@ -35,10 +35,10 @@ pub enum Work {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grant {
     Press,
-    Level,
-    Direct,
-    Light,
-    Scene,
+    Level(Ticket),
+    Direct(u64),
+    Light(u64),
+    Scene { run: u64, ticket: u64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,11 +70,28 @@ pub struct Sources {
 pub struct Plan {
     pub worker: Worker,
     pub grant: Grant,
-    pub operation: u64,
     pub deadline: u64,
-    pub evidence: Evidence,
     pub sources: Sources,
     pub lane: Lane,
+}
+
+impl Plan {
+    pub fn evidence(&self) -> Evidence {
+        match (self.lane, self.worker) {
+            (Lane::Player, Worker::Shield) => Evidence::RouteShield,
+            (Lane::Player, _) => Evidence::Route,
+            (_, Worker::Denon) => Evidence::Receiver,
+            (_, Worker::Shield) => Evidence::Shield,
+            _ => Evidence::None,
+        }
+    }
+}
+
+/// A pending absolute setting can be sent only until its original deadline.
+#[derive(Default, Debug, Clone, Copy)]
+pub struct Pending {
+    pub operation: u64,
+    pub deadline: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -87,10 +104,9 @@ pub struct SceneOrder {
 #[derive(Default, Debug, Clone, Copy)]
 pub struct Context {
     pub now: u64,
-    pub operations: Operations,
-    pub level: Option<(Work, u64)>,
-    pub direct: Option<(Work, u64)>,
-    pub light_until: u64,
+    pub level: Option<(Work, Ticket)>,
+    pub direct: Option<(Work, Pending)>,
+    pub light: Pending,
     pub scene: Option<SceneOrder>,
 }
 
@@ -101,7 +117,7 @@ impl super::Room {
             || SceneOrder {
                 run: progress.run,
                 ticket: progress.ticket,
-                device: selection.current().command.device,
+                device: selection.current().command.device(),
             },
         )
     }
@@ -122,7 +138,13 @@ impl Context {
                 (Target::Compression(_), Effect::Write) => Work::Compression,
                 _ => return None,
             };
-            Some((kind, until))
+            Some((
+                kind,
+                Pending {
+                    operation: goal,
+                    deadline: until,
+                },
+            ))
         });
         let volume = level.issuing().and_then(|decision| {
             let kind = match decision {
@@ -131,18 +153,16 @@ impl Context {
                 Decision::Read(_) => Work::Read,
                 _ => return None,
             };
-            Some((kind, level.deadline()?))
+            Some((kind, level.ticket()?))
         });
         Self {
             now,
-            operations: Operations {
-                level: level.operation(),
-                direct: goal,
-                light,
-            },
             level: volume,
             direct: control,
-            light_until: direct.light_deadline(),
+            light: Pending {
+                operation: light,
+                deadline: direct.light_deadline(),
+            },
             scene,
         }
     }
@@ -189,14 +209,8 @@ impl Work {
         let mut plan = Plan {
             worker,
             grant: Grant::Press,
-            operation: 0,
             deadline: ctx.now.saturating_add(2000),
             sources: Sources::default(),
-            evidence: match worker {
-                Worker::Denon => Evidence::Receiver,
-                Worker::Shield => Evidence::Shield,
-                _ => Evidence::None,
-            },
             lane: if handset { Lane::Handset } else { Lane::Remote },
         };
         if run != 0 {
@@ -209,48 +223,41 @@ impl Work {
             {
                 return None;
             }
-            plan.grant = Grant::Scene;
-            plan.operation = scene.ticket;
+            plan.grant = Grant::Scene {
+                run,
+                ticket: scene.ticket,
+            };
             return Some(plan);
         }
-        let ops = ctx.operations;
         match self {
             Self::Volume | Self::Mute | Self::Read => {
-                plan.grant = Grant::Level;
-                plan.operation = ops.level;
-                let (pending, until) = ctx.level?;
-                if self != pending {
+                let (pending, ticket) = ctx.level?;
+                if self != pending || ticket.operation == 0 {
                     return None;
                 }
-                plan.deadline = plan.deadline.min(until);
+                plan.grant = Grant::Level(ticket);
+                plan.deadline = plan.deadline.min(ticket.deadline);
                 plan.sources.receiver = true;
             }
             Self::Compression | Self::Check | Self::Outlet => {
                 if handset && self != Self::Compression {
                     return None;
                 }
-                let (pending, until) = ctx.direct?;
-                if self != pending {
+                let (pending, control) = ctx.direct?;
+                if self != pending || control.operation == 0 {
                     return None;
                 }
-                plan.deadline = plan.deadline.min(until);
-                plan.grant = Grant::Direct;
-                plan.operation = ops.direct;
+                plan.deadline = plan.deadline.min(control.deadline);
+                plan.grant = Grant::Direct(control.operation);
                 plan.sources.receiver = worker == Worker::Denon;
                 plan.sources.assistant = worker == Worker::Assistant;
             }
-            Self::Light if !handset => {
-                plan.grant = Grant::Light;
-                plan.operation = ops.light;
-                plan.deadline = plan.deadline.min(ctx.light_until);
+            Self::Light if !handset && ctx.light.operation != 0 => {
+                plan.grant = Grant::Light(ctx.light.operation);
+                plan.deadline = plan.deadline.min(ctx.light.deadline);
             }
             Self::ShieldPlayer | Self::DiscPlayer | Self::RokuPlayer if !handset => {
                 let shield = worker == Worker::Shield;
-                plan.evidence = if shield {
-                    Evidence::RouteShield
-                } else {
-                    Evidence::Route
-                };
                 plan.lane = Lane::Player;
                 plan.sources = Sources {
                     receiver: true,
@@ -267,7 +274,7 @@ impl Work {
             // Power setters and arbitrary audio settings need a scene.
             _ => return None,
         }
-        if (plan.grant != Grant::Press && plan.operation == 0) || plan.deadline <= ctx.now {
+        if plan.deadline <= ctx.now {
             return None;
         }
         Some(plan)

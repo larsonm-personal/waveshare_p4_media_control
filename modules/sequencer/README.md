@@ -1,83 +1,130 @@
 # Receiver, TV and switch sequencer
 
-The [Rust AV planner](../../rust/app/policy/src/scene.rs) owns all decisions
-for the room, rehearsals and the simulator's manual outlet. The reusable
+The [room controller](../../rust/app/room/src/run.rs) turns a scene selection
+and equipment readings into one decision at a time. A rehearsal and a live
+room each have their own controller. They share the
+[scene policy](../../rust/app/policy/src/scene.rs). Its reusable
 [guard and retry library](../../rust/libs/guarded-sequence/) has no device,
-JSON or display dependency. The native `av_switch_targets` target exposes
-only [readings and results](../../rust/libs/guarded-sequence/src/lib.rs) and [switch facts](../../rust/libs/guarded-sequence/src/lib.rs).
-Use [ScenePlanner](../../rust/app/policy/src/scene.rs) to make a rehearsal
-with a private session, or pass the product's session for live decisions.
+JSON or display dependency.
 
 ## Build and test
 
-Run from the repository root with the pinned [Rust toolchain](../../rust/README.md).
+From the repository root, use the [pinned Rust toolchain](../../rust/README.md).
 
 ```powershell
-cmake -S . -B build/core -DPUCK_CORE_ONLY=ON
-cmake --build build/core --config Release
-ctest --test-dir build/core -C Release --output-on-failure
+cargo run --manifest-path rust/Cargo.toml --locked -p puck-sim --example scene
+cargo test --manifest-path rust/Cargo.toml --locked -p puck-room --test sequence --test room
 ```
 
-The [hand-written cases](../../rust/app/product/tests/sequence/main.rs) and
-[seeded trials](../../rust/app/product/tests/sequence/trajectories.rs) also run
-through the live event path in a full build. The [trace](../../tests/migration/sequence-trace.txt)
-records 12,989 decisions from the C++ worker at `b48cb1a1`. Its first
-line gives the number of distinct rows. Each row has phase, attempt,
-device, power, input, setting, slot, required and group. The remaining
-pairs are the zero-based row number and milliseconds remaining for
-each poll in the fixed-seed trial. Check the original trajectory before
-accepting any intentional change.
+The [example](../../rust/app/sim/examples/scene.rs) selects Off, Shield and
+Off again. It advances a simulated clock, prints requests and confirmations
+and checks each outcome. It needs no network or panel. The
+[hand-written cases](../../rust/app/room/tests/sequence/main.rs) and
+[seeded trials](../../rust/app/room/tests/sequence/trajectories.rs) use the
+same room observations and decisions as the equipment worker.
+
+The [trace](../../tests/migration/sequence-trace.txt) records 12,989
+decisions from the C++ worker at `b48cb1a1`. Its first line gives the number
+of distinct rows. Each row has phase, attempt, device, power, input, setting,
+slot, required and group. The remaining pairs are the zero-based row number
+and milliseconds remaining for each poll in the fixed-seed trial. Check the
+original trajectory before accepting any intentional change.
 
 ## One shutdown decision
 
-```cpp
-sim::ScenePlanner sequence;
-sequence.reset(policy);
-sequence.start(shutdown, now);
-const auto next = sequence.poll(seen, now);
+Given an installed `puck_room::Host`, the Off target and a borrowed receiver
+reading, a caller with no pending write can take one step like this.
+
+```rust
+use puck_room::{Command, Phase};
+
+if host.select(shutdown, now, row) {
+    let audio = host.advance(receiver, Command::default(), false, now, None);
+    let step = host.status();
+    if step.phase == Phase::Send {
+        // Hand step.command and host.progress().ticket to the transport.
+        // Only an audio command has a value in audio.
+    }
+}
 ```
+
+The caller supplies the timer, observations and I/O. See the
+[simulated worker](../../rust/app/sim/src/lib.rs) for a complete loop and
+the [feedback tests](../../rust/app/room/tests/sequence/feedback.rs)
+for a lower-level example using `Lifecycle` directly.
 
 ## Running the worker
 
-Call `start(target, now)` when a scene is selected. Feed the latest observations to `poll(seen, now)` on a timer or whenever feedback arrives. The worker compares those observations with the desired room state and returns at most one command. The caller supplies the timer and all I/O.
-
-- Dispatch only a `Phase::send` returned by `poll`. Use `command.power`, `command.input` or `command.setting`. Never send a toggle or a relative step through this worker.
-- Set `Target::tvInput` to require a specific TV port after the receiver input settles. Record `State::tvSource` and `State::tv` from the same poll. Use an empty source for unknown feedback and set `app` for a foreground app without an external input. `Device::tvInput` only waits for reads within the normal retry budget. Leave the ID empty to skip the check.
-- For optional receiver settings, pass the first unresolved setting name to `poll(seen, now, name)`. A `Device::audio` command is eligible only when the target requests receiver power on and the other conditions are met. The caller maps the name to its own desired value and checks feedback. Leave the name empty when done. The worker has no device-specific list of settings.
-- `Policy::maxAttempts` defaults to 3, including the first try. `Policy::timeout` defaults to 4000 ms. A missing reading gets another chance to arrive. Before retrying a switch command, the worker needs a reading started in the new attempt. An older mismatch returns `Phase::missing` until fresh feedback arrives. A fresh mismatch can authorize one more command. A match moves on without another write.
-- `Decision::attempt` counts attempts for the current device or setting. A different one starts at 1. For a scene with audio preferences, pass the number of settings to `start(target, now, settingCount)` so each gets time to finish. The count defaults to zero. The worker stops on success or failure. Call `start` again for a manual retry or a different scene. Discard unsent work for the old scene.
-- Pass `record(value, readStarted, received)` a single monotonic clock in milliseconds. Request start orders the samples. Receipt starts the power delays. Use the same timestamp twice for immediate observations. Give each plug its own reading.
-
-Each switch has an independent attempt counter. A required timeout stops the scene. An optional outlet with no outstanding write can time out with a visible warning. The worker reports `Phase::skipped` once, then continues on the next poll. An unaccounted write still blocks the shared write slot.
-
-A separate scene deadline counts the requested power changes, route, audio settings and switch targets. The guard adds only slots without a required off request in the entry list. Receiver-on delays overlap, so only the longest contributes to the deadline. A skipped warning allows one extra timeout for the next poll. A final matching observation at the deadline succeeds. A whole-scene timeout reports `Phase::failed` with `Device::none`.
-
-For a setting that depends on the confirmed route, the host supplies a
-[ScenePoll](../../rust/app/product/src/room/run.rs) with signal facts. Rust
-evaluates the audio rule after the power, route and switch checks pass.
-Reserve time for observation and the resulting adjustment in the plan.
+1. Create a `Host` with a shared configuration and the TV link mode.
+   Call `select(target, now, row)` when the user chooses a scene. Discard
+   unsent work for a replaced selection. Preserve any accepted write.
+2. Update `host.seen` as readings arrive. Use one monotonic millisecond
+   clock for `record(value, started, received)`. Request start orders
+   samples. Receipt starts power delays. Use the same time twice for
+   immediate observations. Give each outlet its own reading.
+3. Call `advance` on feedback or a timer. Pass the current receiver
+   reading, the outstanding command, any linked power change, the current
+   time and optional link availability. Read `status()` for the decision
+   and `progress()` for the ticket, overall outcome and next wake time.
+4. Dispatch only `Phase::Send`. Commands specify an absolute power state,
+   the installed `target.input`, an outlet slot or a typed audio setting.
+   The return value of `advance` is the optional receiver audio command.
+   A TV input requirement only checks fresh feedback. Record `tv_source`
+   and `tv` from the same poll, including whether a foreground app is active.
+5. After routing and outlet checks, signal-dependent audio uses the
+   confirmed route and codec. Allow time for both observation and adjustment.
+   Stop when `pending()` is false. Check `Status::Confirmed` or the reason
+   for `Status::Blocked`. An explicit `retry(now)` starts a new attempt.
 
 ## Waiting for a write
 
-For an asynchronous adapter with one outstanding write, pass the accepted command as the fourth argument of `poll`. Keep reporting the same command, including its switch slot, until a fresh observation accounts for the change. A submission acknowledgement alone cannot do this. Synchronous callers can omit the argument.
+Return the ticket with `host.delivery(receipt, now, ticket)`. The possible
+receipts are `Sent`, `Uncertain`, `Unchanged` and `Refused`. An accepted or
+uncertain write still needs a fresh observation. Keep passing its command,
+including the slot, to `advance` while the adapter is busy. Once the slot
+is clear, pass `Command::default()`. A late receipt for an old ticket cannot
+confirm the new goal.
 
-While the adapter is busy, the worker waits before issuing another command or reporting success. The wait includes the remaining retry intervals. During this wait, `Decision::attempt` gives the current confirmation interval. A switch reader can use each interval for one read. An increase in this counter never authorizes a write. If the slot is still occupied when that budget expires, the worker stops. Once the slot clears, an observed mismatch can be retried within the original budget. A missing prerequisite such as receiver power during input selection preserves the pending command's attempt count and deadline.
-
-```cpp
-// A previous input request is still outstanding when the user changes scenes.
-sequence.start(replacement, now);
-auto waiting = sequence.poll(seen, now, {}, previousCommand);
-// After recording a fresh input reading, plan against the replacement.
-auto next = sequence.poll(seen, later);
-```
-
-If a write is already outstanding on the first poll after `start`, the worker returns `Phase::finishing` with its original command and remaining milliseconds. It allows one extra device budget (`maxAttempts * timeout`) for this wait and never retries the prior command. The first correction for the new goal gets attempt 1. Feedback at the deadline wins. If the earlier write is still outstanding at the deadline, the worker stops. A later observation can update the display, but only a new `start` can request further changes.
+- `Config::max_attempts` defaults to three including the first try.
+  `timeout` defaults to 4,000 ms. A missing reading gets another chance.
+  Each switch has its own counter. An older mismatch leaves it in
+  `Phase::Missing`. Only a reading started in the new interval can authorize
+  another switch write. A match advances without a write.
+- A busy adapter waits through the remaining confirmation intervals.
+  `Decision::attempt` can tell a switch reader when to sample again.
+  A missing prerequisite preserves the pending attempt count and deadline.
+  An occupied slot at the end of the budget blocks the scene.
+- A previous write still outstanding when the selection changes gets
+  `Phase::Finishing` and one extra budget of `max_attempts * timeout`.
+  The old command is never retried. The new goal's first correction starts
+  at attempt one. Feedback at the deadline wins. Later feedback may update
+  the display, but a blocked run needs a new selection or explicit retry.
+- The scene deadline includes power, route, audio and outlet checks. The
+  guard adds only slots without a required off request on entry. Overlapping
+  receiver-on delays count once at the longest delay. A required timeout
+  stops the scene. An optional outlet with no outstanding write can report
+  `Phase::Skipped` once and allow an extra timeout for the next poll.
+  A whole-scene timeout gives `Phase::Failed` with `Device::None`.
 
 ## Switches and power
 
-- Use the [switch plan loader](../switch_plan/README.md) or construct the values directly. Keep the same slot order for the entire session. Record each reply only in the slot assigned to that request. Dispatch `Device::outlet` using `command.slot` and `command.power`.
-- The worker checks the before list on entry. Once satisfied, that phase is complete. A later `afterRoute` target may deliberately reverse the earlier state. Audio settings follow the route and switch checks.
-- Keep the receiver guard separate. Every protected slot must report off before a receiver power change. For possible standby, count the lead from the last off confirmation and require reads started at or after the deadline for every protected slot. An unknown reading, a return to on, or a gap of at least five seconds breaks continuity. A room without a guard has no such wait.
-- A delayed on request waits for continuous receiver power and a fresh matching route. Its delay starts at power confirmation, so routing time can overlap it. An ordinary input change leaves already satisfied switches alone.
-- Set `Policy::linkedTv` when a TV command can change receiver power. The same guard applies to that command in either direction. For a linked startup, try the TV first. Check fresh receiver feedback before issuing a fallback wake. Sample the route after both power confirmations. The later confirmation starts the on delay. The lead phase names the power command for the countdown. Only the send phase authorizes dispatch.
-- Confirm actual HDMI-CEC behavior, outlet mapping and suitable delays before connecting a transport.
+- Load a [switch plan](../switch_plan/README.md) and preserve slot order
+  throughout the session. Assign every reply to the slot that requested it.
+  Use `command.slot` and `command.power` for `Device::Outlet`.
+- The `before` list runs once on entry. An `after_route` target can
+  deliberately reverse it after the input settles.
+- Every protected slot must report off before a receiver power change.
+  For possible standby, count the lead from the last off confirmation and
+  require reads started at or after the deadline for every protected slot.
+  An unknown reading, a return to on or a gap of at least five seconds
+  breaks continuity. A room without a guard has no such wait.
+- Delayed on requests require continuous receiver power and a fresh matching
+  route. Routing time can overlap the power delay. Ordinary input changes
+  leave satisfied switches alone.
+- Set `linked_tv` when a TV command can change receiver power. Both directions
+  use the same guard. On linked startup, try the TV first and check fresh
+  receiver feedback before a fallback wake. Sample the route after both
+  confirmations. The later one starts the on delay. `Phase::Lead` names the
+  power command for the countdown. Wait for `Phase::Send` to dispatch it.
+- Confirm actual HDMI-CEC behavior, outlet mapping and suitable delays before
+  connecting a transport.

@@ -1,6 +1,6 @@
 use super::*;
 use crate::observation::Endpoint;
-use media_clients::assistant::{self, ReadError, Reading};
+use assistant_client::{self as assistant, ReadError, Reading};
 use std::time::SystemTime;
 
 pub struct Observer {

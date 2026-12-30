@@ -20,16 +20,26 @@ unsafe extern "C" {
 }
 
 type Input = (u8, u8, u16);
+
+#[derive(Default)]
+struct ReportMap {
+    inputs: Vec<Input>,
+    unexpected_output: bool,
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn media_hid_parsed(output: Handle, id: u8, page: u8, len: u16, input: bool) {
     // SAFETY: parse invokes this synchronously while output is exclusively borrowed.
-    let reports = unsafe { &mut *output.cast::<Vec<Input>>() };
-    assert!(input);
-    reports.push((id, page, len));
+    let reports = unsafe { &mut *output.cast::<ReportMap>() };
+    if input {
+        reports.inputs.push((id, page, len));
+    } else {
+        reports.unexpected_output = true;
+    }
 }
 
 pub fn parse(data: &[u8]) -> Vec<Input> {
-    let mut reports = Vec::new();
+    let mut reports = ReportMap::default();
     // SAFETY: the SDK frees the map before returning and retains no pointers.
     assert!(unsafe {
         media_hid_parse(
@@ -38,7 +48,9 @@ pub fn parse(data: &[u8]) -> Vec<Input> {
             std::ptr::from_mut(&mut reports).cast(),
         )
     });
-    reports
+    // Run probe assertions after the SDK releases the parsed map.
+    assert!(!reports.unexpected_output, "expected input reports only");
+    reports.inputs
 }
 
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
@@ -57,9 +69,11 @@ static LAST: Mutex<Notification> = Mutex::new(Notification {
 
 #[unsafe(no_mangle)]
 extern "C" fn media_hid_capture(handle: u16, attribute: u16, value: u8) {
-    let mut last = LAST.lock().unwrap();
+    let mut last = LAST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     *last = Notification {
-        count: last.count + 1,
+        count: last.count.wrapping_add(1),
         handle,
         attribute,
         value,
@@ -67,7 +81,9 @@ extern "C" fn media_hid_capture(handle: u16, attribute: u16, value: u8) {
 }
 
 pub fn last() -> Notification {
-    *LAST.lock().unwrap()
+    *LAST
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 pub struct Device(());
@@ -82,6 +98,7 @@ impl Device {
         Self(())
     }
     pub fn connected(&self) -> bool {
+        // SAFETY: Device exists only after the SDK has installed the test service.
         unsafe { media_hid_connected() }
     }
     pub fn map(&mut self) -> (u16, Vec<u8>) {
@@ -97,18 +114,21 @@ impl Device {
         assert!(unsafe { media_hid_connect(handle, peer.kind, peer.address.as_ptr(), peripheral) });
     }
     pub fn disconnect(&mut self, handle: u16) {
+        // SAFETY: this task owns the fixture and the adapter checks for a matching
+        // live link before invoking its listener.
         assert!(unsafe { media_hid_disconnect(handle) });
     }
     pub fn encrypt(&mut self, handle: u16, enabled: bool) {
-        unsafe {
-            media_hid_encrypt(handle, enabled);
-        }
+        // SAFETY: only this task updates the test link table.
+        unsafe { media_hid_encrypt(handle, enabled) };
     }
     pub fn sample(&mut self, id: u8) -> Notification {
         let before = last().count;
+        // SAFETY: the service is initialized and copies a neutral one-byte report
+        // before returning.
         assert!(unsafe { media_hid_sample(id) });
         let result = last();
-        assert_eq!(result.count, before + 1);
+        assert_eq!(result.count, before.wrapping_add(1));
         assert_eq!(result.value, 0);
         assert_ne!(result.attribute, 0);
         result
@@ -120,6 +140,8 @@ impl Link for Device {
         unsafe { media_hid_trusted(handle, peer.kind, peer.address.as_ptr()) }
     }
     fn notify(&mut self, handle: u16, attribute: u16, value: u8) -> bool {
+        // SAFETY: the initialized service owns the link. The adapter allocates and
+        // transfers its own one-byte notification.
         unsafe { media_hid_notify(handle, attribute, value) }
     }
 }

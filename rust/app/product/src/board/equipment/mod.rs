@@ -1,20 +1,17 @@
 //! Each task creates and owns its client, including sockets and any
 //! outstanding pairing prompt. The room can revoke a queued operation.
 //! Polling never holds the room or LVGL lock.
-mod assistant;
-mod denon;
 mod discovery;
-mod players;
+mod links;
 use super::{Nvs, WAKE};
-pub(super) use crate::equipment::*;
 use crate::{
     device::timing,
-    live::{Order, Outcome, volume},
     platform::task::{self, Wake},
     prelude::*,
 };
-use media_clients::denon::Reading;
-use puck_policy::assistant::Observation;
+pub(super) use links::Links;
+pub(super) use puck_equipment::*;
+pub(super) use puck_profiles::{Endpoint, Pairing, Subscription};
 use std::sync::Arc;
 
 impl Notifications for Wake {
@@ -24,66 +21,78 @@ impl Notifications for Wake {
     fn wake_room(&self) {
         WAKE.signal();
     }
+    fn send_started(&self) {
+        timing::mark("worker", 0);
+    }
+    fn send_completed(&self) {
+        timing::mark("complete", 0);
+    }
 }
 pub struct Link {
     pub worker: Arc<Worker<Wake>>,
     pub sample: Sample,
-    pub config: Json,
+    pub subscription: Subscription,
     pub live: bool,
 }
 impl Link {
-    pub fn start(name: &'static str, model: Arc<crate::config::Config>) -> Result<Self> {
+    fn start(id: Endpoint) -> Result<Self> {
+        use Endpoint::*;
+        match id {
+            Denon => Self::spawn("Denon", || Box::<drivers::Avr>::default()),
+            Shield => Self::spawn("Shield", || Box::new(drivers::Shield::new(Nvs))),
+            Tv => Self::spawn("LG", || Box::new(drivers::Television::new(Nvs))),
+            Cast => Self::spawn("Cast", || Box::<drivers::Cast>::default()),
+            Discovery => Self::spawn("Discover", || Box::new(discovery::Search)),
+            Assistant => Self::spawn("HA", || Box::new(drivers::Assistant::new(Nvs))),
+        }
+    }
+
+    pub fn heos() -> Result<Self> {
+        Self::spawn("HEOS", || Box::<drivers::Heos>::default())
+    }
+
+    fn spawn(
+        name: &'static str,
+        create: impl FnOnce() -> Box<dyn Driver> + Send + 'static,
+    ) -> Result<Self> {
         let worker = Arc::new(Worker::new(Wake::new()));
-        let active = worker.clone();
-        let task_name = match name {
-            "discovery" => "Discover",
-            "denon" => "Denon",
-            "shield" => "Shield",
-            "tv" => "LG",
-            "cast" => "Cast",
-            "heos" => "HEOS",
-            "home_assistant" => "HA",
-            _ => return Err("Unknown worker".into()),
-        };
-        task::start(task_name, 24576, 2, move || {
-            let mut driver: Box<dyn Driver> = match name {
-                "denon" => Box::<denon::Avr>::default(),
-                "tv" => Box::<players::Television>::default(),
-                "shield" => Box::<players::Shield>::default(),
-                "cast" => Box::<players::Cast>::default(),
-                "heos" => Box::<players::Heos>::default(),
-                "discovery" => Box::new(discovery::Search),
-                "home_assistant" => Box::new(assistant::Assistant::new(model)),
-                _ => unreachable!(),
-            };
-            active.notify.bind();
-            timing::watch_task();
-            let mut runner = Runner::default();
-            loop {
-                if let Some(delay) = runner.step(&active, driver.as_mut(), now) {
-                    active
-                        .notify
-                        .wait(if delay == 0 { u32::MAX } else { delay });
-                }
-            }
+        let active = Arc::clone(&worker);
+        task::start(name, 24576, 2, move || {
+            let mut driver = create();
+            Self::run(&active, driver.as_mut());
         })?;
         Ok(Self {
             worker,
             sample: Sample::default(),
-            config: Json::object(),
+            subscription: Subscription::Offline,
             live: false,
         })
     }
-    pub fn linked(&self) -> bool {
-        self.config.fields().next().is_some()
+
+    fn run(active: &Worker<Wake>, driver: &mut dyn Driver) -> ! {
+        // SAFETY: each driver has its own permanent task. This loop never
+        // exits, including when the device is unlinked or its socket fails.
+        unsafe { active.notify.bind() };
+        let mut runner = Runner::default();
+        loop {
+            if let Some(delay) = runner.step(active, driver, now) {
+                active
+                    .notify
+                    .wait(if delay == 0 { u32::MAX } else { delay });
+            }
+        }
     }
-    pub fn configure(&mut self, config: Json, watch: bool) {
+    pub fn linked(&self) -> bool {
+        !matches!(self.subscription, Subscription::Offline)
+    }
+    pub fn configure(&mut self, subscription: Subscription, watch: bool) {
         self.worker.configure(if watch {
-            config.clone()
+            subscription.clone()
         } else {
-            Json::object()
+            Subscription::Offline
         });
         self.sample = Sample::default();
-        self.config = config;
+        self.subscription = subscription;
+        self.live = false;
     }
 }

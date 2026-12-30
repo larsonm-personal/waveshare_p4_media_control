@@ -1,6 +1,6 @@
 use super::*;
-use media_clients::denon::{Power, Reading, Signal, Zone};
-use puck_product::receiver::{Match, Monitor, Poll};
+use denon_client::{Power, Reading, Signal, Zone};
+use puck_monitor::{Match, Monitor, Poll};
 pub mod samples;
 mod shield;
 fn reading(input: &str, mode: &str, db: f64) -> Reading {
@@ -27,7 +27,7 @@ fn television(rig: &mut Rig<'_>) {
     );
     assert!(hdmi.face.detail == "Signal  PCM  48 kHz" && hdmi.note == "Receiver");
     rig.capture(&hdmi, "tv-hdmi");
-    assert!(rig.tap(CX, CY).key == Key::None && rig.tap(CX, CY + 177).key == Key::None);
+    assert!(rig.key(CX, CY) == Key::None && rig.key(CX, CY + 177) == Key::None);
     let disc = demo.snapshot(4000, s);
     assert!(disc.face.source == "BD" && disc.face.media_format == hdmi.face.media_format);
     assert!(disc.face.detail == "Signal  DTS-HD MA  48 kHz" && disc.face.video == hdmi.face.video);
@@ -82,10 +82,12 @@ fn television(rig: &mut Rig<'_>) {
 fn room(rig: &mut Rig<'_>) {
     let mut demo = RoomDemo::default();
     let s = Settings::default();
-    assert!(demo.snapshot(0, s).face.progress == -1);
+    assert!(demo.snapshot(0, s).face.progress.is_none());
     let playing = demo.snapshot(1000, s);
     assert!(
-        playing.face.read_only() && playing.face.volume == "-42.5" && playing.face.progress == 43
+        playing.face.read_only()
+            && playing.face.volume == "-42.5"
+            && playing.face.percentage() == Some(43)
     );
     assert!(
         playing.face.detail == "Signal  PCM  48 kHz" && playing.extra_rows[2].1 == "avc1, mp4a"
@@ -93,26 +95,33 @@ fn room(rig: &mut Rig<'_>) {
     assert!(playing.face.video == "In 2160p  /  Out 2160p" && playing.note == "Mountain crossing");
     assert!(playing.face.media_format == "Cast  avc1, mp4a");
     rig.capture(&playing, "room-playing");
-    assert!(rig.tap(CX, CY).key == Key::None && rig.tap(CX, CY + 177).key == Key::None);
+    assert!(rig.key(CX, CY) == Key::None && rig.key(CX, CY + 177) == Key::None);
     let paused = demo.snapshot(4000, s);
-    assert!(paused.face.time == demo.snapshot(6500, s).face.time && !paused.face.playing);
+    assert!(paused.face.time() == demo.snapshot(6500, s).face.time() && !paused.face.playing);
     let disc = demo.snapshot(8000, s);
-    assert!(disc.face.source == "BD" && disc.face.progress == -1 && disc.face.time.is_empty());
+    assert!(
+        disc.face.source == "BD" && disc.face.progress.is_none() && disc.face.time().is_empty()
+    );
     assert!(disc.face.detail == "Signal  DTS-HD MA  48 kHz" && disc.note != playing.note);
     assert!(disc.face.media_format.is_empty());
     rig.capture(&disc, "room-disc");
     let movie = demo.snapshot(9000, s);
     assert!(
         movie.status == "Disc  /  Playing"
-            && movie.face.progress == 40
-            && movie.face.time == "-65:59"
+            && movie.face.percentage() == Some(40)
+            && movie.face.time() == "-65:59"
     );
     assert!(movie.face.media_format.is_empty() && movie.extra_rows[1].1 == "44:01");
     rig.capture(&movie, "disc-room");
     assert!(demo.snapshot(12000, s).status == "Waiting for Cast");
-    assert!(demo.snapshot(13000, s).face.progress > 0);
+    assert!(
+        demo.snapshot(13000, s)
+            .face
+            .percentage()
+            .is_some_and(|p| p > 0)
+    );
     let live = demo.snapshot(16000, s);
-    assert!(live.face.progress == -1 && live.face.audio == "Playing  /  Live");
+    assert!(live.face.progress.is_none() && live.face.audio == "Playing  /  Live");
     assert!(live.face.media_format == "Cast  video/webm");
     rig.capture(&live, "room-live");
     let lost = demo.snapshot(20000, s);
@@ -130,29 +139,36 @@ fn room(rig: &mut Rig<'_>) {
     let view = |avr: &Poll, cast: &PlayerView, t| room_dashboard(avr, cast, "Media Player", t, s);
     report(&mut cast, &sample, 10);
     avr.record(z.clone(), 20, 30, true);
-    assert_eq!(view(&avr, &cast, 30).face.progress, -1);
+    assert_eq!(view(&avr, &cast, 30).face.progress, None);
     report(&mut cast, &sample, 40);
     assert!(
-        view(&avr, &cast, 40).face.progress == 20
+        view(&avr, &cast, 40).face.percentage() == Some(20)
             && view(&avr, &cast, 40).face.volume == "-47.0"
             && !view(&avr, &cast, 40).face.muted
     );
-    assert!(room_dashboard(&avr, &cast, "MPLAY", 40, s).face.progress == -1);
+    assert!(
+        room_dashboard(&avr, &cast, "MPLAY", 40, s)
+            .face
+            .progress
+            .is_none()
+    );
     z.zone.db = Some(-48.);
     z.zone.mode = "Direct".into();
     avr.record(z.clone(), 50, 60, true);
     assert!(
-        view(&avr, &cast, 60).face.progress == 20 && view(&avr, &cast, 60).face.volume == "-48.0"
+        view(&avr, &cast, 60).face.percentage() == Some(20)
+            && view(&avr, &cast, 60).face.volume == "-48.0"
     );
     z.zone.input = "BD".into();
     avr.record(z.clone(), 70, 80, true);
     report(&mut cast, &sample, 90);
     assert!(
-        view(&avr, &cast, 90).face.progress == -1 && view(&avr, &cast, 90).note != "Private title"
+        view(&avr, &cast, 90).face.progress.is_none()
+            && view(&avr, &cast, 90).note != "Private title"
     );
     z.zone.input = "Media Player".into();
     avr.record(z.clone(), 100, 110, true);
-    assert!(view(&avr, &cast, 110).face.progress == -1);
+    assert!(view(&avr, &cast, 110).face.progress.is_none());
     sample.set("read_ms", 30);
     report(&mut cast, &sample, 115);
     assert!(view(&avr, &cast, 115).status == "Waiting for Cast");
@@ -161,31 +177,33 @@ fn room(rig: &mut Rig<'_>) {
     report(&mut cast, &sample, 120);
     assert!(
         view(&avr, &cast, 120).status == "Cast HDMI inactive"
-            && view(&avr, &cast, 120).face.progress == -1
+            && view(&avr, &cast, 120).face.progress.is_none()
     );
     sample.set("active_input", true);
     sample.set("hdmi_standby", true);
     report(&mut cast, &sample, 130);
-    assert!(view(&avr, &cast, 130).face.progress == -1);
+    assert!(view(&avr, &cast, 130).face.progress.is_none());
     sample.set("hdmi_standby", false);
     report(&mut cast, &sample, 140);
-    assert!(view(&avr, &cast, 140).face.progress == 20);
+    assert!(view(&avr, &cast, 140).face.percentage() == Some(20));
     avr.record(z.clone(), 4000, 4020, true);
     assert!(
         view(&avr, &cast, 6140).status == "Reading expired"
             && view(&avr, &cast, 6140).face.volume == "-48.0"
     );
     report(&mut cast, &sample, 9900);
-    assert!(!view(&avr, &cast, 10000).connected && view(&avr, &cast, 10000).face.progress == -1);
+    assert!(
+        !view(&avr, &cast, 10000).connected && view(&avr, &cast, 10000).face.progress.is_none()
+    );
     avr.record(z.clone(), 10010, 10020, true);
     assert!(view(&avr, &cast, 10020).status == "Waiting for Cast");
     report(&mut cast, &sample, 10030);
-    assert!(view(&avr, &cast, 10030).face.progress == 20);
+    assert!(view(&avr, &cast, 10030).face.percentage() == Some(20));
     z.zone.power = Power::Standby;
     avr.record(z.clone(), 10040, 10045, true);
     assert!(
         view(&avr, &cast, 10045).face.audio == "Standby"
-            && view(&avr, &cast, 10045).face.progress == -1
+            && view(&avr, &cast, 10045).face.progress.is_none()
     );
     avr.failed("Offline", 10050);
     assert!(
@@ -194,7 +212,7 @@ fn room(rig: &mut Rig<'_>) {
     );
 }
 fn preferences(rig: &mut Rig<'_>) {
-    use puck_product::config::settings::display;
+    use puck_config::settings::display;
     let defaults = Settings::default();
     assert!(
         defaults.volume_ring && defaults.show_audio && defaults.show_video && !defaults.elapsed
@@ -208,7 +226,11 @@ fn preferences(rig: &mut Rig<'_>) {
     let mut demo = RoomDemo::default();
     demo.snapshot(0, settings);
     let mut film = demo.snapshot(1000, settings);
-    assert!(film.face.progress == 43 && film.face.time == "1:09" && film.face.audio == "Playing");
+    assert!(
+        film.face.percentage() == Some(43)
+            && film.face.time() == "1:09"
+            && film.face.audio == "Playing"
+    );
     assert!(film.face.detail == "Signal  PCM  48 kHz" && !film.face.settings.volume_ring);
     assert!(film.face.media_format.is_empty() && film.extra_rows[2].1 == "avc1, mp4a");
     assert!(film.face.video == "In 2160p  /  Out 2160p" && film.note == "Mountain crossing");
@@ -228,17 +250,17 @@ fn preferences(rig: &mut Rig<'_>) {
     };
     let paused = demo.snapshot(4000, other);
     assert!(
-        paused.face.time == "-1:28"
+        paused.face.time() == "-1:28"
             && paused.face.audio == "Paused"
             && paused.face.detail.is_empty()
     );
     assert!(paused.face.media_format == "Cast  avc1, mp4a" && paused.face.settings.volume_ring);
-    assert!(demo.snapshot(8000, settings).face.time.is_empty());
+    assert!(demo.snapshot(8000, settings).face.time().is_empty());
     let movie = demo.snapshot(9000, settings);
-    assert!(movie.face.time == "44:01" && movie.extra_rows[3].1 == "65:59");
-    assert!(demo.snapshot(16000, settings).face.time.is_empty());
+    assert!(movie.face.time() == "44:01" && movie.extra_rows[3].1 == "65:59");
+    assert!(demo.snapshot(16000, settings).face.time().is_empty());
     let live = demo.snapshot(17000, settings);
-    assert!(live.face.time.is_empty() && live.face.audio == "Playing  /  Live");
+    assert!(live.face.time().is_empty() && live.face.audio == "Playing  /  Live");
     let lost = demo.snapshot(20000, other);
     assert!(lost.face.warning && lost.status == "Cast unavailable" && lost.face.detail.is_empty());
     assert!(idle("Reading expired", settings).face.warning);
@@ -275,17 +297,20 @@ fn watch() {
     );
 
     assert!(select(&mut watch, &mut avr, &z, "BD", 50) == "disc 2\n");
-    assert!(view(&watch, &avr, 50).note != "First" && view(&watch, &avr, 50).face.progress == -1);
+    assert!(
+        view(&watch, &avr, 50).note != "First" && view(&watch, &avr, 50).face.progress.is_none()
+    );
 
     watch.player.feed(format!("{disc}{cast}").as_bytes(), 60);
     assert!(
         view(&watch, &avr, 60).status == "Disc  /  Paused"
-            && view(&watch, &avr, 60).face.progress == 25
+            && view(&watch, &avr, 60).face.percentage() == Some(25)
     );
     assert!(select(&mut watch, &mut avr, &z, "Media Player", 70) == "cast 3\n");
     watch.player.feed(format!("{cast}{disc}").as_bytes(), 80);
     assert!(
-        view(&watch, &avr, 80).status == "Connecting" && view(&watch, &avr, 80).face.progress == -1
+        view(&watch, &avr, 80).status == "Connecting"
+            && view(&watch, &avr, 80).face.progress.is_none()
     );
     watch.player.feed(b"{\"session\":3,", 90);
     watch.player.feed(
@@ -331,7 +356,7 @@ fn watch() {
 
 fn shared() {
     let mut avr = Poll::default();
-    let mut d = Monitor::new(0);
+    let mut d = Monitor::new(0, puck_config::files::factory_face());
     let mut player = PlayerView::default();
     let source = |avr: &mut Poll, d: &mut Monitor, input: &str, t: u64| {
         let mut r = reading(input, "Stereo", -42.5);
@@ -358,18 +383,18 @@ fn shared() {
         );
         assert!(
             f.progress == expected.progress
-                && f.time == expected.time
+                && f.time() == expected.time()
                 && f.playing == expected.playing
         );
         assert!(f.media_format == expected.media_format && f.read_only() && !f.controls.playback);
     };
-    let movie=br#"{"read_ms":20,"playback":{"state":"PLAYING","rate":1,"position_ms":3000,"duration_ms":10000,"codecs":"avc1"}}
+    let movie = br#"{"read_ms":20,"playback":{"state":"PLAYING","rate":1,"position_ms":3000,"duration_ms":10000,"codecs":"avc1"}}
 "#;
     source(&mut avr, &mut d, "MPLAY", 100);
     player.feed(movie, 200);
     assert!(d.observe("MPLAY", player.playback.clone(), 200) == Match::Attached);
     compare(&avr, &mut d, &player, 1200);
-    assert!(d.face.time == "-0:06" && d.face.media_format == "Cast  avc1");
+    assert!(d.face.time() == "-0:06" && d.face.media_format == "Cast  avc1");
     assert!(d.face.detail == "Signal  PCM  48 kHz" && !d.face.video.is_empty());
     source(&mut avr, &mut d, "BD", 1300);
     compare(&avr, &mut d, &player, 1300);
@@ -377,14 +402,14 @@ fn shared() {
     player.feed(movie, 1410); // This read started on BD.
     assert!(d.observe("MPLAY", player.playback.clone(), 1410) == Match::Waiting);
     compare(&avr, &mut d, &player, 1410);
-    assert!(d.face.progress == -1 && d.face.media_format.is_empty());
+    assert!(d.face.progress.is_none() && d.face.media_format.is_empty());
     player.feed(movie, 1500);
     assert!(d.observe("MPLAY", player.playback.clone(), 1500) == Match::Attached);
     source(&mut avr, &mut d, "MPLAY", 5000);
     compare(&avr, &mut d, &player, 7479);
-    assert!(d.face.progress >= 0);
+    assert!(d.face.progress.is_some());
     compare(&avr, &mut d, &player, 7480); // Six seconds from the start of the player read.
-    assert!(d.face.progress == -1 && !d.face.detail.is_empty());
+    assert!(d.face.progress.is_none() && !d.face.detail.is_empty());
 }
 pub fn check(rig: &mut Rig<'_>) {
     watch();

@@ -1,12 +1,18 @@
 # HEOS playback observer
 
-The [firmware observer](../../rust/runtime/src/lan/heos.rs) reads HEOS status directly on the P4. See the [live room guide](../../docs/live-room.md). The Python tool below runs independently for diagnostics.
+The [firmware observer](../../rust/clients/players/src/heos.rs) reads HEOS status directly on the P4. See the [live room guide](../../docs/live-room.md). The Python tool below runs independently for diagnostics.
 
 Read one player through a known HEOS host on the LAN. The observer reports the player's state and available timing. It needs no Home Assistant connection, HEOS login, network search or background service. It never requests playback, changes an input or adjusts the receiver.
 
+If the HEOS connection drops during a Webmin comparison, the Denon
+recording can continue. To collect HEOS again, finish and save any
+recording you want to keep, discard it on the dial and start a new
+comparison. See [the restart study](../../docs/network-recovery.md).
+Refreshing the dashboard does not open a new HEOS stream.
+
 ## Independent ESP-IDF component
 
-The HEOS protocol is part of [media-clients](../../rust/runtime/).
+The HEOS protocol is part of [player-clients](../../rust/clients/players/).
 The [standalone kiosk](../../docs/module-reuse.md#esp-idf-clients-outside-the-checkout)
 shows the compiler, required transport adapters and example consumer.
 The puck does not call the optional Python tools below.

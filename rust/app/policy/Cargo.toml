@@ -5,10 +5,8 @@ edition = "2024"
 publish = false
 
 [dependencies]
-itoa = "1"
 serde = { version = "1", features = ["derive"], optional = true }
 confirmed-volume = { path = "../../libs/confirmed-volume" }
 guarded-sequence = { path = "../../libs/guarded-sequence" }
-media-keys = { path = "../../libs/media-keys" }
-touch-regions = { path = "../../libs/touch-regions", features = ["alloc"] }
+puck-dial = { path = "../dial" }
 bounded-json = { path = "../../libs/bounded-json" }

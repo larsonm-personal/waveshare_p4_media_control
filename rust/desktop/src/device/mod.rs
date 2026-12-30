@@ -5,7 +5,7 @@ pub mod step;
 mod worker;
 
 use super::*;
-use media_clients::denon::Receiver;
+use denon_client::Receiver;
 use worker::Worker;
 
 struct Connection {

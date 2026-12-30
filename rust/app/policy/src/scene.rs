@@ -1,6 +1,8 @@
 //! Product ordering on top of the reusable guard and retry primitives.
 //! Resolved targets are borrowed by revision. No labels or transport handles
 //! live in the runner, and a poll can produce at most one write.
+mod command;
+pub use command::{Command, Device, OutletCommand, Task};
 mod audio;
 pub use audio::*;
 mod evidence;
@@ -28,18 +30,6 @@ pub enum Power {
 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[repr(u8)]
-pub enum Device {
-    #[default]
-    None,
-    Receiver,
-    Tv,
-    Input,
-    Outlet,
-    Audio,
-    TvInput,
-}
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-#[repr(u8)]
 pub enum Phase {
     #[default]
     Ready,
@@ -51,48 +41,6 @@ pub enum Phase {
     Finishing,
     Skipped,
     Failed,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Command {
-    pub device: Device,
-    pub power: Power,
-    pub slot: u8,
-    pub optional: bool,
-    pub named_input: bool,
-    pub group: u16,
-    pub setting: Option<AudioSetting>,
-}
-impl Command {
-    fn device(device: Device) -> Self {
-        Self {
-            device,
-            ..Self::default()
-        }
-    }
-    fn power(device: Device, power: Power) -> Self {
-        Self {
-            power,
-            ..Self::device(device)
-        }
-    }
-    fn audio(setting: AudioSetting) -> Self {
-        Self {
-            setting: Some(setting),
-            ..Self::device(Device::Audio)
-        }
-    }
-    fn unresolved(self, seen: &Readings<'_>, audio: Option<AudioSetting>) -> bool {
-        match self.device {
-            Device::Input => {
-                self.named_input && (seen.receiver.value != Power::On || !seen.input_matches())
-            }
-            Device::Audio => audio.is_none() || self.setting == audio,
-            Device::Receiver => self.power != Power::Unknown && seen.receiver.value != self.power,
-            Device::Tv => self.power != Power::Unknown && seen.tv.value != self.power,
-            _ => false,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -111,7 +59,7 @@ impl Decision {
         }
     }
     fn missing(device: Device) -> Self {
-        Self::new(Phase::Missing, Command::device(device))
+        Self::new(Phase::Missing, Command::Observe(device))
     }
     fn wait(phase: Phase, command: Command, remaining: u64) -> Self {
         Self {
@@ -125,27 +73,6 @@ pub enum Stage {
     Entry,
     After,
     Guard,
-}
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Task {
-    pub slot: u8,
-    pub power: Power,
-    pub optional: bool,
-    pub group: u16,
-    pub settle: u64,
-}
-impl Task {
-    fn command(self) -> Command {
-        Command {
-            device: Device::Outlet,
-            power: self.power,
-            slot: self.slot,
-            optional: self.optional,
-            named_input: false,
-            group: self.group,
-            setting: None,
-        }
-    }
 }
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Observed {
@@ -206,7 +133,7 @@ fn duration(p: Plan, w: &impl World) -> u64 {
             .tasks(Stage::Guard)
             .filter(|g| {
                 !w.tasks(Stage::Entry)
-                    .any(|e| e.slot == g.slot && e.power == Power::Off && !e.optional)
+                    .any(|e| e.outlet.slot == g.outlet.slot && !e.outlet.on && !e.outlet.optional)
             })
             .count() as u64;
     }
@@ -268,19 +195,11 @@ impl Sequence {
     }
 
     pub fn assignment(&self, now: u64) -> Option<crate::assistant::Intent> {
-        let cmd = self.current.command;
-        if !self.active()
-            || self.window.expired(now)
-            || self.current.phase != Phase::Send
-            || cmd.device != Device::Outlet
-            || cmd.power == Power::Unknown
-        {
+        if !self.active() || self.window.expired(now) || self.current.phase != Phase::Send {
             return None;
         }
-        Some(crate::assistant::Intent::Set(
-            cmd.slot.into(),
-            cmd.power == Power::On,
-        ))
+        let target = self.current.command.outlet()?;
+        Some(crate::assistant::Intent::Set(target.slot.into(), target.on))
     }
 
     fn switches(
@@ -292,15 +211,15 @@ impl Sequence {
         check_input: bool,
     ) -> Decision {
         for task in w.tasks(stage) {
-            let Some(skipped) = self.outlets.skipped(task.slot) else {
+            let Some(skipped) = self.outlets.skipped(task.outlet.slot) else {
                 return Decision::new(Phase::Failed, task.command());
             };
             if stage != Stage::Guard && skipped {
                 continue;
             }
-            let value = w.outlet(task.slot).value;
+            let value = w.outlet(task.outlet.slot).value;
             let cmd = task.command();
-            if value == task.power {
+            if value == Power::from(task.outlet.on) {
                 continue;
             }
             if value == Power::Unknown {
@@ -330,7 +249,9 @@ impl Sequence {
             return quiet;
         }
         if lead != 0 {
-            let guard = w.tasks(Stage::Guard).map(|t| (t, w.outlet(t.slot).time));
+            let guard = w
+                .tasks(Stage::Guard)
+                .map(|t| (t, w.outlet(t.outlet.slot).time));
             match hold(guard, lead, now) {
                 Gate::Wait(left) => return Decision::wait(Phase::Lead, cmd, left),
                 Gate::Read(t) => return Decision::new(Phase::Missing, t.command()),
@@ -364,9 +285,13 @@ impl Sequence {
                 return Decision::missing(Device::Tv);
             }
             let cmd = if first {
-                Command::power(Device::Receiver, p.receiver)
+                Command::Receiver {
+                    on: p.receiver == Power::On,
+                }
             } else {
-                Command::power(Device::Tv, p.tv)
+                Command::Tv {
+                    on: p.tv == Power::On,
+                }
             };
             if first || linked {
                 return self.guarded(w, now, if avr == Power::Off { 0 } else { p.lead }, cmd);
@@ -392,13 +317,7 @@ impl Sequence {
                 return Decision::missing(Device::Input);
             }
             if !s.input_matches() {
-                return Decision::new(
-                    Phase::Send,
-                    Command {
-                        named_input: true,
-                        ..Command::device(Device::Input)
-                    },
-                );
+                return Decision::new(Phase::Send, Command::SelectInput);
             }
         }
         if p.check_port
@@ -443,18 +362,18 @@ impl Sequence {
                 Audio::Ready => {}
                 Audio::Set(id) => {
                     setting = Some(id);
-                    next = Decision::new(Phase::Send, Command::audio(id));
+                    next = Decision::new(Phase::Send, Command::Audio(id));
                 }
                 Audio::Missing => next = Decision::missing(Device::Audio),
                 Audio::Observe(remaining) => {
                     return (
-                        Decision::wait(Phase::Missing, Command::device(Device::Audio), remaining),
+                        Decision::wait(Phase::Missing, Command::Observe(Device::Audio), remaining),
                         branch,
                     );
                 }
                 Audio::Failed => {
                     return (
-                        Decision::new(Phase::Failed, Command::device(Device::Audio)),
+                        Decision::new(Phase::Failed, Command::Observe(Device::Audio)),
                         branch,
                     );
                 }
@@ -476,7 +395,7 @@ impl Sequence {
         let Some(p) = self.plan else {
             return (self.current, Branch::None);
         };
-        let (mut next, branch) = if waiting.device != Device::None {
+        let (mut next, branch) = if waiting != Command::None {
             (self.wait(p, now, waiting), Branch::None)
         } else {
             self.advance(p, w, now, facts)

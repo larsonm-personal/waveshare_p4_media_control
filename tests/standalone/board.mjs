@@ -11,16 +11,17 @@ import { link, advanceNetwork } from "../../desktop/firmware/emulator/network.mj
 // The firmware generates and persists the login exactly as on a new dial.
 export const password = "ABCDEFGHJKLMNPQRSTUV";
 const entropy = Buffer.from(Array.from({ length: 20 }, (_, i) => i));
-const station = { ip: "192.0.2.2", gateway: "192.0.2.1", prefix: 24, ssid: "Puck fixture", bars: 4 };
-const host = station.ip + ":18443";
+const defaultStation = { ip: "192.0.2.2", gateway: "192.0.2.1", prefix: 24, ssid: "Puck fixture", bars: 4 };
 
 // All sockets end at loopback fixtures. ESP-IDF terminates incoming TLS
 // and owns the session. The runner receives the same bytes as a browser.
 export async function openRoom(
     folder,
     image,
-    { saved, route = () => null, datagram, drive = new Map(), random = entropy, acceptWrite } = {},
+    { saved, route = () => null, datagram, drive = new Map(), random = entropy, acceptWrite, lease } = {},
 ) {
+    const station = { ...defaultStation, ...lease };
+    const host = station.ip + ":18443";
     let flash = saved;
     const media = storage({
         station,
@@ -36,7 +37,14 @@ export async function openRoom(
             flash = s;
         },
     });
-    const adapter = await link({ route, datagram, storage: media });
+    const adapter = await link({
+        guest: station.ip,
+        gateway: station.gateway,
+        prefix: station.prefix,
+        route,
+        datagram,
+        storage: media,
+    });
     const { chip, board } = await openPuck(folder, image, { peer: adapter.attach, prepare: media.prepare });
     const server = adapter.forward(18443, (ip) => ip === "127.0.0.1");
     server.listen(0, "127.0.0.1");
@@ -76,6 +84,7 @@ export async function openRoom(
         if (data)
             Object.assign(headers, { "content-type": "application/json", "content-length": data.length });
         return new Promise((resolve, reject) => {
+            let secureAt;
             const req = request(
                 {
                     host: "127.0.0.1",
@@ -83,12 +92,14 @@ export async function openRoom(
                     method: data ? "POST" : "GET",
                     path,
                     headers,
+                    agent: client.agent,
                     // Public test credentials, ephemeral self-signed guest certificate.
                     rejectUnauthorized: false,
                     timeout: 22000,
                 },
                 async (res) => {
                     try {
+                        const headersAt = chip.emulated_us();
                         fingerprint ??= res.socket.getPeerCertificate().fingerprint256;
                         const chunks = [];
                         for await (const bytes of res) chunks.push(bytes);
@@ -100,12 +111,22 @@ export async function openRoom(
                             res.headers["content-type"] === "application/json"
                                 ? JSON.parse(bytes.toString())
                                 : bytes;
-                        resolve({ status: res.statusCode, headers: res.headers, content });
+                        resolve({
+                            status: res.statusCode,
+                            headers: res.headers,
+                            content,
+                            reused: req.reusedSocket,
+                            secureAt,
+                            headersAt,
+                        });
                     } catch (e) {
                         reject(e);
                     }
                 },
             );
+            req.on("socket", (socket) => {
+                if (!req.reusedSocket) socket.once("secureConnect", () => { secureAt = chip.emulated_us(); });
+            });
             req.on("timeout", () => req.destroy(new Error("HTTPS request timed out: " + path)));
             req.on("error", reject);
             req.end(data);

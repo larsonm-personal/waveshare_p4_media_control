@@ -1,7 +1,7 @@
 //! Independently classify every pixel, including the band just outside the
 //! glass. Production uses integer sectors. This reference uses trigonometry.
+use puck_dial::model::*;
 use puck_panel::{Edge, PageProbe, Point, TouchSurface};
-use puck_policy::{model::*, routing::Pins};
 
 fn sweep(face: &Face, reference: impl Fn(i32, i32) -> Key) {
     let probe = PageProbe::new(face).unwrap();
@@ -245,10 +245,7 @@ fn release_refers_to_the_original_assignment() {
     surface.controls(&face).unwrap();
     assert_eq!(center(&mut surface, Edge::Up), Key::Play);
     center(&mut surface, Edge::Down);
-    surface.sources(Pins {
-        config: 1,
-        ..Default::default()
-    });
+    surface.bindings_changed();
     assert_eq!(center(&mut surface, Edge::Up), Key::None);
     center(&mut surface, Edge::Down);
     surface.pointer(Edge::Move, Point { x: 249, y: 233 });

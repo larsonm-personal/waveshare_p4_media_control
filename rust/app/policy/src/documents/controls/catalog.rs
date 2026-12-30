@@ -1,7 +1,7 @@
 //! A page control has one location in Bindings. Reading it for export
 //! must not require a mutable copy of the entire layout.
 use super::{HOME, Site};
-use crate::model::{
+use puck_dial::model::{
     Bindings, EQUIPMENT_KEYS, HOME_SLOTS, IR_KEYS, KEYPAD_SLOTS, Key, SCENE_KEYS, TILE_SLOTS,
 };
 

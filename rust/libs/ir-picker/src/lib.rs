@@ -2,7 +2,10 @@
 //! never assign keys or transmit signals. The optional Beamhound engine
 //! supplies decoded sets, ranked candidates and questions.
 #![cfg_attr(feature = "beamhound", doc = include_str!("../README.md"))]
-use std::collections::BTreeMap;
+#![cfg_attr(not(feature = "beamhound"), no_std, forbid(unsafe_code))]
+
+extern crate alloc;
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Capture {
@@ -71,6 +74,8 @@ pub use picker::{Action, Picker, Row};
 
 #[cfg(test)]
 mod tests {
+    use alloc::vec;
+
     #[test]
     fn count_each_key_once_and_skip_unknown_or_shared_keys() {
         let sets = || [(1, vec![3, 4, 4]), (2, vec![]), (3, vec![3, 5])];

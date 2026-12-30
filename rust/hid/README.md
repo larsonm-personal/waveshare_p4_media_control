@@ -6,6 +6,12 @@ connection information, descriptors, notifications and a monotonic clock.
 The host implementation needs Rust, [hidparser](Cargo.toml) and that one
 sibling crate. The [ESP-IDF probe](../probes/src/hid/) is a consumer.
 
+The [offline example](examples/gatt_press.rs) decodes the report
+descriptor and routes a press and release despite a repeated
+notification. Run `cargo run --locked --example gatt_press` from
+this directory. It supplies a synthetic destination and does not
+open a Bluetooth connection. For a real link use `player.ready()`.
+
 ## Input
 
 Keep a separate [Clicker or Keyboard](src/lib.rs) per peer and map index.

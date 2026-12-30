@@ -10,9 +10,13 @@ import { setTimeout as delay } from "node:timers/promises";
 export function metadata(path) {
     return JSON.parse(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
 }
-export function source(name) {
+export function source(name, root) {
+    // The live image never compiles host commands or synthetic equipment.
+    // Cargo manifests still count because they affect workspace resolution.
+    if (root === "rust" && /^(?:app[\\/]sim|checks|desktop|tools|probes)[\\/].*\.rs$/.test(name))
+        return false;
     return (
-        !/(^|[\\/])(build(?!\.rs$|_info\.cmake$)[^\\/]*|target|tests?|\.\w+|node_modules|managed_components|gen_bmgr_codes|__pycache__)([\\/]|$)/.test(
+        !/(^|[\\/])(build(?!\.rs$|_info\.cmake$|_support[\\/])[^\\/]*|target|tests?|\.\w+|node_modules|managed_components|gen_bmgr_codes|__pycache__)([\\/]|$)/.test(
             name,
         ) &&
         !name.includes(".local.") &&
@@ -119,7 +123,7 @@ export function watchFirmware(root, runtime, status, reload) {
                 if (!name) return;
                 if (join(root, directory, name) === image) {
                     if (!building) schedule(update);
-                } else if (source(name)) schedule(rebuild);
+                } else if (source(name, directory)) schedule(rebuild);
             }),
         );
     }

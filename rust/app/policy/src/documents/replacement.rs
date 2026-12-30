@@ -1,6 +1,5 @@
 //! Public review groups and the individual files to update on the device.
 use super::*;
-use bounded_json::quoted;
 
 pub const EDITABLE: [(&str, Section); 4] = [
     ("display", Section::Display),
@@ -64,7 +63,8 @@ fn room_changed(base: Value<'_>, edit: Value<'_>) -> bool {
 }
 
 impl Writer<'_> {
-    pub(super) fn whole(&mut self, wheel: Value<'_>) -> ResultDoc {
+    /// Validate the complete public base before taking any section from it.
+    pub fn whole(&mut self, wheel: Value<'_>) -> ResultDoc {
         self.room(wheel, true)?;
         if wheel.get("pages").is_none_or(|x| x.kind() != Kind::Object)
             || wheel.get("scenes").is_none_or(|x| x.kind() != Kind::Array)
@@ -96,66 +96,6 @@ impl Writer<'_> {
             }
         }
         Ok(names)
-    }
-
-    fn merge(
-        &mut self,
-        base: Value<'_>,
-        edit: Value<'_>,
-        part: Section,
-        name: &str,
-    ) -> fmt::Result {
-        self.write_char('{')?;
-        let mut comma = false;
-        let mut member = |key: &str, value: Value<'_>| {
-            if comma {
-                self.write_char(',')?;
-            }
-            comma = true;
-            quoted(self, key)?;
-            self.write_char(':')?;
-            value.write_json(self, false)
-        };
-        for (key, old) in base.members() {
-            if part == Section::Room && ROOM.contains(&key) {
-                continue;
-            }
-            member(key, if key == name { edit } else { old })?;
-        }
-        if part == Section::Room {
-            for (key, value) in edit.members() {
-                member(key, value)?;
-            }
-        }
-        self.write_char('}')
-    }
-
-    /// Merge one section into the public wheel. The installer normalizes
-    /// and checks the resulting wheel before comparing it to its base.
-    pub fn replace(&mut self, part: Section, base: Value<'_>, edit: Value<'_>) -> ResultDoc {
-        self.used = 0;
-        self.whole(base)?;
-        let name = match part {
-            Section::Room => {
-                self.room(edit, false)?;
-                "room"
-            }
-            Section::Display => {
-                self.display(edit, true)?;
-                "display"
-            }
-            Section::Pages => "pages",
-            Section::Scenes => "scenes",
-            _ => return Err(self.invalid(format_args!("Unknown settings section"))),
-        };
-        if self.merge(base, edit, part, name).is_err() || self.used > MAX_RECORD {
-            self.used = 0;
-            if self.buf.len() < MAX_RECORD {
-                return Err(Failure::Capacity);
-            }
-            return Err(self.fail(Failure::Length, format_args!("Wheel too large.")));
-        }
-        Ok(())
     }
 }
 
@@ -257,22 +197,6 @@ mod tests {
     use super::*;
     const BASE: &[u8] =
         br#"{"version":4,"display":{},"pages":{"a":1,"b":2},"scenes":[0,1],"demo":{}}"#;
-    fn attempt(part: Section, edit: &[u8], out: &mut [u8]) -> ResultDoc<usize> {
-        let (mut a, mut b) = ([0u8; 512], [0u8; 512]);
-        let (mut sa, mut sb) = ([[0; 4]; 128], [[0; 4]; 128]);
-        let base = read(BASE, false, &mut a, &mut sa).unwrap();
-        let next = read(edit, true, &mut b, &mut sb).unwrap();
-        let mut writer = Writer::new(out);
-        match writer.replace(part, base, next) {
-            Ok(()) => Ok(writer.written().len()),
-            Err(e) => {
-                if e == Failure::Capacity {
-                    assert!(writer.written().is_empty());
-                }
-                Err(e)
-            }
-        }
-    }
     fn plan(edit: &[u8]) -> ResultDoc<(Vec<&'static str>, bool)> {
         let (mut a, mut b) = ([0u8; 512], [0u8; 512]);
         let (mut sa, mut sb) = ([[0; 4]; 128], [[0; 4]; 128]);
@@ -407,31 +331,5 @@ mod tests {
         assert!(writer.written().is_empty());
         assert!(!equal_number("9007199254740993", "9007199254740992.0"));
         assert!(equal_number("-0", "0"));
-    }
-    #[test]
-    fn exact_public_proposal_or_no_output() {
-        let mut out = [0; 512];
-        let expected = br#"{"display":{},"pages":{"a":1,"b":2},"scenes":[0,1],"version":4}"#;
-        let edit = br#"{"version":4}"#;
-        assert_eq!(
-            attempt(Section::Room, edit, &mut out[..expected.len()]),
-            Ok(expected.len())
-        );
-        assert_eq!(&out[..expected.len()], expected);
-        assert_eq!(
-            attempt(Section::Room, edit, &mut out[..expected.len() - 1]),
-            Err(Failure::Capacity)
-        );
-        for unapproved in [
-            br#"{"version":4,"setup":{}}"#.as_slice(),
-            br#"{"version":4,"wifi":{}}"#,
-            br#"{"version":4,"pages":{}}"#,
-        ] {
-            assert_eq!(
-                attempt(Section::Room, unapproved, &mut out),
-                Err(Failure::Unknown)
-            );
-        }
-        assert_eq!(attempt(Section::Value, edit, &mut out), Err(Failure::Shape));
     }
 }

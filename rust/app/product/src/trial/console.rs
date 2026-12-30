@@ -23,14 +23,17 @@ impl Pc {
                 }
                 room.dial
                     .power
-                    .accept(now(), puck_policy::model::Key::Wake, false);
+                    .accept(now(), puck_dial::model::Key::Wake, false);
             }
             Screen::Review => {
                 if let Some(review) = s.review.as_ref() {
                     let f = &review.file;
                     println!(
                         "OTA offer {} {} {} {}",
-                        f.kind, f.image.version, f.image.build, f.length
+                        f.kind.name(),
+                        f.image.version,
+                        f.image.build,
+                        f.length
                     );
                     if s.source == Source::Drive {
                         println!("OTA monitor {}", review.describe());
@@ -106,7 +109,7 @@ impl Pc {
             }
             (Source::Drive, "layouts") => {
                 let _guard = DisplayLock::take();
-                let result = crate::display::exercise::layouts(room.dial.face.pages.clone());
+                let result = puck_controller::view::exercise::layouts(room.dial.face.pages.clone());
                 if let Err(e) = &result {
                     println!("{e}");
                 }

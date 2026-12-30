@@ -75,6 +75,8 @@ export function summarize(events) {
             "publish",
             "commands",
             "editor",
+            "pages",
+            "pageSend",
             "save",
             "localSave",
             "positionSave",

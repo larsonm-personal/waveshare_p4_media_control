@@ -1,7 +1,8 @@
 //! Bounds check the byte range before erasing anything. The SDK
 //! partition table remains valid for the lifetime of the firmware.
 use super::sdk::*;
-use crate::{device::records::Flash, prelude::*};
+use crate::prelude::*;
+use puck_storage::records::Flash;
 use std::ffi::CStr;
 
 pub struct Partition(&'static CStr);
@@ -27,11 +28,12 @@ impl Flash for Partition {
     }
     fn read(&self, offset: usize, data: &mut [u8]) -> Result<()> {
         let (part, size, _) = self.locate()?;
-        // SAFETY: checked partition range and exclusive destination.
-        if offset > size
-            || data.len() > size - offset
-            || unsafe { esp_partition_read(part, offset, data.as_mut_ptr(), data.len()) } != 0
-        {
+        if offset > size || data.len() > size - offset {
+            return Err("Partition read failed".into());
+        }
+        // SAFETY: checked the complete range and the SDK writes only to
+        // the exclusive destination for the duration of this call.
+        if unsafe { esp_partition_read(part, offset, data.as_mut_ptr(), data.len()) } != 0 {
             return Err("Partition read failed".into());
         }
         Ok(())
@@ -52,10 +54,12 @@ impl Flash for Partition {
         }
         // SAFETY: aligned erase range covers the source length and remains
         // inside this data partition. Only the storage owner calls replace.
-        if unsafe {
-            esp_partition_erase_range(part, offset, erase) != 0
-                || esp_partition_write(part, offset, data.as_ptr(), data.len()) != 0
-        } {
+        if unsafe { esp_partition_erase_range(part, offset, erase) } != 0 {
+            return Err("Partition write failed".into());
+        }
+        // SAFETY: the slice fits in the erased range and stays live until
+        // the synchronous write finishes.
+        if unsafe { esp_partition_write(part, offset, data.as_ptr(), data.len()) } != 0 {
             return Err("Partition write failed".into());
         }
         Ok(())

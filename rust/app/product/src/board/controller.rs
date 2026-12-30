@@ -2,10 +2,10 @@
 //! replies and GPIO edges before admitting a request from the browser.
 use super::*;
 use crate::{
-    config::files::{Edit, LocalEdit},
     device::timing::{self, Span},
     lvgl::Metrics,
 };
+use puck_config::files::{Edit, LocalEdit};
 use puck_policy::room::{Deadlines, Receipt, Schedule};
 use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
 
@@ -45,7 +45,7 @@ impl Room {
             moved: outcome.position.is_some(),
         };
         if view.controls_changed || view.clock_changed {
-            self.web_controls = None;
+            self.snapshots.invalidate_controls();
         }
         let scene = if self.dial.scene.pending() {
             let p = self.dial.scene.host.progress();
@@ -67,13 +67,13 @@ impl Room {
     /// Called while holding the display lock, after draining local touch events.
     fn admit(
         &mut self,
-        browser: Option<(&str, u32)>,
+        browser: Option<(BrowserId, u32)>,
         steps: i32,
         reload: bool,
     ) -> Answer<Option<u32>> {
         let admission = policy::Input {
             submitted: browser.map(|(_, version)| version),
-            other_browser: browser.is_some_and(|(id, _)| id != self.control_browser),
+            other_browser: browser.is_some_and(|(id, _)| Some(id) != self.control_browser),
             local: self.dial.local_contact(),
             turned: steps != 0 || browser.is_some() && controls::pending(),
             reload,
@@ -89,12 +89,12 @@ impl Room {
             return Ok(None);
         };
         if receipt == Receipt::Replace {
-            id.clone_into(&mut self.control_browser);
+            self.control_browser = Some(id);
             controls::takeover();
         }
         let owner = controls::epoch().load(Acquire);
         self.message.clear();
-        self.open_form.clear();
+        self.pairings.open_form.clear();
         Ok(Some(owner))
     }
 
@@ -104,10 +104,10 @@ impl Room {
         &mut self,
         update: Update,
         steps: i32,
-        browser: Option<(&str, u32)>,
+        browser: Option<(BrowserId, u32)>,
         t: u64,
     ) -> Answer<Presentation> {
-        let _display = DisplayLock::take();
+        let display_lock = DisplayLock::take();
         self.dial.collect(&self.widget);
         let browser_owner = self.admit(browser, steps, update.reload)?;
         let facts = live::Facts {
@@ -117,19 +117,19 @@ impl Room {
             pairing: update.pairing.as_ref(),
             restore_failed: update.restore_failed,
             settings_failed: update.settings_failed,
-            readings: update.refresh.then_some(&self.readings),
-            api: Some(&self.keys),
+            readings: update.refresh.then(|| self.reports.for_dial()),
+            api: Some(&self.reports.keys),
             scene: update.scene.as_ref(),
             network: (update.reload || update.network_changed).then_some(&self.network),
             role: self.frame.role,
             positions: (!update.reload && (self.frame.role.is_empty() || update.position))
                 .then_some(self.settings.positions.views()),
         };
-        let receiver = self.devices.get("denon");
+        let receiver = self.devices.get(Endpoint::Denon);
         let wait = receiver.is_some_and(|d| d.worker.busy());
         let observed = receiver.map(|d| &d.sample);
         let mut pins = self.control_pins();
-        if let Some(link) = self.devices.get("home_assistant").filter(|d| d.linked()) {
+        if let Some(link) = self.devices.get(Endpoint::Assistant).filter(|d| d.linked()) {
             pins.assistant = link.worker.link_pin();
         }
         self.dial.touch_sources(pins.latest());
@@ -158,12 +158,16 @@ impl Room {
         let after = self.operations();
         let (refresh, retired) = self.cursor.finish(self.dial.local_contact(), after);
         if refresh {
-            self.refresh_timer.ready();
+            self.refresh_timer.ready(&display_lock);
         }
-        self.password
-            .update(self.dial.login_slot(), &self.settings.saved, t);
+        self.password.update(
+            &display_lock,
+            self.dial.login_slot(),
+            &self.settings.saved,
+            t,
+        );
         controls::DISPLAY_PENDING.store(self.dial.has_input(), Release);
-        let picture = self.dial.presenter.borrow().serial();
+        let picture = self.dial.presenter.serial();
         Ok(Presentation {
             frame,
             effects,
@@ -175,7 +179,7 @@ impl Room {
 
     fn withdraw(&self, retired: policy::Operations) {
         if retired.level != 0
-            && let Some(d) = self.devices.get("denon")
+            && let Some(d) = self.devices.get(Endpoint::Denon)
         {
             d.worker.revoke(Cancellation::Level(retired.level));
         }
@@ -185,7 +189,7 @@ impl Room {
             }
         }
         if retired.light != 0
-            && let Some(d) = self.devices.get("home_assistant")
+            && let Some(d) = self.devices.get(Endpoint::Assistant)
         {
             d.worker.revoke(Cancellation::Light(retired.light));
         }
@@ -202,7 +206,7 @@ impl Room {
         {
             self.bind_all();
             self.cancel_attempt();
-            self.enrollment = None;
+            self.pairings.enrollment = None;
             self.pending = Update::default();
             self.cursor.restored();
             self.observe(t);
@@ -236,7 +240,7 @@ impl Room {
         &mut self,
         update: Update,
         steps: i32,
-        browser: Option<(&str, u32)>,
+        browser: Option<(BrowserId, u32)>,
     ) -> Answer<()> {
         let t = now();
         let reload = update.reload;
@@ -323,16 +327,21 @@ impl Room {
 
     fn schedule(&mut self, t: u64, consume: bool) -> Schedule {
         let clocks = Deadlines {
-            setup: self.window.deadline,
+            setup: self
+                .pairings
+                .review
+                .window()
+                .map_or(0, |window| window.deadline),
             attempt: self
+                .pairings
                 .attempt
                 .as_ref()
-                .filter(|a| a.pending())
-                .map_or(0, |a| a.deadline),
+                .and_then(pairing::Attempt::deadline)
+                .unwrap_or(0),
             password: self.password.deadline(),
             capture: self.capture.deadline(),
             #[cfg(feature = "board")]
-            network: self.next_network_check,
+            network: self.settings.media.radio.next_check(),
             #[cfg(not(feature = "board"))]
             network: 0,
             pending: !self.pending.empty(),
@@ -392,10 +401,14 @@ impl Room {
             if !controls::DISPLAY_PENDING.load(Acquire) && !due.password {
                 return self.schedule(now(), false).delay;
             }
-            let _display = DisplayLock::take();
-            if self.password.due(t) {
-                self.password
-                    .update(self.dial.login_slot(), &self.settings.saved, t);
+            let display_lock = DisplayLock::take();
+            if self.password.due(&display_lock, t) {
+                self.password.update(
+                    &display_lock,
+                    self.dial.login_slot(),
+                    &self.settings.saved,
+                    t,
+                );
             }
             if !self.widget.waiting() && !self.dial.has_input() {
                 controls::DISPLAY_PENDING.store(false, Release);

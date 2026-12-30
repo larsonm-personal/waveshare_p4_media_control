@@ -1,16 +1,14 @@
 //! Drive the same clock and mocked equipment as the desktop app.
 use super::*;
-use media_clients::denon::{Compression, DynamicVolume};
+use denon_client::{Compression, DynamicVolume};
+use puck_config::{
+    roles::{Switch, Target},
+    wheel::remove,
+};
 use puck_desktop::panel::{Drag, on_rim};
 use puck_policy::scene::{AudioFacts, MAX_AGE, Sequence};
-use puck_product::{
-    config::{
-        roles::{Switch, Target},
-        wheel::remove,
-    },
-    room::{Device, Phase, PlayerReport, Power as P, Snapshot},
-    sim::{Fault, Home as HomeReadings, Options, TvLink},
-};
+use puck_room::{Device, Phase, PlayerReport, Power as P, Snapshot};
+use puck_sim::{Fault, Home as HomeReadings, Options, TvLink};
 
 fn assert_routed(room: &Dial, index: usize, now: u64) {
     let w = Snapshot {
@@ -62,7 +60,7 @@ fn targets(mut example: Json) {
     custom.tick(135);
     assert_eq!(custom.run.host.seen.tv.at(135), P::On);
     assert_eq!(custom.snapshot(135).rows[2].1, "Roku");
-    assert_eq!(custom.face.time, "-43:00");
+    assert_eq!(custom.face.time(), "-43:00");
     assert!(custom.face.source == "Roku" && custom.face.controls.playback);
     for bad in ["", "   ", "BD\rPWON", "X\n"] {
         example["scenes"][3]["input"] = json!(bad);
@@ -93,14 +91,14 @@ fn join_playback(mut cfg: Config) {
     assert!(
         start.active == Scene::Disc
             && start.playing
-            && start.progress > 0
-            && !start.time.is_empty()
+            && start.percentage().is_some_and(|p| p > 0)
+            && !start.time().is_empty()
     );
     assert!(!start.scene_tiles[0].selected && room.run.host.status().phase == Phase::Ready);
     assert!(room.devices.avr.signal.as_ref().unwrap().compression == Some(Compression::Off)); // Disc requests Medium.
     room.room_event("i", 10);
     room.tick(10);
-    assert!(room.snapshot(10).face.time.is_empty() && !room.snapshot(10).face.controls.playback);
+    assert!(room.snapshot(10).face.time().is_empty() && !room.snapshot(10).face.controls.playback);
     room.tick(135);
     assert!(player(&room, 135) == Scene::Shield);
     room.press(Key::Settings, 140);
@@ -122,7 +120,7 @@ fn join_playback(mut cfg: Config) {
     // The first accepted command may finish after link loss. Its old goal,
     // audio settings and any new taps while offline must not run on reconnect.
     room.press(Key::Scene3, 200);
-    assert!(room.run.host.status().command.device == Device::Input);
+    assert!(room.run.host.status().command.device() == Device::Input);
     room.room_event("n", 210);
     room.tick(210);
     room.press(Key::Scene1, 220);
@@ -151,7 +149,7 @@ fn join_playback(mut cfg: Config) {
         let face = Dial::new(Arc::new(cfg.clone()), 0).face;
         assert!(!face.scene_tiles[0].selected && !face.scene_tiles[1].selected);
         assert!(face.controls.volume && face.controls.playback == (other == Scene::Disc));
-        assert!(face.time.is_empty() == (other != Scene::Disc));
+        assert!(face.time().is_empty() == (other != Scene::Disc));
     }
 }
 
@@ -200,7 +198,7 @@ fn fresh_reports(cfg: &Arc<Config>) {
     assert!(controls.volume && !controls.playback);
     home.show(&mut face, &room.run, &room.devices.avr, 31);
     assert!(face.audio == "Waiting for player" && face.video.is_empty() && face.detail.is_empty());
-    assert!(face.time.is_empty() && face.progress == -1);
+    assert!(face.time().is_empty() && face.progress.is_none());
     room.tick(40);
     room.run.host.player = report(Scene::Disc, 40);
     assert!(!room.run.host.controls(40).playback);
@@ -513,7 +511,7 @@ fn diagnostics(mut doc: Json) {
     assert!(bare.snapshot(1).switch_picker.is_none());
     assert!(bare.snapshot(1).plug_test.is_empty());
     bare.press(Key::Off, 2);
-    assert!(bare.run.host.status().command.device == Device::Receiver);
+    assert!(bare.run.host.status().command.device() == Device::Receiver);
 }
 
 fn outage(mut cfg: Config) {
@@ -535,7 +533,14 @@ fn outage(mut cfg: Config) {
     room.devices.set_fault(Fault::Offline, 2);
     room.press(Key::Scene2, 100);
     assert!(
-        room.run.host.status().phase == Phase::Missing && room.run.host.status().command.slot == 2
+        room.run.host.status().phase == Phase::Missing
+            && room
+                .run
+                .host
+                .status()
+                .command
+                .outlet()
+                .is_some_and(|o| o.slot == 2)
     );
     room.press(Key::Play, 150);
     assert!(!room.run.host.playing(150));
@@ -592,22 +597,22 @@ fn playback_clock(mut cfg: Config) {
             player.tick(500);
         }
         player.press(Key::Play, 1250);
-        assert!(player.snapshot(1250).face.time == "-3:55");
+        assert!(player.snapshot(1250).face.time() == "-3:55");
         if ticks {
             player.tick(10000);
         }
         let mut face = player.face.clone();
         HomeReadings::default().show(&mut face, &player.run, &player.devices.avr, 10999);
-        assert_eq!(face.time.is_empty(), !ticks);
+        assert_eq!(face.time().is_empty(), !ticks);
         player.tick(11000); // Refresh the receiver after the long pause.
         player.press(Key::Play, 11000);
-        assert!(player.snapshot(11000).face.time == "-3:55");
+        assert!(player.snapshot(11000).face.time() == "-3:55");
         if ticks {
             player.tick(12500);
         }
         player.press(Key::Next, 13000);
         player.tick(13000);
-        assert!(player.snapshot(13000).face.time == "-3:56");
+        assert!(player.snapshot(13000).face.time() == "-3:56");
     }
 }
 
@@ -661,7 +666,7 @@ fn inputs(cfg: &Arc<Config>) {
     room.press(Key::Scene4, now);
     now += 1;
     room.press(Key::Next, now);
-    assert!(room.face.time.is_empty());
+    assert!(room.face.time().is_empty());
     now += 125;
     room.tick(now);
     now += 125;
@@ -694,12 +699,14 @@ fn linked_tv(rig: &mut Rig<'_>, mut cfg: Config) {
     room.tick(251);
     let lead = room.snapshot(251);
     assert!(lead.status == "TV off in 3 s" && lead.face.notice == lead.status);
-    assert!(lead.face.controls.volume && !lead.face.controls.playback && lead.face.time.is_empty());
+    assert!(
+        lead.face.controls.volume && !lead.face.controls.playback && lead.face.time().is_empty()
+    );
     assert!(lead.rows[3].1 == "Off  /  Off");
     rig.capture(&lead, "tv-standby");
 
     room.tick(3251);
-    assert!(room.run.host.status().command.device == Device::Tv);
+    assert!(room.run.host.status().command.device() == Device::Tv);
     assert!(!room.snapshot(3251).face.controls.volume);
     room.press(Key::Scene2, 3300); // Replaced after the TV accepted standby.
     assert!(room.run.host.status().phase == Phase::Finishing);
@@ -803,6 +810,6 @@ pub fn check(rig: &mut Rig<'_>, cfg: &Arc<Config>, example: &Json) {
     playback_clock(cfg.as_ref().clone());
     scene_audio(rig, example.clone());
     rig.capture(&faults(cfg), "scene-hold");
-    assert_eq!(rig.tool(830, 580), Tool::Retry);
+    assert_eq!(rig.tap(830, 580), Tap::Tool(Tool::Retry));
     linked_tv(rig, cfg.as_ref().clone());
 }

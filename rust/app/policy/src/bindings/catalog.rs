@@ -2,10 +2,8 @@
 //! a key and its possible transport live here. The private emitter command,
 //! button labels and drawing stay with the owner of that table.
 use super::{Action, Device, api_only_id, api_only_key, volume};
-use crate::{
-    regions::MAX_REGIONS,
-    routing::{self, Delivery, Mode},
-};
+use crate::routing::{self, Delivery, Mode};
+use puck_dial::regions::MAX_REGIONS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verb {
@@ -169,7 +167,7 @@ impl Map {
                 && key.deliver(self.family, self.mode, Available::default(), false)
                     == Delivery::Infrared
             {
-                crate::model::Key::command_bit(id)
+                puck_dial::model::Key::command_bit(id)
             } else {
                 0
             },

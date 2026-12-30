@@ -201,7 +201,7 @@ uint32_t pk_drop(uint8_t *state);
   output storage. On insufficient capacity use the required counts,
   resize within the supported bounds and retry the same publication.
   The presenter retains the source while using it. See [drawing and
-  revisions](../rust/README.md#drawing-and-revisions).
+  revisions](rust-modules.md#from-an-https-request-to-a-reply).
 
 ## Extractable components
 
@@ -221,9 +221,9 @@ The policy crate, generated binding vocabulary, board adapters and display
 plans are product-specific. Keep publication disabled until the intended
 license, names and attribution have been reviewed.
 
-C++ libraries can consume the [generated portable API](../rust/ports/)
-without a room or display. The portable calls have a separate fingerprint from the application.
-The adapter includes eleven HID, twelve receiver and seven observer
+At the time of this measurement, C++ libraries could use the generated portable API
+(`rust/ports/`, since retired) without a room or display. The portable calls had a
+separate fingerprint from the application. The adapter included eleven HID, twelve receiver and seven observer
 operations. Keep direct Rust users on the native crate APIs. The radio never calls through the controller session to
 classify a report. Native code owns the parser, connections and storage.
 An IDF or desktop program linking several modules gets one copy of the
@@ -330,7 +330,7 @@ counts and the before/after call traces are in the
 | --- | ---: | ---: |
 | Four independent library `src` trees | 9 / 1,816 | 9 / 1,906 |
 | Product policy `src` including inline tests | 43 / 10,387 | 62 / 15,590 |
-| [Rust boundary](../rust/app/ffi/src) including checked borrowing, conversion, state and inline tests | 23 / 3,567 | 25 / 3,767 |
+| Rust boundary (`rust/app/ffi/src`, since retired) including checked borrowing, conversion, state and inline tests | 23 / 3,567 | 25 / 3,767 |
 | Other Rust including builds, examples and external tests | 17 / 1,306 | 22 / 2,742 |
 | Domain and contract definitions with their native mapping emitters | 6 / 2,150 | 8 / 2,728 |
 | Native templates | 9 / 1,094 | 8 / 1,222 |

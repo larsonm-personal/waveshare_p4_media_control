@@ -2,12 +2,12 @@
 
 ## Try a shortcut
 
-The factory list is empty. Open **Scenes > Settings**, scroll to **Shortcuts**, then tap **Add shortcut**. In live Webmin the **Shortcuts** button takes you straight to the same [firmware menu](../rust/app/product/src/sim/keyboard.rs). No Home button slot is needed.
+The factory list is empty. Open **Scenes > Settings**, scroll to **Shortcuts**, then tap **Add shortcut**. In live Webmin the **Shortcuts** button takes you straight to the same [firmware menu](../rust/app/sim/src/keyboard.rs). No Home button slot is needed.
 
 ## Assign a shortcut
 
 1. Pick **Choose manually > Ctrl > Numbers > 1**. This works on a phone and before pairing. Alternatively, tap **Listen** and press a combination within ten seconds. Use exactly one of Ctrl or Alt, with optional Shift.
-2. Choose **Denon > Compression Medium**. Other groups include **Player**, **Dial and scenes** and, when configured, **Home Assistant** switches and lighting scenes. The picker uses the [same actions as the Home ring](../rust/app/policy/src/pages/home.rs). It shows the configured label for a switch or lighting scene and saves the role ID. Guarded switches stay under scene control.
+2. Choose **Denon > Compression Medium**. Other groups include **Player**, **Dial and scenes** and, when configured, **Home Assistant** switches and lighting scenes. The picker uses the [same actions as the Home ring](../rust/app/panel/src/pages/home.rs). It shows the configured label for a switch or lighting scene and saves the role ID. Guarded switches stay under scene control.
 3. Review the key and action. If the key is already assigned, compare **Current** and **New**. Choose **Keep existing** or **Replace**. Only **Save shortcut** writes the change to `pages/shortcuts.jsonc`. Learning an existing combination, cancelling, timing out and saving send no equipment requests.
 4. Tap a saved combination to **Change keys**, **Change action** or **Remove shortcut**. Confirm removal separately. Release the keys and leave the editor before trying a shortcut.
 
@@ -17,7 +17,7 @@ The factory list is empty. Open **Scenes > Settings**, scroll to **Shortcuts**, 
 
 ## Shortcut guide
 
-Hold Ctrl for about 400 ms to see Ctrl assignments. Scroll with the wheel without changing volume. Press a listed key or release Ctrl to return to the previous screen. A quick combination acts immediately. The [button dispatcher](../rust/app/product/src/room/buttons.rs) checks the current equipment and uses the same worker, retry limit and output log as a tap. A blocked shortcut logs the reason and expires.
+Hold Ctrl for about 400 ms to see Ctrl assignments. Scroll with the wheel without changing volume. Press a listed key or release Ctrl to return to the previous screen. A quick combination acts immediately. The [button dispatcher](../rust/app/room/src/buttons.rs) checks the current equipment and uses the same worker, retry limit and output log as a tap. A blocked shortcut logs the reason and expires.
 
 For a choice at playback time, bind **Denon > Choose compression**. The value list stays open when you release Ctrl. Use Up or Down to highlight a level, then Enter to select it. Or turn the wheel and tap. Esc or Back cancels. Opening and scrolling the list send nothing. If the receiver changes input or stops reporting the control, the list closes.
 
@@ -48,7 +48,7 @@ On the live dial, **Dial and scenes** also offers the [remote picker](full-remot
 
 To press an individual button, scroll to a group such as **LG TV keys** in the action picker. For example, after assigning the LG heart, `{"mods":["ctrl"],"key":"h","bind":{"action":"handset.press","role":"tv","button":"heart"}}` runs its current assignment without opening the picture. Use only one Ctrl + H binding at a time.
 
-Moving or replacing a dial button preserves the shortcut. Restoring the factory pages clears all shortcuts. Each [USB file](../rust/app/product/src/config/files.rs), including `pages/shortcuts.jsonc`, has 8192 bytes for comments and formatted JSON. The compact settings record must fit in 16384 bytes. Importing a file cannot authorize a keyboard.
+Moving or replacing a dial button preserves the shortcut. Restoring the factory pages clears all shortcuts. Each [USB file](../rust/app/config/src/files.rs), including `pages/shortcuts.jsonc`, has 8192 bytes for comments and formatted JSON. The compact settings record must fit in 16384 bytes. Importing a file cannot authorize a keyboard.
 
 ## From key reports to actions
 

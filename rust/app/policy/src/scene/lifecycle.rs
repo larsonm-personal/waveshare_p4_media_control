@@ -51,27 +51,27 @@ pub struct Links<'a> {
 }
 
 impl Links<'_> {
-    fn missing(self, task: Task) -> bool {
+    fn missing(self, task: OutletCommand) -> bool {
         !task.optional && self.switches.get(usize::from(task.slot)) != Some(&1)
     }
 
     fn problem(self, plan: Plan, world: &impl World) -> Option<(Reason, Command)> {
         let tv = world.seen().tv.value;
         if (plan.receiver != Power::Unknown || plan.check_input) && !self.receiver {
-            return Some((Reason::Unlinked, Command::device(Device::Receiver)));
+            return Some((Reason::Unlinked, Command::Observe(Device::Receiver)));
         }
         if (plan.tv != Power::Unknown || plan.check_port) && !self.television {
-            return Some((Reason::Unlinked, Command::device(Device::Tv)));
+            return Some((Reason::Unlinked, Command::Observe(Device::Tv)));
         }
         if !self.tv_power && plan.tv != Power::Unknown && tv != Power::Unknown && plan.tv != tv {
-            return Some((Reason::Unavailable, Command::device(Device::Tv)));
+            return Some((Reason::Unavailable, Command::Observe(Device::Tv)));
         }
         // Check every required entry before making any changes. A power
         // guard is conditional and gets checked only if it is actually used.
         world
             .tasks(Stage::Entry)
             .chain(world.tasks(Stage::After))
-            .find(|&task| self.missing(task))
+            .find(|&task| self.missing(task.outlet))
             .map(|task| (Reason::Unlinked, task.command()))
     }
 }
@@ -107,7 +107,7 @@ impl Progress {
         Display {
             retry_off: blocked && self.selection.shutdown,
             waiting: pending && matches!(current.phase, Phase::Lead | Phase::Settling),
-            tv_input: current.command.device == Device::TvInput && (pending || blocked),
+            tv_input: current.command.device() == Device::TvInput && (pending || blocked),
         }
     }
 }
@@ -125,7 +125,7 @@ struct Dispatch {
 // stop the whole scene. Preserve a cached mismatch for the retry gate.
 struct Feedback<'a, W> {
     world: &'a W,
-    stale: Option<Command>,
+    stale: Option<OutletCommand>,
 }
 impl<W: World> World for Feedback<'_, W> {
     fn tasks(&self, stage: Stage) -> impl Iterator<Item = Task> + Clone {
@@ -135,7 +135,7 @@ impl<W: World> World for Feedback<'_, W> {
         let reading = self.world.outlet(slot);
         if self
             .stale
-            .is_some_and(|cmd| cmd.slot == slot && cmd.power == reading.value)
+            .is_some_and(|cmd| cmd.slot == slot && Power::from(cmd.on) == reading.value)
         {
             Observed::default()
         } else {
@@ -153,19 +153,20 @@ impl Dispatch {
     fn outstanding(self, world: &impl World, facts: &AudioFacts<'_>) -> bool {
         let s = world.seen();
         let later = |sample: Sample| sample.started.is_some_and(|at| at > self.at);
-        match self.command.device {
-            Device::Outlet => !later(world.outlet(self.command.slot).time),
-            Device::Receiver => !later(s.receiver.time),
-            Device::Tv => !later(s.tv.time),
-            Device::Input => !later(s.input_time),
-            Device::Audio => {
+        match self.command {
+            Command::Outlet(outlet) => !later(world.outlet(outlet.slot).time),
+            Command::Receiver { .. } => !later(s.receiver.time),
+            Command::Tv { .. } => !later(s.tv.time),
+            Command::SelectInput => !later(s.input_time),
+            Command::Audio(setting) => {
                 !later(s.input_time)
                     || !facts.source_current
-                    || !facts.choices.iter().any(|item| {
-                        Some(item.setting) == self.command.setting && item.matched.is_some()
-                    })
+                    || !facts
+                        .choices
+                        .iter()
+                        .any(|item| item.setting == setting && item.matched.is_some())
             }
-            _ => false,
+            Command::None | Command::Observe(_) => false,
         }
     }
 }
@@ -271,7 +272,7 @@ impl Lifecycle {
         } else {
             self.checking?
         };
-        if old.command.device == Device::Audio || (!self.pending() && !old.inherited) {
+        if matches!(old.command, Command::Audio(_)) || (!self.pending() && !old.inherited) {
             return None;
         }
         old.inherited = true;
@@ -356,9 +357,9 @@ impl Lifecycle {
             .filter(|d| d.occupied || d.outstanding(world, audio));
         self.checking = checking;
         let stale = checking
-            .filter(|d| !d.inherited && d.command.device == Device::Outlet)
-            .map(|d| d.command);
-        let busy = if waiting.device == Device::None && stale.is_none() {
+            .filter(|d| !d.inherited)
+            .and_then(|d| d.command.outlet());
+        let busy = if waiting == Command::None && stale.is_none() {
             checking.map_or(waiting, |d| d.command)
         } else {
             waiting
@@ -369,9 +370,8 @@ impl Lifecycle {
             self.checking = None;
         }
         let cmd = decision.command;
-        if cmd.device == Device::Outlet
-            && !cmd.optional
-            && links.is_some_and(|l| l.switches.get(usize::from(cmd.slot)) != Some(&1))
+        if let Command::Outlet(outlet) = cmd
+            && links.is_some_and(|l| l.missing(outlet))
         {
             self.stop(Reason::Unlinked, cmd);
             return Some(branch);
@@ -427,16 +427,16 @@ impl Lifecycle {
                 if self.progress.selection.shutdown
                     && let Some(task) = world
                         .tasks(Stage::Guard)
-                        .find(|g| world.outlet(g.slot).value != Power::Off)
+                        .find(|g| world.outlet(g.outlet.slot).value != Power::Off)
                 {
                     self.stop(Reason::Guard, task.command());
-                    self.progress.observed = world.outlet(task.slot).value;
+                    self.progress.observed = world.outlet(task.outlet.slot).value;
                 }
                 return;
             };
         self.clear();
         self.progress.reason = Reason::Changed;
         self.progress.observed = observed;
-        self.sequence.current.command = Command::device(device);
+        self.sequence.current.command = Command::Observe(device);
     }
 }

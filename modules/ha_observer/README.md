@@ -2,7 +2,7 @@
 
 Use [home-observer](../../rust/libs/home-observer/) for borrowed state
 and polling. It is a standalone, dependency-free Rust crate. The
-[media-clients adapter](../../rust/runtime/src/assistant/reading.rs)
+[assistant-client adapter](../../rust/clients/assistant/src/reading.rs)
 parses a bounded response, owns the display fields and handles expiry.
 The [desktop monitor](../../rust/desktop/src/observation.rs) chooses
 which entities to read in its example room.
@@ -10,15 +10,15 @@ which entities to read in its example room.
 From the [Rust workspace](../../rust/) run these checks.
 
 ```sh
-cargo test --offline -p home-observer -p media-clients
+cargo test --offline -p home-observer -p assistant-client
 cargo run --offline -p home-observer --example poll
-cargo run --offline -p media-clients --example remote
+cargo run --offline -p assistant-client --example switch
 ```
 
 ## One observation
 
 ```rust
-use media_clients::assistant::{Entity, decode};
+use assistant_client::{Entity, decode};
 
 let mut receiver = Entity::new("media_player.example");
 assert!(receiver.timer.due(100));
@@ -33,7 +33,7 @@ assert_eq!(receiver.timer.next_poll(), 5300);
 ## Caller contract
 
 The desktop response limit is 256 KiB. The board client stops at 32 KiB.
-The [decoder](../../rust/runtime/src/value.rs) rejects repeated keys,
+The [decoder](../../rust/libs/json-values/src/packet.rs) rejects repeated keys,
 invalid UTF-8, excessive nesting and incomplete documents. Each returned
 display field is at most 256 bytes and ends at a complete character.
 

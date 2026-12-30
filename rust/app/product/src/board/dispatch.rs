@@ -1,12 +1,10 @@
 //! A worker sees an immutable snapshot and a revocable set of source
 //! generations. The dial owns reservations, retries and completion.
 use super::{Room, equipment::*};
-use crate::{
-    device::timing,
-    live::{Order, Origin, Outcome, SceneEvent, SceneUpdate},
-    platform::controls,
-    prelude::*,
-};
+use crate::device::timing;
+use crate::platform::controls;
+use crate::prelude::*;
+use puck_controller::live::{Order, Origin, Outcome, SceneEvent, SceneUpdate};
 use puck_policy::{
     assistant::{Binding, Intent, Permit, Request},
     room::{
@@ -57,9 +55,9 @@ impl Room {
             event,
         })
     }
-    pub(super) fn deliver(&mut self, job: &Job, reply: Response) {
+    pub(super) fn deliver(&mut self, mut job: Job, reply: Response) {
         timing::mark("delivery", 0);
-        let Some(submitted) = &job.submitted else {
+        let Some(submitted) = job.submitted.take() else {
             return;
         };
         let order = &submitted.order;
@@ -72,14 +70,13 @@ impl Room {
                 Outcome::Uncertain => Event::Uncertain,
                 _ => Event::Blocked,
             };
-            match self.authorize(job, event).result {
+            match self.authorize(&job, event).result {
                 routing::Result::Ignored => return,
                 routing::Result::Uncertain => status = Outcome::Uncertain,
                 _ => {}
             }
         }
         let receipts = &mut self.pending.receipts;
-        let text = feedback(infrared(order), status);
         match job.reservation {
             Reservation::Scene { run, ticket } => {
                 if self.cursor.delivered(run, ticket) {
@@ -119,44 +116,45 @@ impl Room {
             Reservation::Press(_) | Reservation::Unreserved => {
                 if job.lane == Lane::Player {
                     receipts.player = status;
-                    receipts.player_key = submitted.origin.clone();
-                } else if !job.handset {
-                    self.record(format!("{} / {} - {text}", order.device(), order.key()));
                 }
             }
         }
+        let text = feedback(infrared(order), status);
         if job.handset {
-            self.pending.receipts.handset = text.clone();
-            self.pending.receipts.handset_key = submitted.origin.clone();
+            receipts.handset.clone_from(&text);
+            receipts.handset_key = submitted.origin;
+        } else if job.lane == Lane::Player {
+            receipts.player_key = submitted.origin;
+        } else if matches!(
+            job.reservation,
+            Reservation::Press(_) | Reservation::Unreserved
+        ) {
+            self.record(format!("{} / {} - {text}", order.device(), order.key()));
         }
-        self.message = if reply.error.is_empty() {
-            text
-        } else {
-            reply.error
-        };
+        self.message = reply.result.err().unwrap_or(text);
     }
 
     fn source_pins(&self, mask: dispatch::Sources, lane: Lane, grant: Grant) -> Sources {
-        let pin = |name: &str, needed: bool| {
+        let pin = |id: Endpoint, needed: bool| {
             if !needed {
                 return Pin::default();
             }
-            let Some(d) = self.devices.get(name).filter(|d| d.linked()) else {
+            let Some(d) = self.devices.get(id).filter(|d| d.linked()) else {
                 return Pin::default();
             };
             if d.sample.sampled != 0 || grant != Grant::Press {
                 d.worker.pin(&d.sample)
-            } else if lane != Lane::Player || name == "home_assistant" {
+            } else if lane != Lane::Player || id == Endpoint::Assistant {
                 d.worker.link_pin()
             } else {
                 Pin::default()
             }
         };
         Sources {
-            receiver: pin("denon", mask.receiver),
-            tv: pin("tv", mask.tv),
-            shield: pin("shield", mask.shield),
-            assistant: pin("home_assistant", mask.assistant),
+            receiver: pin(Endpoint::Denon, mask.receiver),
+            tv: pin(Endpoint::Tv, mask.tv),
+            shield: pin(Endpoint::Shield, mask.shield),
+            assistant: pin(Endpoint::Assistant, mask.assistant),
             ..Sources::default()
         }
     }
@@ -171,6 +169,23 @@ impl Room {
         pins.config = Pin::latest(&self.controls);
         pins
     }
+    fn shown(&self, evidence: Evidence) -> Shown {
+        let _span = timing::Span::new("shown");
+        match evidence {
+            Evidence::Receiver => self
+                .dial
+                .players
+                .receiver
+                .clone()
+                .map_or(Shown::None, Shown::Receiver),
+            Evidence::Shield | Evidence::RouteShield => self
+                .reports
+                .shield_revision()
+                .map_or(Shown::None, Shown::Shield),
+            Evidence::None | Evidence::Route => Shown::None,
+        }
+    }
+
     pub(super) fn send(
         &mut self,
         order: Order,
@@ -196,54 +211,27 @@ impl Room {
             expires: plan.deadline,
             lane: plan.lane,
             handset,
+            submitted: Some(Box::new(Submitted {
+                order,
+                origin,
+                shown: self.shown(plan.evidence()),
+                target: plan.worker,
+            })),
             sources: self.source_pins(plan.sources, plan.lane, plan.grant),
             ..Job::default()
         };
-        {
-            let _copy = timing::Span::new("shown");
-            let receiver = if plan.evidence == Evidence::Receiver {
-                self.dial.players.receiver.clone()
-            } else {
-                None
-            };
-            let shield = if matches!(plan.evidence, Evidence::Shield | Evidence::RouteShield) {
-                self.readings["shield"]["revision"]
-                    .as_u64()
-                    .and_then(|n| n.try_into().ok())
-            } else {
-                None
-            };
-            job.submitted = Some(Box::new(Submitted {
-                order,
-                origin,
-                receiver,
-                shield,
-                target: plan.worker,
-            }));
-        }
         match plan.grant {
-            Grant::Scene => {
-                job.reservation = Reservation::Scene {
-                    run: scene,
-                    ticket: plan.operation,
-                }
-            }
-            Grant::Light => job.reservation = Reservation::Light(plan.operation),
-            Grant::Direct => job.reservation = Reservation::Direct(plan.operation),
-            Grant::Level => {
-                let Some(ticket) = self.dial.volume.session.ticket() else {
-                    return;
-                };
-                if ticket.operation != plan.operation {
-                    return;
-                }
+            Grant::Scene { run, ticket } => job.reservation = Reservation::Scene { run, ticket },
+            Grant::Light(id) => job.reservation = Reservation::Light(id),
+            Grant::Direct(id) => job.reservation = Reservation::Direct(id),
+            Grant::Level(ticket) => {
                 job.reservation = Reservation::Level(ticket);
                 if self
                     .devices
-                    .get("denon")
+                    .get(Endpoint::Denon)
                     .is_some_and(|d| u64::from(d.sample.generation) != ticket.source)
                 {
-                    return self.deliver(&job, Response::failed("Receiver changed."));
+                    return self.deliver(job, Response::failed("Receiver changed."));
                 }
             }
             Grant::Press => {
@@ -253,37 +241,49 @@ impl Room {
                 }
                 let permit = self.authorize(&job, Event::Request);
                 if permit.result != routing::Result::Reserved {
-                    return self.deliver(&job, Response::failed("Key already pending."));
+                    return self.deliver(job, Response::failed("Key already pending."));
                 }
                 job.reservation = Reservation::Press(permit.operation);
                 job.expires = job.expires.min(permit.deadline);
             }
         }
         if plan.lane == Lane::Player {
-            job.op = Op::Route;
-            if !self.watch
-                || !self
-                    .devices
-                    .get("denon")
-                    .is_some_and(|d| d.linked() && d.live)
-                || plan.evidence == Evidence::RouteShield
-                    && job.submitted.as_ref().is_none_or(|s| s.shield.is_none())
-            {
-                return self.deliver(&job, Response::failed("Wait for the receiver."));
-            }
-            if let Err(job) = self.devices["denon"].worker.submit(job) {
-                self.deliver(&job, Response::failed("Wait for the receiver."));
-            }
+            self.route(job);
         } else {
             self.dispatch(job);
         }
     }
 
+    // Ask the receiver to verify the input before forwarding a player
+    // key. Never route a Shield key without its presented revision.
+    fn route(&mut self, mut job: Job) {
+        const WAIT: &str = "Wait for the receiver.";
+        let Some(receiver) = self
+            .devices
+            .get(Endpoint::Denon)
+            .filter(|d| self.watch && d.linked() && d.live)
+        else {
+            return self.deliver(job, Response::failed(WAIT));
+        };
+        if job.submitted.as_ref().is_none_or(|s| {
+            s.target == dispatch::Worker::Shield && !matches!(s.shown, Shown::Shield(_))
+        }) {
+            return self.deliver(job, Response::failed(WAIT));
+        }
+        job.op = Op::Route;
+        if let Err(job) = receiver.worker.submit(job) {
+            self.deliver(*job, Response::failed(WAIT));
+        }
+    }
+
     fn service(&self, link: &Link, job: &mut Job) -> Permit {
-        if !link.linked() || !job.sources.current() {
+        let Subscription::Assistant(account) = &link.subscription else {
+            return Permit::Refuse;
+        };
+        if !job.sources.current() {
             return Permit::Refuse;
         }
-        if job.op != Op::Guard {
+        if !matches!(job.op, Op::Guard) {
             // A direct toggle is already bound to the exact sample it used.
             // A scene or lighting command needs a link without a sampled value.
             if !job.sources.assistant.bound() {
@@ -302,51 +302,39 @@ impl Room {
             }
             _ => return Permit::Refuse,
         };
-        let (binding, intent, seen) = match job.order() {
-            Some(Order::Light(role)) if link.config["lighting_scenes"].contains(role) => {
-                (Binding::Scene, Intent::Activate, None)
+        let (binding, intent) = match job.order() {
+            Some(Order::Light(role)) if account.lighting.contains_key(role) => {
+                (Binding::Scene, Intent::Activate)
             }
             Some(order @ (Order::Check(role) | Order::Outlet(role, _))) => {
-                let Some(index) = self
-                    .settings
-                    .installed
-                    .model
-                    .switches()
-                    .iter()
-                    .position(|v| v.id == *role)
-                else {
+                let switches = self.settings.installed.model.switches();
+                let Some((slot, binding)) = account.binding(role, switches) else {
                     return Permit::Refuse;
                 };
-                let slot = index as u32;
-                let entity = link.config["switches"][role].text();
-                let binding = if entity.starts_with("light.") {
-                    Binding::Light
-                } else if entity.starts_with("switch.") {
-                    Binding::Switch
-                } else {
-                    return Permit::Refuse;
+                let intent = match order {
+                    Order::Outlet(_, on) => Intent::Set(slot, *on),
+                    _ => Intent::Check(slot),
                 };
-                if let Order::Outlet(_, on) = order {
-                    let seen = if check_since.is_none() || job.op == Op::Guard {
-                        let Some(s) = link
-                            .sample
-                            .switches
-                            .iter()
-                            .find(|s| s.slot == slot && s.source != 0)
-                        else {
-                            return Permit::Refuse;
-                        };
-                        Some(*s)
-                    } else {
-                        None
-                    };
-                    (binding, Intent::Set(slot, *on), seen)
-                } else {
-                    (binding, Intent::Check(slot), None)
-                }
+                (binding, intent)
             }
             _ => return Permit::Refuse,
         };
+        // The first pass for a scene requests a fresh read. On the second
+        // pass a missing reading must fail, even if another read is possible.
+        let mut seen = None;
+        if let Intent::Set(slot, _) = intent
+            && (check_since.is_none() || matches!(job.op, Op::Guard))
+        {
+            seen = link
+                .sample
+                .switches()
+                .iter()
+                .find(|s| s.slot == slot && s.source != 0)
+                .copied();
+            if seen.is_none() {
+                return Permit::Refuse;
+            }
+        }
         Request {
             binding,
             intent,
@@ -362,7 +350,7 @@ impl Room {
             if permit.result != routing::Result::Allowed {
                 if permit.result == routing::Result::Blocked {
                     job.reservation = Reservation::Unreserved;
-                    self.deliver(&job, Response::failed("The control changed or expired."));
+                    self.deliver(job, Response::failed("The control changed or expired."));
                 }
                 return;
             }
@@ -371,16 +359,16 @@ impl Room {
         let Some(s) = &job.submitted else { return };
         let Some(link) = self
             .devices
-            .get(s.worker())
+            .get(s.target.into())
             .filter(|d| self.watch && d.linked())
         else {
-            return self.deliver(&job, Response::failed("Device unavailable or busy."));
+            return self.deliver(job, Response::failed("Device unavailable or busy."));
         };
         if s.target == dispatch::Worker::Assistant && !infrared(&s.order) {
             match self.service(link, &mut job) {
-                Permit::Refuse => return self.deliver(&job, Response::default()),
+                Permit::Refuse => return self.deliver(job, Response::default()),
                 Permit::Unchanged => {
-                    return self.deliver(&job, Response::status(Outcome::Unchanged));
+                    return self.deliver(job, Response::status(Outcome::Unchanged));
                 }
                 Permit::Read if matches!(job.reservation, Reservation::Scene { .. }) => {
                     job.op = Op::Guard
@@ -390,7 +378,7 @@ impl Room {
         }
         let reservation = job.reservation;
         match link.worker.submit(job) {
-            Err(job) => self.deliver(&job, Response::failed("Device unavailable or busy.")),
+            Err(job) => self.deliver(*job, Response::failed("Device unavailable or busy.")),
             Ok(()) => {
                 if let Reservation::Scene { run, ticket } = reservation {
                     self.cursor.queued(run, ticket);

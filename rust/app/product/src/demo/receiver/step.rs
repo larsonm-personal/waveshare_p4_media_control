@@ -1,5 +1,5 @@
 use super::*;
-use crate::receiver::step::{Reply, Step, Write as Job, perform};
+use puck_monitor::step::{Reply, Step, Write as Job};
 
 const SCENARIOS: [&str; 8] = [
     "normal",
@@ -59,7 +59,7 @@ fn serve(s: &mut State, request: Request) -> Response {
                     task::pause(delay);
                 }
             }
-            Some((200, fixture::level(level, input)))
+            Some((200, sample::level(level, input)))
         }
         Request::Volume => {
             s.writes += 1;
@@ -83,8 +83,12 @@ impl OneStep {
     pub fn new() -> Result<Self> {
         println!("One step on simulated Denon loopback. No radio or live equipment.");
         Ok(Self {
-            dial: Step::new(-45., true).unwrap(),
-            worker: Loopback::open(serve, perform, || Doorbell.signal())?,
+            dial: Step::rehearsal(-45., puck_config::files::factory_pages()).unwrap(),
+            worker: Loopback::open(
+                serve,
+                |receiver, job| receiver.volume_step(job, || false),
+                || Doorbell.signal(),
+            )?,
             selected: 0,
             started: None,
             previous: String::new(),

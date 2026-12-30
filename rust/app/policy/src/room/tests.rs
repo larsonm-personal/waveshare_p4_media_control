@@ -571,23 +571,3 @@ fn scene_countdown_has_a_reader_revision_but_the_same_controls() {
     assert_eq!(next.controls, tick.controls + 1);
     assert_eq!(next.serial, tick.serial + 1);
 }
-
-#[test]
-fn conditional_reads_require_the_exact_published_serial() {
-    for serial in [0, 1, u64::MAX] {
-        let view = View {
-            serial,
-            ..View::default()
-        };
-        assert!(view.matches_serial(&serial.to_string()));
-        for other in [
-            String::new(),
-            format!("0{serial}"),
-            format!("+{serial}"),
-            format!("{serial} "),
-            serial.wrapping_add(1).to_string(),
-        ] {
-            assert!(!view.matches_serial(&other));
-        }
-    }
-}

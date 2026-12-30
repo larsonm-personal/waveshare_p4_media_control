@@ -22,7 +22,6 @@ BRIDGE = [
     "rust/bridge/cargo.cmake",
     "rust/bridge/identity.c",
     "rust/bridge/generate.py",
-    "rust/bridge/http.c",
     "third_party/versions.json",
     "src/build_info.cmake",
 ]
@@ -40,7 +39,7 @@ def stage(project):
     for name in SAMPLE:
         export.copy(HERE / "device" / name, project / name)
     export.copy_inputs(project, BRIDGE)
-    export.stage(project, ["runtime"], ["kiosk"])
+    export.stage(project, ["clients/players"], ["kiosk"])
 
 
 def main():

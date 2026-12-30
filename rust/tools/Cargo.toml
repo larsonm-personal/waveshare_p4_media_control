@@ -1,0 +1,21 @@
+[package]
+name = "puck-tools"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Offline configuration, validation and scene rehearsal commands"
+
+[dependencies]
+puck-dial = { path = "../app/dial" }
+puck-config = { path = "../app/config" }
+puck-policy = { path = "../app/policy", features = ["serde"] }
+puck-room = { path = "../app/room" }
+puck-sim = { path = "../app/sim" }
+avr-control = { path = "../libs/avr-control" }
+home-observer = { path = "../libs/home-observer" }
+json-values = { path = "../libs/json-values" }
+
+[dev-dependencies]
+# The dial tests inspect the optional dashboard alongside panel events.
+puck-sim = { path = "../app/sim", features = ["dashboard"] }
+puck-panel = { path = "../app/panel" }

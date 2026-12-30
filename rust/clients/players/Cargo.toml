@@ -1,0 +1,13 @@
+[package]
+name = "player-clients"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Android TV, Cast, HEOS and webOS connections"
+
+[dependencies]
+json-values = { path = "../../libs/json-values", features = ["packet"] }
+bounded-json = { path = "../../libs/bounded-json" }
+media-transport = { path = "../transport" }
+player-wire = { path = "../../libs/player-wire" }
+zeroize = "1.8"

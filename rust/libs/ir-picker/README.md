@@ -4,7 +4,27 @@ The `ir-picker` Rust library turns a set of captured presses into a ranked short
 
 ## Use the Rust library
 
-The default library exposes `Capture` and `filter_buttons` with no dependencies. For the guided picker, point Cargo at this directory and enable `beamhound`.
+The default library exposes `Capture` and `filter_buttons`. It uses
+safe Rust and `alloc`. It needs a heap, with no OS, registry crate,
+hardware driver, signal database or C++ compiler required to run the
+filter. Cargo may still need registry metadata for the optional dependencies.
+Supply one decoded button list per ranked candidate and the keys
+known to be present. Duplicate encodings count once. The result lists
+the remaining candidates in rank order and only the keys that could
+narrow that list further.
+
+Copy this directory as a unit. Keep the optional adapter files if you
+might enable matching later. Run `cargo run --example filter` for a
+[worked example](examples/filter.rs). To consume just the filter, use
+
+```toml
+[dependencies]
+ir-picker = { path = "path/to/ir-picker" }
+```
+
+## Optional matcher
+
+For the guided picker on a desktop, enable `beamhound`.
 
 ```toml
 [dependencies]
@@ -27,7 +47,7 @@ Display `picker.title()` followed by the title and note of each row. Only select
 
 Use `Database::open` to build a database from a folder or load a trusted local `.bin` index. Call `database.recordings(loader)` to install a local loader that supplies `Vec<Capture>` on refresh. Each recording has a unique name and alternating positive mark and space durations in microseconds, starting with a mark. A refresh appends new names without replacing the evidence behind earlier answers.
 
-[Beamhound's Matcher](https://github.com/bfeller/beamhound/blob/6a2fa740cb998aaaec4eb7a0ed90ceaf05dce6e7/src/core/matcher.hpp) chooses each question. Button names and device categories use its public labels. The host maps the resulting rows to its own screen. A suggested test transmission is informational. Skip leaves the candidate set unchanged. Back replays the previous choices against the same index, including skips that the matcher does not record as narrowing steps.
+[Beamhound's Matcher](https://github.com/bfeller/beamhound/blob/6a2fa740cb998aaaec4eb7a0ed90ceaf05dce6e7/src/core/matcher.hpp) chooses each question. Button names and device categories use its public labels. The host maps the resulting rows to its own screen. A suggested test transmission is informational. Skip leaves the candidate set unchanged. Back replays the previous choices against the same index, including skips that the matcher does not record as narrowing steps. A brand search starts with `StartBrand`. A later answer carries the Beamhound brand ID (`ChooseBrand`) or category code (`ChooseGroup`). Use the action to identify the option. Display text can repeat across groups.
 
 The shortlist uses one representative per decoded code set and displays its aliases in the preview. Remotes with no decoded keys are shown separately because distinct raw Power timings can otherwise share an empty set. A profile is a candidate only. No step transmits or assigns a key.
 

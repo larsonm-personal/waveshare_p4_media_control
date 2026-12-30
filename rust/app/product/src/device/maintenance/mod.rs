@@ -1,11 +1,11 @@
 //! The worker publishes a view after closing its peripherals. The
 //! display only sends explicit actions from the currently visible page.
 mod view;
-use super::{
-    update::{Identity, Review, Source},
-    usb::Change,
-};
-use crate::{config::setup::Action, prelude::*, private::account::Proposal};
+use crate::prelude::*;
+use puck_config::setup::Action;
+use puck_profiles::account::Proposal;
+use puck_storage::drive::Change;
+use puck_update::{Identity, Review, Source};
 use std::sync::{
     Arc, Mutex,
     atomic::{
@@ -83,10 +83,16 @@ impl Screen {
 pub struct Login {
     pub endpoint: String,
     pub fingerprint: String,
+    pub progress: LoginProgress,
+    pub control: bool,
+}
+
+/// The panel copies just these counters on countdown and retry ticks.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub struct LoginProgress {
     pub remaining: u32,
     pub retry: u32,
     pub status: u32,
-    pub control: bool,
 }
 #[derive(Clone)]
 pub enum Changes {

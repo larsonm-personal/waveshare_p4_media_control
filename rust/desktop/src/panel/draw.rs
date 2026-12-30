@@ -1,5 +1,6 @@
 use super::*;
-use puck_policy::{model::At, picture::Font};
+use puck_dial::model::At;
+use puck_panel::picture::Font;
 const WHITE: u32 = 0xf0f5f9;
 const SOFT: u32 = 0x9baeba;
 const MINT: u32 = 0x77f2ce;
@@ -152,11 +153,11 @@ fn tv(c: &mut Canvas<'_>, tv: &DemoTv) {
         c.label(At(784, 192, 266), "Blu-ray", Font::new(28, WHITE));
         c.label(
             At(784, 235, 266),
-            "Receiver input / BD",
+            "Receiver input   /   BD",
             Font::new(16, SOFT),
         );
     } else if !tv.awake {
-        c.label(At(784, 214, 220), "\u{f011} Standby", Font::new(18, SOFT));
+        c.label(At(784, 214, 220), "\u{f011}   Standby", Font::new(18, SOFT));
     } else if tv.opened {
         let (app, color) = apps[tv.focus.clamp(0, 3) as usize];
         c.rect(Area::rect(642, 134, 284, 159), 12, color, None);
@@ -164,7 +165,7 @@ fn tv(c: &mut Canvas<'_>, tv: &DemoTv) {
         let state = if tv.playing { '\u{f04b}' } else { '\u{f04c}' };
         c.label(
             At(784, 238, 220),
-            &format!("{state} Clip {}", tv.clip),
+            &format!("{state}    Clip {}", tv.clip),
             Font::new(18, MINT),
         );
     } else {
@@ -235,14 +236,14 @@ fn details(c: &mut Canvas<'_>, d: &Dashboard) {
 fn buttons(c: &mut Canvas<'_>, p: &Panel) {
     let picker = p.frame.switch_picker.is_some();
     for (i, b) in p.buttons.0.iter().enumerate() {
-        if b.tool == Tool::None {
+        if b.tool.is_none() {
             continue;
         }
         let hover = p.hover == Some(i) && b.enabled;
         let selected = if picker {
             b.armed
         } else {
-            b.tool == Tool::Retry && b.enabled
+            b.tool == Some(Tool::Retry) && b.enabled
         };
         let warn = !picker && b.armed;
         let edge = if warn {
@@ -311,7 +312,7 @@ pub(super) fn draw(c: &mut Canvas<'_>, p: &Panel) {
         c.rect(Area::rect(634, 126, 300, 175), 16, 0x102e30, None);
         c.label(
             At(784, 161, 268),
-            &format!("{} / Bluetooth", h.peer),
+            &format!("{}   /   Bluetooth", h.peer),
             Font::new(16, MINT),
         );
         c.label(

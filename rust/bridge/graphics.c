@@ -16,7 +16,9 @@ int32_t media_lv_height(uint32_t font) {
 }
 int32_t media_lv_width(uint32_t font, int32_t spacing, const char* text) {
     lv_point_t size;
-    lv_text_get_size(&size, text, font_for(font), spacing, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    // Rust fits each line to the available width. Skip LVGL's word-wrap
+    // pass here so it only measures glyph advances and kerning once.
+    lv_text_get_size(&size, text, font_for(font), spacing, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
     return size.x;
 }
 bool media_lv_glyph(uint32_t font, uint32_t code) {
@@ -130,8 +132,14 @@ void* media_lv_widget(void* parent, void* owner, int32_t x, int32_t y, int32_t w
     lv_obj_remove_flag(obj, LV_OBJ_FLAG_SCROLLABLE);
     const lv_event_code_t events[] = {LV_EVENT_PRESSED,    LV_EVENT_PRESSING,  LV_EVENT_RELEASED,
                                       LV_EVENT_PRESS_LOST, LV_EVENT_DRAW_MAIN, LV_EVENT_DELETE};
-    for (unsigned i = 0; i < sizeof(events) / sizeof(events[0]); ++i)
-        lv_obj_add_event_cb(obj, object_event, events[i], owner);
+    // The Rust owner relies on DELETE to invalidate its handle if a
+    // parent screen is removed. Never return a partially wired widget.
+    for (unsigned i = 0; i < sizeof(events) / sizeof(events[0]); ++i) {
+        if (!lv_obj_add_event_cb(obj, object_event, events[i], owner)) {
+            lv_obj_delete(obj);
+            return NULL;
+        }
+    }
     return obj;
 }
 bool media_lv_full(void* widget) {
@@ -181,12 +189,13 @@ static void pointer_read(lv_indev_t* device, lv_indev_data_t* data) {
     if (sample)
         *data = *sample;
 }
-void* media_lv_pointer(void* screen, void* owner) {
+void* media_lv_pointer(void* screen) {
     lv_indev_t* p = lv_indev_create();
+    if (!p)
+        return NULL;
     lv_indev_set_type(p, LV_INDEV_TYPE_POINTER);
     lv_indev_set_mode(p, LV_INDEV_MODE_EVENT);
     lv_indev_set_display(p, screen);
-    lv_indev_set_user_data(p, owner);
     lv_indev_set_read_cb(p, pointer_read);
     return p;
 }

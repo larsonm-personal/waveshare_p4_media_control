@@ -30,35 +30,35 @@ pub fn heos(rig: &mut Rig<'_>) {
     let playing = read(&mut player, 100);
     assert!(playing.face.observer == "HEOS DEMO" && playing.face.read_only());
     assert!(playing.face.detail == "Evening Walk" && playing.face.audio == "Sample Artist");
-    assert!(playing.face.progress == 40 && playing.face.time == "-2:21");
+    assert!(playing.face.percentage() == Some(40) && playing.face.time() == "-2:21");
     assert!(playing.extra_rows[1].1 == "1024" && playing.rows[1].1 == "1:34");
     rig.capture(&playing, "heos-playing");
-    assert!(rig.tap(CX, CY).key == Key::None);
+    assert!(rig.key(CX, CY) == Key::None);
     let combined = room(&avr, &player, 100);
     assert!(combined.status == "HEOS  /  Playing" && combined.face.volume == "-42.5");
     assert!(combined.face.detail == "Signal  PCM  48 kHz" && combined.face.media_format.is_empty());
-    assert!(combined.face.progress == 40 && combined.note == "Evening Walk");
+    assert!(combined.face.percentage() == Some(40) && combined.note == "Evening Walk");
     rig.capture(&combined, "heos-room");
 
     let paused = read(&mut player, 4100);
-    assert!(!paused.face.playing && paused.face.time == "-2:19");
+    assert!(!paused.face.playing && paused.face.time() == "-2:19");
     let elapsed = Settings {
         elapsed: true,
         ..Default::default()
     };
-    assert!(player.snapshot(4800, elapsed).face.time == "1:36");
+    assert!(player.snapshot(4800, elapsed).face.time() == "1:36");
     z.zone.input = "BD".into();
     avr.record(z.clone(), 4900, 5000, true);
     assert!(
         room(&avr, &player, 5010).status == "Receiver only"
-            && room(&avr, &player, 5010).face.progress == -1
+            && room(&avr, &player, 5010).face.progress.is_none()
     );
     z.zone.input = "HEOS".into();
     avr.record(z.clone(), 5500, 5600, true);
     assert!(room(&avr, &player, 5700).status == "Waiting for HEOS");
     let station = read(&mut player, 8100);
-    assert!(station.face.detail == "Community Radio" && station.face.time.is_empty());
-    assert!(station.face.progress == -1 && station.rows[2].1 == "--");
+    assert!(station.face.detail == "Community Radio" && station.face.time().is_empty());
+    assert!(station.face.progress.is_none() && station.rows[2].1 == "--");
     assert!(room(&avr, &player, 8110).note == "Community Radio");
     rig.capture(&station, "heos-station");
     assert!(
@@ -88,29 +88,29 @@ pub fn disc(rig: &mut Rig<'_>) {
     assert!(
         playing.face.read_only() && playing.face.observer == "DISC DEMO" && playing.face.playing
     );
-    assert!(playing.face.progress == 40 && playing.face.time == "-66:00");
+    assert!(playing.face.percentage() == Some(40) && playing.face.time() == "-66:00");
     assert!(playing.rows[1].1 == "44:00" && playing.rows[2].1 == "110:00");
-    assert!(player.snapshot(3100, Settings::default()).face.time == "-66:00"); // No reported speed.
+    assert!(player.snapshot(3100, Settings::default()).face.time() == "-66:00"); // No reported speed.
     let elapsed = Settings {
         elapsed: true,
         ..Default::default()
     };
-    assert!(player.snapshot(3100, elapsed).face.time == "44:00");
+    assert!(player.snapshot(3100, elapsed).face.time() == "44:00");
     rig.capture(&playing, "disc-playing");
-    assert!(rig.tap(CX, CY).key == Key::None);
+    assert!(rig.key(CX, CY) == Key::None);
     let combined = room(&avr, &player, 100);
     assert!(combined.status == "Disc  /  Playing" && combined.face.volume == "-45.0");
     assert!(
         combined.face.detail == "Signal  DTS-HD MA  48 kHz"
             && combined.face.media_format.is_empty()
     );
-    assert!(combined.extra_rows[1].1 == "44:00" && combined.face.time == "-66:00");
+    assert!(combined.extra_rows[1].1 == "44:00" && combined.face.time() == "-66:00");
     let paused = read(&mut player, 4100);
-    assert!(!paused.face.playing && paused.face.time == "-65:56");
+    assert!(!paused.face.playing && paused.face.time() == "-65:56");
     z.zone.input = "MPLAY".into();
     avr.record(z.clone(), 4200, 4250, true);
     assert!(
-        room(&avr, &player, 4300).face.progress == -1
+        room(&avr, &player, 4300).face.progress.is_none()
             && room(&avr, &player, 4300).status == "Receiver only"
     );
     z.zone.input = "BD".into();
@@ -119,13 +119,13 @@ pub fn disc(rig: &mut Rig<'_>) {
     let limited = read(&mut player, 8100);
     assert!(
         limited.face.notice == "45:50"
-            && limited.face.progress == -1
-            && limited.face.time.is_empty()
+            && limited.face.progress.is_none()
+            && limited.face.time().is_empty()
     );
     assert!(limited.rows[2].1 == "--" && limited.rows[3].1 == "--");
     assert!(
         room(&avr, &player, 8100).face.audio == "Playing  /  45:50"
-            && room(&avr, &player, 8100).face.time.is_empty()
+            && room(&avr, &player, 8100).face.time().is_empty()
     );
     rig.capture(&limited, "disc-elapsed");
     let stopped = read(&mut player, 12100);
@@ -138,17 +138,17 @@ pub fn disc(rig: &mut Rig<'_>) {
     // A reply covering a route change must wait for the next observation.
     avr.record(z.clone(), 23000, 23500, true);
     let first = read(&mut player, 24100);
-    assert!(first.face.observer == "DISC DIRECT" && first.face.progress == 0);
+    assert!(first.face.observer == "DISC DIRECT" && first.face.percentage() == Some(0));
     assert!(room(&avr, &player, 24100).status == "Waiting for Disc");
     assert!(
-        read(&mut player, 26100).face.progress == 1
+        read(&mut player, 26100).face.percentage() == Some(1)
             && room(&avr, &player, 26100).status == "Disc  /  Paused"
     );
     let lost = read(&mut player, 28100);
     assert!(lost.face.warning && lost.status == "Disc unavailable" && lost.rows[1].1 == "--");
     assert!(
         room(&avr, &player, 28100).face.volume == "-45.0"
-            && room(&avr, &player, 28100).face.progress == -1
+            && room(&avr, &player, 28100).face.progress.is_none()
     );
     player.feed(
         b"{\"read_ms\":6001,\"playback\":{\"state\":\"PLAYING\"}}\n",
@@ -161,37 +161,39 @@ pub fn cast(rig: &mut Rig<'_>) {
     assert!(!player.snapshot(0, Settings::default()).connected);
     let film = read(&mut player, 0);
     assert!(film.face.read_only() && film.face.observer == "CAST DEMO" && film.status == "Playing");
-    assert!(film.face.progress == 42 && film.face.time == "-1:32");
+    assert!(film.face.percentage() == Some(42) && film.face.time() == "-1:32");
     assert!(film.face.audio == "video/mp4" && film.face.video == "avc1, mp4a");
     assert!(film.rows[3].1 == "40%" && film.face.volume == "--");
-    assert!(player.snapshot(2000, Settings::default()).face.time == "-1:30");
+    assert!(player.snapshot(2000, Settings::default()).face.time() == "-1:30");
     let minimal = Settings {
         elapsed: true,
         show_video: false,
         ..Default::default()
     };
     let lean = player.snapshot(2000, minimal);
-    assert!(lean.face.time == "1:10" && lean.face.detail == film.face.detail);
+    assert!(lean.face.time() == "1:10" && lean.face.detail == film.face.detail);
     assert!(
         lean.face.audio.is_empty()
             && lean.face.video.is_empty()
             && lean.extra_rows[2].1 == "avc1, mp4a"
     );
     rig.capture(&film, "cast-playing");
-    assert!(rig.tap(CX, CY).key == Key::None && rig.tap(CX, CY + 177).key == Key::None);
+    assert!(rig.key(CX, CY) == Key::None && rig.key(CX, CY + 177) == Key::None);
     let paused = read(&mut player, 4000);
     assert!(
         paused.status == "Paused"
-            && paused.face.time == player.snapshot(7100, Settings::default()).face.time
+            && paused.face.time() == player.snapshot(7100, Settings::default()).face.time()
     );
     rig.capture(&paused, "cast-paused");
     let seek = read(&mut player, 8000);
     assert!(
-        seek.face.progress == 64
-            && player.snapshot(10000, Settings::default()).face.time == "-0:54"
+        seek.face.percentage() == Some(64)
+            && player.snapshot(10000, Settings::default()).face.time() == "-0:54"
     );
     let live = read(&mut player, 12000);
-    assert!(live.face.notice == "Live" && live.face.progress == -1 && live.face.time.is_empty());
+    assert!(
+        live.face.notice == "Live" && live.face.progress.is_none() && live.face.time().is_empty()
+    );
     assert!(live.face.detail == "Harbor camera" && live.face.video.is_empty());
     rig.capture(&live, "cast-live");
     let idle = read(&mut player, 16000);
@@ -211,9 +213,15 @@ pub fn cast(rig: &mut Rig<'_>) {
         b"\"position_ms\":6000,\"duration_ms\":12000,\"rate\":1}}\n",
         32000,
     );
-    assert!(player.snapshot(35999, Settings::default()).face.progress == 50);
+    assert!(
+        player
+            .snapshot(35999, Settings::default())
+            .face
+            .percentage()
+            == Some(50)
+    );
     let stale = player.snapshot(36000, Settings::default());
-    assert!(!stale.connected && stale.face.progress == -1 && stale.status == "Reading expired");
+    assert!(!stale.connected && stale.face.progress.is_none() && stale.status == "Reading expired");
     player.feed(
         b"{\"unavailable\":true}\n{\"cast_app_id\":\"new\",\"muted\":true,\"volume_level\":0.2}\n",
         39000,
@@ -255,18 +263,18 @@ pub fn split() {
     avr.record(bd.clone(), 190, 200, false);
     disc.feed(end.as_bytes(), 300);
     let sample = room(&avr, &disc, 300);
-    assert!(sample.status == "Waiting for Disc" && sample.face.progress == -1);
+    assert!(sample.status == "Waiting for Disc" && sample.face.progress.is_none());
     avr.record(bd.clone(), 6990, 7000, false);
     let mut delayed = PlayerView::new(PlayerKind::Disc, 0);
     delayed.feed(start.as_bytes(), 100);
     delayed.feed(end.as_bytes(), 7100);
     let sample = room(&avr, &delayed, 7100);
-    assert!(sample.status == "Reading expired" && sample.face.progress == -1);
+    assert!(sample.status == "Reading expired" && sample.face.progress.is_none());
     delayed.feed(format!("{{\"read_ms\":null,{end}").as_bytes(), 7200);
     let sample = room(&avr, &delayed, 7200);
-    assert!(sample.status == "Disc unavailable" && sample.face.progress == -1);
+    assert!(sample.status == "Disc unavailable" && sample.face.progress.is_none());
     delayed.feed(start.as_bytes(), 7300);
     avr.record(bd, 13190, 13200, false);
     delayed.feed(format!("{end}{start}{end}").as_bytes(), 13300);
-    assert_eq!(room(&avr, &delayed, 13300).face.progress, 75);
+    assert_eq!(room(&avr, &delayed, 13300).face.percentage(), Some(75));
 }

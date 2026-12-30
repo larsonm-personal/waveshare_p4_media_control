@@ -72,7 +72,11 @@ assert.equal(newer.validator, "tag-9");
 await reply(newer, 1400, null);
 const stalled = next(0);
 await reply(stalled, 20, null);
-const idle = next(580);
+const quiet = next(220);
+assert.equal(quiet.validator, "tag-9");
+await reply(quiet, 10, null);
+const idle = next(230);
+assert.equal(idle.validator, "tag-9");
 feed.stop();
 assert.equal(idle.signal.aborted, true);
 feed.receipt(10);
@@ -95,5 +99,5 @@ assert.deepEqual(shown, [4, 7, 2, 3]);
 feed.stop();
 assert.equal(timers.size, 0);
 console.log(
-    "One dial read, 80 ms starts, idle backoff, ordered receipts, stale views, hidden stop and reconnect passed.",
+    "One dial read, 80 ms starts, 240 ms visible idle starts, ordered receipts, stale views, hidden stop and reconnect passed.",
 );

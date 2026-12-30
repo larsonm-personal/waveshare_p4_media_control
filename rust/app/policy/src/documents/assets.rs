@@ -2,7 +2,7 @@
 //! per role. Check the entire table before exposing even the first record.
 //! The product inflates one borrowed slot at a time.
 
-pub use crate::model::HANDSET_ROLES as ROLES;
+pub use puck_dial::model::HANDSET_ROLES as ROLES;
 pub const HEADER: usize = 8 + 4 * ROLES.len();
 pub const BANK: usize = 128 * 1024;
 pub const MAP: usize = super::profile::packed::MAX_BYTES;

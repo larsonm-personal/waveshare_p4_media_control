@@ -3,7 +3,7 @@ use core::fmt;
 
 #[test]
 fn compact_and_indented_subtree() {
-    let text=br#"{"outer":[{},{"a\u0000":"\b\f\n\r\t\"\\\u001a","b":1e2,"c":[true,false,null]}],"more":[]}"#;
+    let text = br#"{"outer":[{},{"a\u0000":"\b\f\n\r\t\"\\\u001a","b":1e2,"c":[true,false,null]}],"more":[]}"#;
     let mut bytes = [0; 128];
     let mut slots = [[0; 4]; 64];
     let tree = parse(text, &mut bytes, &mut slots, Options::default()).unwrap();

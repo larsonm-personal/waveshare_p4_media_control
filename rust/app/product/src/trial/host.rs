@@ -1,7 +1,7 @@
 //! A virtual PC supplies bytes through the SDMMC peripheral. It has no
 //! access to the firmware's update partitions or to local approval.
 use super::*;
-use crate::private::Secret;
+use puck_profiles::Secret;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -90,9 +90,9 @@ impl Card {
 }
 impl Drop for Card {
     fn drop(&mut self) {
-        unsafe {
-            sdk::media_sd_close();
-        }
+        // SAFETY: only the successfully mounted Card releases the SD
+        // controller. No other caller can mount it until the store below.
+        unsafe { sdk::media_sd_close() };
         MOUNTED.store(false, Ordering::Release);
     }
 }

@@ -1,11 +1,9 @@
 use super::*;
-use crate::{
-    config::files::factory,
-    device::wheel,
-    platform::{station, store::Nvs},
-    sim::{self, Options, switches::Saved},
-};
-use puck_policy::model::{Face, Key, NetworkInfo, Screen, View};
+use crate::platform::{station, store::Nvs};
+use puck_config::files::factory;
+use puck_dial::model::{Face, Key, NetworkInfo, Screen, View};
+use puck_sim::{self as sim, Options, switches::Saved};
+use puck_storage::wheel;
 use std::sync::Arc;
 
 pub(super) struct Room {
@@ -61,7 +59,7 @@ impl Room {
         if let Some((s, rssi)) = station::current() {
             n.ip = s.host();
             n.ssid = s.ssid;
-            n.bars = station::bars(rssi);
+            n.bars = Some(station::bars(rssi));
         }
         f.network = Some(n);
         true
@@ -112,6 +110,8 @@ impl Exercise for Room {
         // The vendor retries SDIO startup when no co-processor answers.
         // The simulated room must keep processing input while it waits.
         let attempt = crate::platform::task::start("wireless", 8192, 1, || {
+            // SAFETY: this is the only SDIO initializer. The demo never starts a
+            // competing station or HTTP server.
             if unsafe { knob_wireless_init() } != 0 {
                 println!("Wireless link unavailable");
             }

@@ -15,14 +15,6 @@ pub struct View {
     pub picture: u64,
 }
 
-impl View {
-    /// The session prefix was checked by the HTTP handler. Require the exact
-    /// decimal spelling we published, including on the first frame.
-    pub fn matches_serial(self, text: &str) -> bool {
-        itoa::Buffer::new().format(self.serial) == text
-    }
-}
-
 #[derive(Default, Debug, Copy, Clone, PartialEq, Eq)]
 pub struct Operations {
     pub level: u64,

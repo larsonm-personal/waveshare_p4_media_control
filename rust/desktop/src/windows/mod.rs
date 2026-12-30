@@ -1,15 +1,19 @@
 //! The Win32 boundary. Policy, layout and input handling also run without
 //! a desktop window in the headless regression suite.
+#![warn(clippy::undocumented_unsafe_blocks)]
 mod feed;
 mod log;
+mod native;
 use feed::Feed;
 use log::Log;
+use media_transport::now;
+type Result<T> = std::result::Result<T, String>;
 use puck_desktop::{
     App, Launch, Stroke,
     launch::config_path,
     panel::{self, Display, Drag, HEIGHT, WIDTH},
 };
-use puck_product::{lvgl::Runtime, prelude::*};
+use puck_panel::lvgl::Runtime;
 use std::{
     cell::RefCell,
     ptr::{self, null, null_mut},
@@ -100,7 +104,7 @@ impl Content<'_> {
         let mut paint = PAINTSTRUCT::default();
         // SAFETY: This is WM_PAINT, the buffer contains WIDTH*HEIGHT
         // top-down XRGB pixels, and the DC is released on the same path.
-        unsafe {
+        let drawn = unsafe {
             let dc = BeginPaint(window, &mut paint);
             let drawn = SetDIBitsToDevice(
                 dc,
@@ -117,9 +121,10 @@ impl Content<'_> {
                 DIB_RGB_COLORS,
             );
             EndPaint(window, &paint);
-            if drawn > 0 {
-                self.app.presented(&frame);
-            }
+            drawn
+        };
+        if drawn > 0 {
+            self.app.presented(&frame);
         }
     }
     fn input(&mut self, msg: u32, w: WPARAM, l: LPARAM, x: i32, y: i32) -> bool {
@@ -179,77 +184,67 @@ struct Window<'a> {
 }
 impl Window<'_> {
     fn handle(&self, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-        let x = i32::from(l as i16);
-        let y = i32::from((l >> 16) as i16);
-        // SAFETY: The callback lives on the owning UI thread and hwnd
-        // remains valid for this message. Calls that may change focus or
-        // capture happen outside any mutable borrow of the contents.
-        unsafe {
-            match msg {
-                WM_CREATE => {
-                    if self.extra > 0 {
-                        self.log.attach(hwnd, self.extra);
-                    }
+        match msg {
+            WM_CREATE => {
+                if self.extra > 0 {
+                    self.log.attach(hwnd, self.extra);
                 }
-                WM_CTLCOLORSTATIC => return self.log.colors(w as HDC, l as HWND),
-                WM_COMMAND => {
-                    if w & 0xffff == log::CLEAR && w >> 16 == BN_CLICKED as usize {
-                        self.log.clear();
-                        SetFocus(hwnd);
-                    }
-                }
-                WM_DESTROY => PostQuitMessage(0),
-                WM_PAINT => {
-                    if let Ok(mut content) = self.content.try_borrow_mut() {
-                        content.paint(hwnd);
-                    } else {
-                        return DefWindowProcW(hwnd, msg, w, l);
-                    }
-                }
-                WM_TIMER | WM_KEYDOWN | WM_MOUSEWHEEL | WM_CAPTURECHANGED | WM_MOUSEMOVE
-                | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_KILLFOCUS => {
-                    if msg == WM_LBUTTONDOWN {
-                        SetFocus(hwnd);
-                        SetCapture(hwnd);
-                    }
-                    if msg == WM_MOUSEWHEEL && self.log.contains(x, y) {
-                        return 0;
-                    }
-                    if let Ok(mut content) = self.content.try_borrow_mut() {
-                        let dirty = content.input(msg, w, l, x, y);
-                        self.log.update(&mut content.app);
-                        if dirty {
-                            InvalidateRect(hwnd, null(), 0);
-                        }
-                    }
-                    if msg == WM_LBUTTONUP && GetCapture() == hwnd {
-                        ReleaseCapture();
-                    }
-                }
-                _ => return DefWindowProcW(hwnd, msg, w, l),
             }
+            WM_CTLCOLORSTATIC => return self.log.colors(w as HDC, l as HWND),
+            WM_COMMAND => {
+                if w & 0xffff == log::CLEAR && w >> 16 == BN_CLICKED as usize {
+                    self.log.clear();
+                    // SAFETY: return focus to the live parent on its UI thread.
+                    unsafe { SetFocus(hwnd) };
+                }
+            }
+            WM_DESTROY => {
+                // SAFETY: only this thread's message loop receives the quit.
+                unsafe { PostQuitMessage(0) };
+            }
+            WM_PAINT => {
+                if let Ok(mut content) = self.content.try_borrow_mut() {
+                    content.paint(hwnd);
+                } else {
+                    return native::default_message(hwnd, msg, w, l);
+                }
+            }
+            WM_TIMER | WM_KEYDOWN | WM_MOUSEWHEEL | WM_CAPTURECHANGED | WM_MOUSEMOVE
+            | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_KILLFOCUS => self.input(hwnd, msg, w, l),
+            _ => return native::default_message(hwnd, msg, w, l),
         }
         0
     }
-}
 
-// SAFETY: WM_NCCREATE carries a reference to the Window in run. It is
-// used only by this thread. WM_NCDESTROY releases the pointer and run
-// destroys any surviving window before the owner can go out of scope.
-unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    unsafe {
-        if msg == WM_NCCREATE {
-            let info = &*(l as *const CREATESTRUCTW);
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, info.lpCreateParams as isize);
+    fn input(&self, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) {
+        let x = i32::from(l as i16);
+        let y = i32::from((l >> 16) as i16);
+        if msg == WM_MOUSEWHEEL && self.log.contains(x, y) {
+            return;
         }
-        let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const Window<'_>;
-        if msg == WM_NCDESTROY {
-            SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        if msg == WM_LBUTTONDOWN {
+            // SAFETY: the callback owns hwnd. Focus and capture may reenter
+            // this window, so change them outside the content borrow.
+            unsafe {
+                SetFocus(hwnd);
+                SetCapture(hwnd);
+            }
         }
-        if state.is_null() {
-            DefWindowProcW(hwnd, msg, w, l)
-        } else {
-            (*state).handle(hwnd, msg, w, l)
+        if let Ok(mut content) = self.content.try_borrow_mut() {
+            let dirty = content.input(msg, w, l, x, y);
+            self.log.update(&mut content.app);
+            if dirty {
+                // SAFETY: a null rectangle requests a full repaint of hwnd.
+                unsafe { InvalidateRect(hwnd, null(), 0) };
+            }
+        }
+        if msg == WM_LBUTTONUP {
+            // SAFETY: release only our own capture after dropping the borrow.
+            unsafe {
+                if GetCapture() == hwnd {
+                    ReleaseCapture();
+                }
+            }
         }
     }
 }
@@ -274,67 +269,6 @@ pub fn run() -> Result<()> {
         extra,
         content,
     };
-    let title = wide(&format!("Waveshare P4  |  {}", launch.title));
-    // SAFETY: Window, the runtime, and all strings outlive the system
-    // calls. Only this message loop uses the pointer passed at creation.
-    unsafe {
-        let class = WNDCLASSW {
-            hInstance: GetModuleHandleW(null()),
-            lpfnWndProc: Some(procedure),
-            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            lpszClassName: w!("PuckSimulator"),
-            ..Default::default()
-        };
-        if RegisterClassW(&class) == 0 {
-            return Err("Cannot register the simulator window.".into());
-        }
-        let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
-        let mut rect = RECT {
-            right: WIDTH,
-            bottom: HEIGHT + extra,
-            ..Default::default()
-        };
-        AdjustWindowRect(&mut rect, style, 0);
-        let hwnd = CreateWindowExW(
-            0,
-            class.lpszClassName,
-            title.as_ptr(),
-            style,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            rect.right - rect.left,
-            rect.bottom - rect.top,
-            null_mut(),
-            null_mut(),
-            class.hInstance,
-            ptr::from_ref(&state).cast(),
-        );
-        if hwnd.is_null() {
-            return Err("Unable to create simulator window.".into());
-        }
-        if SetTimer(hwnd, 1, launch.interval, None) == 0 {
-            DestroyWindow(hwnd);
-            return Err("Cannot start the desktop timer.".into());
-        }
-        state.log.update(&mut state.content.borrow_mut().app);
-        ShowWindow(hwnd, SW_SHOW);
-        let mut msg = MSG::default();
-        loop {
-            match GetMessageW(&mut msg, null_mut(), 0, 0) {
-                0 => break,
-                -1 => {
-                    DestroyWindow(hwnd);
-                    return Err("Desktop message loop failed.".into());
-                }
-                _ => {
-                    TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-            }
-        }
-        if IsWindow(hwnd) != 0 {
-            DestroyWindow(hwnd);
-        }
-    }
-    Ok(())
+    let title = format!("Waveshare P4  |  {}", launch.title);
+    native::run(&state, &title, launch.interval)
 }

@@ -25,9 +25,16 @@ static esp_err_t attach(void* config) {
     return ESP_OK;
 }
 
-void media_attach(void* tls, void* context) {
+// The certificate-bundle callback gets no user context. Keep its lookup
+// scoped to this task's synchronous connect, including failed handshakes.
+int32_t media_tls_connect(void* stream, void* socket, void* context, const char* host, int32_t port,
+                          int32_t timeout) {
+    void* previous = opening;
     opening = context;
-    esp_transport_ssl_crt_bundle_attach(tls, attach);
+    esp_transport_ssl_crt_bundle_attach(stream, attach);
+    int result = esp_transport_connect(socket, host, port, timeout);
+    opening = previous;
+    return result;
 }
 
 void media_nodelay(void* tls) {

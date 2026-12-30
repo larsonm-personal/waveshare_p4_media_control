@@ -3,6 +3,8 @@
 //! Validate one Home Assistant state response and schedule independent reads.
 //! The consumer supplies parsed JSON values, the target ID and a monotonic clock.
 
+pub mod ids;
+
 pub const MAX_AGE_MS: u64 = 12000;
 pub const MAX_ATTEMPTS: u32 = 3;
 pub const FIELD_BYTES: usize = 256;

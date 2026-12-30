@@ -1,0 +1,14 @@
+[package]
+name = "denon-client"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Denon receiver reads, commands and bounded XML replies"
+
+[dependencies]
+media-transport = { path = "../transport", features = ["http"] }
+avr-control = { path = "../../libs/avr-control", features = ["alloc"] }
+roxmltree = { version = "0.21", default-features = false, features = ["std"] }
+
+[features]
+fixtures = []

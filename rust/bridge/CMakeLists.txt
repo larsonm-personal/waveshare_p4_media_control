@@ -3,7 +3,7 @@ project(puck_graphics LANGUAGES C CXX)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 include(../../third_party/cmake/lvgl.cmake)
 set(rust_headers ../app/panel/src/lvgl/sdk.rs)
-set(picture ../app/policy/src/picture.rs)
+set(picture ../app/panel/src/picture.rs)
 add_custom_command(OUTPUT media_sdk.h media_fonts.inc
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/generate.py" "${CMAKE_CURRENT_BINARY_DIR}" --scope panel
     DEPENDS generate.py ${rust_headers} ${picture}

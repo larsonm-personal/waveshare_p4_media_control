@@ -80,149 +80,31 @@ impl Device {
         self as usize
     }
     pub const fn role(self) -> &'static str {
-        match self {
-            Self::Receiver => "receiver",
-            Self::Tv => "tv",
-            Self::Disc => "disc",
-            Self::Shield => "shield",
-        }
+        puck_dial::model::HANDSET_ROLES[self.index()]
     }
-    fn key(self, s: &str) -> bool {
-        match self {
-            Self::Receiver => matches!(
-                s,
-                "up" | "down"
-                    | "left"
-                    | "right"
-                    | "select"
-                    | "back"
-                    | "volume_up"
-                    | "volume_down"
-                    | "mute"
-                    | "info"
-                    | "option"
-                    | "setup"
-                    | "setup_open"
-                    | "setup_close"
-                    | "page_up"
-                    | "page_down"
-                    | "previous"
-                    | "next"
-                    | "toggle"
-                    | "movie"
-                    | "music"
-                    | "game"
-                    | "pure"
-                    | "hdmi_out"
-                    | "usb"
-                    | "internet_radio"
-            ),
-            Self::Tv => matches!(
-                s,
-                "up" | "down"
-                    | "left"
-                    | "right"
-                    | "select"
-                    | "back"
-                    | "home"
-                    | "volume_up"
-                    | "volume_down"
-                    | "mute"
-                    | "0"
-                    | "1"
-                    | "2"
-                    | "3"
-                    | "4"
-                    | "5"
-                    | "6"
-                    | "7"
-                    | "8"
-                    | "9"
-                    | "red"
-                    | "green"
-                    | "yellow"
-                    | "blue"
-                    | "guide"
-                    | "more"
-                    | "channel_up"
-                    | "channel_down"
-                    | "home_hub"
-                    | "input"
-                    | "settings"
-                    | "netflix"
-                    | "prime"
-                    | "wheel_up"
-                    | "wheel_down"
-                    | "tv_cc"
-                    | "info"
-                    | "exit"
-                    | "play"
-                    | "pause"
-                    | "stop"
-                    | "rewind"
-                    | "forward"
-            ),
-            Self::Disc => matches!(
-                s,
-                "up" | "down"
-                    | "left"
-                    | "right"
-                    | "select"
-                    | "back"
-                    | "home"
-                    | "0"
-                    | "1"
-                    | "2"
-                    | "3"
-                    | "4"
-                    | "5"
-                    | "6"
-                    | "7"
-                    | "8"
-                    | "9"
-                    | "red"
-                    | "green"
-                    | "yellow"
-                    | "blue"
-                    | "audio"
-                    | "cc"
-                    | "disc_menu"
-                    | "status"
-                    | "playback_info"
-                    | "internet"
-                    | "space"
-                    | "cancel"
-                    | "rewind"
-                    | "play"
-                    | "forward"
-                    | "previous"
-                    | "pause"
-                    | "next"
-                    | "stop"
-                    | "popup_menu"
-                    | "hdr"
-                    | "top_menu"
-                    | "option"
-            ),
-            Self::Shield => matches!(
-                s,
-                "up" | "down"
-                    | "left"
-                    | "right"
-                    | "select"
-                    | "back"
-                    | "home"
-                    | "toggle"
-                    | "forward"
-                    | "rewind"
-                    | "play"
-                    | "pause"
-                    | "previous"
-                    | "next"
-                    | "app_menu"
-                    | "settings"
-                    | "captions_toggle"
-            ),
+    /// These are protocol names. A layout may move a key, but it cannot
+    /// make a command valid for another family of devices.
+    fn key(self, name: &str) -> bool {
+        use Device::*;
+        match name {
+            "up" | "down" | "left" | "right" | "select" | "back" => true,
+            "home" | "play" | "pause" | "rewind" | "forward" => matches!(self, Tv | Disc | Shield),
+            "previous" | "next" => matches!(self, Receiver | Disc | Shield),
+            "toggle" => matches!(self, Receiver | Shield),
+            "info" => matches!(self, Receiver | Tv),
+            name if volume(name) => matches!(self, Receiver | Tv),
+            "option" => matches!(self, Receiver | Disc),
+            "settings" => matches!(self, Tv | Shield),
+            "stop" | "red" | "green" | "yellow" | "blue" => matches!(self, Tv | Disc),
+            digit if matches!(digit.as_bytes(), [b'0'..=b'9']) => matches!(self, Tv | Disc),
+            "setup" | "setup_open" | "setup_close" | "page_up" | "page_down" | "movie"
+            | "music" | "game" | "pure" | "hdmi_out" | "usb" | "internet_radio" => self == Receiver,
+            "guide" | "more" | "channel_up" | "channel_down" | "home_hub" | "input" | "netflix"
+            | "prime" | "wheel_up" | "wheel_down" | "tv_cc" | "exit" => self == Tv,
+            "audio" | "cc" | "disc_menu" | "status" | "playback_info" | "internet" | "space"
+            | "cancel" | "popup_menu" | "hdr" | "top_menu" => self == Disc,
+            "app_menu" | "captions_toggle" => self == Shield,
+            _ => false,
         }
     }
 }
@@ -295,6 +177,18 @@ mod tests {
             assert!(!identifier(bad));
         }
     }
+    #[test]
+    fn a_numeric_key_is_one_ascii_digit_on_a_disc_or_tv_remote() {
+        for family in Device::ALL {
+            for digit in '0'..='9' {
+                assert_eq!(family.key(&digit.to_string()), matches!(family, Disc | Tv));
+            }
+            for other in ["", "00", "10", " 3", "3 ", "+7", "A", "\u{ff11}"] {
+                assert!(!family.key(other));
+            }
+        }
+    }
+
     #[test]
     fn binding_families_are_separate() {
         use Action::*;

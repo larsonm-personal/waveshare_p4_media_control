@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 const samples = Object.fromEntries(
     ["sources", "info", "labels"].map((name) => [
         name,
-        readFileSync(new URL(`../../rust/runtime/fixtures/denon/${name}.xml`, import.meta.url), "utf8"),
+        readFileSync(new URL(`../../rust/clients/denon/fixtures/${name}.xml`, import.meta.url), "utf8"),
     ]),
 );
 export async function receiver() {
@@ -17,6 +17,8 @@ export async function receiver() {
         mute: false,
         on: true,
         reads: 0,
+        identifications: 0,
+        model: "AVR-X3900H",
         writes: [],
         hold: false,
         shortReads: 0,
@@ -29,12 +31,13 @@ export async function receiver() {
         state.trace?.("body", path);
         if (state.offline) return res.destroy();
         if (path === "/goform/Deviceinfo.xml") {
+            ++state.identifications;
             if (state.truncate) {
                 ++state.shortReads;
                 res.setHeader("Content-Length", Buffer.byteLength(samples.sources) + 20);
                 res.setHeader("Connection", "close");
             }
-            return res.end(samples.sources);
+            return res.end(samples.sources.replace("AVR-X3900H", state.model));
         }
         if (path === "/goform/AppCommand0300.xml") {
             state.diagnostics = (state.diagnostics ?? 0) + 1;
@@ -48,6 +51,7 @@ export async function receiver() {
         if (path === "/goform/AppCommand.xml") {
             if (!raw.includes("GetAllZonePowerStatus")) return res.end(samples.labels);
             ++state.reads;
+            if (state.silent) return;
             if (state.hold)
                 await new Promise((resolve) => {
                     state.resume = resolve;
@@ -75,6 +79,7 @@ export async function receiver() {
     await once(server, "listening");
     return {
         state,
+        server,
         target: { host: "127.0.0.1", port: server.address().port },
         close() {
             server.closeAllConnections();

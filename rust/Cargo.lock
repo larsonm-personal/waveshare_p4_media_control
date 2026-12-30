@@ -15,6 +15,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6c7a9e344b352bef7873e51ff425c2f90d5aa2a252db2b84289c93ff30beb3d7"
 
 [[package]]
+name = "assistant-client"
+version = "0.1.0"
+dependencies = [
+ "bounded-json",
+ "home-observer",
+ "json-values",
+ "media-transport",
+ "serde",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "avr-control"
 version = "0.1.0"
 
@@ -185,6 +198,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "denon-client"
+version = "0.1.0"
+dependencies = [
+ "avr-control",
+ "media-transport",
+ "roxmltree",
+]
+
+[[package]]
 name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -246,6 +268,14 @@ name = "guarded-sequence"
 version = "0.1.0"
 
 [[package]]
+name = "handset-artwork"
+version = "0.1.0"
+dependencies = [
+ "roxmltree",
+ "serde_json",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -294,6 +324,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "json-values"
+version = "0.1.0"
+dependencies = [
+ "bounded-json",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -309,23 +348,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "media-clients"
+name = "media-keys"
+version = "0.1.0"
+
+[[package]]
+name = "media-transport"
 version = "0.1.0"
 dependencies = [
- "avr-control",
- "bounded-json",
- "home-observer",
- "player-wire",
- "roxmltree",
- "serde",
- "serde_json",
  "windows-sys",
  "zeroize",
 ]
-
-[[package]]
-name = "media-keys"
-version = "0.1.0"
 
 [[package]]
 name = "memchr"
@@ -350,6 +382,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "51d515d32fb182ee37cda2ccdcb92950d6a3c2893aa280e540671c2cd0f3b1d9"
 
 [[package]]
+name = "player-clients"
+version = "0.1.0"
+dependencies = [
+ "bounded-json",
+ "json-values",
+ "media-transport",
+ "player-wire",
+ "zeroize",
+]
+
+[[package]]
 name = "player-wire"
 version = "0.1.0"
 
@@ -372,10 +415,48 @@ dependencies = [
 name = "puck-checks"
 version = "0.1.0"
 dependencies = [
+ "assistant-client",
+ "denon-client",
  "hid-input",
- "media-clients",
+ "json-values",
+ "media-transport",
+ "puck-config",
+ "puck-controller",
+ "puck-panel",
  "puck-policy",
- "puck-product",
+ "puck-room",
+ "serde_json",
+]
+
+[[package]]
+name = "puck-config"
+version = "0.1.0"
+dependencies = [
+ "avr-control",
+ "bounded-json",
+ "handset-artwork",
+ "home-observer",
+ "json-values",
+ "puck-dial",
+ "puck-policy",
+ "serde",
+ "serde_json",
+ "touch-regions",
+ "zeroize",
+]
+
+[[package]]
+name = "puck-controller"
+version = "0.1.0"
+dependencies = [
+ "avr-control",
+ "json-values",
+ "puck-config",
+ "puck-dial",
+ "puck-panel",
+ "puck-policy",
+ "puck-room",
+ "serde",
  "serde_json",
 ]
 
@@ -383,11 +464,20 @@ dependencies = [
 name = "puck-desktop"
 version = "0.1.0"
 dependencies = [
+ "assistant-client",
+ "denon-client",
  "hid-input",
  "ir-picker",
- "media-clients",
+ "json-values",
+ "media-transport",
+ "puck-config",
+ "puck-dial",
+ "puck-monitor",
+ "puck-panel",
  "puck-policy",
- "puck-product",
+ "puck-room",
+ "puck-sim",
+ "puck-tools",
  "serde",
  "serde_json",
  "time",
@@ -395,10 +485,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "puck-dial"
+version = "0.1.0"
+dependencies = [
+ "touch-regions",
+]
+
+[[package]]
+name = "puck-equipment"
+version = "0.1.0"
+dependencies = [
+ "assistant-client",
+ "denon-client",
+ "json-values",
+ "media-transport",
+ "player-clients",
+ "puck-config",
+ "puck-policy",
+ "puck-profiles",
+ "puck-room",
+]
+
+[[package]]
+name = "puck-monitor"
+version = "0.1.0"
+dependencies = [
+ "avr-control",
+ "puck-dial",
+ "puck-policy",
+ "puck-room",
+]
+
+[[package]]
 name = "puck-panel"
 version = "0.1.0"
 dependencies = [
- "puck-policy",
+ "itoa",
+ "puck-dial",
 ]
 
 [[package]]
@@ -408,44 +531,145 @@ dependencies = [
  "bounded-json",
  "confirmed-volume",
  "guarded-sequence",
- "itoa",
- "media-keys",
+ "puck-dial",
  "serde",
- "touch-regions",
 ]
 
 [[package]]
 name = "puck-probes"
 version = "0.1.0"
 dependencies = [
+ "denon-client",
  "hid-input",
- "media-clients",
+ "media-transport",
+ "puck-dial",
  "puck-panel",
- "puck-policy",
 ]
 
 [[package]]
 name = "puck-product"
 version = "0.1.0"
 dependencies = [
+ "assistant-client",
  "avr-control",
  "base64",
- "bounded-json",
- "confirmed-volume",
  "crc32fast",
+ "denon-client",
  "flate2",
- "guarded-sequence",
- "hid-input",
- "media-clients",
- "media-keys",
+ "json-values",
+ "media-transport",
+ "player-clients",
+ "puck-config",
+ "puck-controller",
+ "puck-dial",
+ "puck-equipment",
+ "puck-monitor",
  "puck-panel",
  "puck-policy",
- "roxmltree",
+ "puck-profiles",
+ "puck-room",
+ "puck-sim",
+ "puck-storage",
+ "puck-update",
+ "puck-webmin",
+ "serde",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
+name = "puck-profiles"
+version = "0.1.0"
+dependencies = [
+ "assistant-client",
+ "json-values",
+ "media-transport",
+ "player-clients",
+ "puck-config",
+ "puck-policy",
  "serde",
  "serde_json",
  "sha2",
  "subtle",
- "touch-regions",
+ "zeroize",
+]
+
+[[package]]
+name = "puck-room"
+version = "0.1.0"
+dependencies = [
+ "avr-control",
+ "home-observer",
+ "json-values",
+ "puck-config",
+ "puck-dial",
+ "puck-policy",
+]
+
+[[package]]
+name = "puck-sim"
+version = "0.1.0"
+dependencies = [
+ "avr-control",
+ "confirmed-volume",
+ "hid-input",
+ "media-keys",
+ "puck-config",
+ "puck-dial",
+ "puck-panel",
+ "puck-policy",
+ "puck-room",
+ "serde_json",
+]
+
+[[package]]
+name = "puck-storage"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "handset-artwork",
+ "json-values",
+ "media-transport",
+ "puck-config",
+ "puck-dial",
+ "puck-policy",
+ "puck-profiles",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "puck-tools"
+version = "0.1.0"
+dependencies = [
+ "avr-control",
+ "home-observer",
+ "json-values",
+ "puck-config",
+ "puck-dial",
+ "puck-panel",
+ "puck-policy",
+ "puck-room",
+ "puck-sim",
+]
+
+[[package]]
+name = "puck-update"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "puck-webmin"
+version = "0.1.0"
+dependencies = [
+ "json-values",
+ "puck-dial",
+ "puck-policy",
+ "subtle",
  "zeroize",
 ]
 

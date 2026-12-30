@@ -1,33 +1,65 @@
 use super::{
-    Browser, Room,
-    equipment::{Link, Sample},
+    Browser, BrowserId, Room,
+    equipment::{Endpoint, Link, Sample, Snapshot, Subscription},
 };
-use crate::{
-    admin::{Answer, Problem},
-    live::{Recorder, read_denon, reported_power},
-    prelude::*,
-};
+use crate::prelude::*;
 use puck_policy::monitor::{CHANGES, Diagnostics, Event, Phase, Report};
+use puck_room::device::Recorder;
+use puck_webmin::{Answer, Problem};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeosEvent {
+    Reading(player_clients::heos::Progress),
+    Unavailable,
+    Limit,
+}
+
+impl HeosEvent {
+    fn public(self, at: u64) -> Json {
+        let mut event = match self {
+            Self::Reading(p) => {
+                let mut r = json!({ "state": p.state });
+                if p.matched {
+                    r.set("media_revision", p.revision);
+                }
+                if let Some(v) = p.source {
+                    r.set("source_id", v);
+                }
+                if let Some(v) = p.position {
+                    r.set("position_ms", v);
+                }
+                if let Some(v) = p.duration {
+                    r.set("duration_ms", v);
+                }
+                r
+            }
+            Self::Limit => json!({ "state": "LIMIT" }),
+            Self::Unavailable => json!({ "state": "UNAVAILABLE" }),
+        };
+        event.set("at_ms", at);
+        event
+    }
+}
 
 #[derive(Default)]
 pub struct Capture {
     monitor: Option<Link>,
     pub diagnostics: Diagnostics,
     window: Report,
-    owner: String,
+    owner: Option<BrowserId>,
     compare: String,
     encoder: Recorder,
     samples: Vec<String>,
     changes: Vec<Json>,
-    last: Json,
+    last: Option<HeosEvent>,
     last_at: u64,
 }
 impl Capture {
     pub fn active(&self) -> bool {
-        !self.owner.is_empty()
+        self.owner.is_some()
     }
-    pub fn owns(&self, browser: &str) -> bool {
-        self.owner == browser
+    pub fn owns(&self, browser: BrowserId) -> bool {
+        self.owner == Some(browser)
     }
     fn finished(&self) -> bool {
         self.window.phase == Phase::Finished
@@ -41,8 +73,8 @@ impl Capture {
             self.window.until
         }
     }
-    fn start(&mut self, user: &str, host: &str, compare: bool) {
-        self.owner = user.into();
+    fn start(&mut self, user: BrowserId, host: &str, compare: bool) {
+        self.owner = Some(user);
         self.compare = if compare { host.into() } else { String::new() };
         self.window = self.diagnostics.advance(now(), Event::Start { compare });
     }
@@ -54,11 +86,14 @@ impl Capture {
         if !self.active() || self.finished() {
             return;
         }
+        let reading = sample.receiver().map(|r| r.reading.as_ref());
         self.window = self.diagnostics.advance(
             t,
             Event::Receiver {
                 sampled: sample.sampled,
-                power: reported_power(&sample.value),
+                power: reading.map_or(puck_room::Power::Unknown, |r| {
+                    puck_room::on(r.zone.power == denon_client::Power::On)
+                }),
             },
         );
         if self.window.samples as usize > self.samples.len() {
@@ -66,12 +101,12 @@ impl Capture {
                 && !self.compare.is_empty()
                 && let Some(link) = &self.monitor
             {
-                link.worker.configure(obj!("host"=>self.compare));
+                link.worker
+                    .configure(Subscription::Heos(self.compare.as_str().into()));
             }
             self.flush();
-            let reading = read_denon(&sample.value);
             self.samples.push(self.encoder.line(
-                reading.as_ref(),
+                reading,
                 sample.sampled - self.window.origin,
                 t - self.window.origin,
                 true,
@@ -108,7 +143,15 @@ impl Capture {
         }
         let Some(link) = &self.monitor else { return };
         let mut current = Sample::default();
-        if !link.worker.read(&mut current).0 || current.sampled == 0 || current.value == self.last {
+        if !link.worker.read(&mut current).0 || current.sampled == 0 {
+            return;
+        }
+        let event = match current.snapshot {
+            Snapshot::Heos(progress) => HeosEvent::Reading(progress),
+            Snapshot::Failed(_) => HeosEvent::Unavailable,
+            _ => return,
+        };
+        if self.last == Some(event) {
             return;
         }
         let before = self.window.changes;
@@ -127,21 +170,21 @@ impl Capture {
         if before == self.window.changes {
             return;
         }
-        self.last = current.value;
-        if self.window.changes == CHANGES {
-            self.last = obj!("state"=>"LIMIT");
-            link.worker.configure(Json::object());
-        }
+        let event = if self.window.changes == CHANGES {
+            link.worker.configure(Subscription::Offline);
+            HeosEvent::Limit
+        } else {
+            event
+        };
+        self.last = Some(event);
         self.last_at = current.sampled - self.window.origin;
-        let mut event = self.last.clone();
-        event.set("at_ms", self.last_at);
-        self.changes.push(event);
+        self.changes.push(event.public(self.last_at));
     }
     fn stop_comparison(&mut self) {
         if !self.compare.is_empty()
             && let Some(link) = &self.monitor
         {
-            link.worker.configure(Json::object());
+            link.worker.configure(Subscription::Offline);
         }
         self.flush();
     }
@@ -166,17 +209,17 @@ impl Capture {
         self.samples.clear();
         self.changes.clear();
         self.encoder = Recorder::default();
-        self.last = Json::Null;
+        self.last = None;
         self.last_at = 0;
-        self.owner.clear();
+        self.owner = None;
         self.compare.clear();
     }
-    pub fn status(&self, user: &str) -> Json {
+    pub fn status(&self, user: BrowserId) -> Json {
         if !self.active() {
             return Json::object();
         }
         if !self.owns(user) {
-            return obj!("phase"=>"busy");
+            return json!({ "phase": "busy" });
         }
         let phase = match (self.finished(), self.samples.is_empty()) {
             (true, true) => "empty",
@@ -186,11 +229,8 @@ impl Capture {
         };
         let mut view = json!({"phase":phase,"count":self.samples.len(),"seconds":self.window.until.saturating_sub(now()).div_ceil(1000)});
         if !self.compare.is_empty() {
-            let mut last = self.last.clone();
-            if !last.is_null() {
-                last.set("at_ms", self.last_at);
-            }
-            view["heos"] = obj!("last"=>last);
+            let last = self.last.map(|e| e.public(self.last_at));
+            view["heos"] = json!({ "last": last });
         }
         view
     }
@@ -199,24 +239,24 @@ impl Room {
     pub(super) fn recording(&mut self, browser: &Browser, form: &Json) -> Answer {
         let action = form["action"].text();
         let c = &mut self.capture;
-        if c.active() && !c.owns(&browser.id) {
+        if c.active() && !c.owns(browser.id) {
             return Err(Problem::conflict("Another session is recording."));
         }
         match action {
             "start" | "start-heos" => {
                 let denon = self
                     .devices
-                    .get("denon")
+                    .get(Endpoint::Denon)
                     .filter(|d| self.watch && d.linked() && !c.active())
                     .ok_or_else(|| {
                         Problem::conflict("Connect the receiver and discard any old reading first.")
                     })?;
                 if action == "start-heos" && c.monitor.is_none() {
-                    c.monitor = Some(Link::start("heos", self.settings.installed.model.clone())?);
+                    c.monitor = Some(Link::heos()?);
                 }
                 c.start(
-                    &browser.id,
-                    denon.config["host"].text(),
+                    browser.id,
+                    denon.subscription.address(),
                     action == "start-heos",
                 );
                 denon.worker.refresh();
@@ -228,10 +268,14 @@ impl Room {
                 if !c.finished() || c.samples.is_empty() {
                     return Err(Problem::conflict("Finish recording first."));
                 }
-                return Ok(obj!("text"=>c.samples.join("\n")+"\n"));
+                let mut text = c.samples.join("\n");
+                text.push('\n');
+                let mut download = Json::object();
+                download.set("text", text);
+                return Ok(download);
             }
             _ => return Err("Unknown recording action.".into()),
         }
-        Ok(c.status(&browser.id))
+        Ok(c.status(browser.id))
     }
 }

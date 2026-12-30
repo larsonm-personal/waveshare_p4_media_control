@@ -1,6 +1,7 @@
 # Pure Rust suites cover both the board-independent core and the current
 # feature selection. Use the pinned toolchain from rust/rust-toolchain.toml.
 add_test(NAME rust_workspace COMMAND ${cargo} test --locked --no-fail-fast ${packages} WORKING_DIRECTORY "${workspace}")
+add_test(NAME rust_boundaries COMMAND "${Python3_EXECUTABLE}" -B "${PROJECT_SOURCE_DIR}/rust/check.py" --graph-only)
 add_test(NAME sdk_headers COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/migration/drift.py")
 if(PUCK_CORE_ONLY)
     return()

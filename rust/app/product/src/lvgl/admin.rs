@@ -1,19 +1,20 @@
 //! A panel and its LVGL event mailbox stay on the serialized display
 //! owner. No worker receives an LVGL pointer.
+mod password;
 use super::sdk::*;
 use crate::{
-    admin::Style,
-    config::setup::{Action, Layout},
-    device::{
-        maintenance::*,
-        update::{self, Identity, Target},
-    },
+    device::{maintenance::*, update::Esp},
+    platform::controls::{BoardDisplay, DisplayLock},
     prelude::*,
 };
+pub use password::PasswordCard;
+use puck_config::setup::{Action, Layout};
+use puck_update::{Boot, Identity, Target};
+use puck_webmin::Style;
 use std::{
     cell::Cell,
     ffi::CString,
-    ptr,
+    rc::Rc,
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -21,9 +22,30 @@ static REFRESHED: AtomicBool = AtomicBool::new(false);
 pub(super) fn refreshed() {
     REFRESHED.store(true, Ordering::Release);
 }
+/// All access is serialized by the display lock. The callback borrows
+/// the cell only. Its stable address survives moves of the panel owner.
+#[derive(Default)]
+struct Clicks(Rc<Cell<Option<usize>>>);
+
+impl Clicks {
+    fn handle(&self) -> Handle {
+        Rc::as_ptr(&self.0).cast_mut().cast()
+    }
+    fn take(&self) -> Option<usize> {
+        self.0.take()
+    }
+    fn pending(&self) -> bool {
+        self.0.get().is_some()
+    }
+}
+
 pub(super) unsafe fn click(owner: Handle, id: usize) {
-    // SAFETY: PanelView pins this cell until both LVGL roots are deleted.
-    unsafe { &*owner.cast::<Cell<Option<usize>>>() }.set(Some(id));
+    // SAFETY: the panel and password card delete their roots under the
+    // same lock before releasing the mailbox. No Rc operations run here.
+    let Some(inbox) = (unsafe { owner.cast::<Cell<Option<usize>>>().as_ref() }) else {
+        return;
+    };
+    inbox.set(Some(id));
     crate::platform::controls::from_display();
 }
 fn text(value: &str) -> CString {
@@ -35,23 +57,23 @@ pub struct Startup {
     loaded: bool,
 }
 impl Startup {
-    /// # Safety
-    /// The display is live and the caller holds the LVGL lock.
-    pub unsafe fn watch(display: Handle, loaded: bool) -> Result<Self> {
-        let app = update::Esp::default();
+    pub fn watch(display: &BoardDisplay, _guard: &DisplayLock, loaded: bool) -> Result<Self> {
+        let app = Esp::default();
         let current = app.current()?;
         let pending = app.pending();
         println!(
             "OTA boot {} {} {} pending={}",
             current.version,
             current.build,
-            update::Esp::slot(),
+            Esp::slot(),
             u8::from(pending)
         );
         if pending {
             REFRESHED.store(false, Ordering::Release);
+            // SAFETY: registration runs on the locked board display. The
+            // callback accesses only the static completion flag.
             unsafe {
-                media_lv_boot(display);
+                media_lv_boot(display.raw());
             }
         }
         Ok(Self {
@@ -63,55 +85,96 @@ impl Startup {
     pub fn checking(&self) -> bool {
         self.started.is_some()
     }
-    pub fn tick(&mut self, ms: u64) -> Option<Command> {
+    fn tick(&mut self, _guard: &DisplayLock, ms: u64) -> Option<Command> {
         let waiting = ms.saturating_sub(self.started?);
-        match update::check_boot(
+        match puck_update::check_boot(
             waiting,
             REFRESHED.load(Ordering::Acquire),
             self.loaded,
+            // SAFETY: the display lock protects LVGL's input list.
             unsafe { media_lv_input() },
         ) {
-            update::Boot::Checking => None,
-            update::Boot::Confirm if update::Esp::confirm() => {
+            Boot::Checking => None,
+            Boot::Confirm if Esp::confirm() => {
                 self.started = None;
-                println!("OTA confirmed {}", update::Esp::slot());
+                println!("OTA confirmed {}", Esp::slot());
                 None
             }
             _ => Some(Command::Restart),
         }
     }
 }
+/// Child handles expire together whenever the maintenance page changes.
 #[derive(Default)]
 struct Dynamic {
     percent: Handle,
     time: Handle,
     prompt: Handle,
+    displayed: LoginProgress,
+    last_percent: u32,
+}
+impl Dynamic {
+    fn bind(&mut self, field: Field, label: Handle) {
+        match field {
+            Field::Text => {}
+            Field::Percent => self.percent = label,
+            Field::Countdown => self.time = label,
+            Field::Prompt => self.prompt = label,
+        }
+    }
+
+    fn needs_repaint(&self, login: LoginProgress) -> bool {
+        !self.prompt.is_null() && self.displayed.warning() != login.warning()
+    }
+
+    fn refresh(&mut self, login: LoginProgress, percent: u32) {
+        // SAFETY: these labels belong to the currently mounted page.
+        // The setters copy the string before the temporary is dropped.
+        unsafe {
+            if !self.percent.is_null() && self.last_percent != percent {
+                lv_label_set_text(self.percent, text(&format!("{percent}%")).as_ptr());
+                self.last_percent = percent;
+            }
+            if !self.time.is_null() && self.displayed.remaining != login.remaining {
+                lv_label_set_text(self.time, text(&login.time()).as_ptr());
+            }
+            if !self.prompt.is_null()
+                && (self.displayed.retry != login.retry || self.displayed.status != login.status)
+            {
+                lv_label_set_text(self.prompt, text(&login.prompt()).as_ptr());
+            }
+        }
+        self.displayed = login;
+    }
 }
 pub struct PanelView {
     panel: Handle,
     stop: Handle,
     stop_text: Handle,
-    click: Box<Cell<Option<usize>>>,
+    click: Clicks,
     keys: Vec<Action>,
     dynamic: Dynamic,
     pub startup: Startup,
-    pub controls: Panel,
+    controls: Panel,
     pub style: Style,
-    pub pages: Layout,
-    pub enabled: Available,
-    percent: u32,
-    time: u32,
-    last_retry: u32,
-    status: u32,
+    pages: Layout,
+    enabled: Available,
 }
 impl PanelView {
-    pub fn new(startup: Startup, style: Style, pages: Layout, enabled: Available) -> Self {
-        let click = Box::new(Cell::new(None));
-        let owner = ptr::from_ref(click.as_ref()).cast_mut().cast();
+    pub fn new(
+        display: &BoardDisplay,
+        guard: &DisplayLock,
+        startup: Startup,
+        style: Style,
+        pages: Layout,
+        enabled: Available,
+    ) -> Self {
+        let click = Clicks::default();
+        let owner = click.handle();
         // SAFETY: mount under the display lock, with the active screen as
         // the common parent of the local controls and the setup overlay.
         let (panel, stop, stop_text) = unsafe {
-            let parent = lv_screen_active();
+            let parent = display.root(guard);
             let panel = media_lv_panel(parent, style.background);
             let stop = media_lv_button(
                 parent,
@@ -142,10 +205,6 @@ impl PanelView {
             pages,
             enabled,
             controls: Panel::default(),
-            percent: 0,
-            time: 0,
-            last_retry: 0,
-            status: 0,
         }
     }
     pub fn active(&self, session: &Session) -> bool {
@@ -161,13 +220,12 @@ impl PanelView {
     }
     fn draw(&mut self, s: &State) {
         self.controls.dirty = false;
-        self.dynamic = Dynamic::default();
+        self.dynamic = Dynamic {
+            displayed: s.login.progress,
+            ..Dynamic::default()
+        };
         self.keys.clear();
-        self.click.set(None);
-        self.percent = 0;
-        self.time = s.login.remaining;
-        self.last_retry = s.login.retry;
-        self.status = s.login.status;
+        self.click.take();
         // SAFETY: the children being destroyed are the old dynamic handles,
         // never used after clearing the table. Labels copy the input text.
         unsafe {
@@ -192,6 +250,8 @@ impl PanelView {
         );
         for label in page.lines {
             let value = text(&label.value);
+            // SAFETY: the parent is mounted and the lock covers this call.
+            // LVGL copies the temporary C string into the new label.
             let raw = unsafe {
                 media_lv_label(
                     self.panel,
@@ -204,14 +264,9 @@ impl PanelView {
                     label.height,
                 )
             };
-            match label.field {
-                Field::Text => {}
-                Field::Percent => self.dynamic.percent = raw,
-                Field::Countdown => self.dynamic.time = raw,
-                Field::Prompt => self.dynamic.prompt = raw,
-            }
+            self.dynamic.bind(label.field, raw);
         }
-        let owner = ptr::from_ref(self.click.as_ref()).cast_mut().cast();
+        let owner = self.click.handle();
         let t = self.style.dial;
         for button in page.buttons {
             let r = button.rect;
@@ -251,39 +306,19 @@ impl PanelView {
             if self.controls.details {
                 println!("OTA LAN certificate {}", s.login.fingerprint);
             } else {
-                println!("OTA LAN retry {}", s.login.retry);
-            }
-        }
-    }
-    fn refresh(&mut self, s: &State, percent: u32) {
-        let login = &s.login;
-        // SAFETY: dynamic labels live exactly until the next draw or drop.
-        unsafe {
-            if percent != self.percent && !self.dynamic.percent.is_null() {
-                lv_label_set_text(self.dynamic.percent, text(&format!("{percent}%")).as_ptr());
-                self.percent = percent;
-            }
-            if !self.dynamic.time.is_null() && self.time != login.remaining {
-                lv_label_set_text(self.dynamic.time, text(&login.time()).as_ptr());
-                self.time = login.remaining;
-            }
-            if !self.dynamic.prompt.is_null()
-                && (self.last_retry != login.retry || self.status != login.status)
-            {
-                lv_label_set_text(self.dynamic.prompt, text(&login.prompt()).as_ptr());
-                self.last_retry = login.retry;
-                self.status = login.status;
+                println!("OTA LAN retry {}", s.login.progress.retry);
             }
         }
     }
     pub fn tick(
         &mut self,
+        guard: &DisplayLock,
         session: &Session,
         connected: bool,
         changed: impl FnOnce(&State),
     ) -> Option<Command> {
         let ms = now();
-        if let Some(cmd) = self.startup.tick(ms) {
+        if let Some(cmd) = self.startup.tick(guard, ms) {
             return Some(cmd);
         }
         if session.screen() == Screen::Boot && !self.startup.checking() {
@@ -301,119 +336,28 @@ impl PanelView {
         let before = self.controls.shown;
         let s = session.state();
         let event = self.controls.tick(&s, ms, connected);
-        if self.controls.dirty || !self.dynamic.time.is_null() || !self.dynamic.percent.is_null() {
-            let snapshot = s.clone();
-            drop(s);
+        let login = s.login.progress;
+        let repaint = self.controls.dirty || self.dynamic.needs_repaint(login);
+        let snapshot = repaint.then(|| s.clone());
+        drop(s);
+        if let Some(snapshot) = snapshot {
             if before != self.controls.shown {
                 changed(&snapshot);
             }
-            if self.controls.dirty {
-                self.draw(&snapshot);
-            }
-            self.refresh(&snapshot, session.percent());
+            self.draw(&snapshot);
         }
+        self.dynamic.refresh(login, session.percent());
         event
     }
 }
 impl Drop for PanelView {
     fn drop(&mut self) {
+        let _guard = DisplayLock::take();
+        // SAFETY: delete both roots and their callbacks under the lock
+        // before the mailbox and all child handles go out of scope.
         unsafe {
             lv_obj_delete(self.stop);
             lv_obj_delete(self.panel);
-        }
-    }
-}
-
-/// The password is an independent LVGL object above the shared picture.
-/// No browser gesture can click it or include it in a viewer snapshot.
-pub struct PasswordCard {
-    tap: Handle,
-    click: Box<Cell<Option<usize>>>,
-    deadline: u64,
-    slot: Option<puck_policy::model::At>,
-}
-impl PasswordCard {
-    /// # Safety
-    /// Display is live and the caller holds the LVGL lock.
-    pub unsafe fn attach(display: Handle) -> Self {
-        let click = Box::new(Cell::new(None));
-        let owner = ptr::from_ref(click.as_ref()).cast_mut().cast();
-        let tap = unsafe {
-            media_lv_button(
-                lv_display_get_layer_top(display),
-                owner,
-                0,
-                0,
-                0,
-                1,
-                1,
-                26,
-                0x10232c,
-                0x10232c,
-            )
-        };
-        unsafe {
-            media_lv_visible(tap, false);
-        }
-        Self {
-            tap,
-            click,
-            deadline: 0,
-            slot: None,
-        }
-    }
-    pub fn deadline(&self) -> u64 {
-        self.deadline
-    }
-    pub fn due(&self, now: u64) -> bool {
-        self.click.get().is_some() || self.deadline != 0 && now >= self.deadline
-    }
-    pub fn update(
-        &mut self,
-        slot: Option<puck_policy::model::At>,
-        store: &crate::private::devices::Devices,
-        now: u64,
-    ) {
-        use crate::{platform::store::Nvs, private::Secret};
-        if slot == self.slot && !self.due(now) {
-            return;
-        }
-        self.slot = slot;
-        let pressed = self.click.take().is_some();
-        let Some(puck_policy::model::At(x, y, width)) = slot.filter(|p| p.2 > 0) else {
-            self.deadline = 0;
-            unsafe {
-                media_lv_clear(self.tap, true);
-            }
-            return;
-        };
-        unsafe {
-            media_lv_clear(self.tap, false);
-        }
-        if pressed
-            && self.deadline == 0
-            && let Ok(code) = store.password(&Nvs)
-            && !code.is_empty()
-        {
-            let text = Secret::new(format!("Webmin password\n\n{}\n\nTap to hide\0", *code));
-            self.deadline = now + 30000;
-            // lv_label_set_text copies its string before returning.
-            unsafe {
-                media_lv_slot(self.tap, 0, 0, 428, 200, true);
-                media_lv_label(self.tap, text.as_ptr().cast(), 0, 0, 20, 0x83f4d7, 420, 0);
-            }
-        } else {
-            self.deadline = 0;
-            unsafe {
-                media_lv_slot(self.tap, x, y, width, 44, false);
-            }
-        }
-    }
-}
-impl Drop for PasswordCard {
-    fn drop(&mut self) {
-        unsafe {
-            lv_obj_delete(self.tap);
         }
     }
 }

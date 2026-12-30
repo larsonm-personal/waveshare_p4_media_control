@@ -1,49 +1,30 @@
 use super::*;
 use crate::platform::discovery;
-use media_clients::denon::Receiver;
+use denon_client::Receiver;
 use std::{
     net::{Ipv4Addr, UdpSocket},
     time::Duration,
 };
 
-#[derive(Default)]
-struct Results {
-    devices: Vec<Json>,
-    failed: Vec<&'static str>,
-}
-impl Results {
-    fn add(&mut self, kind: &str, host: &str, label: &str) {
-        if self
-            .devices
-            .iter()
-            .any(|r| r["device"] == kind && r["host"] == host)
-        {
-            return;
-        }
-        let mut row = json!({"device":kind,"host":host,"name":label});
-        if kind == "denon" {
-            row.set("model", label);
-        }
-        self.devices.push(row);
-    }
-    fn mdns(&mut self, shield: bool) {
+pub(super) struct Search;
+impl Search {
+    fn mdns(results: &mut Discoveries, shield: bool) {
         let (service, kind) = if shield {
-            (c"_androidtvremote2", "shield")
+            (c"_androidtvremote2", Endpoint::Shield)
         } else {
-            (c"_home-assistant", "home_assistant")
+            (c"_home-assistant", Endpoint::Assistant)
         };
         let Some(rows) = discovery::query(service) else {
-            self.failed.push(kind);
+            results.failed.push(kind);
             return;
         };
-        let mut servers = BTreeMap::new();
         for row in rows {
             if !super::super::local(&row.host) {
                 continue;
             }
             if shield {
                 if row.port == 6466 {
-                    self.add(
+                    results.add(
                         kind,
                         &row.host,
                         if row.instance.is_empty() {
@@ -68,14 +49,10 @@ impl Results {
             let tls = row.url.starts_with("https://") || row.url.is_empty() && row.port == 443;
             let scheme = if tls { "https" } else { "http" };
             let origin = format!("{scheme}://{}:{}", row.host, row.port);
-            servers.entry(origin).or_insert(label);
-        }
-        for (origin, name) in servers {
-            self.devices
-                .push(json!({"device":kind,"origin":origin,"name":name}));
+            results.servers.entry(origin).or_insert(label);
         }
     }
-    fn ssdp(&mut self, tv: bool, denon: bool, check: &Check) {
+    fn ssdp(results: &mut Discoveries, tv: bool, denon: bool, check: &Check) {
         let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok();
         let ask = |target: &str| {
             let query = format!(
@@ -88,10 +65,10 @@ impl Results {
             })
         };
         if tv && !ask("urn:lge-com:service:webos-second-screen:1") {
-            self.failed.push("tv");
+            results.failed.push(Endpoint::Tv);
         }
         if denon && !ask("urn:schemas-denon-com:device:AiosDevice:1") {
-            self.failed.push("denon");
+            results.failed.push(Endpoint::Denon);
         }
         ask("urn:schemas-upnp-org:device:MediaRenderer:1");
         let Some(socket) = socket else { return };
@@ -121,7 +98,7 @@ impl Results {
                     .iter()
                     .any(|s| text.contains(s))
             {
-                self.add("tv", &host, "LG webOS");
+                results.add(Endpoint::Tv, &host, "LG webOS");
             }
             if denon && text.contains("denon") && candidates.len() < 8 {
                 candidates.insert(host);
@@ -138,33 +115,36 @@ impl Results {
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, b' ' | b'-'))
             {
-                self.add("denon", &host, &model);
+                results.add(Endpoint::Denon, &host, &model);
             }
         }
     }
 }
-pub(super) struct Search;
 impl Driver for Search {
-    fn reset(&mut self, _: &Json) {}
+    fn reset(&mut self, _: &Subscription) {}
     fn period(&self) -> u32 {
         0
     }
     fn run(&mut self, job: &Job, _: &mut Sample, check: &Check) -> Response {
-        if job.op != Op::Discover {
+        let Op::Discover(kind) = job.op else {
             return Response::default();
+        };
+        let want = |id| kind.is_none_or(|k| k == id);
+        let mut results = Discoveries::default();
+        if want(Endpoint::Tv) || want(Endpoint::Denon) {
+            Self::ssdp(
+                &mut results,
+                want(Endpoint::Tv),
+                want(Endpoint::Denon),
+                check,
+            );
         }
-        let kind = job.data["device"].text();
-        let want = |name: &str| kind == "all" || name == kind;
-        let mut results = Results::default();
-        if want("tv") || want("denon") {
-            results.ssdp(want("tv"), want("denon"), check);
+        if want(Endpoint::Shield) && !check.cancelled() {
+            Self::mdns(&mut results, true);
         }
-        if want("shield") && !check.cancelled() {
-            results.mdns(true);
+        if want(Endpoint::Assistant) && !check.cancelled() {
+            Self::mdns(&mut results, false);
         }
-        if want("home_assistant") && !check.cancelled() {
-            results.mdns(false);
-        }
-        Response::data(obj!("devices"=>results.devices,"failed"=>results.failed))
+        Response::reply(Reply::Found(Box::new(results)))
     }
 }

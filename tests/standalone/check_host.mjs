@@ -68,7 +68,16 @@ try {
     assert.equal(subnet(station).allowed("192.0.3.1"), false);
     for (const name of [
         "app/product/build.rs",
-        "app/product/src/live/dial.rs",
+        "app/profiles/src/subscription.rs",
+        "app/equipment/src/drivers/assistant.rs",
+        "app/storage/build.rs",
+        "app/storage/src/wheel/activation.rs",
+        "app/update/src/stream.rs",
+        "app/config/build.rs",
+        "app/config/build_support/setup.rs",
+        "app/controller/src/live/dial.rs",
+        "app/room/src/run.rs",
+        "app/sim/Cargo.toml",
         "app/policy/src/routing.rs",
         "libs/item/src/lib.rs",
         "Cargo.toml",
@@ -79,13 +88,18 @@ try {
         "bridge/cargo.cmake",
         "build_info.cmake",
     ])
-        assert.ok(source(name), name);
+        assert.ok(source(name, "rust"), name);
     for (const name of [
         "target/release/build/header.h",
         "libs/item/target/generated.rs",
         "app/product/tests/bad.rs",
+        "tools/src/bin/puck_config.rs",
+        "desktop/src/lib.rs",
+        "app/sim/src/dial.rs",
+        "app\\sim\\src\\dial.rs",
+        "build-live/generated.rs",
     ])
-        assert.ok(!source(name), name);
+        assert.ok(!source(name, "rust"), name);
     assert.ok(!source("build-live/room.rs"));
     const testImage = join(path, "test.bin");
     let boots = 0;

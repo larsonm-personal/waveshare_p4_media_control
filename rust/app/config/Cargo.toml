@@ -1,0 +1,29 @@
+[package]
+name = "puck-config"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Compile and edit the public room, page and scene documents"
+
+[features]
+scene-drafts = []
+
+[dependencies]
+puck-dial = { path = "../dial" }
+puck-policy = { path = "../policy" }
+avr-control = { path = "../../libs/avr-control", features = ["alloc"] }
+home-observer = { path = "../../libs/home-observer" }
+bounded-json = { path = "../../libs/bounded-json" }
+json-values = { path = "../../libs/json-values" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+zeroize = "1.8"
+
+[build-dependencies]
+puck-policy = { path = "../policy" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+handset-artwork = { path = "../../libs/handset-artwork", features = ["map"] }
+touch-regions = { path = "../../libs/touch-regions" }

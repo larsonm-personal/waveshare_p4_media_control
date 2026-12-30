@@ -13,6 +13,8 @@ impl<'a, D: Dial> Trace<'a, D> {
         // verified as external RAM. Only Screen owns access to its contents.
         let ptr = unsafe { media_test_frame(BYTES / 4, &mut total) };
         assert!(!ptr.is_null(), "Dial needs a PSRAM framebuffer");
+        // SAFETY: media_test_frame returned the requested word count. The screen
+        // receives the only mutable slice until reset.
         let frame = unsafe { std::slice::from_raw_parts_mut(ptr, BYTES / 4) };
         println!("FRAME psram={total} bytes={BYTES}");
         Self::new(dial, Screen::with_frame(runtime, frame), ptr as usize)

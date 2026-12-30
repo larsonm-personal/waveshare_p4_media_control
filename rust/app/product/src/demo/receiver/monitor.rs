@@ -1,7 +1,7 @@
 use super::*;
 use crate::receiver::loopback::monitor::{HELD, Scene, serve};
-use crate::receiver::{Match, Monitor};
-use media_clients::denon::{Power, Reading, Zone};
+use denon_client::{Power, Reading, Zone};
+use puck_monitor::{Match, Monitor};
 use std::sync::atomic::Ordering;
 fn read(client: &mut Receiver, details: Option<Zone>) -> Option<Reading> {
     match details {
@@ -61,7 +61,7 @@ pub struct ReadOnly {
 impl ReadOnly {
     pub fn new() -> Result<Self> {
         println!("Read-only Denon loopback. No radio or live equipment.");
-        let mut dial = Monitor::new(now());
+        let mut dial = Monitor::new(now(), puck_config::files::factory_face());
         dial.power.allow_sleep = false;
         Ok(Self {
             dial,

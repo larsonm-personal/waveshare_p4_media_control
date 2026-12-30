@@ -2,14 +2,16 @@
 //! the display lock. Desktop checks use the same draw descriptors.
 mod paint;
 mod sdk;
-use crate::{Area, Edge, Point, Presenter};
+use crate::{Area, Edge, PanelFrame, Point, Presenter};
 pub use paint::{Canvas, Metrics};
-use puck_policy::gestures::ContactQueue;
+use puck_dial::gestures::ContactQueue;
 mod control;
-pub use control::{Dial, Display};
+pub use control::Display;
 pub mod raw {
     pub use super::paint::retained_label;
-    pub use super::sdk::{Handle, lv_obj_delete, lv_screen_active, media_lv_clip};
+    pub use super::sdk::{
+        Handle, lv_display_get_screen_active, lv_obj_delete, media_lv_background, media_lv_clip,
+    };
 }
 use sdk::*;
 use std::{
@@ -31,20 +33,20 @@ unsafe fn flush(_: Handle, _: *const u8, _: i32, _: i32, _: i32, _: i32, _: u32)
 pub trait Artwork {
     /// # Safety
     /// The caller must supply a valid LVGL layer for the current draw.
-    unsafe fn draw(&self, layer: raw::Handle, revision: u32, x: i32, y: i32, width: i32);
+    unsafe fn draw(&self, layer: raw::Handle, x: i32, y: i32, width: i32);
 }
 #[derive(Default)]
 struct Resources {
-    artwork: Option<Rc<dyn Artwork>>,
+    artwork: Option<(u32, Rc<dyn Artwork>)>,
     labels: crate::Fitter,
     #[cfg(not(target_os = "espidf"))]
     image: Option<fn(&mut Canvas<'_>, Point, i32)>,
 }
-pub type Shared = Rc<RefCell<Presenter>>;
 pub type Paint = Box<dyn FnMut(&mut Canvas<'_>)>;
 struct Owner {
     obj: Cell<Handle>,
-    presenter: Shared,
+    frame: RefCell<Option<PanelFrame>>,
+    cull: Cell<bool>,
     resources: RefCell<Resources>,
     extra: RefCell<Option<Paint>>,
     cue: Cell<Option<(Point, u32)>>,
@@ -58,7 +60,9 @@ impl Owner {
         let mut resources = self.resources.borrow_mut();
         // SAFETY: the canvas cannot outlive this callback or its layer.
         let mut canvas = unsafe { Canvas::new(layer, origin.x, origin.y, &mut resources) };
-        canvas.panel(&mut self.presenter.borrow_mut());
+        if let Some(frame) = self.frame.borrow().as_ref() {
+            canvas.panel(frame, self.cull.get());
+        }
         if let Some(extra) = self.extra.borrow_mut().as_mut() {
             extra(&mut canvas);
         }
@@ -82,22 +86,18 @@ impl Owner {
     }
 }
 
-pub struct Widget(Box<Owner>);
+pub struct Widget(Rc<Owner>);
 impl Widget {
     /// # Safety
     /// Parent is a live LVGL object. The caller holds the graphics lock
     /// while creating, updating or dropping the widget. No other callback
-    /// may replace the presenter's fitted lines or the artwork while
+    /// may replace the widget's fitted lines or the artwork while
     /// LVGL has outstanding draw tasks for this refresh.
-    pub unsafe fn create(
-        parent: Handle,
-        area: Area,
-        view: Shared,
-        notify: Option<Box<dyn Fn(Edge)>>,
-    ) -> Self {
-        let owner = Box::new(Owner {
+    pub unsafe fn create(parent: Handle, area: Area, notify: Option<Box<dyn Fn(Edge)>>) -> Self {
+        let owner = Rc::new(Owner {
             obj: Cell::new(ptr::null_mut()),
-            presenter: view,
+            frame: RefCell::default(),
+            cull: Cell::new(true),
             resources: RefCell::default(),
             extra: RefCell::default(),
             cue: Cell::new(None),
@@ -105,8 +105,8 @@ impl Widget {
             input: RefCell::default(),
             notify,
         });
-        let addr = ptr::from_ref(owner.as_ref()).cast_mut().cast();
-        // SAFETY: see create's contract. All callback pointers live in the box.
+        let addr = Rc::as_ptr(&owner).cast_mut().cast();
+        // SAFETY: see create's contract. Moving the widget keeps its callback address stable.
         let obj = unsafe {
             media_lv_widget(
                 parent,
@@ -121,17 +121,14 @@ impl Widget {
         owner.obj.set(obj);
         Self(owner)
     }
-    /// # Safety
-    /// The active display and its lock must outlive the widget. The same
-    /// refresh lifetime rules as [Self::create] apply.
-    pub unsafe fn active(presenter: Shared, notify: Option<Box<dyn Fn(Edge)>>) -> Self {
-        unsafe { Self::create(lv_screen_active(), Area::FULL, presenter, notify) }
+    /// Pin this exact set of lines for the next refresh. The drawing
+    /// callback never reaches back into the mutable presenter.
+    pub fn set_frame(&mut self, presenter: &Presenter) {
+        *self.0.frame.borrow_mut() = presenter.panel();
     }
-    pub fn background(color: u32) {
-        // SAFETY: the display owner has already selected its screen.
-        unsafe {
-            media_lv_background(lv_screen_active(), color);
-        }
+    #[cfg(not(target_os = "espidf"))]
+    pub fn set_culling(&self, cull: bool) {
+        self.0.cull.set(cull);
     }
     #[cfg(not(target_os = "espidf"))]
     pub fn custom_image(&mut self, paint: fn(&mut Canvas<'_>, Point, i32)) {
@@ -140,7 +137,7 @@ impl Widget {
     pub fn extra(&mut self, paint: Paint) {
         *self.0.extra.borrow_mut() = Some(paint);
     }
-    pub fn art(&mut self, art: Option<Rc<dyn Artwork>>) {
+    pub fn art(&mut self, art: Option<(u32, Rc<dyn Artwork>)>) {
         self.0.resources.borrow_mut().artwork = art;
     }
     pub fn invalidate(&self, a: Area) {
@@ -168,7 +165,13 @@ impl Widget {
         self.0.touch.set(None);
         self.0.input.borrow_mut().push(Edge::Lost, Point::default());
     }
-    pub fn publish(&mut self, damage: &mut Vec<Area>, cue: Option<(Point, u32)>) {
+    pub fn publish(
+        &mut self,
+        presenter: &Presenter,
+        damage: &mut Vec<Area>,
+        cue: Option<(Point, u32)>,
+    ) {
+        self.set_frame(presenter);
         self.0.cue.set(cue);
         let obj = self.0.obj.get();
         // SAFETY: only query a widget that has not received LV_EVENT_DELETE.

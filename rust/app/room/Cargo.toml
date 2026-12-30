@@ -1,0 +1,17 @@
+[package]
+name = "puck-room"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Shared room controller with explicit observations, commands and time"
+
+[features]
+reports = ["dep:json-values"]
+
+[dependencies]
+json-values = { path = "../../libs/json-values", optional = true }
+puck-dial = { path = "../dial" }
+puck-config = { path = "../config" }
+puck-policy = { path = "../policy" }
+avr-control = { path = "../../libs/avr-control", features = ["alloc"] }
+home-observer = { path = "../../libs/home-observer" }

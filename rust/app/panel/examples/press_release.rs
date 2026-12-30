@@ -1,10 +1,10 @@
 //! A minimal offscreen dial. A physical device supplies its own LVGL
 //! display and pointer driver instead of Screen.
+use puck_dial::model::*;
 use puck_panel::{
     Area, PageProbe, Point,
     lvgl::{Display, Runtime, Screen},
 };
-use puck_policy::model::*;
 
 fn pointer(display: &mut Display, screen: &Screen<'_>, offset: i32, down: bool) -> Vec<Key> {
     screen.send(233, 233 + offset, down);
@@ -25,8 +25,7 @@ fn browser(display: &mut Display, y: i32) -> Key {
 fn main() {
     let runtime = Runtime::init();
     let screen = Screen::new(&runtime, 466, 466, 32, 466);
-    // SAFETY: the screen and its session outlive the display.
-    let mut dial = unsafe { Display::new(Area::FULL, None) };
+    let mut dial = Display::new(screen.widget(Area::FULL));
     let mut face = Face {
         source: "Example".into(),
         ..Default::default()
@@ -85,7 +84,7 @@ fn main() {
     let menu = &mut face.pages_mut().menus[MenuSource::Pairing as usize];
     menu.select = false;
     menu.back = Key::CloseMenu;
-    face.choices.cursor = 4;
+    face.choices.cursor = Some(4);
     dial.show(&face);
     assert_eq!(browser(&mut dial, 340), Key::None);
     assert_eq!(face.keyboard(0x28), Key::None);

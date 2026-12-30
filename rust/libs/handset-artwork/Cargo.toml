@@ -1,0 +1,15 @@
+[package]
+name = "handset-artwork"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "Compact local SVG button rows and preserve the corresponding hit areas"
+include = ["Cargo.toml", "README.md", "src/**", "examples/**", "tests/**"]
+
+[features]
+map = ["dep:serde_json"]
+
+[dependencies]
+roxmltree = { version = "0.21", default-features = false }
+serde_json = { version = "1", optional = true, default-features = false, features = ["alloc"] }

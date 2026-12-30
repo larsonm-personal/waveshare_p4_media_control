@@ -6,7 +6,7 @@ Open **Denon-P4-display.html** in Chrome or Edge. The dial reads a synthetic rec
 
 ## One-step loopback
 
-`.\run.ps1 -Firmware -DenonStepDemo` uses a separate [board fixture](../../rust/app/product/src/demo/receiver/step.rs). The [native trace](../../rust/app/product/src/bin/denon_step_trace.rs) and the board drive the [same dial](../../rust/app/product/src/receiver/step.rs). Both consume completed observations through [DenonStep](../../rust/app/product/src/receiver/step.rs). The board worker issues HTTP requests and the native trace supplies the expected readings. The [protocol fixture](../../rust/app/product/src/receiver/fixture.rs) supplies an independent URL and sample main-zone replies for checking the actual wire traffic. See [the five scenarios](../../desktop/firmware/README.md#one-denon-step).
+`.\run.ps1 -Firmware -DenonStepDemo` uses a separate [board fixture](../../rust/app/product/src/demo/receiver/step.rs). The [native trace](../../rust/app/product/src/bin/denon_step_trace.rs) and the board drive the [same dial](../../rust/app/monitor/src/step.rs). Both consume completed observations through [DenonStep](../../rust/app/monitor/src/step.rs). The board worker issues HTTP requests and the native trace supplies the expected readings. The [protocol fixture](../../rust/app/product/src/receiver/fixture.rs) supplies an independent URL and sample main-zone replies for checking the actual wire traffic. See [the five scenarios](../../desktop/firmware/README.md#one-denon-step).
 
 ## Try it
 
@@ -24,10 +24,10 @@ The receiver controls in the sidebar select test replies. The dial only changes 
 
 ## How it works
 
-- [media-clients](../../rust/runtime/src/denon.rs) owns HTTP, model
+- [denon-client](../../rust/clients/denon/src/lib.rs) owns HTTP, model
   verification and XML parsing. Its worker sends read queries to
   127.0.0.1. The loopback server checks paths and request bodies.
-- [Receiver presentation](../../rust/app/product/src/receiver/) is
+- [Receiver presentation](../../rust/app/monitor/src/) is
   shared by the two hosts. The [P4 test](../../rust/app/product/src/samples/)
   uses an off-screen display, a synthetic pointer and UART. The LVGL
   owner handles input and consumes finished reads. One read can be

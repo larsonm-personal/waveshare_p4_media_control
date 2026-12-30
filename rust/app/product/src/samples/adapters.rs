@@ -1,6 +1,6 @@
 use super::*;
-use media_clients::denon::{Power, SendResult, Zone};
-use receiver::step::{Reply, Step};
+use denon_client::{Power, SendResult, Zone};
+use puck_monitor::step::{Reply, Step};
 
 pub fn hid() {
     capture(|runtime, frames, commands| {
@@ -29,7 +29,11 @@ pub fn hid() {
 
 pub fn one_step() {
     capture(|runtime, frames, commands| {
-        let mut trace = Trace::start(runtime, Step::new(-45., true).unwrap(), frames);
+        let mut trace = Trace::start(
+            runtime,
+            Step::rehearsal(-45., puck_config::files::factory_pages()).unwrap(),
+            frames,
+        );
         let mut zone = Zone {
             power: Power::On,
             input: "BD".into(),

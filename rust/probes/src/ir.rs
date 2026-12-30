@@ -54,11 +54,11 @@ pub fn check() {
 
 #[cfg(feature = "ir-home")]
 pub fn home_taps() {
+    use puck_dial::model::{Face, Key};
     use puck_panel::{
         Area, Edge,
         lvgl::{Display, Runtime, Screen},
     };
-    use puck_policy::model::{Face, Key};
     let runtime = Runtime::init();
     let screen = Screen::panel(&runtime, 466);
     let mut face = Face::default();
@@ -67,8 +67,7 @@ pub fn home_taps() {
             face.set_ir(slot, entry.label);
         }
     }
-    // SAFETY: screen and runtime stay alive through the last touch and widget drop.
-    let mut view = unsafe { Display::new(Area::FULL, None) };
+    let mut view = Display::new(screen.widget(Area::FULL));
     view.show(&face);
     screen.refresh();
     assert_ne!(screen.stats().bands, 0);

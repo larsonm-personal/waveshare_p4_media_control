@@ -1,17 +1,16 @@
 //! Navigation, wake and save behavior at the touch surface.
 use super::*;
-use media_clients::denon::Compression;
-use puck_policy::scene::MAX_AGE;
-use puck_product::{
-    config::{
-        settings,
-        wheel::{self, SwitchLink},
-    },
-    display::{Fitter, Fonts},
-    lvgl::Metrics,
-    room::{Phase, Power as P},
-    sim::{Fault, Options},
+use denon_client::Compression;
+use puck_config::{
+    settings,
+    wheel::{self, SwitchLink},
 };
+use puck_panel::Fitter;
+use puck_panel::Fonts;
+use puck_panel::lvgl::Metrics;
+use puck_policy::scene::MAX_AGE;
+use puck_room::{Phase, Power as P};
+use puck_sim::{Fault, Options};
 use std::{cell::Cell, rc::Rc};
 
 pub(super) fn press(
@@ -35,50 +34,61 @@ pub(super) fn press(
 fn page_changes(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
     let mut room = demo(cfg);
     rig.render(&room.snapshot(0));
-    assert!(rig.tap(CX, CY - 178).key == Key::Mute && rig.tap(CX, CY + 177).key == Key::Scenes);
-    assert!(rig.tap(CX - 178, CY).key == Key::Previous && rig.tap(CX + 178, CY).key == Key::Next);
-    assert!(rig.tap(CX - 233, CY - 233).key == Key::None);
+    assert!(rig.key(CX, CY - 178) == Key::Mute && rig.key(CX, CY + 177) == Key::Scenes);
+    assert!(rig.key(CX - 178, CY) == Key::Previous && rig.key(CX + 178, CY) == Key::Next);
+    assert!(rig.key(CX - 233, CY - 233) == Key::None);
     assert!(rig.display.hover(710, 480) && !rig.display.hover(711, 480));
-    assert!(rig.tap(710, 480).tool == Tool::Motion && rig.tap(710, 580).tool == Tool::PlugTest);
-    assert!(rig.tap(830, 580).tool == Tool::None); // Disabled retry.
-    assert!(rig.tap(783, 480).tool == Tool::None); // Between buttons.
+    assert!(
+        rig.tap(710, 480) == Tap::Tool(Tool::Motion)
+            && rig.tap(710, 580) == Tap::Tool(Tool::PlugTest)
+    );
+    assert!(rig.tap(830, 580) == Tap::None); // Disabled retry.
+    assert!(rig.tap(783, 480) == Tap::None); // Between buttons.
     room.open_picker();
     rig.capture(&room.snapshot(0), "switch-picker");
     assert!(
-        rig.tap(710, 425).tool == Tool::PrevSwitch && rig.tap(860, 425).tool == Tool::NextSwitch
+        rig.tap(710, 425) == Tap::Tool(Tool::PrevSwitch)
+            && rig.tap(860, 425) == Tap::Tool(Tool::NextSwitch)
     );
-    assert!(rig.tap(710, 479).tool == Tool::Normal && rig.tap(860, 479).tool == Tool::Slow);
-    assert!(rig.tap(710, 533).tool == Tool::Lost && rig.tap(860, 533).tool == Tool::Stale);
-    assert!(rig.tap(710, 587).tool == Tool::Stuck && rig.tap(860, 587).tool == Tool::ClosePicker);
+    assert!(
+        rig.tap(710, 479) == Tap::Tool(Tool::SwitchFault(Fault::Normal))
+            && rig.tap(860, 479) == Tap::Tool(Tool::SwitchFault(Fault::Slow))
+    );
+    assert!(
+        rig.tap(710, 533) == Tap::Tool(Tool::SwitchFault(Fault::Offline))
+            && rig.tap(860, 533) == Tap::Tool(Tool::SwitchFault(Fault::Stale))
+    );
+    assert!(
+        rig.tap(710, 587) == Tap::Tool(Tool::SwitchFault(Fault::Stuck))
+            && rig.tap(860, 587) == Tap::Tool(Tool::ClosePicker)
+    );
     room.selection = None;
 
     room.power.screen = Screen::Dark;
     room.face.screen = Screen::Dark;
     rig.render(&room.snapshot(1));
     let wake = rig.tap(CX, CY);
-    assert!(wake.key == Key::Wake);
-    room.press(wake.key, 2);
+    assert!(wake.dial_key() == Key::Wake);
+    room.press(wake.dial_key(), 2);
     assert!(
         room.snapshot(2).face.screen == Screen::Awake && room.snapshot(2).face.view == View::Home
     );
     rig.render(&room.snapshot(2));
-    assert!(rig.tap(CX, CY).key == Key::Play);
-    room.press(rig.tap(CX, CY + 177).key, 3);
+    assert!(rig.key(CX, CY) == Key::Play);
+    room.press(rig.key(CX, CY + 177), 3);
     rig.render(&room.snapshot(3));
-    assert!(rig.tap(CX, CY).key == Key::Off);
+    assert!(rig.key(CX, CY) == Key::Off);
     assert!(
-        rig.tap(CX - 103, CY - 103).key == Key::Scene1
-            && rig.tap(CX + 103, CY - 103).key == Key::Scene2
+        rig.key(CX - 103, CY - 103) == Key::Scene1 && rig.key(CX + 103, CY - 103) == Key::Scene2
     );
     assert!(
-        rig.tap(CX - 103, CY + 103).key == Key::Scene3
-            && rig.tap(CX + 103, CY + 103).key == Key::Scene4
+        rig.key(CX - 103, CY + 103) == Key::Scene3 && rig.key(CX + 103, CY + 103) == Key::Scene4
     );
 
     let mut asleep = room.snapshot(3);
     asleep.face.screen = Screen::Asleep;
     rig.render(&asleep);
-    assert!(rig.tap(CX, CY).key == Key::None && rig.tap(830, 480).tool == Tool::Power);
+    assert!(rig.key(CX, CY) == Key::None && rig.tap(830, 480) == Tap::Tool(Tool::Power));
 }
 
 fn mode_controls(rig: &mut Rig<'_>, source: &Json) {
@@ -155,7 +165,7 @@ fn switch_preview(rig: &mut Rig<'_>) {
     .unwrap();
     doc["home_assistant"]["switches"]["sub_a"]["entity_id"] = json!("switch.private_outlet");
     doc["home_assistant"]["subwoofers"] = json!(["switch.observer_only"]);
-    let cfg = Arc::new(puck_product::desktop::settings::parse(&doc).unwrap());
+    let cfg = Arc::new(puck_tools::settings::parse(&doc).unwrap());
     assert!(cfg.switches()[0].id == "lamp" && cfg.switches()[1].id == "sub_a");
     assert_eq!(
         cfg.switch_links,
@@ -255,9 +265,9 @@ fn display_preferences(rig: &mut Rig<'_>, mut example: Json) {
     room.turn(-3, now);
     rig.capture(&room.snapshot(now), "settings-save");
     // A swipe starting on Save must scroll without writing.
-    assert!(rig.display.touch(CX, CY + 90, true).key == Key::None);
-    assert!(rig.display.touch(CX, CY + 30, true).key == Key::ScrollDown);
-    assert!(rig.display.touch(CX, CY + 30, false).key == Key::None);
+    assert!(rig.display.touch(CX, CY + 90, true).dial_key() == Key::None);
+    assert!(rig.display.touch(CX, CY + 30, true).dial_key() == Key::ScrollDown);
+    assert!(rig.display.touch(CX, CY + 30, false).dial_key() == Key::None);
     assert!(writes.get() == 0 && room.snapshot(now).face.display_save == DisplaySave::Ready);
     press(rig, &mut room, &mut now, 0, 90, Key::SaveDisplay);
     assert!(
@@ -268,7 +278,7 @@ fn display_preferences(rig: &mut Rig<'_>, mut example: Json) {
     press(rig, &mut room, &mut now, 0, 90, Key::SaveDisplay);
     assert!(room.snapshot(now).face.display_save == DisplaySave::Saved);
     rig.capture(&room.snapshot(now), "settings-saved");
-    assert!(rig.tap(CX, CY + 90).key == Key::None);
+    assert!(rig.key(CX, CY + 90) == Key::None);
     press(rig, &mut room, &mut now, 0, -90, Key::AudioInfo);
     assert!(writes.get() == 2 && room.snapshot(now).face.display_save == DisplaySave::Ready);
     wheel::merge(
@@ -277,7 +287,7 @@ fn display_preferences(rig: &mut Rig<'_>, mut example: Json) {
     );
     let preview = dial(&example);
     let home = preview.snapshot(0).face;
-    assert!(home.time == "34:07" && home.settings.dark_after == 120000);
+    assert!(home.time() == "34:07" && home.settings.dark_after == 120000);
     assert!(!home.settings.volume_ring && home.settings.show_audio && !home.settings.show_video);
     assert!(home.display_save == DisplaySave::Hidden && home.list.count == 7);
 }
@@ -286,40 +296,42 @@ fn navigation(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
     let mut room = demo(cfg);
     let mut now = 1;
     let start = room.snapshot(now).face;
-    assert!(start.view == View::Home && start.active == Scene::Shield && start.progress == 37);
+    assert!(
+        start.view == View::Home && start.active == Scene::Shield && start.percentage() == Some(37)
+    );
     assert!(start.audio == "TrueHD  /  Atmos" && start.video == "HEVC  2160p  Dolby Vision");
     press(rig, &mut room, &mut now, 0, 0, Key::Play);
     assert!(!room.snapshot(now).face.playing);
     press(rig, &mut room, &mut now, 0, 177, Key::Scenes);
     press(rig, &mut room, &mut now, 0, 177, Key::Settings);
     rig.capture(&room.snapshot(now), "settings");
-    assert!(rig.tap(710, 420).tool == Tool::None && rig.tap(830, 420).tool == Tool::ScrollDown);
+    assert!(rig.tap(710, 420) == Tap::None && rig.tap(830, 420) == Tap::Tool(Tool::ScrollDown));
     press(rig, &mut room, &mut now, 0, -90, Key::ScreenTimeout);
     press(rig, &mut room, &mut now, 0, -30, Key::SleepTimeout);
     press(rig, &mut room, &mut now, 0, 30, Key::TimeDisplay);
     let changed = room.snapshot(now).face;
     assert!(changed.settings.dark_after == 120000 && changed.settings.sleep_after == 28800000);
-    assert!(changed.time == "34:07" && changed.progress == start.progress);
+    assert!(changed.time() == "34:07" && changed.percentage() == start.percentage());
 
     // Drag starts on a switch. Neither that switch nor the row under the release should change.
     rig.render(&room.snapshot(now));
-    assert!(rig.display.touch(CX, CY + 90, true).key == Key::None);
+    assert!(rig.display.touch(CX, CY + 90, true).dial_key() == Key::None);
     let moved = rig.display.touch(CX, CY + 35, true);
-    assert!(moved.key == Key::ScrollDown);
+    assert!(moved.dial_key() == Key::ScrollDown);
     now += 1;
-    room.press(moved.key, now);
+    room.press(moved.dial_key(), now);
     rig.render(&room.snapshot(now));
-    assert!(rig.display.touch(CX, CY + 35, false).key == Key::None);
+    assert!(rig.display.touch(CX, CY + 35, false).dial_key() == Key::None);
     assert!(
         room.snapshot(now).face.list.first == 1 && room.snapshot(now).face.settings.volume_ring
     );
     // One coalesced move must scroll as far as several smaller ones. Holding
     // or releasing at the same point must not add another step or a tap.
-    assert!(rig.display.touch(CX, CY + 90, true).key == Key::None);
+    assert!(rig.display.touch(CX, CY + 90, true).dial_key() == Key::None);
     let fast = rig.display.touch(CX, CY - 80, true);
-    assert!(fast.key == Key::ScrollDown && fast.count == 4);
-    assert!(rig.display.touch(CX, CY - 80, true).key == Key::None);
-    assert!(rig.display.touch(CX, CY - 80, false).key == Key::None);
+    assert!(fast == Tap::Scroll(std::num::NonZeroI32::new(-4).unwrap()));
+    assert!(rig.display.touch(CX, CY - 80, true).dial_key() == Key::None);
+    assert!(rig.display.touch(CX, CY - 80, false).dial_key() == Key::None);
     now += 1;
     room.turn(-20, now);
     assert!(room.snapshot(now).face.list.first == room.snapshot(now).face.list.last());
@@ -329,7 +341,7 @@ fn navigation(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
     let formats = room.snapshot(now).face;
     assert!(formats.settings.show_audio && !formats.settings.show_video);
     rig.capture(&room.snapshot(now), "settings-scrolled");
-    assert!(rig.tap(710, 420).tool == Tool::ScrollUp && rig.tap(830, 420).tool == Tool::None);
+    assert!(rig.tap(710, 420) == Tap::Tool(Tool::ScrollUp) && rig.tap(830, 420) == Tap::None);
     now += 1;
     room.turn(20, now);
     assert!(
@@ -341,13 +353,13 @@ fn navigation(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
     room.face.screen = Screen::Dark;
     rig.render(&room.snapshot(now));
     let wake = rig.display.touch(CX, CY + 90, true);
-    assert!(wake.key == Key::Wake);
+    assert!(wake.dial_key() == Key::Wake);
     now += 1;
-    room.press(wake.key, now);
+    room.press(wake.dial_key(), now);
     rig.render(&room.snapshot(now));
     assert!(
-        rig.display.touch(CX, CY, true).key == Key::None
-            && rig.display.touch(CX, CY, false).key == Key::None
+        rig.display.touch(CX, CY, true).dial_key() == Key::None
+            && rig.display.touch(CX, CY, false).dial_key() == Key::None
     );
     assert!(
         room.snapshot(now).face.settings.volume_ring && room.snapshot(now).face.list.first == 0
@@ -357,7 +369,7 @@ fn navigation(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
     press(rig, &mut room, &mut now, 0, -177, Key::Home);
     let home = room.snapshot(now).face;
     assert!(home.view == View::Home && !home.settings.volume_ring && !home.settings.show_video);
-    assert!(home.time == changed.time && !home.playing && home.volume == start.volume);
+    assert!(home.time() == changed.time() && !home.playing && home.volume == start.volume);
     rig.capture(&room.snapshot(now), "home-options");
     press(rig, &mut room, &mut now, 0, 0, Key::Play);
     assert!(room.snapshot(now).face.playing);
@@ -407,12 +419,9 @@ fn tiles(rig: &mut Rig<'_>) {
             && start.face.preset.is_empty()
     );
     rig.render(&start);
-    assert!(
-        rig.tap(CX - 103, CY + 103).key == Key::Scene3
-            && rig.tap(CX + 103, CY + 103).key == Key::None
-    );
+    assert!(rig.key(CX - 103, CY + 103) == Key::Scene3 && rig.key(CX + 103, CY + 103) == Key::None);
     now += 1;
-    room.press(rig.tap(CX - 103, CY - 103).key, now);
+    room.press(rig.key(CX - 103, CY - 103), now);
     assert!(room.face.view != View::Scenes);
     let night = settle(&mut room, &mut now);
     assert!(
@@ -427,15 +436,15 @@ fn tiles(rig: &mut Rig<'_>) {
             && night.face.notice.is_empty()
     );
     rig.capture(&night, "preset-night");
-    assert!(rig.tap(CX, CY).key == Key::Play && rig.tap(CX, CY + 177).key == Key::Scenes);
+    assert!(rig.key(CX, CY) == Key::Play && rig.key(CX, CY + 177) == Key::Scenes);
     now += 1;
     room.press(Key::Scenes, now);
     let end = room.snapshot(now);
     assert!(end.face.scene_tiles[0].selected && !end.face.scene_tiles[1].selected);
     rig.render(&end);
-    assert!(rig.tap(CX, CY).key == Key::Off);
+    assert!(rig.key(CX, CY) == Key::Off);
     now += 1;
-    room.press(rig.tap(CX + 103, CY - 103).key, now);
+    room.press(rig.key(CX + 103, CY - 103), now);
     assert!(
         room.run.host.status().phase == Phase::Settling
             && room.snapshot(now).face.preset.is_empty()
@@ -448,7 +457,7 @@ fn tiles(rig: &mut Rig<'_>) {
     );
     assert!(room.devices.avr.signal.as_ref().unwrap().compression == Some(Compression::Off));
     assert!(movie.face.source == "Shield" && movie.face.preset == "Cinema");
-    assert!(!movie.face.playing && movie.face.time == night.face.time);
+    assert!(!movie.face.playing && movie.face.time() == night.face.time());
     assert!(movie.face.audio == night.face.audio && movie.face.video == night.face.video);
     assert!(!movie.face.scene_tiles[0].selected && movie.face.scene_tiles[1].selected);
     rig.capture(&movie, "preset-cinema");
@@ -457,14 +466,14 @@ fn tiles(rig: &mut Rig<'_>) {
     room.press(Key::Scenes, now);
     rig.render(&room.snapshot(now));
     now += 1;
-    room.press(rig.tap(CX - 103, CY + 103).key, now);
+    room.press(rig.key(CX - 103, CY + 103), now);
     assert!(room.snapshot(now).face.preset.is_empty());
     let disc = settle(&mut room, &mut now).face;
     assert!(disc.source == "Blu-ray" && disc.preset == "Blu-ray" && disc.scene_tiles[2].selected);
     now += 1;
     room.press(Key::Scene1, now);
     let back = settle(&mut room, &mut now).face;
-    assert!(back.preset == "Late night" && !back.playing && back.time == night.face.time);
+    assert!(back.preset == "Late night" && !back.playing && back.time() == night.face.time());
     room.describe(now + MAX_AGE);
     assert!(room.snapshot(now + MAX_AGE).face.preset.is_empty());
 }
@@ -511,32 +520,31 @@ fn custom(rig: &mut Rig<'_>, mut example: Json) {
 
     rig.capture(&room.snapshot(now), "custom-player");
     assert!(sample["pages"]["home"]["top"]["page"] == "scenes");
-    assert!(rig.tap(CX, CY - 178).key == Key::Scenes && rig.tap(CX, CY + 177).key == Key::Next);
-    assert!(rig.tap(CX - 178, CY).key == Key::Previous && rig.tap(CX + 178, CY).key == Key::Mute);
+    assert!(rig.key(CX, CY - 178) == Key::Scenes && rig.key(CX, CY + 177) == Key::Next);
+    assert!(rig.key(CX - 178, CY) == Key::Previous && rig.key(CX + 178, CY) == Key::Mute);
     now += 1;
-    room.press(rig.tap(CX, CY).key, now);
+    room.press(rig.key(CX, CY), now);
     assert!(!room.snapshot(now).face.playing);
 
     now += 1;
-    room.press(rig.tap(CX, CY - 178).key, now);
+    room.press(rig.key(CX, CY - 178), now);
     rig.capture(&room.snapshot(now), "custom-scenes");
-    assert!(rig.tap(CX, CY).key == Key::Off);
+    assert!(rig.key(CX, CY) == Key::Off);
     let tiles = room.snapshot(now).face.scene_tiles;
     assert!(tiles[0].label == "Roku" && tiles[1].label == "Blu-ray" && tiles[2].label == "Phone");
     assert!(tiles[3].label == "Shield" && !tiles[3].selected);
     assert!(
-        rig.tap(CX + 103, CY - 103).key == Key::Scene2
-            && rig.tap(CX + 103, CY + 103).key == Key::Scene4
+        rig.key(CX + 103, CY - 103) == Key::Scene2 && rig.key(CX + 103, CY + 103) == Key::Scene4
     );
-    assert!(rig.tap(CX - 103, CY + 103).key == Key::Scene3);
+    assert!(rig.key(CX - 103, CY + 103) == Key::Scene3);
     now += 1;
-    room.press(rig.tap(CX - 103, CY - 103).key, now);
+    room.press(rig.key(CX - 103, CY - 103), now);
     let pending = room.snapshot(now);
     assert!(pending.face.audio == "Switching to Roku");
     rig.render(&pending);
-    assert!(rig.tap(CX, CY - 178).key == Key::Scenes && rig.tap(CX, CY + 177).key == Key::None);
+    assert!(rig.key(CX, CY - 178) == Key::Scenes && rig.key(CX, CY + 177) == Key::None);
     now += 1;
-    room.press(rig.tap(CX + 178, CY).key, now);
+    room.press(rig.key(CX + 178, CY), now);
     assert!(!room.snapshot(now).face.muted);
     now += 125;
     room.tick(now);
@@ -544,7 +552,7 @@ fn custom(rig: &mut Rig<'_>, mut example: Json) {
     now += 625;
     room.tick(now);
     rig.render(&room.snapshot(now));
-    assert!(room.snapshot(now).face.source == "Roku" && rig.tap(CX, CY).key == Key::Play);
+    assert!(room.snapshot(now).face.source == "Roku" && rig.key(CX, CY) == Key::Play);
 }
 
 fn confirmed_display(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
@@ -553,7 +561,7 @@ fn confirmed_display(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
     assert!(first.face.controls.playback && first.face.source == "Shield");
     room.press(Key::Play, 10);
     let paused = room.snapshot(100);
-    assert!(paused.status == "Paused" && paused.face.time == first.face.time);
+    assert!(paused.status == "Paused" && paused.face.time() == first.face.time());
     rig.capture(&paused, "paused");
 
     room.press(Key::Scene3, 200);
@@ -562,7 +570,9 @@ fn confirmed_display(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
     assert!(
         pending.face.detail == "Attempt 1 of 3" && pending.face.notice == "Waiting for Denon input"
     );
-    assert!(pending.face.time.is_empty() && pending.face.progress == -1 && !pending.face.playing);
+    assert!(
+        pending.face.time().is_empty() && pending.face.progress.is_none() && !pending.face.playing
+    );
     assert!(pending.rows[2].1 == "Waiting" && !pending.note.contains("Chapter"));
     let pending_taps = probe(&pending.face);
     assert!(pending_taps.at(233, 55) == Key::Mute && pending_taps.at(233, 233) == Key::None);
@@ -575,11 +585,11 @@ fn confirmed_display(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
     let switching_back = room.snapshot(341);
     assert!(!switching_back.face.controls.playback && switching_back.face.controls.volume);
     assert!(
-        switching_back.face.time.is_empty()
+        switching_back.face.time().is_empty()
             && switching_back.face.notice == "Prior request pending"
     );
     rig.capture(&switching_back, "scene-replaced");
-    assert!(rig.tap(CX, CY).key == Key::None && rig.tap(CX, CY - 178).key == Key::Mute);
+    assert!(rig.key(CX, CY) == Key::None && rig.key(CX, CY - 178) == Key::Mute);
     room.press(Key::Play, 350);
     room.tick(950);
     assert!(room.devices.avr.zone.input == "CBL/SAT" && !room.snapshot(950).face.controls.playback);
@@ -587,7 +597,7 @@ fn confirmed_display(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
     let restored = room.snapshot(1075);
     assert!(
         !restored.face.playing
-            && restored.face.time == paused.face.time
+            && restored.face.time() == paused.face.time()
             && restored.note == paused.note
     );
     // The route changed before the turn could be sent.
@@ -596,7 +606,7 @@ fn confirmed_display(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
     room.press(Key::Scene3, 1400);
     room.tick(2150);
     let ready = room.snapshot(2150);
-    assert!(ready.face.controls.playback && ready.face.playing && ready.face.time == "-43:00");
+    assert!(ready.face.controls.playback && ready.face.playing && ready.face.time() == "-43:00");
     assert!(
         ready.face.notice == "Setting Compression" && probe(&ready.face).at(233, 233) == Key::Play
     );
@@ -605,21 +615,21 @@ fn confirmed_display(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
     room.describe(7400);
     let stale = room.snapshot(7400);
     assert!(
-        stale.face.volume == "--" && stale.face.time.is_empty() && stale.face.detail.is_empty()
+        stale.face.volume == "--" && stale.face.time().is_empty() && stale.face.detail.is_empty()
     );
     assert!(stale.face.warning && stale.face.notice == "Reading expired");
     assert!(!stale.face.controls.playback && !stale.face.controls.volume);
     let stale_taps = probe(&stale.face);
     assert!(stale_taps.at(233, 410) == Key::Scenes && stale_taps.at(233, 55) == Key::None);
     rig.capture(&stale, "source-stale");
-    assert!(rig.tap(710, 420).tool == Tool::None && rig.tap(CX, CY - 178).key == Key::None);
+    assert!(rig.tap(710, 420) == Tap::None && rig.key(CX, CY - 178) == Key::None);
 
     room.apply_test(Fault::Offline, 7501);
     let partial = room.snapshot(7501);
     assert!(partial.face.notice == "Plug B unavailable" && partial.face.warning);
     assert!(partial.face.controls.volume && probe(&partial.face).at(233, 233) == Key::Play);
     assert!(partial.status == "Playing" && partial.face.source == "Roku");
-    assert!(partial.face.time == "-42:55");
+    assert!(partial.face.time() == "-42:55");
     rig.capture(&partial, "plug-missing");
 
     let mut seek = first.clone();
@@ -632,7 +642,7 @@ fn confirmed_display(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
         },
         1200,
     );
-    assert!(seek.face.time == "-45:30" && seek.face.progress == 50);
+    assert!(seek.face.time() == "-45:30" && seek.face.percentage() == Some(50));
     rig.capture(&seek, "seek");
     let mut playlist = demo(&starting_at(cfg, cfg.scene_index("phone").unwrap()));
     playlist.tick(125);
@@ -640,7 +650,7 @@ fn confirmed_display(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
     let next = playlist.snapshot(150);
     assert!(
         next.face.detail == "Blue Hour"
-            && next.face.time == "-3:56"
+            && next.face.time() == "-3:56"
             && next.note == "Up next   Old Town"
     );
     rig.capture(&next, "next-track");
@@ -656,7 +666,7 @@ fn confirmed_display(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
         5000,
     );
     live.face.detail = "Live stream".into();
-    assert!(live.face.time.is_empty() && live.face.progress == -1);
+    assert!(live.face.time().is_empty() && live.face.progress.is_none());
     rig.capture(&live, "live-stream");
     live.face.notice = "Plug B unavailable".into();
     live.face.warning = true;

@@ -40,6 +40,10 @@ void* media_web_start(void* ctx, const uint8_t* cert, size_t cert_len, const uin
     config.prvtkey_len = key_len;
     config.port_secure = port;
     config.httpd.stack_size = 49152;
+    // TLS handshakes run before the handler. Share priority with the
+    // room from accept through send so new viewers cannot starve touch.
+    if (!loopback)
+        config.httpd.task_priority = ESP_TASK_MAIN_PRIO;
     config.httpd.max_open_sockets = loopback ? 2 : 6;
     config.httpd.max_resp_headers = 12;
 #ifdef PUCK_OTA_DEMO
@@ -65,10 +69,4 @@ void* media_web_start(void* ctx, const uint8_t* cert, size_t cert_len, const uin
     }
     ESP_ERROR_CHECK(httpd_ssl_stop(server));
     return NULL;
-}
-
-uint32_t media_preview_begin(void) {
-    UBaseType_t normal = uxTaskPriorityGet(NULL);
-    vTaskPrioritySet(NULL, ESP_TASK_MAIN_PRIO);
-    return normal;
 }

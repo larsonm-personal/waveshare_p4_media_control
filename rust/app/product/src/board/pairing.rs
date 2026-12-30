@@ -2,227 +2,217 @@
 //! proposal and the room alone may accept it, once, on the original base.
 mod forms;
 use super::*;
-use crate::admin::sdk::ticket;
-use equipment::{Completion, Job, Op, Response};
-use media_clients::denon::Input;
-use puck_policy::{approval::Origin, dial::pairing::Effect, model::Row};
+use crate::platform::random::ticket;
+use equipment::{Discoveries, Job, Op, Pairing, Reply, Response};
+use puck_policy::{approval::Origin, dial::pairing::Effect};
+
+use puck_dial::model::Row;
+use puck_equipment::setup::Purpose;
+use puck_policy::approval::{Review, Ticket, Window};
+
+#[derive(Default)]
+pub(super) struct State {
+    pub(super) review: Review,
+    pub(super) attempt: Option<Attempt>,
+    pub(super) enrollment: Option<assistant::Setup>,
+    pub(super) candidates: equipment::Candidates,
+    pub(super) shield_prompt: bool,
+    pub(super) open_form: String,
+}
+
+enum Accepted {
+    Dashboard,
+    Public(Json),
+    Found(Box<Discoveries>),
+}
 
 pub(super) struct Attempt {
     ticket: String,
-    pub(super) device: String,
-    pub(super) owner: String,
-    approval: u64,
-    op: Op,
+    pub(super) device: Endpoint,
+    pub(super) source: Requester,
+    grant: Ticket,
+    op: Purpose,
     scope: Origin,
-    pub(super) deadline: u64,
-    on_dial: bool,
     // A completed browser result can be consumed exactly once by its owner.
-    answer: Option<Result<Json>>,
+    answer: Option<Result<Accepted>>,
 }
 impl Attempt {
+    pub(super) fn deadline(&self) -> Option<u64> {
+        self.pending().then_some(self.grant.deadline)
+    }
     pub(super) fn pending(&self) -> bool {
         self.answer.is_none()
     }
 }
 
-fn sources(mut inputs: Json, scenes: &Json) -> Json {
-    let mut rows = Vec::new();
-    let mut other = Vec::new();
-    for scene in scenes.entries() {
-        let input = scene["input"].text();
-        let mut row = obj!("label"=>scene["label"],"input"=>input);
-        if let Some(expected) = Input::named(input)
-            && let Some(items) = inputs.as_object_mut()
-        {
-            for (id, item) in items {
-                if Input::named(id) == Some(expected) {
-                    row["reported"] = item.clone();
-                    item.set("used", true);
-                }
-            }
-        }
-        rows.push(row);
-    }
-    for (id, item) in inputs.fields() {
-        if item.contains("used") {
-            continue;
-        }
-        let mut row = item.clone();
-        row.set("source", id);
-        other.push(row);
-    }
-    json!({"scenes":rows,"other":other,"checked":reports::seconds()})
-}
-
 impl Room {
     pub(super) fn cancel_attempt(&mut self) {
-        if let Some(a) = self.attempt.take()
+        if let Some(a) = self.pairings.attempt.take()
             && a.pending()
         {
-            self.review.cancel(a.approval);
+            self.pairings.review.cancel(a.grant.id);
         }
     }
     pub(super) fn expire_attempt(&mut self) {
-        let Some(a) = self.attempt.take_if(|a| a.pending()) else {
+        let Some(a) = self.pairings.attempt.take_if(|a| a.pending()) else {
             return;
         };
-        self.review.cancel(a.approval);
-        if a.device == "home_assistant" {
-            self.enrollment = None;
+        self.pairings.review.cancel(a.grant.id);
+        if a.device == Endpoint::Assistant {
+            self.pairings.enrollment = None;
         }
-        self.bind(&a.device);
-        self.complete_setup(a, Err("Pairing timed out.".into()), 0);
+        self.bind(a.device);
+        self.complete_setup(a, Err("Pairing timed out.".into()));
     }
     pub(super) fn end_setup(&mut self) {
-        if self.setup_owner.is_empty() {
+        let Some(window) = self.pairings.review.window() else {
             return;
-        }
-        if self.candidate_window == self.window.id {
-            self.candidates.clear();
-            self.candidate_window = 0;
-        }
+        };
+        self.pairings.candidates.close_window(window);
         if let Some(a) = self
+            .pairings
             .attempt
             .as_ref()
-            .filter(|a| a.owner == self.setup_owner)
+            .filter(|a| a.source.owns(window.owner))
         {
-            if a.on_dial {
+            if a.source.on_dial() {
                 self.pending.pairing =
                     Some(PairReport::Failed("Setup closed. Search again.".into()));
             }
             if a.pending() {
-                let name = a.device.clone();
-                self.bind(&name);
+                self.bind(a.device);
             }
             self.cancel_attempt();
         }
-        self.review.close(self.window.id);
-        self.window = Default::default();
-        if self.shield_prompt {
-            self.bind("shield");
+        self.pairings.review.close(window);
+        if self.pairings.shield_prompt {
+            self.bind(Endpoint::Shield);
         }
-        self.enrollment = None;
-        self.setup_owner.clear();
+        self.pairings.enrollment = None;
         self.cursor.authorized();
     }
-    pub(super) fn begin(&mut self, browser: &Browser, name: &str, mut job: Job) -> Answer {
+    pub(super) fn begin(&mut self, source: Requester, device: Endpoint, mut job: Job) -> Answer {
         if !self.watch {
             return Err("Resume room updates first.".into());
         }
-        if self.attempt.as_ref().is_some_and(|a| a.pending()) {
+        if self.pairings.attempt.as_ref().is_some_and(|a| a.pending()) {
             return Err(Problem::conflict(
                 "Finish the current setup or cancel it first.",
             ));
         }
         let busy = || Problem::conflict("Device busy or unavailable.");
-        let link = self.devices.get(name).ok_or_else(busy)?;
-        let scope = if matches!(job.op, Op::Inputs | Op::Picture) {
-            Origin::Read
-        } else if browser.id.is_empty() {
-            Origin::Local
-        } else if self.window.id != 0 && browser.setup && browser.id == self.setup_owner {
-            Origin::Browser(self.window.id)
-        } else {
-            return Err(Problem::new(
-                "Confirm the Webmin password to change equipment.",
-                403,
-            ));
-        };
+        let link = self.devices.get(device).ok_or_else(busy)?;
+        let op = Purpose::for_job(&job).ok_or("Unexpected setup operation.")?;
+        let scope = source
+            .origin(op, &self.pairings.review)
+            .ok_or_else(|| Problem::new("Confirm the Webmin password to change equipment.", 403))?;
         let grant = self
+            .pairings
             .review
             .begin(now(), scope, self.settings.generation)
             .ok_or_else(|| Problem::conflict("Approval expired."))?;
         job.approval = grant.id;
         job.expires = grant.deadline;
-        let op = job.op;
         if link.worker.submit(job).is_err() {
-            self.review.cancel(grant.id);
+            self.pairings.review.cancel(grant.id);
             return Err(busy());
         }
-        if op == Op::StartShield {
-            self.shield_prompt = true;
+        if op == Purpose::StartShield {
+            self.pairings.shield_prompt = true;
         }
         let key = ticket::<12>();
-        self.attempt = Some(Attempt {
+        self.pairings.attempt = Some(Attempt {
             ticket: key.clone(),
-            device: name.into(),
+            device,
             op,
-            owner: browser.id.clone(),
+            source,
             scope,
-            on_dial: browser.on_dial,
-            approval: grant.id,
-            deadline: grant.deadline,
+            grant,
             answer: None,
         });
-        Ok(obj!("operation"=>key))
+        Ok(json!({ "operation": key }))
     }
     pub(super) fn poll(&mut self, browser: &Browser, form: &Json) -> Answer {
         let a = self
+            .pairings
             .attempt
             .as_mut()
-            .filter(|a| !a.on_dial && browser.id == a.owner && form["ticket"] == a.ticket.as_str())
+            .filter(|a| {
+                a.source == Requester::Web(browser.id) && form["ticket"] == a.ticket.as_str()
+            })
             .ok_or_else(|| Problem::conflict("Operation ended."))?;
         let Some(reply) = a.answer.take() else {
-            return Ok(obj!("operation"=>a.ticket));
+            return Ok(json!({ "operation": a.ticket }));
         };
-        self.attempt = None;
-        let value = reply?;
-        if value.is_null() {
-            Ok(self.dashboard(browser))
-        } else {
-            Ok(value)
-        }
+        self.pairings.attempt = None;
+        Ok(match reply? {
+            Accepted::Dashboard => self.dashboard(browser),
+            Accepted::Public(value) => value,
+            Accepted::Found(results) => results.public(),
+        })
     }
 
-    fn install_pairing(&mut self, name: &str, profile: Json) -> Answer<()> {
-        if name == "denon"
-            && self.settings.saved.has(name)
-            && self.settings.saved.get(name) != profile
-        {
+    fn install_pairing(&mut self, device: Endpoint, profile: Pairing) -> Answer<()> {
+        if profile.endpoint() != device {
+            return Err("Unexpected device reply.".into());
+        }
+        if self.settings.saved.receiver_changed(&profile) {
             self.clear_ceiling()?;
         }
-        self.settings.saved.save(&Nvs, name, profile)?;
+        self.settings.saved.save_peer(&Nvs, profile)?;
         Media::sync();
         self.settings.changed();
 
-        self.bind(name);
+        self.bind(device);
         Ok(())
     }
 
-    fn accept(&mut self, request: &Attempt, reply: Response) -> Result<Json> {
+    fn accept(&mut self, request: &Attempt, reply: Response) -> Result<Accepted> {
         const FAILED: &str = "Could not finish device setup.";
-        if !reply.error.is_empty() {
-            return Err(reply.error);
-        }
-        match request.op {
-            Op::Assign | Op::Usb => {
-                if let Some(commit) = reply.commit {
-                    commit()
-                        .and_then(|_| self.save_assistant())
-                        .map_err(|_| FAILED)?;
-                }
-                Ok(Json::Null)
-            }
-            Op::Pair => {
-                let profile = reply.save.ok_or(FAILED)?;
-                self.install_pairing(&request.device, profile)
+        match (request.op, reply.result?) {
+            (Purpose::Assign | Purpose::Usb, Reply::Account(change)) => {
+                change
+                    .apply(&Nvs)
+                    .and_then(|_| self.save_assistant())
                     .map_err(|_| FAILED)?;
-                Ok(Json::Null)
+                Ok(Accepted::Dashboard)
             }
-            Op::Inputs => {
-                if reply.value.fields().next().is_none() {
-                    return Err("Receiver did not return its input list.".into());
-                }
-                Ok(sources(reply.value, &self.settings.wheel()["scenes"]))
+            (Purpose::Usb, Reply::Empty) => Ok(Accepted::Dashboard),
+            (Purpose::Pair(target), Reply::Paired(profile)) if request.device == target => {
+                self.install_pairing(request.device, *profile)
+                    .map_err(|_| FAILED)?;
+                Ok(Accepted::Dashboard)
             }
-            Op::Picture => Ok(json!({
-                "tv":reply.value["source"],
-                "receiver":{"input":self.readings["denon"]["input"].text()},
-                "settings":reply.value["settings"],
-                "session":self.settings.revision(),
-                "checked":reports::seconds()
-            })),
-            _ => Ok(reply.value),
+            (Purpose::Inputs, Reply::Inputs(items)) if !items.is_empty() => {
+                Ok(Accepted::Public(equipment::scene_inputs(
+                    &items,
+                    &self.settings.wheel()["scenes"],
+                    reports::seconds(),
+                )))
+            }
+            (Purpose::Inputs, Reply::Inputs(_) | Reply::Empty) => {
+                Err("Receiver did not return its input list.".into())
+            }
+            (Purpose::Picture, Reply::Picture(p)) => {
+                let receiver = self
+                    .reports
+                    .for_dial()
+                    .receiver
+                    .filter(|r| r.zone.power == denon_client::Power::On)
+                    .map_or("", |r| r.zone.input.as_str());
+                let mut result = json!({
+                    "tv":{"model": p.model,"input":p.input,"app":p.app,"sound":p.sound},
+                    "receiver":{"input":receiver},
+                    "session":self.settings.revision(),
+                    "checked":reports::seconds()
+                });
+                result["settings"] = p.settings;
+                Ok(Accepted::Public(result))
+            }
+            (Purpose::StartShield, Reply::Empty) => Ok(Accepted::Public(Json::object())),
+            (Purpose::Discover, Reply::Found(devices)) => Ok(Accepted::Found(devices)),
+            (Purpose::Account | Purpose::Catalog, Reply::Public(doc)) => Ok(Accepted::Public(doc)),
+            _ => Err(FAILED.into()),
         }
     }
     fn clear_ceiling(&mut self) -> Answer<()> {
@@ -231,72 +221,73 @@ impl Room {
         self.settings.apply(&wheel, Default::default())?;
         self.configure()
     }
-    pub(super) fn received(&mut self, name: &str, done: Completion) {
-        let Some(a) = self.attempt.take_if(|a| {
-            a.pending()
-                && a.device == name
-                && a.op == done.job.op
-                && a.approval == done.job.approval
+    pub(super) fn received(
+        &mut self,
+        device: Endpoint,
+        purpose: Purpose,
+        approval: u64,
+        response: Response,
+    ) {
+        let Some(a) = self.pairings.attempt.take_if(|a| {
+            a.pending() && a.device == device && a.op == purpose && a.grant.id == approval
         }) else {
             return;
         };
-        let window = match a.scope {
-            Origin::Browser(id) if id != self.window.id || a.owner != self.setup_owner => {
-                self.attempt = Some(a);
-                return self.expire_attempt();
-            }
-            Origin::Browser(id) => id,
-            _ => 0,
-        };
         let result = if self
+            .pairings
             .review
-            .finish(now(), a.approval, a.scope, self.settings.generation)
+            .finish(now(), a.grant.id, a.scope, self.settings.generation)
             .is_none()
         {
-            if name == "home_assistant" {
-                self.enrollment = None;
+            if device == Endpoint::Assistant {
+                self.pairings.enrollment = None;
             }
-            self.bind(name);
+            self.bind(device);
             Err("Approval expired. Check settings and try again.".into())
         } else {
-            self.accept(&a, done.response)
+            self.accept(&a, response)
         };
-        self.complete_setup(a, result, window);
+        self.complete_setup(a, result);
     }
 
-    fn complete_setup(&mut self, mut attempt: Attempt, result: Result<Json>, window: u64) {
-        if attempt.op == Op::Usb {
-            if let Err(error) = result {
-                self.settings.warning = error;
+    fn complete_setup(&mut self, mut attempt: Attempt, result: Result<Accepted>) {
+        match attempt.source {
+            Requester::Usb => {
+                if let Err(error) = result {
+                    self.settings.warning = error;
+                }
             }
-        } else if attempt.on_dial {
-            self.pending.pairing = Some(match result {
-                Err(error) => PairReport::Failed(error),
-                Ok(devices) if attempt.op == Op::Discover => self.found_devices(&devices, window),
-                Ok(_) => PairReport::Saved,
-            });
-        } else {
-            attempt.answer = Some(result);
-            self.attempt = Some(attempt);
+            Requester::Web(_) => {
+                attempt.answer = Some(result);
+                self.pairings.attempt = Some(attempt);
+            }
+            Requester::Panel | Requester::Mirror(_) => {
+                let window = match attempt.scope {
+                    Origin::Browser(window) => Some(window),
+                    Origin::Read | Origin::Local => None,
+                };
+                self.pending.pairing = Some(match result {
+                    Err(error) => PairReport::Failed(error),
+                    Ok(Accepted::Found(devices)) => self.found_devices(*devices, window),
+                    Ok(_) => PairReport::Saved,
+                });
+            }
         }
     }
-    fn found_devices(&mut self, result: &Json, window: u64) -> PairReport {
-        self.candidate_base = self.settings.generation;
-        self.candidate_window = window;
-        let mut found = Vec::new();
-        for row in result["devices"].entries() {
-            let Some((_, last)) = row["host"].text().rsplit_once('.') else {
-                continue;
-            };
-            let id = ticket::<6>();
-            let note = format!("IP ending in .{last}");
-            found.push(Row {
-                id: id.clone(),
-                ..Row::new(row["name"].text(), &note, true)
-            });
-            self.candidates.insert(id, row.clone());
-        }
-        PairReport::Matches(found)
+    fn found_devices(&mut self, result: Discoveries, window: Option<Window>) -> PairReport {
+        let candidates = &mut self.pairings.candidates;
+        candidates.replace(result, self.settings.generation, window, ticket::<6>);
+        let rows = candidates
+            .labels()
+            .map(|choice| {
+                let note = format!("IP ending in .{}", choice.last_octet);
+                Row {
+                    id: choice.id.to_owned(),
+                    ..Row::new(choice.name, &note, true)
+                }
+            })
+            .collect();
+        PairReport::Matches(rows)
     }
 
     pub(super) fn pairing(&mut self, request: live::PairChoice, browser: bool) {
@@ -309,51 +300,60 @@ impl Room {
         let device = request.device;
         match request.effect {
             Effect::Cancel => {
-                self.candidates.clear();
+                self.pairings.candidates.clear();
                 self.pending.pairing = None;
-                if let Some(a) = self.attempt.as_ref().filter(|a| a.on_dial) {
-                    let name = a.device.clone();
-                    self.bind(&name);
+                if let Some(a) = self
+                    .pairings
+                    .attempt
+                    .as_ref()
+                    .filter(|a| a.source.on_dial())
+                {
+                    self.bind(a.device);
                     self.cancel_attempt();
                 }
                 return Ok(());
             }
             Effect::Form => {
-                self.open_form = device.into();
+                self.pairings.open_form = device.into();
                 return Ok(());
             }
             _ => {}
         }
-        if browser && (self.window.id == 0 || self.control_browser != self.setup_owner) {
-            return Err(Problem::new("Unlock setup first.", 403));
-        }
-        let user = Browser {
-            id: if browser {
-                self.control_browser.clone()
-            } else {
-                String::new()
-            },
-            setup: true,
-            on_dial: true,
+        let source = if browser {
+            let id = self
+                .control_browser
+                .filter(|id| self.pairings.review.window_for(*id).is_some())
+                .ok_or_else(|| Problem::new("Unlock setup first.", 403))?;
+            Requester::Mirror(id)
+        } else {
+            Requester::Panel
         };
         if request.effect == Effect::Find {
-            self.candidates.clear();
-            self.settings_api(&user, "discover", obj!("device"=>device))?;
+            self.pairings.candidates.clear();
+            let target = Endpoint::named(device)
+                .filter(|id| matches!(id, Endpoint::Tv | Endpoint::Denon))
+                .ok_or("Unknown device type.")?;
+            self.begin(
+                source,
+                Endpoint::Discovery,
+                Job::new(Op::Discover(Some(target))),
+            )?;
         } else if request.effect == Effect::Connect {
             let row = self
+                .pairings
                 .candidates
-                .remove(&request.id)
-                .filter(|r| {
-                    r["device"] == device
-                        && self.candidate_base == self.settings.generation
-                        && (self.candidate_window == 0 || self.candidate_window == self.window.id)
-                })
+                .take(
+                    &request.id,
+                    device,
+                    self.settings.generation,
+                    self.pairings.review.window(),
+                )
                 .ok_or("Search again.")?;
-            let old = self.settings.saved.get(device);
-            if !old["host"].text().is_empty() && row["host"] != old["host"] {
+            let old = self.settings.saved.address(row.device);
+            if !old.is_empty() && row.host != old {
                 return Err("Review change in Webmin.".into());
             }
-            self.settings_api(&user, device, row)?;
+            self.pair_device(source, row.device, &row.host, &row.name, "")?;
         }
         Ok(())
     }

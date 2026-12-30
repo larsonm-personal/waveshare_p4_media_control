@@ -1,8 +1,7 @@
+mod review;
 use super::*;
-use crate::{
-    admin::Style,
-    config::setup::{Button, Id, Layout},
-};
+use puck_config::setup::{Button, Id, Layout};
+use puck_webmin::Style;
 #[derive(Clone, Copy, Default)]
 pub struct Available {
     pub lan: bool,
@@ -32,9 +31,12 @@ pub struct Page {
     pub lines: Vec<Label>,
     pub buttons: Vec<Button>,
 }
-impl Login {
+impl LoginProgress {
     pub fn time(&self) -> String {
         format!("{:02}:{:02}", self.remaining / 60, self.remaining % 60)
+    }
+    pub fn warning(&self) -> bool {
+        self.status >= 400
     }
     pub fn prompt(&self) -> String {
         if self.retry != 0 {
@@ -79,145 +81,6 @@ impl Page {
     fn buttons(&mut self, pages: &Layout, id: Id) {
         self.buttons.clone_from(&pages[id].buttons);
     }
-    fn update(&mut self, review: &Review, pages: &Layout, details: bool) {
-        let t = self.style.dial;
-        let app = &review.file.image;
-        let current = &review.current;
-        if details {
-            self.line("Build details", 45, t.scene_size, t.text);
-            self.line(
-                format!("{}   /   {}", app.profile, app.channel),
-                79,
-                t.label_size,
-                t.accent,
-            );
-            self.line(format!("IDF {}", app.sdk), 104, 16, t.text);
-            self.line(
-                format!(
-                    "Layout {}     Settings {} - {}",
-                    app.layout, app.first, app.last
-                ),
-                128,
-                16,
-                t.text,
-            );
-            self.line(
-                format!("{} bytes    /    SHA-256", review.file.length),
-                165,
-                16,
-                t.secondary,
-            );
-            let hex = review.sha256();
-            for i in 0..2 {
-                self.line(&hex[i * 32..(i + 1) * 32], 189 + i as i32 * 21, 16, t.text);
-            }
-            self.summary(&app.summary, 268, 62, 14);
-            self.line("Signature check pending", 311, 16, t.warning);
-            self.buttons(pages, Id::Details);
-        } else {
-            self.line(review.file.kind, 45, 28, t.text);
-            self.line(format!("Media puck   /   {}", app.board), 79, 16, t.text);
-            self.line(
-                format!("{}   /   {}", review.source.name(), app.channel),
-                103,
-                16,
-                t.secondary,
-            );
-            let font = match app.version.len().max(current.version.len()) {
-                0..=7 => 32,
-                8..=10 => 22,
-                _ => 18,
-            };
-            for (name, image, x, color) in [
-                ("Current", current, -95, t.text),
-                ("Proposed", app, 95, t.accent),
-            ] {
-                self.line(name, 137, t.label_size, t.secondary).x = x;
-                self.line(&image.version, 169, font, color).x = x;
-                self.line(&image.build, 199, 16, t.secondary).x = x;
-            }
-            self.line(&app.built, 226, 16, t.secondary);
-            self.summary(&app.summary, 266, 44, 16);
-            self.line("Signature check pending", 297, 16, t.warning);
-            self.buttons(pages, Id::Review);
-        }
-    }
-    fn changes(&mut self, edit: &Changes, pages: &Layout) {
-        let t = self.style.dial;
-        match edit {
-            Changes::Wifi {
-                current,
-                proposed,
-                encrypted,
-            } => {
-                self.line("Wi-Fi setup", 70, 28, t.text);
-                self.line("Current network", 116, 16, t.secondary);
-                self.line(
-                    if current.is_empty() {
-                        "None saved"
-                    } else {
-                        current.as_str()
-                    },
-                    146,
-                    t.label_size,
-                    t.text,
-                )
-                .width = 395;
-                self.line("Proposed network", 193, 16, t.secondary);
-                self.line(proposed, 225, t.label_size, t.accent).width = 395;
-                self.text(
-                    if *encrypted {
-                        "Device password verified"
-                    } else {
-                        "Password will be encrypted"
-                    },
-                    267,
-                );
-                if cfg!(feature = "ota") {
-                    self.line("Connection simulated", 294, 16, t.secondary);
-                }
-                self.buttons(pages, Id::Wifi);
-            }
-            Changes::Account { origin, links } => {
-                self.line("Home Assistant", 88, 28, t.text);
-                self.line(origin, 145, 16, t.text).width = 366;
-                self.line(
-                    format!("{} HA links", links.len()),
-                    184,
-                    t.label_size,
-                    t.accent,
-                );
-                if links.is_empty() {
-                    self.line("No assignments", 234, 16, t.text).width = 366;
-                }
-                for (i, link) in links.iter().enumerate().take(3) {
-                    let text = if i == 2 {
-                        links[2..].join("    /    ")
-                    } else {
-                        link.clone()
-                    };
-                    self.line(text, 220 + i as i32 * 24, 16, t.text).width = 366;
-                }
-                if cfg!(feature = "ota") {
-                    self.line("Simulated server only", 301, 16, t.secondary);
-                }
-                self.buttons(pages, Id::Settings);
-            }
-            Changes::Forget => {
-                self.line("Home Assistant", 88, 28, t.text);
-                self.text("Forget token and links?", 173);
-                self.line("Revoke the token in HA too", 236, 16, t.secondary);
-                self.buttons(pages, Id::Forget);
-            }
-            Changes::Settings(names) => {
-                self.line("Apply settings?", 113, 28, t.text);
-                self.line("Changed files", 173, t.label_size, t.secondary);
-                self.line(names, 212, 20, t.accent);
-                self.text("The puck will restart", 268);
-                self.buttons(pages, Id::Settings);
-            }
-        }
-    }
     fn lan(&mut self, s: &State, pages: &Layout, details: bool) {
         use Screen::*;
         let t = self.style.dial;
@@ -251,19 +114,20 @@ impl Page {
                 .x = i as i32 % 4 * 90 - 135;
             }
             self.buttons(pages, Id::Certificate);
-            self.line(info.time(), 407, 18, t.accent).field = Field::Countdown;
+            self.line(info.progress.time(), 407, 18, t.accent).field = Field::Countdown;
         } else {
             self.line("LAN admin", 81, 28, t.text);
             self.line("Time remaining", 134, t.label_size, t.secondary);
-            self.line(info.time(), 184, t.readout_size, t.accent).field = Field::Countdown;
+            self.line(info.progress.time(), 184, t.readout_size, t.accent)
+                .field = Field::Countdown;
             if s.screen == Armed {
                 self.buttons(pages, Id::Sharing);
             } else {
                 self.line(
-                    info.prompt(),
+                    info.progress.prompt(),
                     240,
                     t.scene_size,
-                    if info.status >= 400 {
+                    if info.progress.warning() {
                         t.warning
                     } else {
                         t.text
@@ -274,6 +138,115 @@ impl Page {
             }
         }
     }
+    fn menu(&mut self, current: &Identity, pages: &Layout, enabled: Available) {
+        let t = self.style.dial;
+        self.line("Setup & updates", 48, t.scene_size, t.text);
+        self.line(
+            format!("{}   /   {}", current.version, current.build),
+            80,
+            16,
+            t.accent,
+        );
+        if enabled.lan {
+            self.line("Settings via LAN or USB", 125, t.label_size, t.secondary);
+        } else {
+            self.line(
+                "Settings and firmware via USB",
+                151,
+                t.label_size,
+                t.secondary,
+            );
+        }
+        self.buttons(pages, Id::Menu);
+        self.buttons.retain(|b| match b.action {
+            Action::Lan => enabled.lan,
+            Action::Usb => enabled.usb,
+            Action::Drive => enabled.drive,
+            _ => true,
+        });
+    }
+
+    fn usb(&mut self, s: &State, pages: &Layout) {
+        use Screen::*;
+        let drive = s.source == Source::Drive;
+        let t = self.style.dial;
+        self.line(s.source.name(), 128, 28, t.text);
+        if drive && s.screen == Armed {
+            self.line("Edit settings or Wi-Fi", 196, 20, t.accent);
+            self.text("or copy a firmware .bin", 235);
+            self.line("Then eject on the PC", 278, t.label_size, t.secondary);
+        } else {
+            self.line(
+                if s.screen == Copied {
+                    "File saved"
+                } else {
+                    "Waiting for a file"
+                },
+                200,
+                t.scene_size,
+                t.accent,
+            );
+            self.text(
+                if s.screen == Copied {
+                    "Eject on the PC to review"
+                } else {
+                    "Use the USB uploader"
+                },
+                247,
+            );
+        }
+        self.buttons(pages, Id::Transfer);
+    }
+
+    fn progress(&mut self, s: &State, pages: &Layout) {
+        use Screen::*;
+        let drive = s.source == Source::Drive;
+        let t = self.style.dial;
+        self.line(s.source.name(), 110, t.scene_size, t.text);
+        self.text(
+            match s.screen {
+                Installing => "Verifying update",
+                Reading => "Reading drive",
+                _ if drive => "Copying to drive",
+                _ => "Writing other slot",
+            },
+            175,
+        );
+        if s.screen != Installing || drive {
+            self.line("0%", 245, t.readout_size, t.accent).field = Field::Percent;
+        }
+        if s.screen != Installing {
+            self.buttons(pages, Id::Transfer);
+        }
+    }
+
+    fn failed(&mut self, s: &State, pages: &Layout) {
+        let drive = s.source == Source::Drive;
+        let t = self.style.dial;
+        self.line(
+            if drive {
+                "USB drive stopped"
+            } else {
+                "Update stopped"
+            },
+            146,
+            28,
+            t.warning,
+        );
+        self.text(&s.failure, 208);
+        self.line(
+            if drive {
+                "Return to the menu to retry"
+            } else {
+                "Current app retained"
+            },
+            252,
+            t.label_size,
+            t.secondary,
+        );
+        self.buttons(pages, Id::Failed);
+    }
+
     pub fn make(
         style: Style,
         pages: &Layout,
@@ -289,38 +262,12 @@ impl Page {
             lines: Vec::new(),
             buttons: Vec::new(),
         };
-        let drive = s.source == Source::Drive;
         match s.screen {
             Boot => {
                 p.line("Checking startup", 215, 28, t.text);
                 p.line(&current.version, 263, t.scene_size, t.accent);
             }
-            Menu => {
-                p.line("Setup & updates", 48, t.scene_size, t.text);
-                p.line(
-                    format!("{}   /   {}", current.version, current.build),
-                    80,
-                    16,
-                    t.accent,
-                );
-                if enabled.lan {
-                    p.line("Settings via LAN or USB", 125, t.label_size, t.secondary);
-                } else {
-                    p.line(
-                        "Settings and firmware via USB",
-                        151,
-                        t.label_size,
-                        t.secondary,
-                    );
-                }
-                p.buttons(pages, Id::Menu);
-                p.buttons.retain(|b| match b.action {
-                    Action::Lan => enabled.lan,
-                    Action::Usb => enabled.usb,
-                    Action::Drive => enabled.drive,
-                    _ => true,
-                });
-            }
+            Menu => p.menu(current, pages, enabled),
             Mounting | Stopping | LoadingSettings | CheckingSettings | Applying | Restarting
             | Saving => {
                 let text = match s.screen {
@@ -346,34 +293,7 @@ impl Page {
             Opening | Closing | SigningIn | Login | Armed | Copied if s.source == Source::Lan => {
                 p.lan(s, pages, details)
             }
-            Opening | Closing | SigningIn | Login | Armed | Copied => {
-                p.line(s.source.name(), 128, 28, t.text);
-                if drive && s.screen == Armed {
-                    p.line("Edit settings or Wi-Fi", 196, 20, t.accent);
-                    p.text("or copy a firmware .bin", 235);
-                    p.line("Then eject on the PC", 278, t.label_size, t.secondary);
-                } else {
-                    p.line(
-                        if s.screen == Copied {
-                            "File saved"
-                        } else {
-                            "Waiting for a file"
-                        },
-                        200,
-                        t.scene_size,
-                        t.accent,
-                    );
-                    p.text(
-                        if s.screen == Copied {
-                            "Eject on the PC to review"
-                        } else {
-                            "Use the USB uploader"
-                        },
-                        247,
-                    );
-                }
-                p.buttons(pages, Id::Transfer);
-            }
+            Opening | Closing | SigningIn | Login | Armed | Copied => p.usb(s, pages),
             WheelReview | WifiReview => {
                 if let Some(edit) = &s.edits {
                     p.changes(edit, pages);
@@ -384,48 +304,8 @@ impl Page {
                     p.update(offer, pages, details);
                 }
             }
-            Receiving | Reading | Installing => {
-                p.line(s.source.name(), 110, t.scene_size, t.text);
-                p.text(
-                    match s.screen {
-                        Installing => "Verifying update",
-                        Reading => "Reading drive",
-                        _ if drive => "Copying to drive",
-                        _ => "Writing other slot",
-                    },
-                    175,
-                );
-                if s.screen != Installing || drive {
-                    p.line("0%", 245, t.readout_size, t.accent).field = Field::Percent;
-                }
-                if s.screen != Installing {
-                    p.buttons(pages, Id::Transfer);
-                }
-            }
-            Failed => {
-                p.line(
-                    if drive {
-                        "USB drive stopped"
-                    } else {
-                        "Update stopped"
-                    },
-                    146,
-                    28,
-                    t.warning,
-                );
-                p.text(&s.failure, 208);
-                p.line(
-                    if drive {
-                        "Return to the menu to retry"
-                    } else {
-                        "Current app retained"
-                    },
-                    252,
-                    t.label_size,
-                    t.secondary,
-                );
-                p.buttons(pages, Id::Failed);
-            }
+            Receiving | Reading | Installing => p.progress(s, pages),
+            Failed => p.failed(s, pages),
             Reboot => {
                 p.line("Verified", 205, 28, t.accent);
                 p.text("Restarting", 253);

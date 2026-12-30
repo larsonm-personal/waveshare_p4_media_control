@@ -4,39 +4,41 @@ use super::Station;
 #[cfg(feature = "emulator")]
 use super::cable;
 #[cfg(feature = "emulator")]
-use super::{LEASE, Nvs};
+use super::{Nvs, network};
+#[cfg(feature = "emulator")]
+use crate::device::emulator;
 #[cfg(feature = "board")]
-use crate::device::{
-    records::{DRAWING, MAP},
-    usb::Volume,
-};
+use crate::device::usb::Volume;
 use crate::prelude::*;
 #[cfg(feature = "emulator")]
-use crate::{
-    device::records::checksum,
-    private::{Record, Store},
-};
-#[cfg(feature = "emulator")]
 use puck_policy::documents::FILES;
+use puck_profiles::Secret;
+#[cfg(feature = "emulator")]
+use puck_profiles::{Record, Store};
+#[cfg(feature = "emulator")]
+use puck_storage::records::checksum;
+#[cfg(feature = "board")]
+use puck_storage::records::{DRAWING, MAP};
 #[cfg(feature = "emulator")]
 const PENDING: Record = Record::blob("puck", "usb_unwritten", 4096);
 
 pub type Files = BTreeMap<String, Vec<u8>>;
 pub struct Media {
     pub station: Station,
-    pub bars: i32,
-    pub random: [u8; 20],
+    pub bars: Option<u8>,
+    pub login_seed: Option<Secret<[u8; 20]>>,
     pub files: Files,
     #[cfg(feature = "emulator")]
     stale: BTreeMap<String, String>,
     #[cfg(feature = "board")]
-    pub radio: super::wireless::Radio,
+    pub radio: puck_policy::network::Association,
 }
 
 impl Media {
     #[cfg(feature = "board")]
     pub fn mount() -> Result<Self> {
-        // This P4 has no built-in radio. Reserve SAR for the system RNG.
+        // SAFETY: board startup reserves SAR for the system RNG once,
+        // before starting any workers. The external radio does not use SAR.
         unsafe {
             super::sdk::bootloader_random_enable();
         }
@@ -61,37 +63,24 @@ impl Media {
         }
         Ok(Self {
             station: Station::default(),
-            bars: -1,
+            bars: None,
             files,
-            random: crate::admin::sdk::random(),
-            radio: super::wireless::Radio::start(),
+            login_seed: Some(Secret::new(crate::platform::random::bytes())),
+            radio: super::wireless::start(),
         })
     }
 
     #[cfg(feature = "emulator")]
     pub fn mount() -> Result<Self> {
         let bytes = cable::boot_window()?;
-        let mut rest = bytes.as_slice();
-        let wifi = Json::parse(cable::take(&mut rest)?).ok_or("Invalid virtual lease")?;
-        let seed = cable::take(&mut rest)?;
-        let random = cable::take(&mut rest)?
-            .try_into()
-            .map_err(|_| "Invalid virtual random bytes")?;
-        let mut files = Files::new();
-        while !rest.is_empty() {
-            let name = std::str::from_utf8(cable::take(&mut rest)?)
-                .map_err(|_| "Invalid virtual filename")?;
-            let value = cable::take(&mut rest)?;
-            files.entry(name.into()).or_insert_with(|| value.to_vec());
-        }
-        let bars = wifi["bars"].as_i64().unwrap_or(-1) as i32;
-        let station = cable::start(&wifi, seed)?;
-        *LEASE.lock().unwrap() = Some(station.clone());
+        let boot = emulator::Boot::parse(&bytes)?;
+        cable::start(&boot)?;
+        network::update_lease(&boot.station);
         let mut result = Self {
-            station,
-            bars,
-            files,
-            random,
+            station: boot.station,
+            bars: boot.bars,
+            files: boot.files,
+            login_seed: Some(boot.random),
             stale: BTreeMap::new(),
         };
         // Skip only byte-identical files that failed to export on the last
@@ -123,14 +112,7 @@ impl Media {
 
     #[cfg(feature = "emulator")]
     fn write(&mut self, changes: &Files) -> Result<()> {
-        let mut bytes = Vec::new();
-        for (name, value) in changes {
-            for field in [name.as_bytes(), value.as_slice()] {
-                bytes.extend_from_slice(&(field.len() as u32).to_le_bytes());
-                bytes.extend_from_slice(field);
-            }
-        }
-        let success = bytes.len() <= cable::CAPACITY && cable::transfer(&bytes);
+        let success = emulator::export(changes).is_some_and(|bytes| cable::transfer(&bytes));
         let mut changed = false;
         for file in FILES {
             if !changes.contains_key(file.name) {

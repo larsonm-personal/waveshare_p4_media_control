@@ -2,7 +2,7 @@
 //! command contributes its old and new bounds. Merge overlaps until
 //! there are at most twelve disjoint rectangles, or refresh the panel.
 use super::frame::Frame;
-use puck_policy::model::DIAMETER;
+use puck_dial::model::DIAMETER;
 
 const EDGE: i32 = DIAMETER - 1;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -29,7 +29,7 @@ impl Area {
         }
     }
     pub fn overlaps(self, b: Self) -> bool {
-        self.x1 <= b.x2 && b.x1 <= self.x2 && self.y1 <= b.y2 && b.y1 <= self.y2
+        !self.intersect(b).is_empty()
     }
     pub fn offset(self, x: i32, y: i32) -> Self {
         Self {
@@ -55,7 +55,10 @@ impl Area {
             y2: self.y2.min(b.y2),
         }
     }
-    fn union(self, b: Self) -> Self {
+    pub(super) fn is_empty(self) -> bool {
+        self.x1 > self.x2 || self.y1 > self.y2
+    }
+    pub(super) fn union(self, b: Self) -> Self {
         Self {
             x1: self.x1.min(b.x1),
             x2: self.x2.max(b.x2),

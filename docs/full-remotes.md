@@ -1,6 +1,6 @@
 # Full equipment remotes
 
-The [offline library](../modules/image_remote/README.md) has six illustrated layouts for four kinds of equipment. Build `remote_gallery` and open `build/remotes.html` to inspect the keys. The [profile reader](../rust/app/product/src/config/handsets.rs) and gallery work independently of the puck. In the [standalone emulator](#standalone-emulator), edit the files through **USB settings** on the local panel. Webmin includes a [Webmin layout editor](#choose-a-handset). Open **Full remote** on the [round display](#scene-remote-picker) for any scene, or use the equipment cards in Webmin.
+The [offline library](../modules/image_remote/README.md) has six illustrated layouts for four kinds of equipment. Build `remote_gallery` and open `build/remotes.html` to inspect the keys. The [profile reader](../rust/app/config/src/handsets.rs) and gallery work independently of the puck. In the [standalone emulator](#standalone-emulator), edit the files through **USB settings** on the local panel. Webmin includes a [Webmin layout editor](#choose-a-handset). Open **Full remote** on the [round display](#scene-remote-picker) for any scene, or use the equipment cards in Webmin.
 
 ## Choose a handset
 
@@ -41,7 +41,7 @@ Drag or use the mouse wheel to scroll. The bar on the right shows your position.
 
 A button lights on contact. Release on the same button to send one press. A brief overlay and the firmware log report **API sent**, **IR sent**, an uncertain reply or the reason the key is unavailable. Sent means the client submitted one press or Home Assistant accepted the request. It does not confirm that the equipment reacted.
 
-The [Webmin viewer](../modules/local_admin/room/remote_view.js) loads the installed SVGs once per revision through the authenticated room API. Polls carry the available equipment names, revision and saved views. A tap sends the original image coordinates, layout revision and the frame version from the start of the press. The [firmware](../rust/app/product/src/live/panel.rs) checks the polygon and selects one route. The editor and offline gallery remain previews. The settings below apply to the full remotes. The scene worker, dial and keyboard shortcuts keep their own controls.
+The [Webmin viewer](../modules/local_admin/room/remote_view.js) loads the installed SVGs once per revision through the authenticated room API. Polls carry the available equipment names, revision and saved views. A tap sends the original image coordinates, layout revision and the frame version from the start of the press. The [firmware](../rust/app/controller/src/live/panel.rs) checks the polygon and selects one route. The editor and offline gallery remain previews. The settings below apply to the full remotes. The scene worker, dial and keyboard shortcuts keep their own controls.
 
 ### Control method
 
@@ -239,7 +239,7 @@ For a direct edit, merge this example into `remotes.tv.overrides` in `room.jsonc
 }
 ```
 
-A tap uses the same [receiver control](../rust/app/product/src/room/manual.rs) as the Home buttons. The puck checks the current audio format before acting. For example, PCM blocks changes, DTS blocks Auto, and Dolby requires Loudness Management. A saved level alone cannot establish support. IR cannot make these checks, so the assignment stays inactive in **IR only** mode.
+A tap uses the same [receiver control](../rust/app/room/src/manual.rs) as the Home buttons. The puck checks the current audio format before acting. For example, PCM blocks changes, DTS blocks Auto, and Dolby requires Loudness Management. A saved level alone cannot establish support. IR cannot make these checks, so the assignment stays inactive in **IR only** mode.
 
 **Already set** skips the write. **API confirmed** means the receiver reported the target on the same input, listening mode and codec, even if the HTTP acknowledgement was lost. **API sent** or **API uncertain** means the write is unconfirmed. Follow **Equipment log** for the outcome. Before a retry the worker reads again. A changed source cancels the request, and `scene_worker.max_attempts` bounds the total writes.
 
@@ -257,6 +257,8 @@ All scenes share Home. Tap **Full remote** beside mute to open the [factory pick
 The picker uses `room.jsonc` handset assignments. Configure them in [Remote layouts](#choose-a-handset). An unassigned quadrant shows **Not set**. A configured handset remains browsable even if its equipment is offline. With no assignments the launcher is hidden.
 
 Turn the knob or drag the picture to scroll. Tap **1x** to cycle through **1.5x**, **2x** and **1x**. The dial and Webmin share the last position and zoom for each handset. Scroll a key toward the center if the bezel obscures it. Tap a key once and release inside its outline. The knob only scrolls in this view.
+
+A saved position belongs to the exact drawing. Replacing the artwork or loading an older position without an image digest opens the [default view](../rust/app/controller/src/live/panel/positions.rs). Scroll or zoom once to save a position for that drawing.
 
 Tap **Back** in the handset header or in the middle of the picker to return directly to the current scene. Opening a remote or going back sends no equipment command. The scene keeps running in the background. LG Home, for example, goes to the TV even in a Blu-ray scene.
 
@@ -309,7 +311,7 @@ For a file edit, use this value for `right` in `pages/home.jsonc` or `pages/favo
 
 Use `receiver`, `tv`, `disc` or `shield` and the button's `id` from the installed `profile.jsonc`. Both bindings follow the current assignment for that ID, including after changing profiles. Scrolling, zooming or moving the picture has no effect. A missing remote, hidden app button or disabled key leaves the binding in place and reports the problem without sending anything.
 
-Editing, previewing and saving send nothing. **Using** the binding can send a real command. The [same handler](../rust/app/product/src/live/panel.rs) as a picture tap checks the [control method](#control-method), connected equipment and volume limit. **IP first, IR backup** can choose a mapped IR command before sending. An uncertain API reply never triggers an IR resend. Check the equipment log for the result. The separate update rehearsal can store these bindings but has no installed handsets to operate.
+Editing, previewing and saving send nothing. **Using** the binding can send a real command. The [same handler](../rust/app/controller/src/live/panel.rs) as a picture tap checks the [control method](#control-method), connected equipment and volume limit. **IP first, IR backup** can choose a mapped IR command before sending. An uncertain API reply never triggers an IR resend. Check the equipment log for the result. The separate update rehearsal can store these bindings but has no installed handsets to operate.
 
 ## The remote database
 
@@ -354,7 +356,7 @@ Use `{"action":"remote.open","device":"disc"}` for a proposed page link. A devic
 
 ## Scrolling, zoom and feedback
 
-The [round panel](../rust/app/product/src/live/panel.rs) owns the displayed equipment and viewport. The [renderer](../rust/app/policy/src/pages/viewer.rs) draws the installed picture, outline and fixed controls from the same position used for tap coordinates. The [viewport](../rust/app/policy/src/viewer.rs) holds the checked polygons for the open picture. The [index](../rust/libs/touch-regions/src/indexed.rs) discards distant keys cheaply. Only the [polygon test](../rust/libs/touch-regions/src/geometry.rs) can select a key. Gaps and exact edges remain inactive. Closing the picture releases its index reference and invalidates its pending press.
+The [round panel](../rust/app/controller/src/live/panel.rs) owns the displayed equipment and viewport. The [renderer](../rust/app/panel/src/pages/viewer.rs) draws the installed picture, outline and fixed controls from the same position used for tap coordinates. The [viewport](../rust/app/controller/src/live/panel/viewer.rs) holds the checked polygons for the open picture. The [index](../rust/libs/touch-regions/src/indexed.rs) discards distant keys cheaply. Only the [polygon test](../rust/libs/touch-regions/src/geometry.rs) can select a key. Gaps and exact edges remain inactive. Closing the picture releases its index reference and invalidates its pending press.
 
 To tune all round-screen remotes, open **Remote layouts** in Webmin and adjust **Smallest button at 1x (px)** before choosing **Save layouts**. The same setting is `remote_min_button_px` in `display.jsonc` ([factory value](../src/defaults/display.json) 58, range 1-466). Lower it to see more keys. Raise it for larger targets. A value of 466 always starts at full width.
 
@@ -441,7 +443,7 @@ Watch the TV as you navigate. **API sent** confirms an HTTP response. **API unce
 
 ## Handsets on the P4 USB drive
 
-The [firmware](../rust/app/product/src/device/handsets.rs) publishes one editable pair for each of the six stock layouts. The checkout contains the factory sources. A typical device has these settings files among others.
+The [firmware](../rust/app/storage/src/handsets.rs) publishes one editable pair for each of the six stock layouts. The checkout contains the factory sources. A typical device has these settings files among others.
 
 ```
 room.jsonc
@@ -469,7 +471,7 @@ Choose **USB drive** in setup. The firmware keeps compressed originals for [fact
 
 In the [update simulator](../desktop/firmware/README.md#usb-wheel-settings), open **Edit settings > room.jsonc**. Pick a stock remote and choose **Use in draft**, or choose **Open pair...** and select both live files from one folder. For a new handset use a unique profile ID. The simulator uses that ID for the destination folder. Existing files in that folder will be replaced on **Save files**. A new selection starts in IP-only mode. Changing an existing selection keeps its routes, IR commands, overrides and visibility settings. Check them before saving.
 
-On the P4 drive, select a profile in `room.jsonc` or edit the files for an already selected handset. Save both files together if the drawing changed. On eject the [firmware](../rust/app/product/src/device/handsets.rs) checks the ID, role, revision, polygons, button assignments, SVG digest, dimensions, viewBox and [allowed drawing elements](../rust/app/product/src/config/artwork.rs). Limits are 64 KiB for the map and 128 KiB for the SVG. The firmware removes hidden shortcut keys and their captions from the installed copy. The source documents stay editable.
+On the P4 drive, select a profile in `room.jsonc` or edit the files for an already selected handset. Save both files together if the drawing changed. On eject the [firmware](../rust/app/storage/src/handsets.rs) checks the ID, role, revision, polygons, button assignments, SVG digest, dimensions, viewBox and [allowed drawing elements](../rust/libs/handset-artwork/src/svg.rs). Limits are 64 KiB for the map and 128 KiB for the SVG. The firmware removes hidden shortcut keys and their captions from the installed copy. The source documents stay editable.
 
 **Apply** installs the pack with the approved settings and restarts the puck. **Cancel** and failed checks keep the previous installed pack and settings. They do not undo files copied onto the drive. To retry a canceled selection, choose it again in `room.jsonc`. To retry a file edit for the current selection, make a small change during the next drive session. Adding a comment line to `profile.jsonc` is enough. After the first install, each unchanged handset comes from the active pack. You can edit another setting or remove a remote even if its folder needs repair.
 
@@ -479,7 +481,7 @@ On the P4 or in the update simulator, open **Scenes > Settings > Restore default
 
 To keep a customized stock remote, copy its `profile.jsonc` and `face.svg` into a new folder such as `remotes/my_shield/` before resetting. Set the profile's `id` to `my_shield`. Keep a copy of any room overrides you want to reapply. Select the private ID and matching revision in `room.jsonc` after the reset. In Webmin, use [Repair one handset](#repair-one-handset) to keep the rest of the room unchanged.
 
-The [reset routine](../rust/app/product/src/device/wheel.rs) saves the intended bank and restarts. It builds from the embedded originals, verifies the replacement and switches the public settings and the installed pack together. Then it refreshes the stock USB files. If power fails after the switch, the next boot finishes the USB copies without rewriting the active bank.
+The [reset routine](../rust/app/storage/src/wheel.rs) saves the intended bank and restarts. It builds from the embedded originals, verifies the replacement and switches the public settings and the installed pack together. Then it refreshes the stock USB files. If power fails after the switch, the next boot finishes the USB copies without rewriting the active bank.
 
 If the Settings row says **Reset failed. Retry**, check the drive before confirming again. The installed defaults can be active while an editable pair still needs repair. Remove old update files, free space for a 6 MiB update and check for a file blocking a stock folder. A reported failure requires fresh confirmation so a later reboot cannot silently overwrite new edits.
 
@@ -491,7 +493,7 @@ Each handset uses the same SVG in the offline gallery, Webmin and firmware. The 
 
 The [flash layout](../hardware/partitions.csv) reserves 256 KiB for remotes after the 10 MiB update volume. Each of the two 128 KiB banks holds a four-byte little-endian length and a complete RMT2 pack. The puck installs selected handsets and keeps their graphics out of routine status messages.
 
-The [installer](../rust/app/product/src/device/records.rs) builds the proposed pack in RAM, writes the inactive bank after approval and verifies it byte for byte. The [wheel store](../rust/app/product/src/device/wheel.rs) commits the bank number and the settings in the same NVS record. This selector stays private to the firmware. On restart, the [live reader](../rust/app/product/src/board/settings.rs) follows the saved bank. A partial replacement cannot become active just because its header is present. If an existing standalone pack extends into the second bank, the installer refuses to overwrite it.
+The [installer](../rust/app/storage/src/records.rs) builds the proposed pack in RAM, writes the inactive bank after approval and verifies it byte for byte. The [wheel store](../rust/app/storage/src/wheel.rs) commits the bank number and the settings in the same NVS record. This selector stays private to the firmware. On restart, the [live reader](../rust/app/product/src/board/settings.rs) follows the saved bank. A partial replacement cannot become active just because its header is present. If an existing standalone pack extends into the second bank, the installer refuses to overwrite it.
 
 A change to the handset selection through [P4 Webmin](../desktop/firmware/tests/updates/check_web_display.mjs) uses the same files and installer. The puck reads the source pair from its drive when reviewing the room edit. It needs local approval before writing either bank.
 
@@ -505,7 +507,7 @@ The optional final argument boots the live reader with the installer test's NVS 
 
 The `RMT2` header has four little-endian 32-bit record lengths in receiver, TV, disc and Shield order. Zero means absent. Each record starts with the inflated byte count followed by one zlib stream containing the 32-bit JSON length, compact JSON and UTF-8 SVG. The stream checksum covers that split and both documents. Limits are 64 KiB of JSON and 128 KiB of SVG per role. Rebuild earlier packs from the source layouts.
 
-The [P4 reader](../rust/app/product/src/device/handsets.rs) uses `esp_partition_read` above the 24-bit cache window, checks both stream lengths, parses the map and gives the selected SVG to LVGL. The active handset owns a vector tree and the hit map. It never allocates a full-height RGB565 image.
+The [P4 reader](../rust/app/storage/src/handsets.rs) uses `esp_partition_read` above the 24-bit cache window, checks both stream lengths, parses the map and gives the selected SVG to LVGL. The active handset owns a vector tree and the hit map. It never allocates a full-height RGB565 image.
 
 ### ESP-EMU measurements
 
@@ -542,9 +544,9 @@ The [touchscreen and Webmin test](../tests/standalone/check_room.mjs) sends LG U
 
 ### Button response time
 
-The [room controller](../rust/app/product/src/board/controller.rs) passes the button directly to a device task. The [TV task](../rust/app/product/src/board/equipment/players.rs) keeps the control and input connections open. Both local touch and Webmin use the same firmware. The host relays network bytes.
+The [room controller](../rust/app/product/src/board/controller.rs) passes the button directly to a device task. The [TV task](../rust/app/equipment/src/drivers/players.rs) keeps the control and input connections open. Both local touch and Webmin use the same firmware. The host relays network bytes.
 
-The dial reads the installed button maps during setup and loads the SVG for the handset on open. This moves some work to startup. On a stationary handset the [viewer](../rust/app/product/src/live/panel.rs) repaints the previous and current key outlines and any changed message. A Webmin dialog over Home shows the result in the dialog and equipment log without repainting Home.
+The dial reads the installed button maps during setup and loads the SVG for the handset on open. This moves some work to startup. On a stationary handset the [viewer](../rust/app/controller/src/live/panel.rs) repaints the previous and current key outlines and any changed message. A Webmin dialog over Home shows the result in the dialog and equipment log without repainting Home.
 
 Run the [isolated LG test](../tests/standalone/check_room.mjs) to measure from Webmin submission to arrival at the test peer. Compare consecutive warm sends separately from connection recovery. Real TV response includes the display's own processing time. The earlier results below measured the previous desktop adapter and use a different end point.
 
@@ -561,7 +563,7 @@ To check Webmin responsiveness, delay the first input reply and swipe up 65 then
 
 In Chrome with ESP-EMU and the factory layouts, this exercise used two dial bounds reads per view, one per swipe. The earlier implementation needed 13 in Settings and 24 on the LG. Settings previously dropped the second swipe. Both views now kept their SVG elements across both replies at desktop and phone widths. These are browser observations, separate from the firmware timings below.
 
-The [round viewer](../rust/app/product/src/live/panel.rs) requests a repaint only when its position, zoom, highlighted key or message changes. Closing the handset discards this comparison. The [face widget](../rust/app/policy/src/model/mod.rs) still processes each input and updates hit testing. Skipping a duplicate redraw needs no extra picture buffer.
+The [round viewer](../rust/app/controller/src/live/panel.rs) requests a repaint only when its position, zoom, highlighted key or message changes. Closing the handset discards this comparison. The [face widget](../rust/app/dial/src/model/mod.rs) still processes each input and updates hit testing. Skipping a duplicate redraw needs no extra picture buffer.
 
 These are median elapsed milliseconds on this PC over three repeats with ESP-EMU 1.5.0 and the live P4 build. Each pair shows the time before and after skipping duplicate redraws. The updated merged image has SHA-256 prefix `a487fe4f03af`. Times include the host exchange and scanout allowance. They exclude HTTP and equipment calls.
 

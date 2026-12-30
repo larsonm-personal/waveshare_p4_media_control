@@ -1,7 +1,8 @@
 //! One pass over the page actions. The result is a kind and, where
 //! applicable, a verified slot in a catalog owned by the caller.
 use super::{Kind, ResultDoc, Value, Writer, assets::ROLES};
-use crate::{bindings::identifier, model::Key};
+use crate::bindings::identifier;
+use puck_dial::model::Key;
 pub const DEST: &[(&str, Key)] = &[
     ("home", Key::Home),
     ("favorites", Key::Favorites),
@@ -36,7 +37,7 @@ pub const HOME: &[Key] = &[
     Key::NavHome,
     Key::NavBack,
 ];
-use crate::model::HANDSET_KEYS;
+use puck_dial::model::HANDSET_KEYS;
 pub const LEVELS: &[&str] = &["off", "low", "medium", "high", "auto"];
 /// The same action can be legal on a Home ring but invalid on a tile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +77,7 @@ pub enum Binding {
 }
 impl Binding {
     pub fn key(self, index: usize) -> Key {
-        use crate::model::{EQUIPMENT_KEYS, IR_KEYS, SCENE_KEYS};
+        use puck_dial::model::{EQUIPMENT_KEYS, IR_KEYS, SCENE_KEYS};
         match self {
             Self::Key(k) => k,
             Self::Scene(n) => SCENE_KEYS[n],

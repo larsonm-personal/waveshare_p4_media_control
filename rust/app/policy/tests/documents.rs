@@ -1,6 +1,6 @@
+use puck_dial::model::Scene;
 use puck_policy::{
     documents::{Failure, Goal, Section, Writer, read},
-    model::Scene,
     scene::Power,
     switches::Resolved,
 };

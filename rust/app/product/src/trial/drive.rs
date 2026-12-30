@@ -4,18 +4,16 @@ use super::{
     host::{Card, File, Selection},
     *,
 };
-use crate::{
-    config::setup,
-    device::{
-        records::{DRAWING, MAP},
-        usb::{Volume, WIFI_FILE},
-    },
-    private::{Secret, account},
-};
+use crate::device::usb::Volume;
+use puck_config::setup;
 use puck_policy::{
     bindings::identifier,
     documents::{FILES, MAX_FILE},
 };
+use puck_profiles::{Secret, account};
+use puck_storage::drive::WIFI_FILE;
+use puck_storage::drive::{Drive, Filesystem};
+use puck_storage::records::{DRAWING, MAP};
 use std::{
     fs,
     io::{Read, Seek, SeekFrom, Write},
@@ -41,15 +39,20 @@ fn limit(path: &str) -> Option<usize> {
         _ => None,
     }
 }
-fn read_only(volume: &Volume, name: &str) -> Result<()> {
-    volume.lock(name, true)?;
-    if !volume.info(name)?.is_some_and(|i| i.locked) {
+fn read_only(volume: &Drive<Volume>, name: &str) -> Result<()> {
+    volume.filesystem.lock(name, true)?;
+    if !volume.filesystem.info(name)?.is_some_and(|i| i.locked) {
         return Err("Cannot set read-only".into());
     }
     println!("OTA host read-only {name}");
     Ok(())
 }
-fn edits(file: &Selection, card: &mut Card, volume: &Volume, session: &Session) -> Result<()> {
+fn edits(
+    file: &Selection,
+    card: &mut Card,
+    volume: &Drive<Volume>,
+    session: &Session,
+) -> Result<()> {
     if file.size > 6 * MAX_FILE * (FILES.len() + setup::factory().0.len() + 2) {
         return Err("Files too large".into());
     }
@@ -112,8 +115,9 @@ pub fn copy(file: &Selection, card: &mut Card, session: &Session) -> Result<Scre
     let mut output = fs::File::create(drive.path(name)).map_err(|_| "Cannot create file")?;
     let full = file.fault == "full";
     if full {
-        let path = drive.fat_path("FILLER.TMP")?;
-        // FatFs extends a writable file up to the available space.
+        let path = drive.filesystem.fat_path("FILLER.TMP")?;
+        // SAFETY: the mounted drive and NUL-terminated path live through
+        // the synchronous FatFs call, which fills the remaining space.
         if !unsafe { sdk::media_fill_file(path.as_ptr(), 10 * 1024 * 1024) } {
             return Err("Cannot fill test drive".into());
         }
@@ -183,7 +187,10 @@ pub fn handsets(edit: bool) -> Result<Screen> {
             for file in fs::read_dir(folder.path()).map_err(|_| ERR)? {
                 let file = file.map_err(|_| ERR)?;
                 let name = file.file_name().into_string().map_err(|_| ERR)?;
-                let info = volume.info(&format!("remotes/{id}/{name}"))?.ok_or(ERR)?;
+                let info = volume
+                    .filesystem
+                    .info(&format!("remotes/{id}/{name}"))?
+                    .ok_or(ERR)?;
                 let mut input = fs::File::open(file.path()).map_err(|_| ERR)?;
                 let mut buf = [0; 1024];
                 let mut digest = crc32fast::Hasher::new();

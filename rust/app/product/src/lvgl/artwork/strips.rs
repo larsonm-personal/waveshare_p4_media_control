@@ -6,7 +6,7 @@ use crate::{
     lvgl::sdk::*,
     platform::heap::Heap,
 };
-use puck_policy::model::DIAMETER;
+use puck_dial::model::DIAMETER;
 use std::{
     ffi::c_void,
     ptr::{self, NonNull},

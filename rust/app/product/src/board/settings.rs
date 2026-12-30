@@ -4,19 +4,15 @@ use super::{
     Nvs,
     media::{Files, Media},
 };
-use crate::{
-    config::files::{self, Edit, Installed},
-    device::{
-        handsets::{FACTORY, Library},
-        records::{self, ROLES},
-        timing::Span,
-        wheel::{self, Review, Wheel},
-    },
-    platform::flash::REMOTES,
-    prelude::*,
-    private::{account, devices::Devices},
-};
+use crate::device::timing::Span;
+use crate::platform::flash::REMOTES;
+use crate::prelude::*;
+use puck_config::files::{self, Edit, Installed};
 use puck_policy::documents::FILES;
+use puck_profiles::{account, devices::Devices};
+use puck_storage::handsets::{FACTORY, Library};
+use puck_storage::records::{self, ROLES};
+use puck_storage::wheel::{self, Review, Wheel};
 use std::sync::{Arc, Mutex};
 
 pub struct Settings {
@@ -25,7 +21,7 @@ pub struct Settings {
     pub storage: Arc<Mutex<Wheel<Nvs>>>,
     pub library: Arc<Library>,
     pub installed: Installed,
-    pub positions: crate::live::Positions,
+    pub positions: puck_controller::live::Positions,
     pub generation: u64,
     pub warning: String,
 }
@@ -95,7 +91,7 @@ impl Settings {
             }
             .into();
             self.recollect()?;
-        } else if cfg!(feature = "board") && bank >= 0 {
+        } else if cfg!(feature = "board") && bank.is_some() {
             self.recollect()?;
         } else {
             let mut sources = files::render(self.wheel(), false)?;
@@ -136,9 +132,14 @@ impl Settings {
         }
         self.media.publish(updates)
     }
-    fn prepare(&self, choices: &Json, replacements: &Files, bank: i32) -> Result<Vec<u8>> {
+    fn prepare(
+        &self,
+        choices: &Json,
+        replacements: &Files,
+        bank: Option<records::Bank>,
+    ) -> Result<Vec<u8>> {
         let mut records = records::Records::default();
-        let mut changed = bank < 0;
+        let mut changed = bank.is_none();
         for (i, role) in ROLES.into_iter().enumerate() {
             let Some(choice) = choices.get(role) else {
                 continue;
@@ -151,7 +152,7 @@ impl Settings {
                     .ok_or("Missing remote file")?;
                 Ok(std::str::from_utf8(bytes).map_err(|_| "Invalid remote file")?)
             };
-            records[i] = crate::device::handsets::compile(
+            records[i] = puck_storage::handsets::compile(
                 role,
                 choice,
                 source("profile.jsonc")?,
@@ -233,7 +234,7 @@ impl Settings {
             return Ok(());
         }
         let mut w = self.storage.lock().unwrap();
-        if replacements.is_empty() && !edit.reload && w.bank() >= 0 && !w.recovered() {
+        if replacements.is_empty() && !edit.reload && w.bank().is_some() && !w.recovered() {
             let _commit = Span::new("editCommit");
             w.save_edit(&edit)?;
             self.installed = w.installed.clone();
@@ -306,12 +307,12 @@ impl Settings {
     pub fn changed(&mut self) {
         self.generation += 1;
         self.positions
-            .revise(u32::from_ne_bytes(crate::admin::sdk::random()).to_string());
+            .revise(u32::from_ne_bytes(crate::platform::random::bytes()).to_string());
     }
     pub fn recollect(&mut self) -> Result<()> {
         self.library.select(self.storage.lock().unwrap().bank())?;
         if self.positions.pending().is_none() {
-            self.positions.load(self.saved.get("views"));
+            self.positions.load(self.saved.views());
         }
         self.changed();
         Ok(())
@@ -321,7 +322,7 @@ impl Settings {
     }
     pub fn flush(&mut self) {
         if let Some(record) = self.positions.pending()
-            && self.saved.save(&Nvs, "views", record.clone()).is_ok()
+            && self.saved.save_views(&Nvs, record.clone()).is_ok()
         {
             self.positions.saved();
             Media::sync();

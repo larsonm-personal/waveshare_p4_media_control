@@ -1,12 +1,11 @@
 //! A local main zone with delayed confirmations and optional lost replies.
 //! There is no connection or command writer in this mode.
+mod view;
 use super::super::*;
-use media_clients::denon::{Command, Compression, DynamicVolume, Input, Power, SoundMode};
-use puck_policy::{
-    model::{Power as Panel, Screen, db_text},
-    rehearsal::{self, Display, Encoder, Event, Level, TIMEOUT_MS},
-};
-use puck_product::room::Log;
+use denon_client::{Command, Compression, DynamicVolume, Input, Power, SoundMode};
+use puck_dial::model::{Power as Panel, Screen, db_text};
+use puck_room::Log;
+use puck_sim::rehearsal::{self, Display, Encoder, Event, Level, TIMEOUT_MS};
 
 const CEILING: i32 = -60; // Half dB.
 const REPLY_MS: u64 = 300;
@@ -45,6 +44,35 @@ impl Options {
         })
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Activity {
+    Ready,
+    Reading,
+    Remote,
+    Wake { lost: bool },
+    Cancelled,
+    Collecting,
+    Limit,
+    Invalid,
+    Sent { lost: bool },
+    TurnExpired,
+    TimedOut,
+    LevelChecked,
+    Confirmed,
+    Reconnected,
+    Recovered,
+}
+
+impl Activity {
+    fn refreshed(self) -> Self {
+        match self {
+            Self::Reading => Self::Reconnected,
+            Self::TimedOut => Self::Recovered,
+            other => other,
+        }
+    }
+}
+
 struct Pending {
     sent: u64,
     lost: bool,
@@ -60,9 +88,9 @@ pub struct Model {
     reply: Option<Pending>,
     online: bool,
     indicators: DialIndicators,
-    message: &'static str,
+    activity: Activity,
     pub last_path: String,
-    note: String,
+    last_change: String,
 }
 impl Default for Model {
     fn default() -> Self {
@@ -83,9 +111,9 @@ impl Default for Model {
                 powered: true,
                 ..Default::default()
             },
-            message: "Ready",
+            activity: Activity::Ready,
             last_path: String::new(),
-            note: "Turn the dial or tap mute".into(),
+            last_change: String::new(),
         };
         s.adjust(
             Event::Select {
@@ -116,12 +144,7 @@ impl Model {
         self.adjust(Event::Clear, now);
         self.reply = None;
         self.indicators.drop_next = false;
-        self.message = if self.online {
-            "Reading state"
-        } else {
-            "Disconnected"
-        };
-        self.note = "Pending turns cleared".into();
+        self.activity = Activity::Reading;
     }
     fn enabled(&self) -> bool {
         self.online && self.indicators.powered
@@ -145,26 +168,20 @@ impl Model {
         let d = self.dial;
         if waking {
             if d.accepted {
-                self.message = if self.wait(now) {
-                    "Read lost"
-                } else {
-                    "Checking level"
+                self.activity = Activity::Wake {
+                    lost: self.wait(now),
                 };
                 self.log.line(now, "Checking Denon volume after wake");
-                self.note = "No volume request sent yet".into();
             }
         } else if d.wake.is_none() {
             if d.accepted && !d.waiting {
-                if d.target.map(|v| v.half_db) == d.confirmed.map(|v| v.half_db) {
-                    self.message = "No change";
-                    self.note = "Opposite turns cancelled".into();
+                self.activity = if d.target.map(|v| v.half_db) == d.confirmed.map(|v| v.half_db) {
+                    Activity::Cancelled
                 } else {
-                    self.message = "Collecting turns";
-                    self.note = "One request per batch".into();
-                }
+                    Activity::Collecting
+                };
             } else if !d.accepted && d.confirmed.is_some() {
-                self.message = "Limit reached";
-                self.note = "Excess steps discarded".into();
+                self.activity = Activity::Limit;
             }
         }
     }
@@ -199,7 +216,7 @@ impl Model {
                 }
                 self.clear(now);
                 if self.online {
-                    self.message = "Remote override";
+                    self.activity = Activity::Remote;
                 }
             }
             Tool::Standby if self.online => {
@@ -250,17 +267,17 @@ impl Model {
         let Some(path) = command.path(&mut buf) else {
             return false;
         };
-        self.last_path = path.into();
+        path.clone_into(&mut self.last_path);
         self.indicators.requests += 1;
         true
     }
     fn apply(&mut self, command: Command, now: u64) {
         if !self.encode(command) {
             self.clear(now);
-            self.message = "Invalid request";
+            self.activity = Activity::Invalid;
             return;
         }
-        self.note = match command {
+        self.last_change = match command {
             Command::SetVolume(level) => {
                 self.log
                     .volume(now, db(self.receiver.half_db), level, "HTTP model");
@@ -291,14 +308,42 @@ impl Model {
             _ => unreachable!("not available in dial model"),
         };
         if !matches!(command, Command::SetVolume(_) | Command::SetMute(_)) {
-            self.log
-                .line(now, format!("Sent Denon {} via HTTP model", self.note));
+            self.log.line(
+                now,
+                format!("Sent Denon {} via HTTP model", self.last_change),
+            );
         }
-        self.message = if self.wait(now) {
-            "Reply lost"
-        } else {
-            "Awaiting receiver"
+        self.activity = Activity::Sent {
+            lost: self.wait(now),
         };
+    }
+    fn expire(&mut self, now: u64) {
+        let checking = self.dial.wake.is_some();
+        self.clear(now);
+        self.activity = if checking {
+            Activity::TurnExpired
+        } else {
+            Activity::TimedOut
+        };
+        let reason = if checking {
+            "No volume request sent"
+        } else {
+            "Refreshing without retry"
+        };
+        self.log.line(
+            now,
+            format!("Denon timed out after {TIMEOUT_MS} ms. {reason}"),
+        );
+    }
+    fn confirm(&mut self, now: u64) {
+        self.reply = None;
+        if self.dial.wake.is_some() {
+            self.activity = Activity::LevelChecked;
+            self.log.line(now, "Denon level checked");
+        } else {
+            self.activity = Activity::Confirmed;
+            self.log.line(now, "Denon confirmed the change");
+        }
     }
     pub fn update(&mut self, now: u64) -> bool {
         if !self.enabled() || self.dark() && self.idle() {
@@ -306,62 +351,24 @@ impl Model {
         }
         let mut changed = false;
         if let Some(pending) = &self.reply {
-            let checking = self.dial.wake.is_some();
             let elapsed = now.saturating_sub(pending.sent);
             if elapsed >= TIMEOUT_MS {
-                self.clear(now);
-                self.message = if checking {
-                    "Turn expired"
-                } else {
-                    "Timed out"
-                };
-                self.note = if checking {
-                    "No volume request sent"
-                } else {
-                    "Refreshing without retry"
-                }
-                .into();
-                self.log.line(
-                    now,
-                    format!("Denon timed out after {TIMEOUT_MS} ms. {}", self.note),
-                );
+                self.expire(now);
                 return true;
             }
             if pending.lost || elapsed < REPLY_MS {
                 return false;
             }
-            self.reply = None;
-            self.message = if checking {
-                "Level checked"
-            } else {
-                "Confirmed"
-            };
-            self.log.line(
-                now,
-                if checking {
-                    "Denon level checked"
-                } else {
-                    "Denon confirmed the change"
-                },
-            );
-            if checking {
-                self.note = "No volume change".into();
-            }
+            self.confirm(now);
             changed = true;
         }
+
         let recovering = self.dial.confirmed.is_none();
         self.reported = self.actual;
         self.adjust(Event::Poll(Some(self.receiver)), now);
         if recovering && self.dial.confirmed.is_some() {
             changed = true;
-            match self.message {
-                "Reading state" => self.message = "Reconnected",
-                "Timed out" => {
-                    self.message = "Recovered";
-                    self.note = "Reply lost, refreshed without retry".into();
-                }
-                _ => (),
-            }
+            self.activity = self.activity.refreshed();
         }
         if let Some(change) = self.dial.change {
             let cmd = match change {
@@ -372,88 +379,5 @@ impl Model {
             changed = true;
         }
         changed
-    }
-    pub fn snapshot(&self) -> Dashboard {
-        let mut d = Dashboard {
-            connected: self.online,
-            dial_demo: Some(self.indicators.clone()),
-            ..Default::default()
-        };
-        let f = &mut d.face;
-        f.screen = self.panel.screen;
-        f.volume_only = true;
-        let reported = self.reported;
-        let seen = self.dial.confirmed;
-        f.source = if self.enabled() {
-            reported.input.label()
-        } else {
-            "Main zone"
-        }
-        .into();
-        f.controls.volume = seen.is_some();
-        if let Some(v) = seen {
-            f.show_db(db(v.half_db));
-            f.muted = v.muted;
-        }
-        f.audio = if !self.online {
-            "Offline"
-        } else if !self.indicators.powered {
-            "Standby"
-        } else if self.dial.wake.is_some() {
-            "Reading level"
-        } else if !self.idle() {
-            "Pending"
-        } else if seen.is_none() {
-            "Refreshing"
-        } else {
-            reported.mode.label()
-        }
-        .into();
-        if let Some(delta) = self.dial.wake {
-            f.detail = if delta == 0 {
-                "Turn cancelled".to_owned()
-            } else {
-                format!(
-                    "Turn  {}{} dB",
-                    if delta > 0 { "+" } else { "" },
-                    db_text(db(delta))
-                )
-            };
-            d.hint = "Keep turning to adjust. A missing reading cancels the change.".into();
-        } else if self.dial.pending
-            && let Some(v) = self.dial.target
-        {
-            f.detail = format!("Target  {} dB", db_text(db(v.half_db)));
-        } else if seen.is_some() {
-            f.detail = format!("Limit  {} dB", db_text(db(CEILING)));
-        }
-        let show = |v: &'static str| {
-            if self.enabled() { v } else { "--" }
-        };
-        d.rows = [
-            row("Input", show(reported.input.label())),
-            row("Sound mode", show(reported.mode.label())),
-            row("Compression", show(reported.compression.label())),
-            row("Dynamic Vol", show(reported.dynamic.label())),
-        ];
-        d.status = if self.dark() {
-            "Screen off"
-        } else if !self.online {
-            "Disconnected"
-        } else if !self.indicators.powered {
-            "Standby"
-        } else {
-            self.message
-        }
-        .into();
-        d.note = if self.indicators.drop_next {
-            "Next response will be lost"
-        } else if self.dark() {
-            "Turn to adjust or tap to wake"
-        } else {
-            &self.note
-        }
-        .into();
-        d
     }
 }

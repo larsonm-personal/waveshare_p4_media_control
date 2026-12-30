@@ -8,7 +8,7 @@ pub enum Job<'a> {
     Favorites,
     Scenes,
     Keypad,
-    Settings(i32),
+    Settings(usize),
     Network,
     Handsets,
     Viewer,
@@ -33,10 +33,10 @@ impl Job<'_> {
 pub const MAX_JOBS: usize = 21;
 pub fn schedule<'a>(
     homes: impl Iterator<Item = &'a str>,
-    rows: i32,
+    rows: usize,
     handsets: bool,
 ) -> Option<Vec<Job<'a>>> {
-    if !(0..=13).contains(&rows) {
+    if rows > 13 {
         return None;
     }
     let mut jobs = Vec::with_capacity(MAX_JOBS);
@@ -49,7 +49,9 @@ pub fn schedule<'a>(
         jobs.push(job);
     }
     jobs.extend([Job::Favorites, Job::Scenes, Job::Keypad]);
-    jobs.extend((0..=(rows - 4).max(0)).map(Job::Settings));
+    jobs.extend(
+        (0..=rows.saturating_sub(puck_dial::model::ListWindow::VISIBLE)).map(Job::Settings),
+    );
     jobs.push(Job::Network);
     if handsets {
         jobs.extend([Job::Handsets, Job::Viewer]);

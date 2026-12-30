@@ -1,6 +1,6 @@
 # Android TV observer, remote and wake test
 
-The [P4 remote](../../rust/runtime/src/lan/android.rs) pairs with Android TV Remote Service using a TV code. It reads app and power reports and sends short keys. The [firmware](../../rust/app/product/src/board/equipment/players.rs) stores its own client identity. Run the [Shield test](../../tests/standalone/check_shield.mjs) as part of the [live checks](../../docs/live-room.md#start-the-emulator).
+The [P4 remote](../../rust/clients/players/src/android.rs) pairs with Android TV Remote Service using a TV code. It reads app and power reports and sends short keys. The [firmware](../../rust/app/equipment/src/drivers/players.rs) stores its own client identity. Run the [Shield test](../../tests/standalone/check_shield.mjs) as part of the [live checks](../../docs/live-room.md#start-the-emulator).
 
 The optional cancellation predicate on `Remote::press` runs after
 draining any ready status messages, immediately before encoding the key.

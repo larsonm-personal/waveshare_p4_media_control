@@ -151,7 +151,7 @@ pub fn layout(stage: Stage, listen: bool) -> (&'static str, &'static str, &'stat
 }
 pub(super) fn picked(stage: Stage, listen: bool, row: usize, items: usize) -> (Pick, usize) {
     let (_, _, list) = layout(stage, listen);
-    crate::menu::entry(list, list.iter().position(Item::multiple), row, items)
+    puck_dial::menu::entry(list, list.iter().position(Item::multiple), row, items)
         .map(|(item, i)| (item.0, i))
         .unwrap_or((Pick::Ignore, 0))
 }

@@ -2,8 +2,8 @@
 //! time, while retries and expiry use the monotonic polling clock.
 use super::*;
 use crate::observation::{Endpoint, Role, Source};
-use media_clients::assistant::{MAX_ATTEMPTS, Outcome, ReadError, State};
-use puck_policy::model::{Face, Playback};
+use assistant_client::{MAX_ATTEMPTS, Outcome, ReadError, State};
+use puck_dial::model::{Face, Playback};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 fn active(s: &State) -> bool {

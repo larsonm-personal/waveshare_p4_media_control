@@ -1,7 +1,7 @@
 use super::{Resources, sdk::*};
+use crate::picture::{Artwork, Font, Image, Stroke};
 use crate::{Area, Drawing, Fonts, Point};
-use puck_policy::model::{At, Rect};
-use puck_policy::picture::{Artwork, Font, Image, Stroke};
+use puck_dial::model::{At, Rect};
 use std::ffi::CStr;
 
 pub struct Metrics;
@@ -9,19 +9,22 @@ fn bounds([x1, y1, x2, y2]: [i32; 4]) -> Area {
     Area { x1, y1, x2, y2 }
 }
 impl Fonts for Metrics {
-    // SAFETY: These calls access static LVGL font descriptors. Text is NUL
-    // terminated, bounds always has four writable entries.
     fn height(&self, font: u32) -> i32 {
-        unsafe { media_lv_height(font) }
+        media_lv_height(font)
     }
     fn width(&self, font: u32, spacing: i32, line: &CStr) -> i32 {
+        // SAFETY: LVGL uses a static font and measures the terminated
+        // line without retaining its address.
         unsafe { media_lv_width(font, spacing, line.as_ptr()) }
     }
     fn supports(&self, font: u32, ch: char) -> bool {
+        // SAFETY: the adapter selects a static font and supplies its
+        // own glyph descriptor for this Unicode scalar.
         unsafe { media_lv_glyph(font, ch as u32) }
     }
     fn arc_bounds(&self, At(x, y, radius): At, stroke: Stroke) -> Area {
         let mut out = [0; 4];
+        // SAFETY: bounds fills four coordinates in the supplied array.
         unsafe {
             media_lv_arc_bounds(
                 x,
@@ -100,11 +103,11 @@ impl<'a> Canvas<'a> {
             resources,
         }
     }
-    /// Only the widget's own presenter owns its lines through refresh.
+    /// The widget holds the displayed frame through the entire refresh.
     /// All external callbacks use the default, copying path.
-    pub(super) fn panel(&mut self, presenter: &mut crate::Presenter) {
+    pub(super) fn panel(&mut self, frame: &crate::PanelFrame, cull: bool) {
         self.labels = Labels::Retained;
-        presenter.draw(self);
+        frame.draw(self, cull);
         self.labels = Labels::Temporary;
     }
 
@@ -229,10 +232,12 @@ impl Drawing for Canvas<'_> {
             paint(self, Point { x, y }, width);
             self.labels = previous;
         }
-        if let Some(image) = &self.resources.artwork {
+        if let Some((revision, image)) = &self.resources.artwork
+            && *revision == info.revision
+        {
             // SAFETY: this canvas borrows the active draw layer for this event.
             unsafe {
-                image.draw(self.layer, info.revision, self.x + x, self.y + y, width);
+                image.draw(self.layer, self.x + x, self.y + y, width);
             }
         }
         for (i, &a) in points.iter().enumerate() {

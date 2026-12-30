@@ -1,6 +1,7 @@
 //! Classify the request before opening any files or equipment.
 use super::*;
-use puck_product::{desktop::settings, sim::TvLink};
+use puck_sim::TvLink;
+use puck_tools::settings;
 use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PlayerKind {
@@ -27,7 +28,10 @@ pub enum Mode {
     Watch {
         kind: PlayerKind,
         input: String,
-        disc: Option<String>,
+    },
+    Follow {
+        cast: String,
+        disc: String,
     },
     RoomDemo,
     Tv,
@@ -75,91 +79,95 @@ impl Launch {
             interval,
         }
     }
-    pub fn parse(args: &[&str]) -> Result<Self> {
-        use Mode::*;
-        use Source::{Connection, Factory, File, Wheel};
-        let room = Room(TvLink::Independent);
-        let launch = Self::new;
-        let viewer = |mode, title, extra: &[&str]| {
-            let source = match extra {
-                [] => Source::None,
-                ["--display", path] if !path.is_empty() => File((*path).into()),
-                _ => return Err("Expected an optional --display FILE.".into()),
-            };
-            Ok(launch(mode, source, title))
+    fn viewer(mode: Mode, title: &'static str, extra: &[&str]) -> Result<Self> {
+        let source = match extra {
+            [] => Source::None,
+            ["--display", path] if !path.is_empty() => Source::File((*path).into()),
+            _ => return Err("Expected an optional --display FILE.".into()),
         };
-        let choice = match args {
-            [] => launch(room, Wheel, "Media puck"),
-            ["--observe"] => launch(Observe, Connection, "Home Assistant"),
-            ["--denon"] => launch(Denon(None), Connection, "Denon"),
-            ["--tv-feed"] => launch(Tv, Connection, "LG and Denon"),
-            ["--shield-feed"] => launch(Shield(None), Source::None, "Paired Android TV remote"),
-            ["--hid-demo"] => launch(Hid, Factory, "Offline Bluetooth media keys"),
-            ["--ir-picker" | "--ir-picker-demo", ..] if !cfg!(feature = "beamhound") => {
-                return Err(
-                    "Reconfigure the simulator with PUCK_BEAMHOUND=ON for guided IR matching."
-                        .into(),
-                );
-            }
-            ["--ir-picker-demo"] => launch(
-                Picker {
-                    database: None,
-                    library: None,
-                },
-                Wheel,
-                "Guided IR picker",
+        Ok(Self::new(mode, source, title))
+    }
+
+    fn picker(args: &[&str]) -> Result<Self> {
+        if !cfg!(feature = "beamhound") {
+            return Err(
+                "Reconfigure the simulator with PUCK_BEAMHOUND=ON for guided IR matching.".into(),
+            );
+        }
+        let (database, library) = match args {
+            ["--ir-picker-demo"] => (None, None),
+            ["--ir-picker", db, extra @ ..] if !db.is_empty() && extra.len() <= 1 => (
+                Some((*db).into()),
+                extra.first().filter(|p| !p.is_empty()).map(PathBuf::from),
             ),
-            ["--ir-picker", db, extra @ ..] if !db.is_empty() && extra.len() <= 1 => launch(
-                Picker {
-                    database: Some((*db).into()),
-                    library: extra.first().filter(|p| !p.is_empty()).map(PathBuf::from),
-                },
-                Wheel,
-                "Guided IR picker",
-            ),
-            ["--ir-picker" | "--ir-picker-demo", ..] => {
+            _ => {
                 return Err(
                     "Use --ir-picker-demo or --ir-picker FOLDER_OR_INDEX [LIBRARY].".into(),
                 );
             }
+        };
+        Ok(Self::new(
+            Mode::Picker { database, library },
+            Source::Wheel,
+            "Guided IR picker",
+        ))
+    }
+
+    fn step(value: &str) -> Result<Self> {
+        let db = value
+            .parse::<f64>()
+            .ok()
+            .filter(|db| {
+                *db < 0.0
+                    && db.is_finite()
+                    && value
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'.'))
+            })
+            .ok_or("Use --denon-step with the current negative dB level.")?;
+        Ok(Self::new(
+            Mode::Step(db),
+            Source::Connection,
+            "Live Denon step trial",
+        ))
+    }
+
+    pub fn parse(args: &[&str]) -> Result<Self> {
+        use Mode::*;
+        use Source::{Connection, Factory, File, Wheel};
+        let room = Room(TvLink::Independent);
+        let choice = match args {
+            [] => Self::new(room, Wheel, "Media puck"),
+            ["--observe"] => Self::new(Observe, Connection, "Home Assistant"),
+            ["--denon"] => Self::new(Denon(None), Connection, "Denon"),
+            ["--tv-feed"] => Self::new(Tv, Connection, "LG and Denon"),
+            ["--shield-feed"] => Self::new(Shield(None), Source::None, "Paired Android TV remote"),
+            ["--hid-demo"] => Self::new(Hid, Factory, "Offline Bluetooth media keys"),
+            ["--ir-picker" | "--ir-picker-demo", ..] => return Self::picker(args),
             ["--config", file] if !file.is_empty() => {
-                launch(room, File((*file).into()), "Offline settings preview")
+                Self::new(room, File((*file).into()), "Offline settings preview")
             }
-            ["--tv-link", value] => launch(
+            ["--tv-link", value] => Self::new(
                 Room(TvLink::parse(value)?),
                 Factory,
                 "Offline HDMI-CEC rehearsal",
             ),
             ["--ir-catalog", path] if !path.is_empty() => {
-                launch(Catalog((*path).into()), Wheel, "Offline IR catalog")
+                Self::new(Catalog((*path).into()), Wheel, "Offline IR catalog")
             }
             ["--denon-record", path] if !path.is_empty() => {
-                launch(Denon(Some((*path).into())), Connection, "Record Denon")
+                Self::new(Denon(Some((*path).into())), Connection, "Record Denon")
             }
-            ["--denon-step", value] => {
-                let db = value
-                    .parse::<f64>()
-                    .ok()
-                    .filter(|db| {
-                        *db < 0.0
-                            && db.is_finite()
-                            && value
-                                .bytes()
-                                .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'.'))
-                    })
-                    .ok_or("Use --denon-step with the current negative dB level.")?;
-                launch(Step(db), Connection, "Live Denon step trial")
-            }
-            ["--room-watch", cast, disc] if !cast.is_empty() && !disc.is_empty() => launch(
-                Watch {
-                    kind: PlayerKind::Cast,
-                    input: cast.to_string(),
-                    disc: Some(disc.to_string()),
+            ["--denon-step", value] => return Self::step(value),
+            ["--room-watch", cast, disc] if !cast.is_empty() && !disc.is_empty() => Self::new(
+                Follow {
+                    cast: cast.to_string(),
+                    disc: disc.to_string(),
                 },
                 Connection,
                 "Follow Denon input",
             ),
-            ["--shield-feed", input] if !input.is_empty() && *input != "--display" => launch(
+            ["--shield-feed", input] if !input.is_empty() && *input != "--display" => Self::new(
                 Shield(Some(input.to_string())),
                 Connection,
                 "Paired Android TV remote",
@@ -172,36 +180,41 @@ impl Launch {
                     "--disc-feed" => (PlayerKind::Disc, "Denon and disc"),
                     _ => (PlayerKind::Heos, "Denon and HEOS"),
                 };
-                launch(
+                Self::new(
                     Watch {
                         kind,
                         input: input.to_string(),
-                        disc: None,
                     },
                     Connection,
                     title,
                 )
             }
             ["--denon-replay", path, extra @ ..] if !path.is_empty() => {
-                return viewer(Replay((*path).into()), "Offline Denon replay", extra);
+                return Self::viewer(Replay((*path).into()), "Offline Denon replay", extra);
             }
             ["--denon-step-demo", extra @ ..] => {
-                return viewer(StepDemo, "Offline Denon step trial", extra);
+                return Self::viewer(StepDemo, "Offline Denon step trial", extra);
             }
             ["--shield-demo", extra @ ..] => {
-                return viewer(ShieldDemo, "Offline Shield remote", extra);
+                return Self::viewer(ShieldDemo, "Offline Shield remote", extra);
             }
-            ["--denon-demo", extra @ ..] => return viewer(DenonDemo, "Offline Denon demo", extra),
-            ["--room-demo", extra @ ..] => return viewer(RoomDemo, "Offline room monitor", extra),
-            ["--tv-demo", extra @ ..] => return viewer(TvDemo, "Offline TV and receiver", extra),
+            ["--denon-demo", extra @ ..] => {
+                return Self::viewer(DenonDemo, "Offline Denon demo", extra);
+            }
+            ["--room-demo", extra @ ..] => {
+                return Self::viewer(RoomDemo, "Offline room monitor", extra);
+            }
+            ["--tv-demo", extra @ ..] => {
+                return Self::viewer(TvDemo, "Offline TV and receiver", extra);
+            }
             ["--cast-feed", extra @ ..] => {
-                return viewer(Player(PlayerKind::Cast), "Cast playback", extra);
+                return Self::viewer(Player(PlayerKind::Cast), "Cast playback", extra);
             }
             ["--disc-feed", extra @ ..] => {
-                return viewer(Player(PlayerKind::Disc), "Disc playback", extra);
+                return Self::viewer(Player(PlayerKind::Disc), "Disc playback", extra);
             }
             ["--heos-feed", extra @ ..] => {
-                return viewer(Player(PlayerKind::Heos), "HEOS playback", extra);
+                return Self::viewer(Player(PlayerKind::Heos), "HEOS playback", extra);
             }
             _ => {
                 return Err(
@@ -212,14 +225,17 @@ impl Launch {
         };
         Ok(choice)
     }
+
     pub fn read(&self, path: &Path) -> Result<Json> {
-        match &self.source{
-            Source::None=>Ok(Json::object()),
-            Source::Factory=>Ok((*puck_product::config::files::factory().wheel).clone()),
-            Source::Wheel=>settings::wheel(path),
-            Source::File(file)=>settings::read(file),
-            Source::Connection if path.exists()=>settings::read(path),
-            Source::Connection=>Err("Copy config.example.json to config.local.json and configure the selected connection first.".into())
+        match &self.source {
+            Source::None => Ok(Json::object()),
+            Source::Factory => Ok((*puck_config::files::factory().wheel).clone()),
+            Source::Wheel => settings::wheel(path),
+            Source::File(file) => settings::read(file),
+            Source::Connection if path.exists() => settings::read(path),
+            Source::Connection => Err(
+                "Copy config.example.json to config.local.json and configure the selected connection first.".into(),
+            ),
         }
     }
 }
@@ -295,15 +311,13 @@ mod tests {
             Mode::Watch {
                 kind: PlayerKind::Heos,
                 input: "HEOS Music".into(),
-                disc: None
             }
         );
         assert_eq!(
             launch(&["--room-watch", "Media Player", "BD"]).mode,
-            Mode::Watch {
-                kind: PlayerKind::Cast,
-                input: "Media Player".into(),
-                disc: Some("BD".into())
+            Mode::Follow {
+                cast: "Media Player".into(),
+                disc: "BD".into()
             }
         );
         let shield = launch(&["--shield-feed", "Media Player"]);

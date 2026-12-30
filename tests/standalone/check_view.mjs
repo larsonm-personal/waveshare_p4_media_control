@@ -170,6 +170,24 @@ try {
             dist(1)[8],
         );
     }
+    // Only the exact serial under the current login's prefix is a hit.
+    // Malformed validators still receive the complete authorized dial.
+    const split = stamp.lastIndexOf("-") + 1;
+    const suffix = stamp.slice(split);
+    for (const invalid of [
+        stamp.slice(0, split) + "0" + suffix,
+        stamp.slice(0, split) + "+" + suffix,
+        "W/" + stamp,
+        stamp + ", " + stamp,
+    ]) {
+        const miss = await sample(invalid);
+        assert.equal(miss.status, 200);
+        assert.equal(miss.headers.etag, stamp);
+        assert.deepEqual(miss.content.dial.commands, state.dial.commands);
+    }
+    const dashboard = await room.http("/api/state", null, { Cookie: primary, "If-None-Match": stamp });
+    assert.equal(dashboard.status, 200);
+    assert.equal(dashboard.headers["x-puck-dial-tag"], stamp);
     assert.equal((await sample(stamp, primary, { "X-Puck-Build": "old" })).status, 409);
     assert.equal((await sample(stamp, primary, { "X-Puck": "0" })).status, 403);
     await room.api("dial", {}, 400);

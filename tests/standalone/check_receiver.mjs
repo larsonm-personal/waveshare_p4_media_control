@@ -9,7 +9,7 @@ const { state, target } = await receiver();
 const host = "192.0.2.10";
 const heos = await player(host);
 const s = await openRoom(folder, image, {
-    route: (address, port) => (address === host ? { 8080: target, 1255: heos }[port] : undefined),
+    route: (address, port) => (address === host ? { 8080: target, 1255: heos.target }[port] : undefined),
 });
 const { board } = s;
 const levels = () => state.writes.map((path) => Number(path.split("+").at(-1)));

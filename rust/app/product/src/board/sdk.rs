@@ -1,7 +1,7 @@
 #[cfg(feature = "board")]
 unsafe extern "C" {
     pub fn bootloader_random_enable();
-    pub fn esp_wifi_connect() -> i32;
+    pub safe fn esp_wifi_connect() -> i32;
     pub fn media_wifi_start(ssid: *const u8, sn: usize, pass: *const u8, pn: usize) -> bool;
 }
 #[cfg(feature = "board")]
@@ -26,5 +26,9 @@ unsafe extern "C" {
 #[cfg(feature = "emulator")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn media_emu_packet(buf: *const u8, n: usize) -> bool {
+    if buf.is_null() || !(1..=crate::device::emulator::MTU).contains(&n) {
+        return false;
+    }
+    // SAFETY: lwIP owns a complete packet until this transmit returns.
     super::cable::transmit(unsafe { std::slice::from_raw_parts(buf, n) })
 }

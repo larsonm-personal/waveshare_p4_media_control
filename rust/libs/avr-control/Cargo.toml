@@ -6,3 +6,6 @@ rust-version = "1.85"
 publish = false
 description = "Receiver command paths, signed volume, signal checks and readback"
 include = ["Cargo.toml", "README.md", "src/**", "examples/**", "tests/**"]
+
+[features]
+alloc = []

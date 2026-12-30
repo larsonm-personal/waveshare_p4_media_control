@@ -1,3 +1,7 @@
+use puck_dial::{
+    menu::Tab,
+    model::{Cursor, Key, ListWindow},
+};
 use puck_policy::{
     dial::{
         browser::{Gesture, Invalid, parse},
@@ -5,8 +9,6 @@ use puck_policy::{
         *,
     },
     level::{Input, Stop},
-    menu::Tab,
-    model::Key,
 };
 fn home() -> Context {
     Context {
@@ -325,17 +327,20 @@ fn permission_bits_match_the_transport_order_and_never_enable_a_neighbor() {
         );
     }
     let mut rows = Cursor {
-        rows: 6,
-        index: 4,
-        current: 1,
-        position: 30,
+        window: ListWindow {
+            count: 6,
+            first: 0,
+            offset: 30,
+        },
+        index: Some(4),
+        current: Some(1),
         selectable: 16,
     };
     let mut hit = |usage| rows.keyboard(Tab::Pairing, usage, false, false, Key::CloseMenu);
     assert_eq!(hit(0x28), Key::Row5);
     assert_eq!(hit(0x29), Key::CloseMenu);
     assert_eq!(hit(0x51), Key::None);
-    assert_eq!((rows.index, rows.position), (5, 120));
+    assert_eq!((rows.index, rows.window.position()), (Some(5), 120));
 }
 
 #[test]
@@ -472,4 +477,34 @@ fn browser_only_submits_one_bounded_action() {
     assert!(submit(&at_limit).is_ok());
     at_limit.push(b' ');
     assert_eq!(submit(&at_limit), Err(Reject::Invalid));
+}
+
+#[test]
+fn keyboard_selection_starts_at_the_window_and_preserves_fractional_scroll() {
+    let mut cursor = Cursor {
+        window: ListWindow::new(12),
+        selectable: 31,
+        ..Default::default()
+    };
+    let key = |c: &mut Cursor, usage| c.keyboard(Tab::Choices, usage, false, false, Key::Back);
+    cursor.window.set(150);
+    assert_eq!(key(&mut cursor, 0x28), Key::None);
+    key(&mut cursor, 0x51);
+    assert_eq!((cursor.index, cursor.window.position()), (Some(2), 120));
+    assert_eq!(key(&mut cursor, 0x28), Key::Row1);
+    cursor.index = None;
+    cursor.current = Some(3);
+    cursor.window.set(150);
+    key(&mut cursor, 0x51);
+    assert_eq!((cursor.index, cursor.window.position()), (Some(4), 150));
+    assert_eq!(key(&mut cursor, 0x58), Key::Row3);
+    cursor.window.set_first(5);
+    assert_eq!(key(&mut cursor, 0x28), Key::None);
+    cursor.window.set_first(usize::MAX);
+    cursor.index = Some(usize::MAX);
+    assert_eq!(key(&mut cursor, 0x28), Key::None);
+    key(&mut cursor, 0x51);
+    assert_eq!(cursor.index, Some(11));
+    cursor.window = ListWindow::default();
+    assert_eq!(key(&mut cursor, 0x28), Key::None);
 }

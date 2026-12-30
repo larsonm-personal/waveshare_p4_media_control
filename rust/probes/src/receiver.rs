@@ -1,5 +1,5 @@
 //! One receiver on the P4 loopback interface. No radio or real equipment.
-use media_clients::denon::{
+use denon_client::{
     Command, MENU_PORT, Power, Receiver, SendResult,
     reply::{DIAGNOSTICS, IDENTITY, INPUT_ASSIGN, INPUT_SETTINGS, MAIN_ZONE, Query, SOURCE_NAMES},
     sample::{
@@ -7,7 +7,7 @@ use media_clients::denon::{
         http::{STEP_DOWN, receive, reply},
     },
 };
-use media_clients::lan::now;
+use media_transport::now;
 use std::{io::Write, net::TcpListener, thread, time::Duration};
 
 const HOST: &str = "127.0.0.1";
@@ -156,11 +156,15 @@ fn step() {
     assert!(before.view().can_read_signal());
     let target = Command::SetVolume(-45.5);
     let mut send = |ms| device.send_if_unchanged(target, &before, now() + ms, || false, None);
-    for budget in [0, 3000, 3000, 300] {
+    // Each scripted response closes its loopback socket. Two closes can
+    // consume the original three seconds in ESP-EMU. Keep the positive
+    // cases separate from the explicit expiry before and during a read.
+    const VALID: u64 = 10_000;
+    for budget in [0, VALID, VALID, 300] {
         assert_eq!(send(budget), SendResult::Skipped);
     }
     println!("Wrong model, changed level and both expired deadlines blocked.");
-    assert_eq!(send(3000), SendResult::Acknowledged);
+    assert_eq!(send(VALID), SendResult::Acknowledged);
     let after = device.read_zone().unwrap();
     assert!(after.same_source(&before));
     assert_eq!(after.muted, Some(false));
@@ -171,7 +175,7 @@ fn step() {
     let restart = device.read_zone().unwrap();
     assert!(restart.same_control_state(&before));
     assert_eq!(
-        device.send_if_unchanged(target, &restart, now() + 3000, || false, None),
+        device.send_if_unchanged(target, &restart, now() + VALID, || false, None),
         SendResult::Uncertain
     );
     let recovered = device.read_zone().unwrap();

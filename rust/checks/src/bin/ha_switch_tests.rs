@@ -1,17 +1,15 @@
 //! Exercise the scheduler with the real sequencer at exact timestamps.
 //! With a port argument, replay against the loopback HTTP peer as well.
-use media_clients::{
-    assistant::{self, Outcome, ReadError, Reading},
-    http::Server,
+use assistant_client::{self as assistant, Outcome, ReadError, switch_state};
+use media_transport::http::Server;
+use puck_config::{
+    Config, SceneTarget,
+    files::factory,
+    roles::{self, Target},
 };
 use puck_policy::scene::{AudioFacts, MAX_AGE, Sequence};
-use puck_product::{
-    config::{
-        Config, SceneTarget,
-        files::factory,
-        roles::{self, Target},
-    },
-    room::{Command, Decision, Device, Phase, Power, Snapshot, State, outlets::Switches},
+use puck_room::{
+    Command, Decision, Device, OutletCommand, Phase, Power, Snapshot, State, outlets::Switches,
 };
 use serde_json::json;
 
@@ -19,8 +17,9 @@ const FIRST: &str = "switch.private_z";
 const SECOND: &str = "switch.private_a";
 const LAMP: &str = "switch.private_lamp";
 
-fn reply(id: &str, state: &str) -> Reading {
-    assistant::decode(id, 200, json!({"entity_id":id,"state":state}).to_string())
+fn reply(id: &str, state: &str) -> Result<bool, Outcome> {
+    let reading = assistant::decode(id, 200, json!({"entity_id":id,"state":state}).to_string());
+    switch_state(&reading)
 }
 struct Trial {
     cfg: Config,
@@ -42,7 +41,7 @@ impl Trial {
             json!({"switches":{"sub_a":{"entity_id":id},"sub_b":{"entity_id":SECOND}}})
         };
         let links = roles::resolve(cfg.switches(), &assignments).unwrap();
-        let switches = Switches::new(&links.entities, &cfg);
+        let switches = Switches::new(links.entities, &cfg);
         let goal = cfg.targets[0].clone();
         let mut me = Self {
             cfg,
@@ -86,16 +85,16 @@ impl Trial {
         assert_eq!(self.read(now).as_deref(), Some(id), "at {now}");
     }
     fn record(&mut self, state: &str, now: u64) {
-        self.switches.record_read(&reply(FIRST, state), now);
+        self.switches.record_read(reply(FIRST, state), now);
     }
     fn send(&mut self, slot: u8, goal: Power, now: u64) -> (String, bool) {
         let step = self.poll(now);
         assert_eq!(
             (
                 step.phase,
-                step.command.device,
-                step.command.slot,
-                step.command.power
+                step.command.device(),
+                step.command.outlet().unwrap().slot,
+                step.command.power()
             ),
             (Phase::Send, Device::Outlet, slot, goal)
         );
@@ -141,7 +140,7 @@ fn observations() {
     assert_eq!(t.seen.outlet(0).at(30), Power::Unknown);
     t.expect(40, FIRST);
     t.record("off", 50);
-    assert_eq!(t.switches.waiting().device, Device::None);
+    assert_eq!(t.switches.waiting().device(), Device::None);
     t.start(50);
     t.expect(55, FIRST);
     t.record("off", 4056);
@@ -171,10 +170,10 @@ fn confirmation() {
     t.start(4100);
     assert_eq!(t.poll(4100).phase, Phase::Finishing);
     t.record("off", 4125);
-    assert_eq!(t.switches.waiting().device, Device::Outlet);
+    assert_eq!(t.switches.waiting().device(), Device::Outlet);
     t.expect(4150, FIRST);
     t.record("off", 4200);
-    assert_eq!(t.switches.waiting().device, Device::None);
+    assert_eq!(t.switches.waiting().device(), Device::None);
     assert_eq!(t.poll(4200).phase, Phase::Ready);
     let mut t = Trial::new(FIRST);
     t.initial(Outcome::Ok);
@@ -191,7 +190,9 @@ fn confirmation() {
     for now in [50, 4050, 8050] {
         t.expect(now, FIRST);
         t.switches.record_read(
-            &Err(ReadError::Transport(media_clients::http::Error::Timeout)),
+            switch_state(&Err(ReadError::Transport(
+                media_transport::http::Error::Timeout,
+            ))),
             now + 25,
         );
         assert!(t.read(now + 50).is_none());
@@ -205,18 +206,18 @@ fn long_lead() {
     for now in (0..10000).step_by(125) {
         let step = t.poll(now);
         if step.phase == Phase::Send {
-            assert_eq!((step.command.device, now), (Device::Receiver, 8500));
+            assert_eq!((step.command.device(), now), (Device::Receiver, 8500));
             return;
         }
         if let Some((_, id)) = t.switches.read(step, now) {
-            t.switches.record_read(&reply(&id, "off"), now + 125);
+            t.switches.record_read(reply(&id, "off"), now + 125);
         }
     }
     panic!("Off lead restarted unexpectedly");
 }
 fn idle() {
     let id = "switch.lamp";
-    let mut s = Switches::new(&[String::new(), id.into()], &factory().model);
+    let mut s = Switches::new([String::new(), id.into()], &factory().model);
     let step = Decision {
         phase: Phase::Ready,
         ..Default::default()
@@ -226,29 +227,26 @@ fn idle() {
     assert_eq!(next(&mut s, 0).unwrap(), id);
     assert!(next(&mut s, 1).is_none());
     s.start_scene();
-    assert!(!s.record_read(&reply(id, "off"), 5));
+    assert!(!s.record_read(reply(id, "off"), 5));
     s.sample(&mut seen);
     assert_eq!(seen.outlet(1).at(5), Power::Unknown);
     assert_eq!(next(&mut s, 10).unwrap(), id);
-    assert!(s.record_read(&reply(id, "on"), 20));
+    assert!(s.record_read(reply(id, "on"), 20));
     assert!(next(&mut s, 21).is_none());
     assert_eq!(next(&mut s, 2510).unwrap(), id);
     s.record_read(
-        &Err(ReadError::Transport(media_clients::http::Error::Timeout)),
+        switch_state(&Err(ReadError::Transport(
+            media_transport::http::Error::Timeout,
+        ))),
         2530,
     );
     assert!(next(&mut s, 10000).is_none());
     s.start_scene();
     assert_eq!(next(&mut s, 10001).unwrap(), id);
-    assert!(s.record_read(&reply(id, "on"), 10002));
+    assert!(s.record_read(reply(id, "on"), 10002));
     let off = Decision {
         phase: Phase::Send,
-        command: Command {
-            device: Device::Outlet,
-            power: Power::Off,
-            slot: 1,
-            ..Default::default()
-        },
+        command: Command::Outlet(OutletCommand::new(1, false)),
         ..Default::default()
     };
     assert!(s.begin_write(off, 10003).is_some());
@@ -256,11 +254,11 @@ fn idle() {
     assert!(next(&mut s, 10004).is_none());
     s.record_write(Outcome::Retry);
     assert_eq!(next(&mut s, 10005).unwrap(), id);
-    assert!(s.record_read(&reply(id, "off"), 10006));
-    assert_eq!(s.waiting().device, Device::None);
+    assert!(s.record_read(reply(id, "off"), 10006));
+    assert_eq!(s.waiting().device(), Device::None);
     assert_eq!(next(&mut s, 12505).unwrap(), id);
     s.stop();
-    assert!(!s.record_read(&reply(id, "on"), 12506));
+    assert!(!s.record_read(reply(id, "on"), 12506));
     s.sample(&mut seen);
     assert_eq!(seen.outlet(1).at(12506), Power::Unknown);
     s.start_scene();
@@ -286,7 +284,7 @@ impl Trial {
         let id = self.read(start).unwrap();
         assert!(self.read(start + 1).is_none());
         self.switches
-            .record_read(&assistant::desktop_read(peer, &id), end);
+            .record_read(switch_state(&assistant::desktop_read(peer, &id)), end);
     }
     fn write(&mut self, peer: &Server, slot: u8, to: Power, now: u64, status: Outcome) {
         let (id, on) = self.send(slot, to, now);
@@ -325,7 +323,7 @@ fn loopback(peer: &Server) {
     t.fetch(peer, 3275, 3300);
     let step = t.poll(3300);
     assert_eq!(
-        (step.phase, step.command.device, step.command.power),
+        (step.phase, step.command.device(), step.command.power()),
         (Phase::Send, Device::Receiver, Power::Off)
     );
     assert_eq!(t.seen.outlet(1).since(), 250);
@@ -337,8 +335,10 @@ fn loopback(peer: &Server) {
         let mut t = Trial::new(id);
         for now in (0..12000).step_by(125) {
             if let Some(entity) = t.read(now) {
-                t.switches
-                    .record_read(&assistant::desktop_read(peer, &entity), now + 25);
+                t.switches.record_read(
+                    switch_state(&assistant::desktop_read(peer, &entity)),
+                    now + 25,
+                );
             }
             assert_eq!(t.seq.current.phase, Phase::Missing);
         }
@@ -355,11 +355,7 @@ fn loopback(peer: &Server) {
     assert_eq!(again.poll(25).phase, Phase::Ready);
     let stale = Decision {
         phase: Phase::Send,
-        command: Command {
-            device: Device::Outlet,
-            power: Power::On,
-            ..Default::default()
-        },
+        command: Command::Outlet(OutletCommand::new(0, true)),
         ..Default::default()
     };
     assert!(again.switches.begin_write(stale, 25).is_none());

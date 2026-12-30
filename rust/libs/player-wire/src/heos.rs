@@ -34,6 +34,7 @@ pub struct HeosPlayer {
     size: u8,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
     pub state: &'static str,
     pub revision: u32,

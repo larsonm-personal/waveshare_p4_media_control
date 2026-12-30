@@ -1,7 +1,18 @@
 //! Connect the live controller to the reusable panel and host the
 //! board-specific settings and artwork widgets.
-use crate::{display::Edge, live::Dial};
-pub use puck_panel::lvgl::{Canvas, Metrics, Shared, Widget};
+#[cfg(target_os = "espidf")]
+use crate::platform::controls::{BoardDisplay, DisplayLock};
+#[cfg(all(
+    target_os = "espidf",
+    not(any(feature = "ram-room", feature = "ram-receiver"))
+))]
+use puck_panel::Area;
+#[cfg(all(
+    target_os = "espidf",
+    not(any(feature = "ram-room", feature = "ram-receiver"))
+))]
+use puck_panel::Edge;
+pub use puck_panel::lvgl::{Canvas, Metrics, Widget};
 #[cfg(any(
     not(target_os = "espidf"),
     feature = "ram-room",
@@ -16,28 +27,24 @@ mod sdk;
 pub use artwork::measure;
 #[cfg(target_os = "espidf")]
 pub mod admin;
-pub mod trial;
+pub use puck_panel::lvgl::Display;
 
-impl Dial {
-    pub fn widget(&self, notify: Option<Box<dyn Fn(Edge)>>) -> Widget {
-        // SAFETY: the owner is created under the active display lock.
-        unsafe { Widget::active(self.presenter.clone(), notify) }
+#[cfg(target_os = "espidf")]
+impl BoardDisplay {
+    pub(super) fn root(&self, _guard: &DisplayLock) -> sdk::Handle {
+        // SAFETY: board startup owns this display until reboot and the
+        // calling task holds its recursive LVGL lock.
+        unsafe { sdk::lv_display_get_screen_active(self.raw()) }
     }
-    pub fn collect(&mut self, widget: &Widget) {
-        while let Some((edge, p)) = widget.take() {
-            self.contact(edge, p.x, p.y);
+
+    #[cfg(not(any(feature = "ram-room", feature = "ram-receiver")))]
+    pub(crate) fn widget(&self, guard: &DisplayLock, notify: fn(Edge)) -> Widget {
+        let root = self.root(guard);
+        // SAFETY: the board has a single permanent root. Its controller
+        // takes the display lock for each update and any startup unwind.
+        unsafe {
+            sdk::media_lv_background(root, 0);
+            Widget::create(root, Area::FULL, Some(Box::new(notify)))
         }
-    }
-    pub fn publish(&mut self, widget: &mut Widget) {
-        #[cfg(all(target_os = "espidf", any(feature = "live", feature = "board")))]
-        widget.art(
-            self.panel
-                .art()
-                .map(|art| art as std::rc::Rc<dyn puck_panel::lvgl::Artwork>),
-        );
-        let cue = self
-            .cue
-            .map(|sample| (sample.point, self.face.settings.theme.accent));
-        widget.publish(&mut self.damage, cue);
     }
 }

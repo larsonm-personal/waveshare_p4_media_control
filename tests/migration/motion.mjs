@@ -1,12 +1,18 @@
 // Optional continuous motion check on a normal image with no timing patch.
-// node tests/migration/motion.mjs EMULATOR MERGED_BIN [--state]
+// node tests/migration/motion.mjs EMULATOR MERGED_BIN [--state] [--separate] [--taps | --require-taps]
 import assert from "node:assert/strict";
+import { Agent } from "node:https";
 import { openRoom, password } from "../standalone/board.mjs";
 import { trackContact } from "./contact.mjs";
+import { taps } from "./taps.mjs";
 
-const [folder, image, option] = process.argv.slice(2);
-assert.ok(!option || option === "--state");
-const endpoint = option ? "state" : "dial";
+const [folder, image, ...options] = process.argv.slice(2);
+for (const flag of options) {
+    assert.ok(["--state", "--separate", "--taps", "--require-taps"].includes(flag), flag);
+}
+const requireTaps = options.includes("--require-taps");
+const endpoint = options.includes("--state") ? "state" : "dial";
+const separate = options.includes("--separate");
 const room = await openRoom(folder, image);
 const now = () => room.chip.emulated_us();
 // Eight 120 px out-and-back strokes. The original short swipe offers
@@ -35,6 +41,7 @@ async function watch(client, period, start) {
     let previous,
         tag,
         responses = 0,
+        newConnections = 0,
         hits = 0,
         bytes = 0;
     while (now() - start < 4000000) {
@@ -42,6 +49,7 @@ async function watch(client, period, start) {
         const result = await room.http("/api/" + endpoint, null, tag ? { "If-None-Match": tag } : {}, client);
         const received = now();
         ++responses;
+        if (!result.reused) ++newConnections;
         elapsed.push(received - sent);
         if (result.status === 304) {
             assert.ok(tag);
@@ -64,7 +72,7 @@ async function watch(client, period, start) {
     }
     elapsed.sort((a, b) => a - b);
     const requestP95 = elapsed[Math.ceil(elapsed.length * 0.95) - 1];
-    return { period, responses, hits, bytes, requestP95, ...pace(times) };
+    return { period, responses, newConnections, hits, bytes, requestP95, ...pace(times) };
 }
 
 async function run(clients) {
@@ -86,21 +94,37 @@ async function run(clients) {
     // can sample the same register again before another report arrives.
     assert.ok(reads >= motion.length - missed);
     const late = Math.max(...observations.map((us, i) => Math.round(us - motion[i][0] * 1000)));
-    console.log(
-        "motion",
-        JSON.stringify({ endpoint, missed, reads, first, late, panel: pace(pixels), readers }),
-    );
+    const panel = pace(pixels);
+    console.log("motion", JSON.stringify({ endpoint, separate, missed, reads, first, late, panel, readers }));
+    // Timing varies across boots. Flag these cases for a repeat, independently
+    // of the explicit assertions about delivery and correct page changes.
+    if (separate && endpoint === "dial") {
+        const warn = (reason) => console.warn("Check motion with", readers.length, "viewers,", reason);
+        if (readers.some((r) => r.newConnections)) warn("a viewer reconnected");
+        if (missed) warn(`${missed} touch reports overwritten`);
+        if (panel.changed < 3 * 55) warn("fewer than 55 changed panel frames/s");
+        if (readers.length && readers[0].changed < 3 * 10) warn("fewer than 10 active viewer updates/s");
+    }
 }
 
+// In the original trial both authenticated sessions share Node's pool.
+// Separate agents let the second login warm its own socket, like a second phone.
+const agent = separate ? new Agent({ keepAlive: true, maxSockets: 1 }) : undefined;
 try {
     await room.until(() => room.board.ready && room.board.serial.includes("Webmin ready"), "boot");
     await room.api("login", { password });
     await run([]);
     await run([undefined]); // Main login is the first viewer.
-    const second = { cookie: "" };
+    const second = { cookie: "", agent };
     await room.api("login", { password }, 200, second);
     await run([undefined, second]);
+    if (requireTaps || options.includes("--taps")) {
+        for (const clients of [[], [undefined], [undefined, second]]) {
+            await taps(room, endpoint, clients, requireTaps);
+        }
+    }
 } finally {
+    agent?.destroy();
     await room.stop();
 }
 

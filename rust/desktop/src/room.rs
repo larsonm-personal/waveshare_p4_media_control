@@ -2,14 +2,12 @@
 //! guided picker or HDMI rehearsal never acquires those writers.
 use super::*;
 use launch::Source;
-use puck_product::{
-    config::{Config, wheel::SwitchLink},
-    desktop::settings,
-    sim::{
-        self, Dial,
-        switches::{Catalog, Saved},
-    },
+use puck_config::{Config, wheel::SwitchLink};
+use puck_sim::{
+    self as sim, Dial,
+    switches::{Catalog, Saved},
 };
+use puck_tools::settings;
 use std::{path::Path, sync::Arc};
 
 fn local_options(cfg: &mut Config, doc: &Json, path: &Path) -> sim::Options {

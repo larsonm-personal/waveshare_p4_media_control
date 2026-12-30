@@ -33,11 +33,14 @@ impl Heap {
 }
 
 /// The ESP-IDF minimum applies until this guard leaves scope.
-pub struct Monitor;
+pub struct Monitor {
+    _active: (),
+}
 impl Monitor {
     pub fn start() -> Result<Self> {
+        // SAFETY: startup succeeds only when IDF activates the monitor.
         if unsafe { heap_caps_monitor_local_minimum_free_size_start() } == 0 {
-            Ok(Self)
+            Ok(Self { _active: () })
         } else {
             Err("Heap monitor unavailable".into())
         }
@@ -45,6 +48,7 @@ impl Monitor {
 }
 impl Drop for Monitor {
     fn drop(&mut self) {
+        // SAFETY: only a successful start can construct this unique guard.
         unsafe {
             heap_caps_monitor_local_minimum_free_size_stop();
         }

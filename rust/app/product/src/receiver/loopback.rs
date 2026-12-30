@@ -1,7 +1,7 @@
 //! Only the P4 exercises use this synthetic receiver and its independent
 //! HTTP worker. The server never binds a non-loopback interface.
 use crate::{platform::task, prelude::*};
-use media_clients::denon::{
+use denon_client::{
     Receiver,
     reply::{DIAGNOSTICS, IDENTITY, MAIN_ZONE, Query},
     sample,
@@ -47,7 +47,12 @@ impl<S: Send + Default + 'static, J: Send + 'static, D: Send + 'static> Loopback
             fn esp_netif_init() -> i32;
             fn esp_event_loop_create_default() -> i32;
         }
-        if unsafe { esp_netif_init() } != 0 || unsafe { esp_event_loop_create_default() } != 0 {
+        // SAFETY: the loopback demo initializes networking once at boot.
+        if unsafe { esp_netif_init() } != 0 {
+            return Err("Cannot start loopback network".into());
+        }
+        // SAFETY: create the default event loop before opening any sockets.
+        if unsafe { esp_event_loop_create_default() } != 0 {
             return Err("Cannot start loopback network".into());
         }
         let listener = TcpListener::bind((HOST, PORT)).map_err(|e| e.to_string())?;

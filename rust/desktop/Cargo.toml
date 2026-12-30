@@ -5,13 +5,22 @@ edition = "2024"
 publish = false
 
 [features]
-graphics = ["puck-product/graphics"]
+graphics = ["puck-panel/graphics"]
 beamhound = ["dep:ir-picker","ir-picker/beamhound"]
 
 [dependencies]
-puck-product = { path = "../app/product", features = ["fixtures"] }
+puck-dial = { path = "../app/dial" }
+puck-config = { path = "../app/config" }
+puck-room = { path = "../app/room", features = ["reports"] }
+puck-sim = { path = "../app/sim", features = ["dashboard", "hid"] }
+puck-tools = { path = "../tools" }
+puck-monitor = { path = "../app/monitor", features = ["step"] }
+puck-panel = { path = "../app/panel" }
 puck-policy = { path = "../app/policy" }
-media-clients = { path = "../runtime", features = ["fixtures"] }
+assistant-client = { path = "../clients/assistant" }
+denon-client = { path = "../clients/denon", features = ["fixtures"] }
+json-values = { path = "../libs/json-values" }
+media-transport = { path = "../clients/transport", features = ["http"] }
 hid-input = { path = "../hid", features = ["fixtures"] }
 ir-picker = { path = "../libs/ir-picker", optional = true }
 serde = { version = "1", features = ["derive"] }

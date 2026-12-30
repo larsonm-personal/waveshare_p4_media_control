@@ -1,14 +1,12 @@
 use super::*;
-use crate::{
-    admin::{
-        Credentials,
-        sdk::{Request, Server, ticket},
-    },
-    device::update::{Esp, Writer},
-    private::account::Enrollment,
-};
+use crate::admin::sdk::{Request, Server};
+use crate::device::update::Esp;
+use crate::platform::random::ticket;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use editor::{Decision, Snapshot};
+use puck_profiles::Credentials;
+use puck_profiles::account::Enrollment;
+use puck_update::Writer;
 
 struct Asset {
     path: &'static str,
@@ -85,8 +83,8 @@ impl Service {
         let mut s = self.shared.session.state();
         s.login.endpoint = HOST.into();
         s.login.fingerprint = fingerprint;
-        s.login.remaining = self.shared.gate.left();
-        s.login.retry = self.shared.gate.retry();
+        s.login.progress.remaining = self.shared.gate.left();
+        s.login.progress.retry = self.shared.gate.retry();
         Ok(server)
     }
     pub fn finish(&self, work: &mut Work, outcome: Screen) -> Result<Screen> {
@@ -176,7 +174,7 @@ impl Service {
             if !gate.connected() || self.shared.session.cancelled() {
                 return reply(r, 403);
             }
-            return r.json(200, &data);
+            return r.respond(data);
         }
         if matches!(section, "dial" | "ha-check" | "ha-search") {
             return reply(r, 404);
@@ -216,7 +214,7 @@ impl Service {
         }
         match decision {
             Err(_) => reply(r, 422),
-            Ok(Decision::Preview(data)) => r.json(200, &data),
+            Ok(Decision::Preview(data)) => r.respond(data),
             Ok(offer) => {
                 if !gate.window.lock().unwrap().claim(gate.time(), key, &grant) {
                     return reply(r, 403);
@@ -227,7 +225,7 @@ impl Service {
         }
     }
     fn stage(&self, r: &mut Request<'_>, writer: &mut Writer<Esp>) -> Result<()> {
-        writer.begin(r.len, false)?;
+        writer.begin(r.len, Source::Lan)?;
         println!("OTA HTTPS staging {} bytes", r.len);
         let s = &self.shared.session;
         let mut block = [0; 4096];
@@ -242,7 +240,7 @@ impl Service {
         if !self.shared.gate.connected() {
             return Err("Disconnected".into());
         }
-        let review = writer.complete(Source::Lan)?;
+        let review = writer.complete()?;
         s.state().review = Some(Arc::new(review));
         Ok(())
     }

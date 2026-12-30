@@ -2,7 +2,9 @@ use super::{
     Database,
     bridge::ffi::{self, QuestionKind, StartResult},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashSet};
+
+mod candidates;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -10,10 +12,11 @@ pub enum Action {
     Power,
     Brands,
     Initial(char),
-    Brand(u32),
+    StartBrand(u32),
     Refresh,
     Capture(usize),
-    Option(u32),
+    ChooseBrand(u32),
+    ChooseGroup(u8),
     Other,
     Skip,
     Missing,
@@ -43,38 +46,23 @@ impl Row {
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Question {
+enum Prompt {
     Power,
-    Press,
-    Category,
-    Brand,
-    Test,
-    Pick,
+    Button(u8),
 }
 pub struct Picker {
     db: Database,
-    question: Question,
+    prompt: Prompt,
     wanted: Vec<u8>,
     title: String,
     rows: Vec<Row>,
     history: Vec<Action>,
 }
-fn label(n: usize, kind: &str) -> String {
-    format!("{n} {kind}{}", if n == 1 { "" } else { "s" })
-}
-fn model(name: String) -> String {
-    // Some catalogs join the identical Flipper folder and file names.
-    let middle = name.len() / 2;
-    if middle > 0 && name.as_bytes()[middle] == b' ' && name[..middle] == name[middle + 1..] {
-        return name[..middle].to_owned();
-    }
-    name
-}
 impl Picker {
     pub fn new(db: Database) -> Self {
         let mut picker = Self {
             db,
-            question: Question::Power,
+            prompt: Prompt::Power,
             wanted: Vec::new(),
             title: String::new(),
             rows: Vec::new(),
@@ -94,7 +82,7 @@ impl Picker {
         self.rows.clear();
     }
     fn home(&mut self) {
-        self.question = Question::Power;
+        self.prompt = Prompt::Power;
         self.wanted.clear();
         self.page(if self.db.demo {
             "Picker demo"
@@ -129,46 +117,19 @@ impl Picker {
             Action::Info,
         ));
     }
-    fn brands(&mut self, initial: Option<char>) {
-        // Copy each distinct display name just once, even for large indexes.
-        let brands = self.db.brands();
-        if initial.is_none() && brands.len() > 24 {
-            self.page("Brand initials");
-            let mut letters = BTreeMap::new();
-            for name in brands.keys() {
-                *letters
-                    .entry(name.chars().next().unwrap_or('?'))
-                    .or_default() += 1usize;
+    fn captures(&mut self, prompt: Prompt) {
+        self.prompt = prompt;
+        let power = prompt == Prompt::Power;
+        let key = match prompt {
+            Prompt::Power => {
+                self.page("Power press");
+                ffi::Button::Power.repr
             }
-            for (ch, count) in letters {
-                self.rows.push(Row::new(
-                    ch.to_string(),
-                    label(count, "brand"),
-                    Action::Initial(ch),
-                ));
+            Prompt::Button(key) => {
+                self.page(format!("Press {}", ffi::button_name(key)));
+                key
             }
-        } else {
-            self.page("Which brand?");
-            for (name, id) in brands {
-                if initial.is_none() || initial == Some(name.chars().next().unwrap_or('?')) {
-                    self.rows
-                        .push(Row::new(name, "Browse candidates", Action::Brand(id)));
-                }
-            }
-        }
-    }
-    fn captures(&mut self) {
-        let power = self.question == Question::Power;
-        let key = if power {
-            ffi::Button::Power.repr
-        } else {
-            self.db.engine.button()
         };
-        self.page(if power {
-            "Power press".into()
-        } else {
-            format!("Press {}", ffi::button_name(key))
-        });
         if self.db.reload.is_some() {
             self.rows.push(Row::new(
                 "Refresh presses",
@@ -199,35 +160,11 @@ impl Picker {
                 .push(Row::new("See candidates", remaining, Action::Shortlist));
         }
     }
-    fn has_raw(&self) -> bool {
-        self.db
-            .candidates()
-            .iter()
-            .any(|&id| self.db.engine.raw_only(id))
-    }
-    fn count(&self) -> String {
-        let profiles = label(self.db.candidates().len(), "profile");
-        if self.has_raw() {
-            profiles
-        } else {
-            format!(
-                "{profiles}  /  {}",
-                label(self.db.engine.set_count(), "set")
-            )
-        }
-    }
     fn ask(&mut self, note: Option<&str>) {
-        self.question = match self.db.engine.pin_mut().next() {
-            QuestionKind::PressButton => Question::Press,
-            QuestionKind::Category => Question::Category,
-            QuestionKind::Brand => Question::Brand,
-            QuestionKind::TestSend => Question::Test,
-            _ => Question::Pick,
-        };
-        match self.question {
-            Question::Pick => self.shortlist(),
-            Question::Press => self.captures(),
-            Question::Test => {
+        let kind = self.db.engine.pin_mut().next();
+        match kind {
+            QuestionKind::PressButton => self.captures(Prompt::Button(self.db.engine.button())),
+            QuestionKind::TestSend => {
                 // No transmitter. Never submit a negative reply on behalf of the user.
                 self.page("Test suggested");
                 self.rows.push(Row::new(
@@ -240,14 +177,19 @@ impl Picker {
                 self.rows
                     .push(Row::new("See candidates", self.count(), Action::Shortlist));
             }
-            Question::Brand | Question::Category => {
-                let brand = self.question == Question::Brand;
+            QuestionKind::Brand | QuestionKind::Category => {
+                let brand = kind == QuestionKind::Brand;
                 self.page(if brand { "Which brand?" } else { "Device type" });
                 let e = &self.db.engine;
                 let count = self.count();
                 for i in 0..e.options() {
-                    self.rows
-                        .push(Row::new(e.option(i), &count, Action::Option(e.value(i))));
+                    let id = e.value(i);
+                    let action = if brand {
+                        Action::ChooseBrand(id)
+                    } else {
+                        u8::try_from(id).map_or(Action::Info, Action::ChooseGroup)
+                    };
+                    self.rows.push(Row::new(e.option(i), &count, action));
                 }
                 if brand {
                     let ids: BTreeSet<_> =
@@ -265,7 +207,7 @@ impl Picker {
                 self.rows
                     .push(Row::new("See candidates", count, Action::Shortlist));
             }
-            Question::Power => unreachable!(),
+            _ => self.shortlist(),
         }
         if let Some(title) = note {
             self.rows.insert(
@@ -274,140 +216,9 @@ impl Picker {
             );
         }
     }
-    fn buttons(&mut self) {
-        let list = self.db.filter(&self.wanted);
-        self.page(if self.wanted.is_empty() {
-            "Which button?"
-        } else {
-            "Second button"
-        });
-        for (button, n) in list.choices {
-            let note = format!("Listed in {n} of {} sets", list.sets.len());
-            self.rows.push(Row::new(
-                ffi::button_name(button),
-                note,
-                Action::Filter(button),
-            ));
-        }
-    }
-    fn shortlist(&mut self) {
-        let list = self.db.filter(&self.wanted);
-        if self.wanted.is_empty() {
-            let raw = self.has_raw();
-            self.page(if !raw && self.db.engine.done() {
-                "Possible match"
-            } else {
-                "Candidates"
-            });
-            let note = if self.db.engine.fuzzy() {
-                "Raw timing similarity"
-            } else {
-                "Unverified  /  No IR sent"
-            };
-            self.rows.push(Row::new(self.count(), note, Action::Info));
-            if !list.choices.is_empty() {
-                self.rows.push(Row::new(
-                    "Filter by button",
-                    if raw {
-                        "Excludes raw-only profiles"
-                    } else {
-                        "Choose up to two listed keys"
-                    },
-                    Action::Buttons,
-                ));
-            }
-        } else {
-            self.page("Filtered sets");
-            let keys = self
-                .wanted
-                .iter()
-                .copied()
-                .map(ffi::button_name)
-                .collect::<Vec<_>>()
-                .join(" and ");
-            self.rows.push(Row::new(
-                keys,
-                format!("{} of {} sets  /  Unverified", list.sets.len(), list.total),
-                Action::Info,
-            ));
-            if self.wanted.len() == 1 && !list.choices.is_empty() {
-                self.rows.push(Row::new(
-                    "Add a button",
-                    "Require both keys",
-                    Action::Buttons,
-                ));
-            }
-        }
-        let e = &self.db.engine;
-        for id in list.sets {
-            self.rows.push(Row::new(
-                model(e.model(id)),
-                format!("{}  /  {}", e.label(id), e.category(id)),
-                Action::Inspect(id),
-            ));
-        }
-        if self.wanted.is_empty() {
-            for &id in self.db.candidates() {
-                if e.raw_only(id) {
-                    self.rows.push(Row::new(
-                        model(e.model(id)),
-                        format!("{}  /  Raw Power only", e.label(id)),
-                        Action::Inspect(id),
-                    ));
-                }
-            }
-        } else {
-            self.rows.push(Row::new(
-                "Clear filters",
-                "Keep all previous answers",
-                Action::ClearFilters,
-            ));
-        }
-        self.rows
-            .push(Row::new("Start again", "Clear answers", Action::Restart));
-    }
-    fn inspect(&mut self, id: u32) {
-        self.page("Profile preview");
-        let e = &self.db.engine;
-        self.rows.push(Row::new(
-            model(e.model(id)),
-            format!("{}  /  {}", e.label(id), e.category(id)),
-            Action::Info,
-        ));
-        self.rows.push(Row::new(
-            "Candidate only",
-            "No assignment or transmission",
-            Action::Info,
-        ));
-        let keys = BTreeSet::from_iter(e.keys(id));
-        if keys.is_empty() {
-            self.rows.push(Row::new(
-                "Raw Power only",
-                "Compare another learned key",
-                Action::Info,
-            ));
-            return;
-        }
-        for &other in self.db.candidates() {
-            if id != other && e.set(id) == e.set(other) {
-                self.rows.push(Row::new(
-                    model(e.model(other)),
-                    format!("Same set  /  {}", e.label(other)),
-                    Action::Info,
-                ));
-            }
-        }
-        for key in keys {
-            self.rows.push(Row::new(
-                ffi::button_name(key),
-                "Indexed button",
-                Action::Info,
-            ));
-        }
-    }
     fn capture(&mut self, index: usize) {
         let timings = &self.db.captures[index].timings;
-        if self.question == Question::Power {
+        if self.prompt == Prompt::Power {
             match self.db.engine.pin_mut().start(timings) {
                 StartResult::Matched => self.ask(None),
                 other => {
@@ -443,10 +254,7 @@ impl Picker {
     }
     fn answer(&mut self, action: Action) {
         match action {
-            Action::Power => {
-                self.question = Question::Power;
-                self.captures();
-            }
+            Action::Power => self.captures(Prompt::Power),
             Action::Brands => self.brands(None),
             Action::Initial(ch) => self.brands(Some(ch)),
             Action::Capture(i) => self.capture(i),
@@ -461,16 +269,16 @@ impl Picker {
                 self.shortlist();
             }
             Action::Inspect(id) => self.inspect(id),
-            Action::Brand(id) => {
+            Action::StartBrand(id) => {
                 self.db.engine.pin_mut().start_brand(id);
                 self.ask(None);
             }
-            Action::Option(id) => {
-                if self.question == Question::Brand {
-                    self.db.engine.pin_mut().choose_brand(id);
-                } else {
-                    self.db.engine.pin_mut().choose_group(id as u8);
-                }
+            Action::ChooseBrand(id) => {
+                self.db.engine.pin_mut().choose_brand(id);
+                self.ask(None);
+            }
+            Action::ChooseGroup(repr) => {
+                self.db.engine.pin_mut().choose_group(ffi::Group { repr });
                 self.ask(None);
             }
             Action::Other => {
@@ -499,12 +307,13 @@ impl Picker {
         let before = self.db.captures.len();
         // Preserve indices referenced by earlier answers, even when the
         // saved library was reordered or a name disappeared.
+        let mut known: HashSet<_> = self.db.captures.iter().map(|p| p.name.clone()).collect();
         for press in saved {
-            if !self.db.captures.iter().any(|p| p.name == press.name) {
+            if known.insert(press.name.clone()) {
                 self.db.captures.push(press);
             }
         }
-        self.captures();
+        self.captures(self.prompt);
         self.rows[0].note = if before == self.db.captures.len() {
             "No new presses"
         } else {

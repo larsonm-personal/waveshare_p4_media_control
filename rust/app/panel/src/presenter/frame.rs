@@ -1,11 +1,9 @@
 //! Resolve raw label spans into fitted strings while the font library
 //! is available. Raw text stays with the local frame for the next diff.
 use super::{Area, Fitter, Fonts, fonts::Heights};
-use crate::picture::Storage;
-use puck_policy::{
-    model::{At, DIAMETER},
-    picture::{Element, Label, Operation},
-};
+use crate::picture::{Element, Label, Operation};
+use crate::storage::Storage;
+use puck_dial::model::{At, DIAMETER};
 use std::ffi::CStr;
 
 #[derive(Default)]
@@ -71,6 +69,7 @@ impl Frame {
             self.extents.reserve(self.data.ops.len());
         }
 
+        let mut has_list = false;
         let mut fits = 0;
         let mut previous_offset = 0;
         for (i, op) in self.data.ops.iter_mut().enumerate() {
@@ -112,10 +111,40 @@ impl Frame {
                 self.lines.push(0);
             }
             if prior_panel.is_some() {
+                has_list |= matches!(op.element, Element::List(_));
                 self.extents.push(extent(*op, fonts, &self.heights));
             }
         }
+        if has_list {
+            self.clip_lists();
+        }
         fits
+    }
+
+    // A list only clips its children vertically. Its own rectangle paints
+    // nothing. Use the visible parts of the children for damage, including
+    // the space vacated when a row scrolls past either edge. Keep the
+    // aggregate on the header for changes to the clip or child count.
+    fn clip_lists(&mut self) {
+        for (i, op) in self.data.ops.iter().enumerate() {
+            let Element::List(list) = op.element else {
+                continue;
+            };
+            let window = self.extents[i];
+            let start = i + 1;
+            let children = &mut self.extents[start..start + list.children as usize];
+            let mut visible: Option<Area> = None;
+            for area in children {
+                *area = area.intersect(window);
+                if !area.is_empty() {
+                    visible = Some(match visible {
+                        Some(bounds) => bounds.union(*area),
+                        None => *area,
+                    });
+                }
+            }
+            self.extents[i] = visible.unwrap_or(Area::rect(0, 0, 0, 0));
+        }
     }
 
     /// A scroll may move and recolor other elements without changing any

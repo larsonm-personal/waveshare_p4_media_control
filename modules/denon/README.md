@@ -1,6 +1,6 @@
 # Denon AVR main zone
 
-The [Rust command and readback library](../../rust/libs/avr-control/) and the [Rust transport](../../rust/runtime/src/denon.rs) handle one receiver. Volume, mute, input selection, power, audio settings and menu keys all use `denon::Command`. The module also decodes main-zone state, audio format, sample rate, HDMI data and the available sound settings. The protocol code has no dependency on the puck UI, other equipment or Home Assistant.
+The [Rust command and readback library](../../rust/libs/avr-control/) and the [Rust transport](../../rust/clients/denon/src/lib.rs) handle one receiver. Volume, mute, input selection, power, audio settings and menu keys all use `avr_control::Command`. The module also decodes main-zone state, audio format, sample rate, HDMI data and the available sound settings. The protocol code has no dependency on the puck UI, other equipment or Home Assistant.
 
 ## Windows tools
 
@@ -28,23 +28,23 @@ The console setter omits volume, mute and power. The Rust API includes all three
 From `rust/` use the [pinned toolchain](../../rust/README.md).
 
 ~~~powershell
-cargo test --locked -p media-clients --lib
-cargo build --locked --release -p media-clients --bin denon_read --bin denon_set
+cargo test --locked -p denon-client --lib
+cargo build --locked --release -p denon-client --bin denon_read --bin denon_set
 ~~~
 
 The full CMake build copies the same tools to the native output directory.
 Windows uses WinHTTP. The P4 uses ESP-IDF's HTTP client. Both parse the
-same [XML responses](../../rust/runtime/src/denon/reply.rs) with roxmltree.
+same [XML responses](../../rust/clients/denon/src/reply.rs) with roxmltree.
 
 ### Use in another remote
 
-The [independent consumer](../../docs/module-reuse.md#headless-receiver-example)
+The [independent consumer](../../docs/module-reuse.md#headless-examples)
 shows command construction and synthetic responses. Use `avr-control`
-alone for the safe core or `media-clients` for transport and XML.
+alone for the safe core or `denon-client` for transport and XML.
 
 ## One receiver interface
 
-Construct `media_clients::denon::Receiver::new(host, model, port)`. Use
+Construct `denon_client::Receiver::new(host, model, port)`. Use
 `read_zone()` to refresh the controls. Publish a successful reply before
 requesting additional signal data with `details(&zone)`. An explicit
 HTTP error must stay visible to the caller. The client only retries a
@@ -69,9 +69,9 @@ The combined diagnostic request includes `GetInputSignal`. The parser follows th
 `GetVideoInfo` reports HDMI input and output separately. The parser splits an explicit `SDR`, `HDR`, `HDR10`, `HDR10+`, `HLG` or `Dolby Vision` suffix from each description. A resolution by itself leaves `hdrIn` or `hdrOut` empty. The suffix examples in the tests are synthetic. The installed receiver's range reporting still needs a check during playback.
 
 Use `read_for(command)` to choose the smallest read that can confirm a
-setting. The [puck's driver](../../rust/app/product/src/board/equipment/denon.rs)
+setting. The [puck's driver](../../rust/app/equipment/src/drivers/denon.rs)
 checks the reported signal and availability of the control before
-changing compression. See [the receiver checks](../../rust/runtime/src/denon/tests.rs).
+changing compression. See [the receiver checks](../../rust/clients/denon/src/tests.rs).
 
 ## Read from ESP-IDF
 

@@ -1,0 +1,13 @@
+[package]
+name = "puck-webmin"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Webmin request routing, local network access and session lifetimes"
+
+[dependencies]
+puck-dial = { path = "../dial" }
+puck-policy = { path = "../policy" }
+json-values = { path = "../../libs/json-values", features = ["secrets"] }
+subtle = { version = "2", default-features = false }
+zeroize = "1.8"

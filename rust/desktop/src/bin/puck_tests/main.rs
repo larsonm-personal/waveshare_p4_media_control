@@ -1,12 +1,18 @@
 //! Exercise the actual simulator surface. Capture mode writes portable
 //! RGB files without needing a window manager, hardware or a live server.
+use json_values::{Json, JsonExt, json};
+
+use puck_config::Config;
+use puck_config::Result;
 use puck_desktop::{
     PlayerKind, Tap, Tool,
     panel::{CX, CY, Display, HEIGHT, WIDTH},
     views::*,
 };
-use puck_policy::model::*;
-use puck_product::{config::Config, desktop::dashboard::*, lvgl::Runtime, prelude::*, sim::Dial};
+use puck_dial::model::*;
+use puck_panel::lvgl::Runtime;
+use puck_sim::Dial;
+use puck_sim::dashboard::*;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -72,10 +78,7 @@ impl<'a> Rig<'a> {
         self.display.tap(x, y)
     }
     fn key(&mut self, x: i32, y: i32) -> Key {
-        self.tap(x, y).key
-    }
-    fn tool(&mut self, x: i32, y: i32) -> Tool {
-        self.tap(x, y).tool
+        self.tap(x, y).dial_key()
     }
 }
 struct Scratch(PathBuf);
@@ -93,16 +96,14 @@ fn scratch(name: &str) -> Scratch {
     fs::create_dir(&dir).unwrap();
     Scratch(dir)
 }
-fn probe(face: &Face) -> puck_product::display::PageProbe {
-    puck_product::display::PageProbe::new(face).unwrap()
+fn probe(face: &Face) -> puck_panel::PageProbe {
+    puck_panel::PageProbe::new(face).unwrap()
 }
 fn demo(cfg: &Arc<Config>) -> Dial {
     Dial::create(cfg.clone(), 0, Default::default(), None)
 }
 fn dial(doc: &Json) -> Dial {
-    demo(&Arc::new(
-        puck_product::desktop::settings::parse(doc).unwrap(),
-    ))
+    demo(&Arc::new(puck_tools::settings::parse(doc).unwrap()))
 }
 fn run(args: &[String]) -> Result<()> {
     let mut args = args.iter().map(String::as_str).collect::<Vec<_>>();

@@ -1,43 +1,61 @@
-//! One TinyUSB session. Callbacks publish only connection and media
-//! ownership. The worker drains the bounded vendor FIFO and owns the OTA
-//! writer. The driver is always torn down before remounting the volume.
-use super::sdk::*;
-use crate::{
-    device::update::{
-        Review, Source, Target, Writer,
-        wire::{Upload, finish_reply},
-    },
-    prelude::*,
-};
+//! One exclusive TinyUSB session. A tool upload can move to the worker
+//! that confirms installation. A mounted flash handle stays on its owner.
+use crate::prelude::*;
+use puck_update::Source;
 use std::{
-    ffi::CString,
-    ptr,
-    sync::atomic::{
-        AtomicBool, AtomicU8,
-        Ordering::{AcqRel, Acquire, Release},
+    ffi::{CStr, c_void},
+    ptr::{self, NonNull},
+    sync::{
+        OnceLock,
+        atomic::{
+            AtomicBool, AtomicU32,
+            Ordering::{AcqRel, Acquire, Release},
+        },
     },
     thread,
     time::Duration,
 };
 
+#[cfg(target_os = "espidf")]
+use super::sdk::*;
+#[cfg(not(target_os = "espidf"))]
+mod tests;
+#[cfg(target_os = "espidf")]
+mod upload;
+#[cfg(not(target_os = "espidf"))]
+use tests::sdk::*;
+
+pub(super) const MEDIA_USB_EVENT_DETACHED: u32 = 0;
+pub(super) const MEDIA_USB_EVENT_HOST: u32 = 1;
+pub(super) const MEDIA_USB_EVENT_RETURNED: u32 = 2;
+pub(super) const MEDIA_USB_EVENT_FAILED: u32 = 3;
+
 static DETACHED: AtomicBool = AtomicBool::new(false);
-static MEDIUM: AtomicU8 = AtomicU8::new(0);
+static MEDIUM: AtomicU32 = AtomicU32::new(0);
 static BUSY: AtomicBool = AtomicBool::new(false);
+static DRIVER_FAILED: AtomicBool = AtomicBool::new(false);
+static STORAGE_FAILED: AtomicBool = AtomicBool::new(false);
+
 pub(super) fn event(kind: u32) {
     match kind {
-        0 => DETACHED.store(true, Release),
-        1 => MEDIUM.store(1, Release),
-        2 => {
-            let _ = MEDIUM.compare_exchange(1, 2, AcqRel, Acquire);
+        MEDIA_USB_EVENT_DETACHED => DETACHED.store(true, Release),
+        MEDIA_USB_EVENT_HOST => MEDIUM.store(MEDIA_USB_EVENT_HOST, Release),
+        MEDIA_USB_EVENT_RETURNED => {
+            // Initial ownership by the app is not an eject.
+            let _ = MEDIUM.compare_exchange(
+                MEDIA_USB_EVENT_HOST,
+                MEDIA_USB_EVENT_RETURNED,
+                AcqRel,
+                Acquire,
+            );
         }
-        _ => MEDIUM.store(3, Release),
+        _ => MEDIUM.store(MEDIA_USB_EVENT_FAILED, Release),
     }
 }
 fn ids(source: Source) -> Option<(u16, u16)> {
     let mut ids = [0; 3];
-    unsafe {
-        media_usb_ids(ids.as_mut_ptr());
-    }
+    // SAFETY: the adapter writes exactly three 16-bit descriptor fields.
+    unsafe { media_usb_ids(ids.as_mut_ptr()) };
     let [vendor, tool, drive] = ids;
     let product = match source {
         Source::Drive => drive,
@@ -52,85 +70,173 @@ pub fn enabled(source: Source) -> bool {
 pub fn connected() -> bool {
     !DETACHED.load(Acquire)
 }
-pub struct Link {
-    drive: i32,
-    medium: Handle,
-    started: bool,
-    serial: CString,
-}
-// SAFETY: the lease is exclusive. The TinyUSB task uses the immutable
-// serial bytes and atomics only. No driver-SDK pointer is dereferenced by Rust.
-unsafe impl Send for Link {}
-impl Drop for Link {
-    fn drop(&mut self) {
-        unsafe {
-            if self.started {
-                tinyusb_driver_uninstall();
-            }
-            if !self.medium.is_null() {
-                tinyusb_msc_delete_storage(self.medium);
-                tinyusb_msc_uninstall_driver();
-            }
-            if self.drive >= 0 {
-                wl_unmount(self.drive);
-            }
-        }
-        BUSY.store(false, Release);
+pub(super) fn check_storage() -> Result<()> {
+    if STORAGE_FAILED.load(Acquire) {
+        return Err("USB teardown failed. Restart the puck.".into());
     }
+    Ok(())
 }
-fn wait(ms: u64) {
-    thread::sleep(Duration::from_millis(ms));
-}
-impl Link {
-    pub fn attach(source: Source) -> Result<Self> {
-        let (vendor, product) = ids(source).ok_or("USB unavailable")?;
-        let mut mac = [0; 6];
-        if unsafe { esp_efuse_mac_get_default(mac.as_mut_ptr()) } != 0 {
-            return Err("USB unavailable".into());
+
+// The descriptor table borrows its serial even if driver teardown fails.
+// Keep the lower-case eFuse serial for the entire boot.
+fn serial() -> Result<&'static CStr> {
+    static SERIAL: OnceLock<[u8; 13]> = OnceLock::new();
+    let mut mac = [0; 6];
+    // SAFETY: the default MAC is six bytes.
+    if unsafe { esp_efuse_mac_get_default(mac.as_mut_ptr()) } != 0 {
+        return Err("USB unavailable".into());
+    }
+    let bytes = SERIAL.get_or_init(|| {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut bytes = [0; 13];
+        for (i, byte) in mac.into_iter().enumerate() {
+            bytes[2 * i] = HEX[usize::from(byte >> 4)];
+            bytes[2 * i + 1] = HEX[usize::from(byte & 15)];
         }
-        let serial =
-            CString::new(mac.iter().map(|b| format!("{b:02x}")).collect::<String>()).unwrap();
+        bytes
+    });
+    Ok(CStr::from_bytes_with_nul(bytes).expect("hexadecimal serial"))
+}
+
+struct Port;
+impl Port {
+    fn take() -> Result<Self> {
         if BUSY.swap(true, AcqRel) {
             return Err("USB busy".into());
         }
-        let mut link = Self {
-            drive: -1,
-            medium: ptr::null_mut(),
-            started: false,
-            serial,
-        };
+        let port = Self;
+        if DRIVER_FAILED.load(Acquire) {
+            return Err("USB driver unavailable. Restart the puck.".into());
+        }
+        check_storage()?;
         DETACHED.store(false, Release);
         MEDIUM.store(0, Release);
-        let msc = source == Source::Drive;
-        if msc {
-            link.drive = unsafe { media_usb_mount() };
-            if link.drive < 0 || !unsafe { media_usb_storage(link.drive, &mut link.medium) } {
-                return Err("Drive unavailable".into());
-            }
-        }
-        // SAFETY: the heap allocation inside serial remains stable until
-        // the driver is uninstalled. A failed start drops partial state.
-        link.started = unsafe { media_usb_start(msc, vendor, product, link.serial.as_ptr()) };
-        if !link.started {
+        Ok(port)
+    }
+}
+impl Drop for Port {
+    fn drop(&mut self) {
+        BUSY.store(false, Release);
+    }
+}
+
+/// The driver stops before the storage is released. The port is the
+/// last field dropped, including on early returns from either worker.
+pub struct Link<M> {
+    storage: M,
+    _port: Port,
+}
+impl<M> Link<M> {
+    fn start(source: Source, mount: impl FnOnce() -> Result<M>) -> Result<Self> {
+        let (vendor, product) = ids(source).ok_or("USB unavailable")?;
+        let port = Port::take()?;
+        let serial = serial()?;
+        let storage = mount()?;
+        // SAFETY: the port is exclusive and the serial lives for the boot.
+        if !unsafe { media_usb_start(source == Source::Drive, vendor, product, serial.as_ptr()) } {
             return Err("USB unavailable".into());
         }
-        Ok(link)
+        Ok(Self {
+            storage,
+            _port: port,
+        })
+    }
+}
+impl<M> Drop for Link<M> {
+    fn drop(&mut self) {
+        // SAFETY: Link exists only after a successful driver install.
+        if unsafe { tinyusb_driver_uninstall() } != 0 {
+            DRIVER_FAILED.store(true, Release);
+        }
+    }
+}
+
+pub type Tool = Link<()>;
+impl Tool {
+    pub fn open() -> Result<Self> {
+        Self::start(Source::Usb, || Ok(()))
+    }
+}
+
+pub struct Storage {
+    drive: i32,
+    handle: NonNull<c_void>,
+}
+impl Storage {
+    fn mount() -> Result<Self> {
+        let mut handle = ptr::null_mut();
+        // SAFETY: Port excludes a second driver. A negative result owns nothing.
+        let drive = unsafe { media_usb_mount() };
+        if drive < 0 {
+            return Err("Drive unavailable".into());
+        }
+        // SAFETY: this drive is mounted and handle is writable. Registration can
+        // transfer a handle even if final handoff fails.
+        let ready = unsafe { media_usb_storage(drive, &mut handle) };
+        let Some(handle) = NonNull::new(handle) else {
+            Self::unmount(drive);
+            return Err("Drive unavailable".into());
+        };
+        let disk = Self { drive, handle };
+        if !ready {
+            return Err("Drive unavailable".into());
+        }
+        Ok(disk)
+    }
+    fn unmount(drive: i32) {
+        // SAFETY: wear levelling has no remaining mass-storage owner.
+        if unsafe { wl_unmount(drive) } != 0 {
+            STORAGE_FAILED.store(true, Release);
+        }
+    }
+}
+impl Drop for Storage {
+    fn drop(&mut self) {
+        // TinyUSB can refuse deletion while writes are pending. Never free
+        // a lower layer or remount FAT after a failed ownership transfer.
+        if DRIVER_FAILED.load(Acquire) {
+            STORAGE_FAILED.store(true, Release);
+            return;
+        }
+        // SAFETY: after driver shutdown, this session owns the only live
+        // handle. Uninstall MSC only after its storage has been released.
+        let released = unsafe {
+            tinyusb_msc_delete_storage(self.handle.as_ptr()) == 0
+                && tinyusb_msc_uninstall_driver() == 0
+        };
+        if !released {
+            STORAGE_FAILED.store(true, Release);
+            return;
+        }
+        Self::unmount(self.drive);
+    }
+}
+
+fn wait(ms: u64) {
+    thread::sleep(Duration::from_millis(ms));
+}
+pub type Drive = Link<Storage>;
+impl Drive {
+    pub fn open() -> Result<Self> {
+        Self::start(Source::Drive, Storage::mount)
     }
     pub fn wait_for_eject(self, cancel: impl Fn() -> bool) -> Result<()> {
         while !cancel() && connected() {
             match MEDIUM.load(Acquire) {
-                2 => {
+                MEDIA_USB_EVENT_RETURNED => {
                     wait(80);
                     if !cancel()
                         && connected()
-                        && MEDIUM.load(Acquire) == 2
-                        && unsafe { media_usb_returned(self.medium) }
+                        && MEDIUM.load(Acquire) == MEDIA_USB_EVENT_RETURNED
+                        // SAFETY: self retains the storage throughout the query.
+                        && unsafe { media_usb_returned(self.storage.handle.as_ptr()) }
                     {
-                        return Ok(());
+                        drop(self);
+                        return check_storage();
                     }
                     break;
                 }
-                3 => break,
+                MEDIA_USB_EVENT_FAILED => break,
                 _ => wait(25),
             }
         }
@@ -138,65 +244,6 @@ impl Link {
             "Transfer cancelled"
         } else if connected() {
             "Drive not ready"
-        } else {
-            "Disconnected"
-        }
-        .into())
-    }
-    fn send(&self, reply: &[u8]) -> Result<()> {
-        let mut bytes = reply;
-        let start = now();
-        while !bytes.is_empty() {
-            if !connected() || now().saturating_sub(start) > 5000 {
-                return Err("Disconnected".into());
-            }
-            let n = unsafe { media_usb_send(bytes.as_ptr(), bytes.len()) };
-            if n == 0 {
-                wait(1);
-            } else {
-                bytes = bytes.get(n..).ok_or("USB count mismatch")?;
-            }
-        }
-        Ok(())
-    }
-    pub fn reply(&self, installed: bool, count: usize) {
-        if self.send(&finish_reply(installed, count)).is_ok() {
-            wait(100);
-        }
-    }
-    pub fn receive(
-        &self,
-        writer: &mut Writer<impl Target>,
-        cancel: impl Fn() -> bool,
-        mut progress: impl FnMut(usize, usize) -> Result<()>,
-    ) -> Result<Review> {
-        let mut input = Upload::default();
-        let mut buf = [0; 512];
-        let mut last = now();
-        let mut timeout = 120000;
-        while connected() && !cancel() {
-            let n = unsafe { media_usb_read(buf.as_mut_ptr(), buf.len()) };
-            if n == 0 {
-                if now().saturating_sub(last) > timeout {
-                    return Err("USB link timed out".into());
-                }
-                wait(1);
-                continue;
-            }
-            last = now();
-            timeout = 5000;
-            let reply = input.receive(writer, &buf[..n]);
-            self.send(&reply)?;
-            if let Some(e) = input.error {
-                return Err(e);
-            }
-            if let Some(review) = input.review {
-                return Ok(review);
-            }
-            progress(writer.received(), input.length)?;
-        }
-        Err(if cancel() {
-            "Transfer cancelled"
         } else {
             "Disconnected"
         }

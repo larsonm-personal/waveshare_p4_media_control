@@ -3,71 +3,47 @@
 use super::{
     super::{
         host::{Card, Selection},
-        sdk::*,
+        sdk::media_sim_client,
     },
     *,
 };
-use crate::trial::sdk::Handle;
-use flate2::read::GzDecoder;
-use std::ffi::{CString, c_char};
-use std::io::Read;
+use crate::admin::response::{self, Capture};
+use media_transport::http::esp::Connection;
+use std::{cell::RefCell, ffi::CString, rc::Rc};
+
 #[derive(Default)]
-struct Headers {
+pub(in crate::trial) struct Headers {
     tag: String,
     input: String,
     gzip: bool,
-    frame: Option<Vec<u8>>,
-    overflow: bool,
+    body: Capture,
 }
-pub(crate) unsafe fn body(ctx: Handle, data: *const u8, len: usize) {
-    if ctx.is_null() || data.is_null() {
-        return;
+
+impl Headers {
+    pub fn body(&mut self, bytes: &[u8]) {
+        self.body.push(bytes);
     }
-    // IDF lends each chunk only for this callback. Only the live browser
-    // uses callbacks for the body. Other requests read their own streams.
-    let h = unsafe { &mut *ctx.cast::<Headers>() };
-    if let Some(frame) = &mut h.frame {
-        if len > 131072 - frame.len() {
-            h.overflow = true;
-            return;
+
+    pub fn header(&mut self, key: &CStr, value: &CStr) {
+        let name = key.to_bytes();
+        let value = value.to_str().unwrap_or_default();
+        if name.eq_ignore_ascii_case(b"ETag") {
+            value.clone_into(&mut self.tag);
+        } else if name.eq_ignore_ascii_case(b"X-Puck-Input") {
+            value.clone_into(&mut self.input);
+        } else if name.eq_ignore_ascii_case(b"Content-Encoding") {
+            self.gzip = value.eq_ignore_ascii_case("gzip");
+        } else if name.eq_ignore_ascii_case(b"Retry-After") {
+            println!("OTA HTTPS wait {value}");
         }
-        frame.extend_from_slice(unsafe { std::slice::from_raw_parts(data, len) });
-    }
-}
-pub(crate) unsafe fn header(ctx: Handle, key: *const c_char, value: *const c_char) {
-    // SAFETY: IDF calls on this task while the client owns the boxed headers.
-    if ctx.is_null() || key.is_null() || value.is_null() {
-        return;
-    }
-    let h = unsafe { &mut *ctx.cast::<Headers>() };
-    let name = unsafe { CStr::from_ptr(key) }.to_bytes();
-    let body = unsafe { CStr::from_ptr(value) }
-        .to_str()
-        .unwrap_or_default();
-    if name.eq_ignore_ascii_case(b"ETag") {
-        h.tag = body.to_owned();
-    }
-    if name.eq_ignore_ascii_case(b"X-Puck-Input") {
-        h.input = body.to_owned();
-    }
-    if name.eq_ignore_ascii_case(b"Content-Encoding") {
-        h.gzip = body.eq_ignore_ascii_case("gzip");
-    }
-    if name.eq_ignore_ascii_case(b"Retry-After") {
-        println!("OTA HTTPS wait {body}");
     }
 }
 
 pub(super) struct Client {
-    raw: Handle,
-    headers: Box<Headers>,
-}
-impl Drop for Client {
-    fn drop(&mut self) {
-        unsafe {
-            esp_http_client_cleanup(self.raw);
-        }
-    }
+    // Drop in this order. The SDK can still use its callback context while
+    // it is shutting down the connection.
+    connection: Connection,
+    headers: Rc<RefCell<Headers>>,
 }
 
 pub(super) struct Response {
@@ -81,71 +57,74 @@ pub(super) enum Body<'a> {
     Bytes(&'a [u8]),
     Send(&'a Selection),
 }
+
 impl Client {
     pub fn new(path: &str) -> Result<Self> {
         let url = CString::new(format!("{ORIGIN}{path}")).map_err(|_| "Invalid request")?;
-        let mut headers = Box::<Headers>::default();
-        let ctx = std::ptr::from_mut(&mut *headers).cast();
-        let raw = unsafe { media_sim_client(url.as_ptr(), ctx) };
-        if raw.is_null() {
-            return Err("No HTTPS client".into());
-        }
-        let client = Self { raw, headers };
+        let headers = Rc::new(RefCell::new(Headers::default()));
+        let ctx = Rc::as_ptr(&headers).cast_mut().cast();
+        // SAFETY: the SDK copies the URL and runs events on this task. The
+        // stable Rc allocation outlives the only owner of the IDF handle.
+        let connection = unsafe { Connection::from_raw(media_sim_client(url.as_ptr(), ctx)) }
+            .map_err(|_| "No HTTPS client")?;
+        let mut client = Self {
+            connection,
+            headers,
+        };
         if path.ends_with(".js") {
             client.set(c"Accept-Encoding", "gzip")?;
         }
         Ok(client)
     }
-    pub fn set(&self, name: &CStr, value: &str) -> Result<()> {
+
+    pub fn set(&mut self, name: &CStr, value: &str) -> Result<()> {
         if value.is_empty() {
-            unsafe {
-                esp_http_client_delete_header(self.raw, name.as_ptr());
-            }
-            return Ok(());
-        }
-        let value = CString::new(value).map_err(|_| "Invalid header")?;
-        if unsafe { esp_http_client_set_header(self.raw, name.as_ptr(), value.as_ptr()) } != 0 {
-            return Err("Invalid header".into());
-        }
-        Ok(())
-    }
-    fn write(&self, data: &[u8]) -> Result<()> {
-        if !data.is_empty()
-            && unsafe { esp_http_client_write(self.raw, data.as_ptr(), data.len() as i32) }
-                != data.len() as i32
-        {
-            return Err("Disconnected".into());
+            self.connection.remove(name);
+        } else {
+            let bytes = Secret::new(format!("{value}\0"));
+            let value =
+                CStr::from_bytes_with_nul(bytes.as_bytes()).map_err(|_| "Invalid header")?;
+            self.connection
+                .set(name, value)
+                .map_err(|_| "Invalid header")?;
         }
         Ok(())
     }
-    // perform completes the IDF request state machine and retains the
-    // TLS connection across frames, including responses without a body.
+
     pub fn live(&mut self, post: bool) -> Result<Response> {
         if post {
             self.set(c"Origin", ORIGIN)?;
         }
-        *self.headers = Headers {
-            frame: Some(Vec::new()),
+        self.headers.replace(Headers {
+            body: Capture::frame(),
             ..Default::default()
-        };
-        if !unsafe { media_http_method(self.raw, post) }
-            || unsafe { esp_http_client_perform(self.raw) } != 0
-        {
-            return Err("Disconnected".into());
-        }
-        let h = mem::take(&mut *self.headers);
-        let status = unsafe { esp_http_client_get_status_code(self.raw) };
-        if h.overflow || status <= 0 {
-            return Err("Invalid frame".into());
-        }
-        let text = String::from_utf8(h.frame.unwrap_or_default()).map_err(|_| "Bad frame")?;
+        });
+        self.connection.method(post).map_err(|_| "Disconnected")?;
+        let status = self.connection.perform().map_err(|_| "Disconnected")?;
+        let h = self.headers.take();
         Ok(Response {
-            status: status as u16,
-            text: Secret::new(text),
+            status,
+            text: h.body.finish(h.gzip)?,
             tag: h.tag,
             version: h.input,
         })
     }
+
+    fn send_file(&mut self, session: &Session, size: usize) -> Result<()> {
+        let mut card = Card::open(size)?;
+        let mut chunk = Secret::new([0; 4096]);
+        while card.sent() < size {
+            if session.cancelled() {
+                return Err("Transfer cancelled".into());
+            }
+            let n = card.next(&mut chunk)?;
+            self.connection
+                .write(&chunk[..n])
+                .map_err(|_| "Disconnected")?;
+        }
+        Ok(())
+    }
+
     pub fn request(&mut self, session: &Session, body: Body<'_>) -> Result<Response> {
         let post = !matches!(&body, Body::Get);
         let fault = match &body {
@@ -169,58 +148,40 @@ impl Client {
                 },
             )?;
         }
-        *self.headers = Headers::default();
-        if !unsafe { media_http_method(self.raw, post) }
-            || unsafe { esp_http_client_open(self.raw, size as i32) } != 0
-        {
-            return Err("Disconnected".into());
-        }
+
+        self.headers.take();
+        self.connection.method(post).map_err(|_| "Disconnected")?;
+        self.connection.open(size).map_err(|_| "Disconnected")?;
         match body {
             Body::Get => {}
-            Body::Bytes(b) => self.write(b)?,
-            Body::Send(_) if refused => self.write(&[0])?,
-            Body::Send(_) => {
-                let mut card = Card::open(size)?;
-                let mut chunk = Secret::new([0; 4096]);
-                while card.sent() < size {
-                    if session.cancelled() {
-                        return Err("Transfer cancelled".into());
-                    }
-                    let n = card.next(&mut chunk)?;
-                    self.write(&chunk[..n])?;
-                }
-            }
+            Body::Bytes(b) => self.connection.write(b).map_err(|_| "Disconnected")?,
+            Body::Send(_) if refused => self.connection.write(&[0]).map_err(|_| "Disconnected")?,
+            Body::Send(_) => self.send_file(session, size)?,
         }
-        let length = unsafe { esp_http_client_fetch_headers(self.raw) };
-        let status = unsafe { esp_http_client_get_status_code(self.raw) };
+        let (status, length) = self.connection.fetch().map_err(|_| "No response")?;
         if status == 202 && matches!(fault, "lost" | "offline") {
             println!("OTA HTTPS reply lost");
             return Err("Reply lost".into());
         }
-        if !(0..=131072).contains(&length) || status <= 0 {
+        if length > response::LIMIT {
             return Err("No response".into());
         }
-        let mut buf = vec![0; length as usize];
-        if length != 0
-            && unsafe { esp_http_client_read_response(self.raw, buf.as_mut_ptr(), length as i32) }
-                != length as i32
-        {
-            return Err("Response truncated".into());
+        let mut buf = Secret::new(vec![0; length]);
+        let mut remaining = &mut buf[..];
+        while !remaining.is_empty() {
+            let received = self
+                .connection
+                .read(remaining)
+                .map_err(|_| "Response truncated")?;
+            if received == 0 {
+                return Err("Response truncated".into());
+            }
+            remaining = &mut remaining[received..];
         }
-        let h = mem::take(&mut *self.headers);
-        let text = if h.gzip {
-            let mut text = String::new();
-            GzDecoder::new(&buf[..])
-                .take(131072)
-                .read_to_string(&mut text)
-                .map_err(|_| "Bad gzip")?;
-            text
-        } else {
-            String::from_utf8(buf).map_err(|_| "Bad text")?
-        };
+        let h = self.headers.take();
         Ok(Response {
-            status: status as u16,
-            text: Secret::new(text),
+            status,
+            text: response::decode(buf, h.gzip)?,
             tag: h.tag,
             version: h.input,
         })

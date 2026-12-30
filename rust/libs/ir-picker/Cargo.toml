@@ -3,6 +3,8 @@ name = "ir-picker"
 version = "0.1.0"
 edition = "2024"
 publish = false
+description = "Filter decoded infrared code sets by known buttons, with optional Beamhound matching"
+include = ["Cargo.toml", "README.md", "build.rs", "src/**", "examples/**"]
 
 [features]
 beamhound = ["dep:cxx", "dep:cxx-build"]

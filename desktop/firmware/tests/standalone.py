@@ -39,7 +39,7 @@ def fixture(folder, name, key):
     return public, private
 
 
-def check(emulator, firmware, *, timing=False, combined=False, dial=False):
+def check(emulator, firmware, *, timing=False, combined=False, dial=False, outages=False):
     def run(name, *args):
         print(f"Checking {name}...", flush=True)
         script = ROOT / "tests" / "standalone" / f"check_{name}.mjs"
@@ -48,12 +48,20 @@ def check(emulator, firmware, *, timing=False, combined=False, dial=False):
             command.append("--dial")
         if timing:
             command.append("--timing")
-        subprocess.run(command, check=True, timeout=480 if timing or combined else 240, cwd=ROOT)
+        subprocess.run(command, check=True, timeout=480 if timing or combined or outages else 240, cwd=ROOT)
 
     with TemporaryDirectory() as scratch:
         folder = Path(scratch)
         tv = fixture(folder, "tv", ec.generate_private_key(ec.SECP256R1()))
         shield = fixture(folder, "android-tv", rsa.generate_private_key(65537, 2048))
+        if outages:
+            other_tv = fixture(folder, "other-tv", ec.generate_private_key(ec.SECP256R1()))
+            other_shield = fixture(folder, "other-android-tv", rsa.generate_private_key(65537, 2048))
+            run("identity", *tv, *other_tv)
+            run("heos")
+            run("shield", *shield, "--outages", "--replacement", *other_shield)
+            run("recovery", *tv)
+            return
         if combined:
             run("shield", *shield, "--combined", *tv)
             return
@@ -92,7 +100,12 @@ if __name__ == "__main__":
     parser.add_argument("--timing", action="store_true", help="Measure peer paths on a PUCK_TIMING image")
     parser.add_argument("--combined", action="store_true", help="Stress all four peers with two viewers")
     parser.add_argument("--dial", action="store_true", help="Use the lighter viewer in the combined workload")
+    parser.add_argument(
+        "--outages", action="store_true", help="Study server restarts, changed devices and missing replies"
+    )
     options = parser.parse_args()
+    if options.outages and (options.combined or options.timing or options.dial):
+        parser.error("--outages is a separate equipment check")
     if options.dial and not options.combined:
         parser.error("--dial requires --combined")
     check(**vars(options))

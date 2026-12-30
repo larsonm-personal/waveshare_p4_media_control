@@ -6,17 +6,17 @@ fn demo(rig: &mut Rig<'_>) {
         rig.render(&demo.snapshot(*now));
         let hit = rig.tap(x, y);
         *now += 1;
-        assert!(demo.press(hit.key, hit.tool, *now).is_none());
+        assert!(demo.press(hit, *now).is_none());
         hit
     };
     rig.capture(&demo.snapshot(now), "shield-home");
     assert!(
-        tap(rig, &mut demo, &mut now, CX, CY + 178).key == Key::None
-            && tap(rig, &mut demo, &mut now, CX + 53, CY).key == Key::None
+        tap(rig, &mut demo, &mut now, CX, CY + 178).dial_key() == Key::None
+            && tap(rig, &mut demo, &mut now, CX + 53, CY).dial_key() == Key::None
     );
     assert!(
-        tap(rig, &mut demo, &mut now, CX + 112, CY).key == Key::NavRight
-            && tap(rig, &mut demo, &mut now, CX, CY + 94).key == Key::NavDown
+        tap(rig, &mut demo, &mut now, CX + 112, CY).dial_key() == Key::NavRight
+            && tap(rig, &mut demo, &mut now, CX, CY + 94).dial_key() == Key::NavDown
     );
     assert!(demo.snapshot(now).tv_screen.unwrap().focus == 3);
     tap(rig, &mut demo, &mut now, CX, CY);
@@ -25,81 +25,82 @@ fn demo(rig: &mut Rig<'_>) {
             && demo.snapshot(now).tv_screen.unwrap().playing
     );
     assert!(
-        tap(rig, &mut demo, &mut now, CX + 112, CY + 94).key == Key::Next
+        tap(rig, &mut demo, &mut now, CX + 112, CY + 94).dial_key() == Key::Next
             && demo.snapshot(now).tv_screen.unwrap().clip == 2
     );
     rig.render(&demo.snapshot(now));
-    assert!(rig.display.touch(CX, CY + 178, true).key == Key::None);
+    assert!(rig.display.touch(CX, CY + 178, true).dial_key() == Key::None);
     rig.render(&demo.snapshot(now));
     assert!(
-        rig.display.touch(CX, CY + 178, true).key == Key::None
+        rig.display.touch(CX, CY + 178, true).dial_key() == Key::None
             && demo.snapshot(now).tv_screen.unwrap().playing
     );
     let play = rig.display.touch(CX, CY + 178, false);
     now += 1;
-    assert!(play.key == Key::Play && demo.press(play.key, play.tool, now).is_none());
+    assert!(play.dial_key() == Key::Play && demo.press(play, now).is_none());
     assert!(!demo.snapshot(now).tv_screen.unwrap().playing);
     rig.capture(&demo.snapshot(now), "shield-pause");
     assert!(
-        tap(rig, &mut demo, &mut now, 706, 533).tool == Tool::Input
+        tap(rig, &mut demo, &mut now, 706, 533) == Tap::Tool(Tool::Input)
             && demo.snapshot(now).status == "Other input"
     );
     assert!(
-        tap(rig, &mut demo, &mut now, CX, CY + 178).key == Key::None
-            && tap(rig, &mut demo, &mut now, CX, CY).key == Key::None
+        tap(rig, &mut demo, &mut now, CX, CY + 178).dial_key() == Key::None
+            && tap(rig, &mut demo, &mut now, CX, CY).dial_key() == Key::None
     );
     rig.capture(&demo.snapshot(now), "shield-other-input");
     assert!(
-        tap(rig, &mut demo, &mut now, 706, 533).tool == Tool::Input
+        tap(rig, &mut demo, &mut now, 706, 533) == Tap::Tool(Tool::Input)
             && !demo.snapshot(now).tv_screen.unwrap().playing
     );
     assert!(
-        tap(rig, &mut demo, &mut now, 862, 533).tool == Tool::Loss
+        tap(rig, &mut demo, &mut now, 862, 533) == Tap::Tool(Tool::Loss)
             && demo.snapshot(now).status == "Input unknown"
     );
-    assert!(tap(rig, &mut demo, &mut now, CX + 112, CY + 94).key == Key::None);
+    assert!(tap(rig, &mut demo, &mut now, CX + 112, CY + 94).dial_key() == Key::None);
     assert!(
-        tap(rig, &mut demo, &mut now, 862, 533).tool == Tool::Loss
+        tap(rig, &mut demo, &mut now, 862, 533) == Tap::Tool(Tool::Loss)
             && demo.snapshot(now).tv_screen.unwrap().clip == 2
     );
     assert!(
-        tap(rig, &mut demo, &mut now, 862, 587).tool == Tool::Link && !demo.snapshot(now).connected
+        tap(rig, &mut demo, &mut now, 862, 587) == Tap::Tool(Tool::Link)
+            && !demo.snapshot(now).connected
     );
     assert!(
-        tap(rig, &mut demo, &mut now, CX, CY + 178).key == Key::None
-            && tap(rig, &mut demo, &mut now, CX, CY).key == Key::None
+        tap(rig, &mut demo, &mut now, CX, CY + 178).dial_key() == Key::None
+            && tap(rig, &mut demo, &mut now, CX, CY).dial_key() == Key::None
     );
     assert!(
-        tap(rig, &mut demo, &mut now, 862, 587).tool == Tool::Link
+        tap(rig, &mut demo, &mut now, 862, 587) == Tap::Tool(Tool::Link)
             && !demo.snapshot(now).tv_screen.unwrap().playing
     );
     assert!(
-        tap(rig, &mut demo, &mut now, CX - 112, CY + 94).key == Key::Previous
+        tap(rig, &mut demo, &mut now, CX - 112, CY + 94).dial_key() == Key::Previous
             && demo.snapshot(now).tv_screen.unwrap().clip == 1
     );
     assert!(
-        tap(rig, &mut demo, &mut now, CX - 112, CY - 94).key == Key::Back
+        tap(rig, &mut demo, &mut now, CX - 112, CY - 94).dial_key() == Key::Back
             && !demo.snapshot(now).tv_screen.unwrap().opened
     );
     assert!(
-        tap(rig, &mut demo, &mut now, 706, 587).tool == Tool::Standby
+        tap(rig, &mut demo, &mut now, 706, 587) == Tap::Tool(Tool::Standby)
             && !demo.snapshot(now).face.controls.navigation
     );
-    assert!(tap(rig, &mut demo, &mut now, CX + 112, CY - 94).key == Key::None);
+    assert!(tap(rig, &mut demo, &mut now, CX + 112, CY - 94).dial_key() == Key::None);
     tap(rig, &mut demo, &mut now, 706, 587);
     assert!(
-        tap(rig, &mut demo, &mut now, CX - 112, CY).key == Key::NavLeft
-            && tap(rig, &mut demo, &mut now, CX, CY - 94).key == Key::NavUp
+        tap(rig, &mut demo, &mut now, CX - 112, CY).dial_key() == Key::NavLeft
+            && tap(rig, &mut demo, &mut now, CX, CY - 94).dial_key() == Key::NavUp
     );
     assert!(
-        tap(rig, &mut demo, &mut now, CX + 112, CY - 94).key == Key::Home
+        tap(rig, &mut demo, &mut now, CX + 112, CY - 94).dial_key() == Key::Home
             && demo.snapshot(now).tv_screen.unwrap().focus == 0
     );
 }
 fn independent(rig: &mut Rig<'_>) {
     let mut now = 10;
     let mut remote = ShieldRemote::new(false, "");
-    assert!(remote.press(Key::Play, Tool::None, now).is_none());
+    assert!(remote.press(Tap::Key(Key::Play), now).is_none());
     remote.feed(
         b"{\"revision\":4,\"is_on\":true,\"model\":\"Example\",\"app_id\":\"example.video\"}\n",
         now,
@@ -109,24 +110,24 @@ fn independent(rig: &mut Rig<'_>) {
     rig.capture(&preview, "shield-preview");
     remote.presented(&preview);
     for key in [Key::Mute, Key::Power] {
-        assert!(remote.press(key, Tool::None, now).is_none());
+        assert!(remote.press(Tap::Key(key), now).is_none());
     }
     assert_eq!(
-        remote.press(Key::Play, Tool::None, now).as_deref(),
+        remote.press(Tap::Key(Key::Play), now).as_deref(),
         Some("4 toggle\n")
     );
-    assert!(remote.press(Key::Next, Tool::None, now).is_none());
+    assert!(remote.press(Tap::Key(Key::Next), now).is_none());
     remote.feed(
         b"{\"revision\":5,\"is_on\":true,\"result\":\"Screen changed\",\"live\":true}\n",
         now,
     );
     assert_eq!(remote.snapshot(now).status, "Screen changed");
     for key in [Key::Play, Key::Select] {
-        assert!(remote.press(key, Tool::None, now).is_none());
+        assert!(remote.press(Tap::Key(key), now).is_none());
     }
     remote.presented(&remote.snapshot(now));
     assert_eq!(
-        remote.press(Key::Select, Tool::None, now).as_deref(),
+        remote.press(Tap::Key(Key::Select), now).as_deref(),
         Some("5 select\n")
     );
     remote.feed(
@@ -135,7 +136,7 @@ fn independent(rig: &mut Rig<'_>) {
     );
     assert_eq!(remote.snapshot(now).face.source, "SHIELD LIVE");
     now += 3000;
-    assert!(remote.press(Key::Home, Tool::None, now).is_none());
+    assert!(remote.press(Tap::Key(Key::Home), now).is_none());
     assert_eq!(remote.snapshot(now).status, "Feed expired");
     for (revision, power, status) in [
         (6, "false", "Standby"),
@@ -146,7 +147,7 @@ fn independent(rig: &mut Rig<'_>) {
             format!("{{\"revision\":{revision},\"is_on\":{power}}}\n").as_bytes(),
             now,
         );
-        assert!(remote.press(Key::Select, Tool::None, now).is_none());
+        assert!(remote.press(Tap::Key(Key::Select), now).is_none());
         assert_eq!(remote.snapshot(now).status, status);
     }
     remote.finish();
@@ -169,13 +170,10 @@ fn independent(rig: &mut Rig<'_>) {
     );
     assert!(changed.snapshot(now + 1).face.controls.playback);
     let stale = rig.tap(CX, CY + 178);
-    assert!(stale.key == Key::Play && changed.press(stale.key, stale.tool, now + 2).is_none());
+    assert!(stale.dial_key() == Key::Play && changed.press(stale, now + 2).is_none());
     present(rig, &mut changed, now + 2);
     let fresh = rig.tap(CX, CY + 178);
-    assert_eq!(
-        changed.press(fresh.key, fresh.tool, now + 3).as_deref(),
-        Some("5 toggle\n")
-    );
+    assert_eq!(changed.press(fresh, now + 3).as_deref(), Some("5 toggle\n"));
 }
 fn linked(rig: &mut Rig<'_>) {
     let mut remote = ShieldRemote::new(false, "Media Player");
@@ -194,7 +192,7 @@ fn linked(rig: &mut Rig<'_>) {
     }
     fn tap(remote: &mut ShieldRemote, t: u64) -> bool {
         remote.presented(&remote.snapshot(t));
-        assert!(remote.press(Key::Play, Tool::None, t).is_none());
+        assert!(remote.press(Tap::Key(Key::Play), t).is_none());
         remote.checking()
     }
     remote.feed(
@@ -204,7 +202,7 @@ fn linked(rig: &mut Rig<'_>) {
     assert!(!tap(&mut remote, 1));
     assert!(read(&mut remote, &mut avr, &z, 2, 10).is_empty() && tap(&mut remote, 20));
     assert!(read(&mut remote, &mut avr, &z, 15, 30).is_empty());
-    assert!(remote.press(Key::Next, Tool::None, 40).is_none());
+    assert!(remote.press(Tap::Key(Key::Next), 40).is_none());
     assert_eq!(read(&mut remote, &mut avr, &z, 50, 60), "1 toggle\n");
     assert!(remote.update_input(&avr, 70).is_none());
     remote.feed(b"{\"revision\":1,\"is_on\":true,\"app_id\":\"example.video\",\"result\":\"Preview only\"}\n",80);

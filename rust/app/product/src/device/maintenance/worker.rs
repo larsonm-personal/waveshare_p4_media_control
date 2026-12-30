@@ -1,18 +1,15 @@
 //! The transport owns its session through review. Blocking I/O,
 //! verification and local writes run outside the display callback.
 use super::*;
+use crate::device::update::Esp;
+use crate::device::usb::Volume;
 #[cfg(feature = "board")]
-use crate::device::usb::link::{self, Link};
-use crate::{
-    device::{
-        handsets::Fingerprints,
-        update::{Esp, Writer},
-        usb::Volume,
-        wheel::Wheel,
-    },
-    platform::{store::Nvs, task},
-    private::{account::Enrollment, wifi},
-};
+use crate::device::usb::link;
+use crate::platform::{store::Nvs, task};
+use puck_profiles::{account::Enrollment, wifi};
+use puck_storage::handsets::Fingerprints;
+use puck_storage::wheel::Wheel;
+use puck_update::Writer;
 
 pub type Settings = Arc<Mutex<Wheel<Nvs>>>;
 pub struct Work {
@@ -23,7 +20,7 @@ pub struct Work {
     pub network: String,
     pub sources: Fingerprints,
     #[cfg(feature = "board")]
-    link: Option<Link>,
+    link: Option<link::Tool>,
     #[cfg(feature = "ota")]
     pub finish: Option<Box<dyn FnOnce(bool, usize) + Send>>,
 }
@@ -99,7 +96,7 @@ impl Work {
         }
         let Some(review) = self
             .writer
-            .from_drive(disk.root(), None, |n, total| session.progress(n, total))?
+            .inspect_drive(disk.root(), |n, total| session.progress(n, total))?
         else {
             return Ok(Screen::Menu);
         };
@@ -114,9 +111,7 @@ impl Work {
         if review.source == Source::Drive {
             let disk = Volume::mount(false).map_err(|_| "Drive not ready")?;
             self.writer
-                .from_drive(disk.root(), Some(&review), |n, total| {
-                    session.progress(n, total)
-                })?;
+                .stage_drive(disk.root(), &review, |n, total| session.progress(n, total))?;
         }
         let result = self.writer.install(&review);
         if review.source == Source::Usb {
@@ -150,13 +145,13 @@ impl Work {
     fn attach(&mut self, session: &Session, source: Source) -> Result<Screen> {
         if source == Source::Drive {
             self.prepare()?;
-            let link = Link::attach(source)?;
+            let link = link::Drive::open()?;
             session.show(Screen::Armed);
             link.wait_for_eject(|| session.cancelled())?;
             session.show(Screen::Reading);
             self.eject(session)
         } else {
-            let link = Link::attach(Source::Usb)?;
+            let link = link::Tool::open()?;
             let review = link.receive(
                 &mut self.writer,
                 || session.cancelled(),

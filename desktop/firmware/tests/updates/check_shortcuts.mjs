@@ -42,6 +42,7 @@ try {
     pages.home.left = { ...medium, value: "off" };
     pages.shortcuts.push({ mods: ["ctrl"], key: "1", bind: medium });
     post(pages, 202, "bind");
+    const review = Buffer.from(board.pixels);
     apply();
     assert.deepEqual(read("pages").pages, pages);
     const duplicate = { mods: ["Ctrl"], key: "1", bind: "play/pause" };
@@ -92,6 +93,10 @@ try {
     see(/OTA state copied/);
     command("eject");
     see(/OTA state wheelReview/);
+    // The UART announces the state before LVGL draws it. Wait for the
+    // same pages-only review seen over Webmin before tapping Apply.
+    for (let i = 0; i < 50 && !review.equals(board.pixels); ++i) wait(20);
+    assert.ok(review.equals(board.pixels), "USB review did not reach the screen");
     apply();
     assert.deepEqual(read("pages").pages, changed);
     tap(233, 354);

@@ -1,20 +1,22 @@
 # Shared scene controller
 
-The [scene host](../../rust/app/product/src/room/run.rs) accepts a target and observations from a caller. It asks the [Rust scene planner](../../rust/app/policy/src/scene.rs) for the next action. Live firmware, the Windows simulator, the console planner and the P4 room demo share these decisions.
+The [scene host](../../rust/app/room/src/run.rs) accepts a target and observations from a caller. It asks the [Rust scene planner](../../rust/app/policy/src/scene.rs) for the next action. Live firmware, the Windows simulator, the console planner and the P4 room demo share these decisions.
 
 ## Run without a display
 
-Firmware uses `room::Host`. It receives observations and dispatch
-receipts separately. [sim::Run](../../rust/app/product/src/sim/mod.rs)
-wraps the same host and [manual controls](../../rust/app/product/src/room/manual.rs)
+Firmware uses `puck_room::Host`. It receives observations and dispatch
+receipts separately. [puck_sim::Run](../../rust/app/sim/src/lib.rs)
+wraps the same host and [manual controls](../../rust/app/room/src/manual.rs)
 with a local equipment loop.
 
-The [equipment tests](../../rust/app/product/tests/equipment.rs) supply
+The [equipment tests](../../rust/app/equipment/tests/equipment.rs) supply
 readings and record the requested writes. From the repository root,
 with the [Rust toolchain](../../rust/README.md) prepared, run
 
 ```powershell
-cargo test --manifest-path rust/Cargo.toml --offline -p puck-product --features fixtures --test equipment --test sequence --test room
+cargo test --manifest-path rust/Cargo.toml --locked -p puck-equipment --test equipment
+cargo test --manifest-path rust/Cargo.toml --locked -p puck-room --test sequence --test room
+cargo run --manifest-path rust/Cargo.toml --locked -p puck-sim --example scene
 ```
 
 Pass a monotonic millisecond clock to `select` and `tick`. Continue
@@ -25,35 +27,35 @@ existing retry budget.
 
 ## Compare goals without dispatch
 
-Call `room::preview(cfg, target, seen, receiver, now)` from [preview.rs](../../rust/app/product/src/room/preview.rs) for a read-only comparison. Each row carries a phase, property, expected and observed values, an optional match and a note. An empty match means unknown. A match on one input never identifies a whole preset. The [planner example](../../docs/json-controls.md#compare-two-shield-presets) uses the same snapshot for several targets.
+Call `puck_room::preview(cfg, target, seen, receiver, now)` from [preview.rs](../../rust/app/room/src/preview.rs) for a read-only comparison. Each row carries a phase, property, expected and observed values, an optional match and a note. An empty match means unknown. A match on one input never identifies a whole preset. The [planner example](../../docs/json-controls.md#compare-two-shield-presets) uses the same snapshot for several targets.
 
-Stamp `seen.input` with the start of the receiver poll that supplies the receiver reading. For a [codec rule](../../docs/json-controls.md#conditional-compression), call `seen.codec.record(signal.codec, started, now)` with the diagnostics poll start. Keep the same signal attached to the input that supplied it. The worker requires both readings and keeps the selected compression level in its private copy of the target. A delayed pre-dispatch sample cannot acknowledge an input, switch or audio change. After a write, continue polling even if the transport loses its reply. Only a new observation can confirm or justify another attempt.
+Stamp `seen.input` with the start of the receiver poll that supplies the receiver reading. For a [codec rule](../../docs/json-controls.md#conditional-compression), call `seen.codec.record_text(codec, Some(started), now)` with the diagnostics poll start. Keep the same signal attached to the input that supplied it. The worker requires both readings and keeps the selected compression level in its private copy of the target. A delayed pre-dispatch sample cannot acknowledge an input, switch or audio change. After a write, continue polling even if the transport loses its reply. Only a new observation can confirm or justify another attempt.
 
 ## Add the dial
 
-- The [room module](../../rust/app/product/src/room/) includes the [button dispatcher](../../rust/app/product/src/room/buttons.rs), [compression picker](../../rust/app/product/src/room/audio.rs) and shortcut menu, plus Home and the scene and switch editors. Touch and keyboard input share the same typed goal. [Home](../../rust/app/product/src/sim/home.rs) reads the controller's status and [draws scene tiles](../../rust/app/policy/src/pages/scenes.rs).
-- The [simulator](../../rust/app/product/src/sim/) adds the demo dial controls and [mock equipment](../../rust/app/product/src/sim/equipment.rs). It records Roku navigation without transmitting IR. Other hosts must set `run.host.roku_ir` when they have a working route.
-- The native and ESP-IDF [live dial](../../rust/app/product/src/live/dial.rs) builds share [one source list](../../rust/app/product/Cargo.toml). Both use [room::Host](../../rust/app/product/src/room/run.rs). The demo passes an equipment adapter to `tick`. The [live scene controller](../../rust/app/product/src/live/scenes.rs) calls `advance` with a fresh sample and `dispatched` on a write receipt. Only a subsequent observation can confirm the change.
+- [Room](../../rust/app/room/src/) owns the [button dispatcher](../../rust/app/room/src/buttons.rs), [audio rules](../../rust/app/room/src/audio.rs) and [shortcuts](../../rust/app/room/src/shortcuts.rs). Touch and keyboard input share the same typed goal. The simulator's [Home](../../rust/app/sim/src/home.rs) reads the controller status. [Page plans](../../rust/app/panel/src/pages/scenes.rs) draw the scene tiles.
+- The [simulator](../../rust/app/sim/src/) adds the demo dial controls and [mock equipment](../../rust/app/sim/src/equipment.rs). It records Roku navigation without transmitting IR. Other hosts must set `run.host.roku_ir` when they have a working route.
+- The native and ESP-IDF [live dial](../../rust/app/controller/src/live/dial.rs) builds use [one controller package](../../rust/app/controller/Cargo.toml). Both use [puck_room::Host](../../rust/app/room/src/run.rs). The demo passes an equipment adapter to `tick`. The [live scene controller](../../rust/app/controller/src/live/scenes.rs) calls `advance` with a fresh sample and `dispatched` on a write receipt. Only a subsequent observation can confirm the change.
 
-In the demo, [Manual goals](../../rust/app/product/src/room/manual.rs) use an independent [Rust planner](../sequencer/README.md) for a single simulated outlet. A tap starts a fresh comparison. A scene selection cancels a pending manual request. The live room uses the same planner with its own state. The [P4 room adapter](../../rust/app/product/src/board/controller.rs) connects the controller to the paired clients. The [simulated HA peer](../../rust/app/product/src/trial/assistant.rs) supplies observations in isolated tests.
+In the demo, [Manual goals](../../rust/app/room/src/manual.rs) use an independent [Rust planner](../sequencer/README.md) for a single simulated outlet. A tap starts a fresh comparison. A scene selection cancels a pending manual request. The live room uses the same planner with its own state. The [P4 room adapter](../../rust/app/product/src/board/controller.rs) connects the controller to the paired clients. The [simulated HA peer](../../rust/app/product/src/trial/assistant.rs) supplies observations in isolated tests.
 
 ## Share the demo across displays
 
-The native Windows room and the P4 use [Dial](../../rust/app/product/src/sim/dial.rs) for scene selection, page navigation, mute, playback, knob turns and Settings. The [player keypad](../page_config/README.md#player-keypad) follows the confirmed input. Shield uses a current player report. The simulated Roku IR route works without a playback clock. A change of player or loss of the route closes the keypad. `Dial` handles local exits, highlights and the simulated navigation log. A turn on Scenes opens Home when the receiver can take a volume command. Settings consumes the turn, even at the end of the list. A restore prompt ignores turns until confirmation or cancellation. The host handles local menus, file storage and test controls. [The comparison test](../../rust/app/product/tests/sequence/feedback.rs) checks both input paths against the same clock and equipment log.
+The Windows room simulator and the P4 rehearsal use [Dial](../../rust/app/sim/src/dial.rs) for scene selection, page navigation, mute, playback, knob turns and Settings. The [player keypad](../page_config/README.md#player-keypad) follows the confirmed input. Shield uses a current player report. The simulated Roku IR route works without a playback clock. A change of player or loss of the route closes the keypad. `Dial` handles local exits, highlights and the simulated navigation log. A turn on Scenes opens Home when the receiver can take a volume command. Settings consumes the turn, even at the end of the list. A restore prompt ignores turns until confirmation or cancellation. The host handles local menus, file storage and test controls. [The comparison test](../../rust/app/room/tests/sequence/feedback.rs) checks both input paths against the same clock and equipment log.
 
-The [switch menu](../../rust/app/product/src/sim/switches.rs) reads the same resolved `Config` as the worker. It builds a list of uses only for the selected role, keeps the new-scene template separate and restores list offsets on Back. The host can supply read-only link status or an editable catalog.
+The [switch menu](../../rust/app/sim/src/switches.rs) reads the same resolved `Config` as the worker. It builds a list of uses only for the selected role, keeps the new-scene template separate and restores list offsets on Back. The host can supply read-only link status or an editable catalog.
 
-The [outlet picker](../../rust/app/product/src/sim/switches.rs) takes labels, one optional catalog index per role and a save callback. Display numbers start at 1 and stay fixed as the list filters out occupied outlets. The callback gets the role, old index and proposed index. An empty index means unlinked. Returning false keeps the old choice and offers retry. The [Windows adapter](../../rust/app/product/src/config/roles.rs) owns private entity IDs and file access. In a room with no private map, both hosts use the same five demo choices and keep edits in memory. Neither path needs an equipment client.
+The [outlet picker](../../rust/app/sim/src/switches.rs) takes labels, one optional catalog index per role and a save callback. Display numbers start at 1 and stay fixed as the list filters out occupied outlets. The callback gets the role, old index and proposed index. An empty index means unlinked. Returning false keeps the old choice and offers retry. The [Windows adapter](../../rust/tools/src/settings.rs) owns private entity IDs and file access. In a room with no private map, both hosts use the same five demo choices and keep edits in memory. Neither path needs an equipment client.
 
-The [scene draft](../../rust/app/product/src/sim/switches.rs) reuses a receiver-on source and seeds its switch groups once. The [editor](../../rust/app/product/src/sim/switches.rs) handles selection, review and discard. Only **Try draft** returns a scene request to `Dial`, which submits a copy through the existing simulator worker. A host can supply a save callback.
+The [scene draft](../../rust/app/sim/src/switches/draft.rs) reuses a receiver-on source and seeds its switch groups once. The [editor](../../rust/app/sim/src/switches.rs) handles selection, review and discard. Only **Try draft** returns a scene request to `Dial`, which submits a copy through the existing simulator worker. A host can supply a save callback.
 
-[Windows](../../rust/app/product/src/desktop/settings.rs) and the [P4](../../rust/app/product/src/demo/room.rs) use `Draft::json` for the same [scene object](../../docs/switch-subscenes.md#save-a-scene-object). The [settings reader](../../rust/app/product/src/config/wheel.rs) pre-encodes the fixed fields from each public source, including the editor's generated ID and label. The dial finishes the object with the selected group IDs in order. `Dial` shows Save only when a host supplies an export callback. A successful transfer means the monitor can offer the file for download.
+[Windows](../../rust/tools/src/settings.rs) and the [P4](../../rust/app/product/src/demo/room.rs) use [Draft::json](../../rust/app/sim/src/switches/draft.rs) for the same [scene object](../../docs/switch-subscenes.md#save-a-scene-object). The [settings reader](../../rust/app/config/src/wheel.rs) pre-encodes the fixed fields from each public source, including the editor's generated ID and label. The dial finishes the object with the selected group IDs in order. `Dial` shows Save only when a host supplies an export callback. A successful transfer means the monitor can offer the file for download.
 
-[`Dial`](../../rust/app/product/src/sim/dial.rs) turns the compiled factory settings and simulated equipment into a `Face`. Pass a monotonic millisecond timestamp at construction and use that clock for `press(key, now)`, `turn(detents, now)` and `tick(now)`. Draw the face after a press or when `tick` or `turn` returns true. The controller needs no framebuffer or display driver.
+[`Dial`](../../rust/app/sim/src/dial.rs) turns the compiled factory settings and simulated equipment into a `Face`. Pass a monotonic millisecond timestamp at construction and use that clock for `press(key, now)`, `turn(detents, now)` and `tick(now)`. Draw the face after a press or when `tick` or `turn` returns true. The controller needs no framebuffer or display driver.
 
-An optional [DisplayStore](../../rust/app/product/src/device/wheel.rs) supplies the saved display choices when `Dial` starts. Keep the store alive for the lifetime of the dial. Passing no store hides **Save display**. `Dial` handles the save result, retries on the next tap and logs the outcome for both the native file writer and the [board store](../../rust/app/product/src/device/wheel.rs). A confirmed reset must clear the saved choices before the dial returns to its compiled defaults.
+Supply initial display choices in the installed configuration. To enable **Save display**, give [Dial::create](../../rust/app/sim/src/dial.rs) an `Options::display` callback. The [desktop writer](../../rust/tools/src/settings.rs) and [board writer](../../rust/app/storage/src/wheel.rs) own their storage. A failed write leaves the choices available to retry. A confirmed reset clears the saved choices before restoring compiled defaults.
 
-The [hardware host](../../rust/app/product/src/lib.rs) uses the vendor panel, touch, direction pins and LVGL timer. The [board simulator](../../desktop/firmware/README.md) runs that binary. The [RAM display fixture](../../rust/app/product/src/display/exercise.rs) supplies test commands, fault injection and a controllable clock. Both ESP-IDF builds use [the same component](../../rust/app/product/Cargo.toml) and native `puck_config` compiler.
+The [hardware demo](../../rust/app/product/src/demo/room.rs) uses the panel, touch, direction pins and LVGL timer. The [board simulator](../../desktop/firmware/README.md) runs P4 firmware. Both hosts consume the same [compiled defaults](../../rust/app/config/src/files.rs) and can run without any live equipment.
 
 ## Test room failures
 
@@ -65,43 +67,48 @@ The [HDMI-CEC trial](../../desktop/firmware/README.md#try-hdmi-cec) changes two 
 
 ## Follow the room
 
-Start with `run.tick(devices, now)`. Until a user calls `select`, the worker observes the room with no goal or retries. The [input map](../../rust/app/product/src/room/observed.rs) resolves Denon names and codes from the configured scenes. A shared input can identify one player if every matching entry agrees. It never identifies a preset. A handheld input change releases a completed selection.
+Start with `run.tick(&mut devices, now)`. Until a user calls `select`, the worker observes the room with no goal or retries. The [input map](../../rust/app/room/src/observed.rs) resolves Denon names and codes from the configured scenes. A shared input can identify one player if every matching entry agrees. It never identifies a preset. A handheld input change releases a completed selection.
 
-[Home](../../rust/app/product/src/sim/home.rs) sets `Face::preset` when a chosen scene finishes with fresh playback. This includes trials without a tile. The [player page](../../rust/app/policy/src/pages/home.rs) shows the label only when it differs from the player name. Equipment notices take priority. The label identifies the last completed choice for that route. The worker does not enforce settings continuously.
+[Home](../../rust/app/sim/src/home.rs) sets `Face::preset` when a chosen scene finishes with fresh playback. This includes trials without a tile. The [player page](../../rust/app/panel/src/pages/home.rs) shows the label only when it differs from the player name. Equipment notices take priority. The label identifies the last completed choice for that route. The worker does not enforce settings continuously.
 
 The simulated players keep separate playback clocks and chapters until receiver standby. Changing a preset on the same player keeps its position. When switching inputs, a paused player stays paused and a running sample advances with the room clock. Home still waits for a fresh report before showing the returning player.
 
 An optional `SwitchPort` supplies outlet observations and handles outlet actions independently of the remaining equipment. `start_scene()` invalidates old observations. `sample()` supplies current readings and any pending write. `poll()` follows the worker's decision and returns a channel name only for a dispatched write. The [HA emulator trial](../../rust/app/product/src/trial/assistant.rs) uses this interface. The simulator module has no HTTP dependency.
 
-The adapter's `Player::read` returns a `PlayerReport` with the player, poll start time, playback clock and optional audio, video and title strings. Keep these fields together so a late poll cannot put one source's title on another source's timeline. Return an empty report if unavailable. Home requires a fresh report from the routed player, sampled since the current input and receiver power became known. The receiver can still support volume while the player is unavailable. The demo opens Scenes from `Dial::tick` when the TV, receiver and protected switches all confirm off.
+[Player::read](../../rust/app/sim/src/equipment/player.rs) updates a `PlayerReport` with the player, poll start time, playback clock and optional audio, video and title strings. Keep these fields together so a late poll cannot put one source's title on another source's timeline. Return an empty report if unavailable. Home requires a fresh report from the routed player, sampled since the current input and receiver power became known. The receiver can still support volume while the player is unavailable. The demo opens Scenes from `Dial::tick` when the TV, receiver and protected switches all confirm off.
 
-Call `set_connected(false, now)` on link loss, then `set_connected(true, now)` before resuming polls. The worker drops the old goal, rejects replies from the previous connection and observes any write the adapter already accepted. The [host comparison](../../rust/app/product/tests/sequence/feedback.rs) checks the same disconnect, handheld change and recovery in both builds.
+Call `set_connected(false, now)` on link loss, then `set_connected(true, now)` before resuming polls. The worker drops the old goal, rejects replies from the previous connection and observes any write the adapter already accepted. The [host comparison](../../rust/app/room/tests/sequence/feedback.rs) checks the same disconnect, handheld change and recovery in both builds.
 
 ## Drive a scene
 
-Keep one controller and one set of devices for the session. Supply a `sim::SceneTarget`, a `sim::SceneSet` with its policy and switch list and monotonic milliseconds. Windows and the P4 call `Dial::tick` even between commands. It reads the room, updates the idle timer and refreshes the volume in that order. The P4 samples `esp_timer_get_time()` on input and on a 125 ms LVGL timer. After a delayed callback, supply the current time once. Playback catches up without replaying missed ticks.
+The [runnable example](../../rust/app/sim/examples/scene.rs) uses the
+factory wheel and in-memory equipment. It shuts down, selects Shield,
+then shuts down again. Its log shows the protected outlets turning off,
+the lead time before standby and the corresponding power-on delay.
+No device addresses, account, GUI or firmware build are needed.
 
-```cpp
-sim::Run run(room, puck::OutputLog::serial("SIM"));
-sim::Equipment devices(room, sim::TvLink::independent);
-run.select(target, now);
+~~~powershell
+cargo run --manifest-path rust/Cargo.toml --locked -p puck-sim --example scene
+~~~
+Keep one `puck_sim::Run` and one `Equipment` for the session. Call
+`run.select(target, now)` with a borrowed `puck_config::SceneTarget`.
+Supply monotonic milliseconds to `run.tick(&mut devices, now)` even
+between user commands. Inspect `run.host.status()` for the immediate
+decision and `run.host.progress()` for the whole goal. After a delayed
+callback supply the current time once. Playback catches up without
+replaying missed ticks.
 
-// Once per tick, then return to the input loop.
-run.tick(devices, now);
-const auto& step = run.status();
-```
+Each tick reads the equipment once and issues at most one command. Call `select` again to replace the goal. Any write the adapter already accepted finishes first. The worker checks the new goal against fresh readings and drops the old retry schedule. When `run.host.pending()` becomes false, further ticks can refresh readings without restarting control. Call `run.retry(now)` after a failure to start another attempt budget.
 
-Each tick reads the equipment once and issues at most one command. Call `select` again to replace the goal. Any write the adapter already accepted finishes first. The worker checks the new goal against fresh readings and drops the old retry schedule. When `pending()` becomes false, further ticks can refresh readings without restarting control. Call `retry(now)` after a failure to start another attempt budget.
+[Home::show](../../rust/app/sim/src/home.rs) fills the dial's source, title, formats, progress, warnings and scene tiles from the current readings. `Home::readings` supplies the monitor summary. `switch_reading(run, slot, now)` uses the same observations and freshness checks as the worker. The [board monitor](../../desktop/firmware/README.md#change-the-simulated-room) can refresh the public values even when the dial needs no redraw.
 
-Use `controls(now)` to gate input. Both hosts call [showHome](../../rust/app/product/src/sim/home.rs) with the current receiver reading. It fills the dial's source, title, formats, progress, warnings and scene tiles. Its `HomeStatus` carries the Denon input, TV power, player and audio summary for Windows and the P4 monitor. `switchReading(run, slot, now)` uses the same observations and freshness checks as the scene worker. The [board monitor](../../desktop/firmware/README.md#change-the-simulated-room) gets the public values from `roomReadings` after a poll, even if the dial needs no redraw.
+[IrPreview](../../rust/app/room/src/buttons.rs) handles Home button notices and output in both hosts. It uses only labels and public catalog references. The desktop can show private frame details beside the dial.
 
-[IrPreview](../../rust/app/product/src/sim/home.rs) handles Home button notices and output in both hosts. It uses only labels and public catalog references. The desktop can show private frame details beside the dial.
-
-To rehearse a fault, set `devices.setPlugTest(sim::Equipment::PlugTest::stuck, slot)` and select Off. To test in isolation, call `sim::runSwitchTrial(room, devices, slot, mode, now, run.output)` when idle. It advances the clock on a copy of the equipment. Refresh the original with `run.tick(devices, now)` afterwards.
+To rehearse a stuck outlet, call `devices.set_fault(Fault::Stuck, slot)` and select Off. The isolated [switch_trial](../../rust/app/sim/src/lib.rs) takes an equipment copy and advances the clock while logging the result. Refresh the original with `run.tick(&mut devices, now)` afterwards.
 
 ## Home volume and mute
 
-[HomeVolume](../../rust/app/product/src/sim/volume.rs) passes the main-zone observation to the [demo controller](../../rust/app/policy/src/rehearsal.rs), which uses the [shared volume dial](../../rust/libs/confirmed-volume/README.md). End the input session on loss of the zone and wait for a fresh level before adjusting it. The [simulator](../../rust/app/product/src/sim/dial.rs) submits any command returned by `update`. Keep ticking while either controller is pending. Call `show` after scene notices so a target never hides a warning.
+[Volume](../../rust/app/sim/src/volume.rs) passes the main-zone observation to the [demo controller](../../rust/app/sim/src/rehearsal.rs), which uses the [shared volume dial](../../rust/libs/confirmed-volume/README.md). End the input session on loss of the zone and wait for a fresh level before adjusting it. The [simulator](../../rust/app/sim/src/dial.rs) submits any command returned by `update`. Keep ticking while either controller is pending. Call `show` after scene notices so a target never hides a warning.
 
 The [read-only Denon dial](../../rust/desktop/src/device/denon.rs) takes complete readings and has no command path. It shares the display key handler, idle policy and LVGL pages. It needs neither a mock player nor a scene worker.
 
@@ -109,9 +116,9 @@ The mock starts at -32 dB clamped to the configured limits. It changes its physi
 
 ## Route messages
 
-[room::Log](../../rust/app/product/src/room/mod.rs) records elapsed
+[puck_room::Log](../../rust/app/room/src/lib.rs) records elapsed
 time and public text. Use `drain` to deliver the queued lines to a host.
-Call `dispatched` when a write is sent. The [Windows test](../../rust/checks/src/bin/scene_shutdown.rs)
+Call `Host::dispatched` when a write is sent. The [Windows test](../../rust/checks/src/bin/scene_shutdown.rs)
 uses the HTTP dispatch callbacks so a lost response still leaves one
 entry and a failed model check leaves none.
 

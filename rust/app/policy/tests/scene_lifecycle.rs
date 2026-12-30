@@ -11,10 +11,7 @@ const PLAY: Selection = Selection {
     shutdown: false,
 };
 const QUIET: Task = Task {
-    slot: 0,
-    power: Power::Off,
-    optional: false,
-    group: 0,
+    outlet: OutletCommand::new(0, false),
     settle: 0,
 };
 
@@ -128,11 +125,11 @@ fn inherited_outlet_write_needs_a_new_read_even_on_a_matching_replacement() {
     };
     let p = plan(Power::Unknown);
     c.select(OFF, false, p, &room, 0);
-    assert_eq!(poll(&mut c, &room, 0).command.device, Device::Outlet);
+    assert_eq!(poll(&mut c, &room, 0).command.device(), Device::Outlet);
     let ticket = c.progress().ticket;
     assert!(c.receipt(ticket, Receipt::Sent, 2));
     room.targets[0] = Some(Task {
-        power: Power::On,
+        outlet: OutletCommand::new(0, true),
         ..QUIET
     });
     c.select(PLAY, false, p, &room, 3);
@@ -141,7 +138,7 @@ fn inherited_outlet_write_needs_a_new_read_even_on_a_matching_replacement() {
     room.outlet = at(Power::Off, 4);
     let update = poll(&mut c, &room, 4);
     assert_eq!(
-        (update.phase, update.command.power),
+        (update.phase, update.command.power()),
         (Phase::Send, Power::On)
     );
     assert!(c.assignment(5).is_some());
@@ -194,10 +191,10 @@ fn shutdown_preflights_the_tv_and_required_roles_before_any_send() {
     assert!(!c.progress().display(c.current()).retry_off);
     assert_eq!(poll(&mut c, &room, 80).phase, Phase::Missing);
     room.outlet = at(Power::Off, 81);
-    assert_eq!(poll(&mut c, &room, 81).command.device, Device::Receiver);
+    assert_eq!(poll(&mut c, &room, 81).command.device(), Device::Receiver);
     c.receipt(c.progress().ticket, Receipt::Sent, 81);
     room.receiver = at(Power::Off, 82);
-    assert_eq!(poll(&mut c, &room, 82).command.device, Device::Tv);
+    assert_eq!(poll(&mut c, &room, 82).command.device(), Device::Tv);
     c.receipt(c.progress().ticket, Receipt::Sent, 82);
     room.tv = at(Power::Off, 83);
     room.tv.time.stable = 83;
@@ -231,7 +228,7 @@ fn only_a_new_selection_can_write_after_a_manual_route_change() {
     assert_eq!(c.progress().notice_until, 0);
     assert_eq!(c.progress().status, Status::Following);
     assert_eq!(c.progress().reason, Reason::Changed);
-    assert_eq!(c.current().command.device, Device::Input);
+    assert_eq!(c.current().command.device(), Device::Input);
     assert_eq!(c.progress().ticket, 0);
     c.connect(false);
     assert_eq!(c.select(PLAY, false, p, &room, 21), Some(1));
@@ -261,7 +258,7 @@ fn a_withdrawn_job_can_finish_but_not_confirm_the_next_run() {
     let old = c.progress().ticket;
     c.cancel(1);
     room.targets[0] = Some(Task {
-        power: Power::On,
+        outlet: OutletCommand::new(0, true),
         ..QUIET
     });
     c.select(PLAY, false, p, &room, 2);
@@ -303,7 +300,14 @@ fn outlet_storage_boundaries_reject_uninstalled_targets_and_waits() {
         (PORTS, 255),
     ] {
         let room = Room {
-            targets: [Some(Task { slot, ..QUIET }), None, None],
+            targets: [
+                Some(Task {
+                    outlet: OutletCommand::new(slot, false),
+                    ..QUIET
+                }),
+                None,
+                None,
+            ],
             ..Room::default()
         };
         let mut run = Lifecycle::for_outlets(count);
@@ -311,7 +315,10 @@ fn outlet_storage_boundaries_reject_uninstalled_targets_and_waits() {
         let step = poll(&mut run, &room, 0);
         if usize::from(slot) < count {
             assert_eq!(step.phase, Phase::Send);
-            assert_eq!(step.command.slot, slot);
+            assert_eq!(
+                step.command,
+                Command::Outlet(OutletCommand::new(slot, false))
+            );
             assert!(run.assignment(0).is_some());
         } else {
             assert_eq!(step.phase, Phase::Failed);
@@ -320,12 +327,7 @@ fn outlet_storage_boundaries_reject_uninstalled_targets_and_waits() {
 
             let mut sequence = Sequence::for_outlets(count);
             sequence.start(p, &room, 0);
-            let waiting = Command {
-                device: Device::Outlet,
-                slot,
-                power: Power::Off,
-                ..Command::default()
-            };
+            let waiting = Command::Outlet(OutletCommand::new(slot, false));
             let (answer, _) = sequence.poll(&room, 1, waiting, &AudioFacts::default());
             assert_eq!(answer.phase, Phase::Failed);
             assert!(sequence.assignment(1).is_none());

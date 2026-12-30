@@ -2,16 +2,17 @@
 //! connection can create a worker, and only Step can create an AVR write.
 use super::*;
 use device::{assistant::Observer, denon::Model, monitor::Monitor, step::Trial};
-use puck_policy::model::Bindings;
-use puck_product::{
-    config::{Pages, files::factory, settings},
-    room::Log,
-    sim::{Dial, hid::Panel},
-};
+use puck_config::{Pages, files::factory, settings};
+use puck_dial::model::Bindings;
+use puck_room::Log;
+use puck_sim::{Dial, hid::Panel};
 use recording::Replay;
-use std::{fs::File, io::BufReader, path::Path, sync::Arc};
+use std::{fs::File, io::BufReader, path::Path, rc::Rc, sync::Arc};
 mod input;
-pub use input::{Stroke, Tap};
+#[cfg(test)]
+mod tests;
+pub use crate::controls::{Stroke, Tap};
+pub use input::hid_press;
 
 enum Screen {
     Room(Box<Dial>),
@@ -52,7 +53,7 @@ impl Viewer {
 pub struct App<P> {
     screen: Screen,
     viewer: Option<Viewer>,
-    monitor: Dashboard,
+    monitor: Rc<Dashboard>,
     pipe: P,
     tag: &'static str,
     offset: u64,
@@ -89,6 +90,7 @@ impl<P: Pipe> App<P> {
             Mode::Observe => Screen::Observe(Observer::new(&doc)?),
             Mode::Player(_)
             | Mode::Watch { .. }
+            | Mode::Follow { .. }
             | Mode::Tv
             | Mode::Shield(_)
             | Mode::ShieldDemo
@@ -126,7 +128,7 @@ impl<P: Pipe> App<P> {
         )
     }
     fn remote(&self) -> bool {
-        matches!(&self.screen,Screen::Monitor(m) if m.remote())
+        matches!(&self.screen, Screen::Monitor(m) if m.remote())
     }
     pub fn interactive(&self) -> bool {
         self.has_dial() || self.remote() || self.monitor.retry
@@ -158,7 +160,7 @@ impl<P: Pipe> App<P> {
     pub fn tick(&mut self, time: u64) -> bool {
         let now = time + self.offset;
         let settings = self.settings();
-        self.monitor = match &mut self.screen {
+        let frame = match &mut self.screen {
             Screen::Room(d) => {
                 d.tick(now);
                 return true;
@@ -178,25 +180,32 @@ impl<P: Pipe> App<P> {
             Screen::Observe(observer) => observer.tick(now, settings),
             Screen::Monitor(view) => view.tick(now, settings, &mut self.pipe),
         };
+        self.monitor = self.displayed(frame);
         true
     }
-    pub fn snapshot(&self, time: u64) -> Dashboard {
+
+    pub fn snapshot(&self, time: u64) -> Rc<Dashboard> {
         let now = time + self.offset;
-        let mut frame = match &self.screen {
-            Screen::Room(d) => return d.snapshot(now),
-            Screen::Hid(p) => return views::hid::snapshot(p, now),
+        let frame = match &self.screen {
+            Screen::Room(d) => d.snapshot(now),
+            Screen::Hid(p) => views::hid::snapshot(p, now),
             Screen::Denon(model) => model.snapshot(),
             Screen::Step(trial) => trial.snapshot(now),
-            _ => self.monitor.clone(),
+            _ => return Rc::clone(&self.monitor),
         };
+        self.displayed(frame)
+    }
+
+    fn displayed(&self, mut frame: Dashboard) -> Rc<Dashboard> {
         if let Some(viewer) = &self.viewer {
             if matches!(self.screen, Screen::Denon(_) | Screen::Step(_)) || self.remote() {
                 frame.face.settings.theme = viewer.settings.theme;
             }
             frame.face.pages = viewer.pages.clone();
         }
-        frame
+        Rc::new(frame)
     }
+
     pub fn presented(&mut self, frame: &Dashboard) {
         if let Screen::Monitor(m) = &mut self.screen
             && let Some(remote) = m.shield()

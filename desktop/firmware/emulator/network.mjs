@@ -27,7 +27,7 @@ async function relay(connection, socket) {
     }
 }
 
-// Match hardware/main/virtual/network.cpp. ESP-EMU delivers UART output in arbitrary
+// Match rust/app/product/src/device/emulator/cable.rs. UART output arrives in arbitrary
 // pieces. Pass ordinary logs through unchanged and send only one short line
 // per FIFO credit. The TCP/IP stacks on the two ends handle fragmentation.
 function cable(chip, transmit, storage) {

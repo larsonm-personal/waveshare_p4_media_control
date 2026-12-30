@@ -112,7 +112,7 @@ impl Database {
             brand: e.label(id).to_string(),
             category: e.category(id),
             brand_id: e.brand(id),
-            group: e.group(id),
+            group: e.group(id).repr,
             set: e.set(id),
             raw: e.raw_only(id),
         })
@@ -146,11 +146,13 @@ impl Database {
         self.candidates()
     }
     pub fn match_group(&mut self, profile: u32) -> bool {
-        let Some(p) = self.profile(profile) else {
+        if profile >= self.profiles() {
             return false;
-        };
-        self.engine.pin_mut().start_brand(p.brand_id);
-        self.engine.pin_mut().choose_group(p.group);
+        }
+        let brand = self.engine.brand(profile);
+        let group = self.engine.group(profile);
+        self.engine.pin_mut().start_brand(brand);
+        self.engine.pin_mut().choose_group(group);
         true
     }
 }

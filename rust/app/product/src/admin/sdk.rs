@@ -1,10 +1,12 @@
 //! ESP-IDF owns the TLS task and serializes requests. Borrow the request
 //! and its socket address only during that task's synchronous callback.
-use crate::{prelude::*, private::Secret};
-use media_clients::lan::Identity;
+use crate::prelude::*;
+use player_clients::{Identity, Pem};
+use puck_controller::view::Payload;
+use puck_profiles::Secret;
 use std::{
     ffi::{CStr, CString, c_char, c_void},
-    ptr,
+    ptr::NonNull,
 };
 type Handle = *mut c_void;
 unsafe extern "C" {
@@ -17,8 +19,6 @@ unsafe extern "C" {
         port: u16,
         loopback: bool,
     ) -> Handle;
-    fn media_preview_begin() -> u32;
-    fn vTaskPrioritySet(task: Handle, priority: u32);
     fn httpd_ssl_stop(server: Handle) -> i32;
     fn httpd_req_get_hdr_value_str(
         req: Handle,
@@ -37,36 +37,6 @@ unsafe extern "C" {
     fn httpd_resp_set_hdr(req: Handle, field: *const c_char, value: *const c_char) -> i32;
     fn httpd_resp_set_status(req: Handle, status: *const c_char) -> i32;
     fn httpd_resp_send(req: Handle, body: *const u8, n: isize) -> i32;
-    fn esp_fill_random(dst: *mut u8, len: usize);
-}
-pub fn random<const N: usize>() -> [u8; N] {
-    let mut bytes = [0; N];
-    unsafe {
-        esp_fill_random(bytes.as_mut_ptr(), N);
-    }
-    bytes
-}
-pub fn ticket<const N: usize>() -> String {
-    use std::fmt::Write;
-    let mut value = String::with_capacity(2 * N);
-    for b in random::<N>() {
-        write!(&mut value, "{b:02x}").unwrap();
-    }
-    value
-}
-
-pub struct Preview(u32);
-impl Preview {
-    pub fn begin() -> Self {
-        Self(unsafe { media_preview_begin() })
-    }
-}
-impl Drop for Preview {
-    fn drop(&mut self) {
-        unsafe {
-            vTaskPrioritySet(ptr::null_mut(), self.0);
-        }
-    }
 }
 
 pub struct Request<'a> {
@@ -79,32 +49,51 @@ pub struct Request<'a> {
     failed: bool,
 }
 
+const HEADER_CAPACITY: usize = if cfg!(feature = "ota") { 1088 } else { 128 };
+
 impl Request<'_> {
+    pub fn respond(&mut self, payload: Payload) -> bool {
+        match payload {
+            Payload::Unchanged => self.send(304, c"text/plain", b""),
+            Payload::Data(data) => self.json(200, &data),
+            Payload::Pages(body) => {
+                let _sending = crate::device::timing::Span::new("pageSend");
+                self.send(200, c"application/json", body.as_bytes())
+            }
+            Payload::Dial(body) => self.send(200, c"application/json", &body.bytes),
+        }
+    }
     pub fn header(&self, name: &CStr) -> String {
-        #[cfg(feature = "ota")]
-        let mut data = [0; 1088];
-        #[cfg(not(feature = "ota"))]
-        let mut data = [0; 128];
+        let mut data = [0; HEADER_CAPACITY];
+        self.header_into(name, &mut data).to_owned()
+    }
+    pub fn header_into<'a>(&self, name: &CStr, data: &'a mut [u8]) -> &'a str {
+        // SAFETY: the callback borrows a live request. The key is terminated and
+        // IDF receives the exact destination capacity.
         let rc = unsafe {
             httpd_req_get_hdr_value_str(self.raw, name.as_ptr(), data.as_mut_ptr(), data.len())
         };
         if rc != 0 {
-            return String::new();
+            return "";
         }
-        CStr::from_bytes_until_nul(&data)
+        CStr::from_bytes_until_nul(data)
             .ok()
             .and_then(|s| s.to_str().ok())
             .unwrap_or_default()
-            .to_owned()
     }
     pub fn same_origin(&self, host: &str) -> bool {
-        let origin = self.header(c"Origin");
-        self.header(c"Host") == host
-            && ((!self.post && origin.is_empty()) || origin.strip_prefix("https://") == Some(host))
+        let mut data = [0; HEADER_CAPACITY];
+        if self.header_into(c"Host", &mut data) != host {
+            return false;
+        }
+        let origin = self.header_into(c"Origin", &mut data);
+        (!self.post && origin.is_empty()) || origin.strip_prefix("https://") == Some(host)
     }
     pub fn cookie(&self, name: &CStr) -> Secret<String> {
         let mut data = Secret::new([0; 64]);
         let mut n = data.len();
+        // SAFETY: IDF receives a live request, a terminated key, and the
+        // full capacity of the writable buffer through its size parameter.
         let rc =
             unsafe { httpd_req_get_cookie_val(self.raw, name.as_ptr(), data.as_mut_ptr(), &mut n) };
         let mut out = Secret::new(String::new());
@@ -116,8 +105,10 @@ impl Request<'_> {
         out
     }
     pub fn read(&mut self, bytes: &mut [u8]) -> Option<usize> {
+        // SAFETY: IDF borrows the request and this buffer for one read.
         let n = unsafe { httpd_req_recv(self.raw, bytes.as_mut_ptr(), bytes.len()) };
-        (n > 0).then_some(n as usize)
+        let count = usize::try_from(n).ok()?;
+        (1..=bytes.len()).contains(&count).then_some(count)
     }
     pub fn body(&mut self, limit: usize) -> Option<Secret<Vec<u8>>> {
         if !(1..=limit).contains(&self.len) {
@@ -133,6 +124,8 @@ impl Request<'_> {
     // IDF retains header pointers until send. Keep dynamic values alive
     // across the whole request, even if the vector is reallocated.
     pub fn set(&mut self, name: &'static CStr, value: &'static CStr) {
+        // SAFETY: both strings have static storage, including through the eventual
+        // send.
         self.failed |= unsafe { httpd_resp_set_hdr(self.raw, name.as_ptr(), value.as_ptr()) } != 0;
     }
     pub fn value(&mut self, name: &'static CStr, value: impl Into<Vec<u8>>) {
@@ -140,10 +133,12 @@ impl Request<'_> {
             self.failed = true;
             return;
         };
+        // SAFETY: the key is static and moving this CString into headers keeps its
+        // allocation alive until the request ends.
         self.failed |= unsafe { httpd_resp_set_hdr(self.raw, name.as_ptr(), s.as_ptr()) } != 0;
         self.headers.push(s);
     }
-    pub fn send(&mut self, code: u16, mime: &CStr, body: &[u8]) -> bool {
+    pub fn send(&mut self, code: u16, mime: &'static CStr, body: &[u8]) -> bool {
         let status = match code {
             200 => c"200 OK",
             202 => c"202 Accepted",
@@ -160,12 +155,16 @@ impl Request<'_> {
             503 => c"503 Service Unavailable",
             _ => c"400 Bad Request",
         };
-        !self.failed
-            && unsafe {
-                httpd_resp_set_status(self.raw, status.as_ptr()) == 0
-                    && httpd_resp_set_type(self.raw, mime.as_ptr()) == 0
-                    && httpd_resp_send(self.raw, body.as_ptr(), body.len() as isize) == 0
-            }
+        if self.failed {
+            return false;
+        }
+        // SAFETY: status and MIME strings are static and this request owns
+        // any dynamic headers. IDF reads the body before returning.
+        unsafe {
+            httpd_resp_set_status(self.raw, status.as_ptr()) == 0
+                && httpd_resp_set_type(self.raw, mime.as_ptr()) == 0
+                && httpd_resp_send(self.raw, body.as_ptr(), body.len() as isize) == 0
+        }
     }
     pub fn json(&mut self, code: u16, data: &Json) -> bool {
         self.send(code, c"application/json", data.to_string().as_bytes())
@@ -175,11 +174,10 @@ impl Request<'_> {
 type Handler = Box<dyn FnMut(&mut Request<'_>) -> bool + Send>;
 struct Context {
     handler: Handler,
-    certificate: String,
-    key: Secret<String>,
+    pem: Pem,
 }
 pub struct Server {
-    handle: Handle,
+    handle: NonNull<c_void>,
     context: *mut Context,
 }
 impl Server {
@@ -189,43 +187,38 @@ impl Server {
         tls: Identity,
         handler: impl FnMut(&mut Request<'_>) -> bool + Send + 'static,
     ) -> Result<Self> {
-        let mut cert = tls.certificate;
-        let mut key = Secret::new(tls.key);
-        if cert.is_empty() || key.is_empty() {
-            return Err("Missing identity".into());
-        }
-        cert.push('\0');
-        key.push('\0');
+        let pem = tls.pem().ok_or("Invalid identity")?;
         let stored = Box::new(Context {
             handler: Box::new(handler),
-            certificate: cert,
-            key,
+            pem,
         });
-        let cert = stored.certificate.as_ptr();
-        let cert_len = stored.certificate.len();
-        let key = stored.key.as_ptr();
-        let key_len = stored.key.len();
+        let cert = stored.pem.certificate.as_ptr();
+        let cert_len = stored.pem.certificate.len();
+        let key = stored.pem.key.as_ptr();
+        let key_len = stored.pem.key.len();
         let context = Box::into_raw(stored);
-        // The SDK may call the handler before start returns.
+        // SAFETY: the SDK can invoke the handler before start returns.
+        // The box keeps the callback and both PEM buffers at stable
+        // addresses until server shutdown joins the task.
         let handle = unsafe {
             media_web_start(context.cast(), cert, cert_len, key, key_len, port, loopback)
         };
-        if handle.is_null() {
-            unsafe {
-                drop(Box::from_raw(context));
-            }
+        let Some(handle) = NonNull::new(handle) else {
+            // SAFETY: a failed start leaves no registered callbacks. The
+            // adapter joins a partially registered server before returning.
+            unsafe { drop(Box::from_raw(context)) };
             return Err("Cannot start HTTPS".into());
-        }
+        };
         Ok(Self { handle, context })
     }
 }
 impl Drop for Server {
     fn drop(&mut self) {
-        // Stop joins the server task. On error the SDK may still hold ctx.
-        if unsafe { httpd_ssl_stop(self.handle) } == 0 {
-            unsafe {
-                drop(Box::from_raw(self.context));
-            }
+        // SAFETY: only the owner of a successful start stops this handle.
+        if unsafe { httpd_ssl_stop(self.handle.as_ptr()) } == 0 {
+            // SAFETY: stop joined the server task. Reclaim its box once.
+            // If stop fails, the task may still use it, so leave it alive.
+            unsafe { drop(Box::from_raw(self.context)) };
         }
     }
 }
@@ -239,10 +232,18 @@ unsafe extern "C" fn media_web_handle(
     ip: *const u8,
     size: usize,
 ) -> i32 {
+    if ctx.is_null() || raw.is_null() || uri.is_null() || ip.is_null() || !matches!(size, 4 | 16) {
+        return -1;
+    }
+    // SAFETY: serve supplies the request's terminated URI for this call.
     let Ok(path) = unsafe { CStr::from_ptr(uri) }.to_str() else {
         return -1;
     };
+    // SAFETY: serve supplies four or sixteen bytes in its stack-local socket
+    // address and the handler cannot retain the slice.
     let peer = unsafe { std::slice::from_raw_parts(ip, size) };
+    // SAFETY: IDF serializes callbacks per server and only this field of its boxed
+    // context is borrowed mutably.
     let handler = unsafe { &mut (*ctx.cast::<Context>()).handler };
     let mut req = Request {
         raw,

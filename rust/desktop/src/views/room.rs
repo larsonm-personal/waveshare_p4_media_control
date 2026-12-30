@@ -1,5 +1,5 @@
 use super::*;
-use receiver::Match;
+use puck_monitor::Match;
 
 pub fn room_dashboard(
     poll: &Poll,

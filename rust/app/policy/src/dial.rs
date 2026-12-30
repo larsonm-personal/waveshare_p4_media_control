@@ -3,11 +3,10 @@
 //! and page. Its lifetime starts at the first detent, even across coalescing.
 use crate::{
     level::{Input, Stop},
-    menu::Tab,
-    model::{Key, ROW_KEYS},
     routing::{self, Scope},
 };
 use confirmed_volume::{MAX_CHANGE, TIMEOUT_MS};
+use puck_dial::{menu::Tab, model::Key};
 
 pub mod browser;
 pub mod equipment;
@@ -268,63 +267,5 @@ impl Controls {
             Input::Turn(steps) => Input::Turn(steps.clamp(-MAX_CHANGE, MAX_CHANGE)),
             Input::ToggleMute => Input::ToggleMute,
         }))
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Cursor {
-    pub index: i32,
-    pub current: i32,
-    pub position: i32,
-    pub rows: i32,
-    pub selectable: u32,
-}
-
-impl Cursor {
-    pub fn keyboard(
-        &mut self,
-        screen: Tab,
-        usage: u32,
-        follow: bool,
-        navigation: bool,
-        back: Key,
-    ) -> Key {
-        use crate::gestures::UNITS;
-        let escape = usage == 0x29;
-        if matches!(screen, Tab::Choices | Tab::Shortcuts | Tab::Pairing) {
-            if escape {
-                return back;
-            }
-            let first = self.position / UNITS;
-            if self.rows > 0 && matches!(usage, 0x51 | 0x52) {
-                if self.index < 0 {
-                    self.index = self.current;
-                }
-                self.index = if self.index < 0 {
-                    first.min(self.rows - 1)
-                } else {
-                    (self.index + if usage == 0x51 { 1 } else { -1 }).clamp(0, self.rows - 1)
-                };
-                let y = self.index * UNITS;
-                let top = y - self.position;
-                self.position =
-                    (y - top.clamp(0, 3 * UNITS)).clamp(0, (self.rows - 4).max(0) * UNITS);
-            } else if matches!(usage, 0x28 | 0x58) {
-                let slot = self.index - first;
-                if (0..5).contains(&slot)
-                    && self.index < self.rows
-                    && self.selectable & (1 << slot) != 0
-                {
-                    return ROW_KEYS[slot as usize];
-                }
-            }
-            return Key::None;
-        }
-        match screen {
-            Tab::Favorites | Tab::Network if escape => back,
-            Tab::Settings | Tab::Scenes if follow && escape => Key::Home,
-            Tab::Home | Tab::Keypad if follow && navigation => Key::usage(usage),
-            _ => Key::None,
-        }
     }
 }

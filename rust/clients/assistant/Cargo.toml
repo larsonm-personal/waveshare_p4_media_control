@@ -1,0 +1,15 @@
+[package]
+name = "assistant-client"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Home Assistant observations and single-attempt service calls"
+
+[dependencies]
+media-transport = { path = "../transport", features = ["http"] }
+json-values = { path = "../../libs/json-values", features = ["packet"] }
+bounded-json = { path = "../../libs/bounded-json" }
+home-observer = { path = "../../libs/home-observer" }
+zeroize = "1.8"
+serde = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }

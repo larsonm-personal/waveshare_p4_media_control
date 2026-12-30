@@ -1,8 +1,8 @@
 //! Keyboard, touch and the dial share a single guarded step. Closing
 //! or unfocusing the window also cancels the final pre-write check.
 use super::*;
-use media_clients::denon::{Power, Reading, SendResult, Zone};
-use puck_product::receiver::step::{self, Reply, Step, Write};
+use denon_client::{Power, Reading, SendResult, Zone};
+use puck_monitor::step::{Reply, Step, Write};
 use std::sync::{
     Arc,
     atomic::{
@@ -30,7 +30,7 @@ impl Trial {
             mode: "Stereo".into(),
         };
         Self {
-            dial: Step::new(-45., true).unwrap(),
+            dial: Step::rehearsal(-45., puck_config::files::factory_pages()).unwrap(),
             target: Target::Demo(zone),
             cancelled: Default::default(),
         }
@@ -40,12 +40,12 @@ impl Trial {
         if c.model != "AVR-X3900H" {
             return Err("Step trial requires an AVR-X3900H.".into());
         }
-        let dial = Step::new(db, false)
+        let dial = Step::live(db, puck_config::files::factory_pages())
             .ok_or("Enter the current negative dB level from -79.5 to -0.5 in half steps.")?;
         let worker = Worker::new(move || {
             let mut receiver = c.open();
             move |(job, stop): (Option<Write>, Arc<AtomicBool>)| {
-                step::perform_until(&mut receiver, job, || stop.load(Acquire))
+                receiver.volume_step(job, || stop.load(Acquire))
             }
         })?;
         Ok(Self {

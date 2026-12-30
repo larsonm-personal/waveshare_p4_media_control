@@ -1,4 +1,8 @@
-use std::ffi::{c_char, c_void};
+use super::portal::Headers;
+use std::{
+    cell::RefCell,
+    ffi::{CStr, c_char, c_void},
+};
 pub type Handle = *mut c_void;
 unsafe extern "C" {
     pub fn media_sd_open() -> i32;
@@ -11,36 +15,41 @@ unsafe extern "C" {
     pub fn media_test_network() -> bool;
     pub fn media_sim_client(url: *const c_char, ctx: Handle) -> Handle;
     pub fn media_peer_leaf(out: *mut u8, n: usize) -> usize;
-    pub fn esp_http_client_set_header(
-        client: Handle,
-        name: *const c_char,
-        value: *const c_char,
-    ) -> i32;
-    pub fn esp_http_client_delete_header(client: Handle, name: *const c_char) -> i32;
-    pub fn esp_http_client_perform(client: Handle) -> i32;
-    pub fn esp_http_client_open(client: Handle, len: i32) -> i32;
-    pub fn esp_http_client_write(client: Handle, bytes: *const u8, len: i32) -> i32;
-    pub fn esp_http_client_fetch_headers(client: Handle) -> i64;
-    pub fn esp_http_client_get_status_code(client: Handle) -> i32;
-    pub fn esp_http_client_read_response(client: Handle, bytes: *mut u8, len: i32) -> i32;
-    pub fn esp_http_client_cleanup(client: Handle) -> i32;
-    pub fn esp_get_free_heap_size() -> u32;
-    pub fn media_http_method(client: Handle, post: bool) -> bool;
+    pub safe fn esp_get_free_heap_size() -> u32;
     pub static _binary_cacert_pem_start: c_char;
     pub static _binary_servercert_pem_start: c_char;
     pub static _binary_prvtkey_pem_start: c_char;
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn media_sim_body(ctx: Handle, data: *const u8, len: usize) {
-    unsafe {
-        super::portal::body(ctx, data, len);
+    if ctx.is_null() || data.is_null() || len > isize::MAX as usize {
+        return;
     }
+    // SAFETY: Client retains the Rc through cleanup. IDF delivers a
+    // readable data chunk during this synchronous callback on its task.
+    let (headers, bytes) = unsafe {
+        (
+            &*ctx.cast::<RefCell<Headers>>(),
+            std::slice::from_raw_parts(data, len),
+        )
+    };
+    headers.borrow_mut().body(bytes);
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn media_sim_header(ctx: Handle, key: *const c_char, value: *const c_char) {
-    unsafe {
-        super::portal::header(ctx, key, value);
+    if ctx.is_null() || key.is_null() || value.is_null() {
+        return;
     }
+    // SAFETY: the retained callback state is live on this task and IDF
+    // supplies two terminated strings valid until this event returns.
+    let (headers, name, value) = unsafe {
+        (
+            &*ctx.cast::<RefCell<Headers>>(),
+            CStr::from_ptr(key),
+            CStr::from_ptr(value),
+        )
+    };
+    headers.borrow_mut().header(name, value);
 }
 unsafe extern "C" {
     pub fn media_virtual_station(ip: *const u8, mask: *const u8) -> bool;

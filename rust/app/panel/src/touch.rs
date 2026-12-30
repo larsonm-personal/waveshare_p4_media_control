@@ -1,10 +1,5 @@
-use puck_policy::{
-    gestures::*,
-    model::*,
-    picture::{Invalid, MAX_TARGETS, Target},
-    regions::Point,
-    routing::Pins,
-};
+use crate::picture::{Invalid, MAX_TARGETS, Target};
+use puck_dial::{gestures::*, model::*, regions::Point};
 
 #[derive(Default, Debug, PartialEq, Eq)]
 pub(super) struct Map {
@@ -50,7 +45,6 @@ pub struct TouchSurface {
     queue: ContactQueue<u64>,
     map: Map,
     smooth: bool,
-    pins: Pins,
     page: u64,
     binding: u64,
     view: View,
@@ -72,7 +66,6 @@ impl Default for TouchSurface {
             queue: ContactQueue::default(),
             map: Map::default(),
             smooth: true,
-            pins: Pins::default(),
             page: 1,
             binding: 1,
             view: View::default(),
@@ -98,13 +91,10 @@ impl TouchSurface {
         self.binding += 1;
         self.record(Edge::Lost, 0, 0);
     }
-    pub fn sources(&mut self, next: Pins) -> bool {
-        if self.pins == next {
-            return false;
-        }
-        self.pins = next;
+    /// Retire pending contacts when the meaning of a control changes
+    /// without a visible change to the page.
+    pub fn bindings_changed(&mut self) {
         self.binding += 1;
-        true
     }
     pub(super) fn publish(&mut self, f: &Face, m: Map) {
         let list = m.scroll.is_some();
@@ -157,7 +147,7 @@ impl TouchSurface {
         }
     }
     pub fn controls(&mut self, f: &Face) -> Result<(), Invalid> {
-        self.publish(f, super::picture::plan(f, None)?);
+        self.publish(f, super::storage::plan(f, None)?);
         Ok(())
     }
     pub fn record(&mut self, edge: Edge, x: i32, y: i32) {
@@ -223,7 +213,7 @@ impl TouchSurface {
 pub struct PageProbe(Map);
 impl PageProbe {
     pub fn new(face: &Face) -> Result<Self, Invalid> {
-        Ok(Self(super::picture::plan(face, None)?))
+        Ok(Self(super::storage::plan(face, None)?))
     }
     pub fn at(&self, x: i32, y: i32) -> Key {
         let p = Point { x, y };

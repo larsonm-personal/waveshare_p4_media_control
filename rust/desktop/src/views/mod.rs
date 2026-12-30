@@ -1,7 +1,7 @@
 use super::*;
-use media_clients::denon::{Power, Reading};
-use puck_policy::model::db_text;
-use puck_product::receiver::{self, Poll};
+use denon_client::{Power, Reading};
+use puck_dial::model::db_text;
+use puck_monitor::Poll;
 
 pub fn shown(value: &str) -> &str {
     if value.is_empty() { "--" } else { value }
@@ -15,7 +15,7 @@ pub fn toggle(v: Option<bool>) -> &'static str {
 }
 pub fn idle(reason: &str, settings: Settings) -> Dashboard {
     Dashboard {
-        face: receiver::idle(reason, settings),
+        face: puck_monitor::idle(reason, settings),
         status: reason.into(),
         note: "Direct LAN  /  Read only".into(),
         rows: [
@@ -32,7 +32,7 @@ pub fn denon(reading: &Reading, settings: Settings) -> Dashboard {
     let volume =
         z.db.map_or_else(|| "--".to_owned(), |v| format!("{} dB", db_text(v)));
     let mut d = Dashboard {
-        face: receiver::describe(reading, settings),
+        face: puck_monitor::describe(reading, settings),
         connected: true,
         status: "Connected".into(),
         ..Default::default()
@@ -81,44 +81,11 @@ pub use player::PlayerView;
 pub use room::{RoomDemo, RoomWatch, room_dashboard};
 pub use tv::{TvDemo, TvView};
 
-/// A delayed newline must never renew stale evidence. A report's time
-/// is the timestamp of the first byte, even if another poll completes it.
-#[derive(Default)]
-struct Reports {
-    pending: Vec<u8>,
-    start: u64,
-    discard: bool,
-}
-impl Reports {
-    fn feed(&mut self, bytes: &[u8], now: u64) -> Vec<(u64, Json)> {
-        let mut reports = Vec::new();
-        for chunk in bytes.split_inclusive(|b| *b == b'\n') {
-            if self.pending.is_empty() && !self.discard {
-                self.start = now;
-            }
-            if self.pending.len() + chunk.len() > 256 * 1024 {
-                self.discard = true;
-            }
-            if !self.discard {
-                self.pending.extend_from_slice(chunk);
-            }
-            if chunk.ends_with(b"\n") {
-                let data = if self.discard {
-                    Json::Null
-                } else {
-                    Json::parse(&self.pending).unwrap_or_default()
-                };
-                reports.push((self.start, data));
-                self.pending.clear();
-                self.discard = false;
-            }
-        }
-        reports
-    }
-}
+mod reports;
+use reports::Reports;
 
 fn simulated_poll(poll: &mut Poll, now: u64, disc: bool, app: bool) {
-    use media_clients::denon::{Signal, Zone};
+    use denon_client::{Signal, Zone};
     let zone = Zone {
         power: Power::On,
         input: if disc {

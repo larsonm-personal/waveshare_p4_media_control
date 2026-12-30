@@ -1,5 +1,40 @@
 [workspace]
-members = ["probes", "desktop", "libs/ir-picker", "checks", "hid", "app/panel", "app/product", "runtime", "libs/player-wire", "libs/home-observer", "libs/avr-control", "libs/media-keys", "libs/confirmed-volume", "libs/bounded-json", "libs/touch-regions", "libs/guarded-sequence", "app/policy"]
+members = [
+    "app/config",
+    "app/controller",
+    "app/dial",
+    "app/equipment",
+    "app/monitor",
+    "app/panel",
+    "app/policy",
+    "app/product",
+    "app/profiles",
+    "app/room",
+    "app/sim",
+    "app/storage",
+    "app/update",
+    "app/webmin",
+    "checks",
+    "clients/assistant",
+    "clients/denon",
+    "clients/players",
+    "clients/transport",
+    "desktop",
+    "hid",
+    "libs/avr-control",
+    "libs/bounded-json",
+    "libs/confirmed-volume",
+    "libs/guarded-sequence",
+    "libs/handset-artwork",
+    "libs/home-observer",
+    "libs/ir-picker",
+    "libs/json-values",
+    "libs/media-keys",
+    "libs/player-wire",
+    "libs/touch-regions",
+    "probes",
+    "tools",
+]
 resolver = "3"
 
 [profile.dev]

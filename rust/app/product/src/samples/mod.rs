@@ -8,24 +8,19 @@ mod monitor;
 mod room;
 #[cfg(target_os = "espidf")]
 mod sdk;
-#[cfg(any(not(target_os = "espidf"), feature = "ram-receiver"))]
-use crate::receiver;
-#[cfg(any(not(target_os = "espidf"), feature = "ram-room"))]
-use crate::{config::files::factory, sim};
-use crate::{
-    display::Area,
-    lvgl::{
-        Runtime, Screen, Widget,
-        trial::{Dial, Display},
-    },
-};
+use crate::lvgl::{Display, Runtime, Screen};
 #[cfg(not(target_os = "espidf"))]
 pub use adapters::{hid, one_step};
 #[cfg(not(target_os = "espidf"))]
 pub use monitor::receiver;
-use puck_policy::model::Screen as Mode;
 #[cfg(any(not(target_os = "espidf"), feature = "ram-room"))]
-use puck_policy::model::{Key, View};
+use puck_config::files::factory;
+#[cfg(any(not(target_os = "espidf"), feature = "ram-room"))]
+use puck_dial::model::{Key, View};
+use puck_dial::{Dial, model::Screen as Mode};
+use puck_panel::Area;
+#[cfg(any(not(target_os = "espidf"), feature = "ram-room"))]
+use puck_sim as sim;
 #[cfg(not(target_os = "espidf"))]
 pub use room::room;
 #[cfg(not(target_os = "espidf"))]
@@ -65,10 +60,8 @@ impl<'a, D: Dial> Trace<'a, D> {
         Self::new(dial, Screen::panel(runtime, 466), frames)
     }
     fn new(dial: D, screen: Screen<'a>, frames: Frames) -> Self {
-        Widget::background(0);
-        // SAFETY: This thread owns the graphics session. Fields drop in
-        // declaration order, so the widget is deleted before the display.
-        let view = unsafe { Display::new(Area::FULL, None) };
+        screen.background(0);
+        let view = Display::new(screen.widget(Area::FULL));
         Self {
             dial,
             view,

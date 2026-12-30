@@ -11,4 +11,4 @@ crate-type = ["staticlib"]
 default = []
 
 [dependencies]
-media-clients = { path = "../runtime" }
+player-clients = { path = "../clients/players" }

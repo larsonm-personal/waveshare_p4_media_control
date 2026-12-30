@@ -1,4 +1,5 @@
-//! Product code shared by the P4 images and the desktop executables.
+//! P4 startup, private settings, services, and hardware and emulator adapters.
+#![warn(clippy::undocumented_unsafe_blocks)]
 // The ESP-EMU UART carries IP fragments and diagnostics on the same
 // cable. Serialize complete lines with the SDK's stdio lock, including
 // the messages issued by HTTP handlers, drivers and network workers.
@@ -8,25 +9,20 @@ macro_rules! println {
         $crate::platform::console(format_args!($($args)*))
     }
 }
-pub mod config;
-#[cfg(not(target_os = "espidf"))]
-pub mod desktop;
 pub mod device;
-pub mod display;
-pub mod equipment;
-pub mod live;
 #[cfg(feature = "graphics")]
 pub mod lvgl;
 #[cfg(target_os = "espidf")]
 pub mod platform;
-pub mod private;
-pub mod room;
-pub mod sim;
 
 pub mod prelude {
-    pub use media_clients::lan::now;
-    pub use media_clients::{obj, prelude::*, value::json};
+    pub use json_values::{Json, JsonExt, json};
+    pub use media_transport::now;
     pub use serde::{Deserialize, Serialize};
+    pub use std::{
+        collections::{BTreeMap, BTreeSet, VecDeque},
+        mem,
+    };
     pub type Result<T> = std::result::Result<T, String>;
 }
 pub mod admin;
@@ -52,7 +48,8 @@ pub extern "C" fn app_main() {
     )
 ))]
 mod demo;
-pub mod receiver;
+#[cfg(any(feature = "fixtures", feature = "loopback", feature = "step"))]
+mod receiver;
 #[cfg(all(
     feature = "graphics",
     feature = "fixtures",

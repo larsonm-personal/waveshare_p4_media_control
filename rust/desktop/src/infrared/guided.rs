@@ -5,7 +5,7 @@ use std::fmt;
 
 // A recording's insertion order is its position in the capture list.
 // Read the object directly instead of sorting it into a JSON map.
-#[derive(Deserialize)]
+#[derive(serde::Deserialize)]
 struct Library {
     version: u32,
     #[serde(deserialize_with = "presses")]
@@ -63,7 +63,7 @@ fn saved(file: &Path) -> Result<Vec<Capture>> {
 pub struct Guided {
     picker: Picker,
     window: ListWindow,
-    offsets: Vec<i32>,
+    offsets: Vec<usize>,
 }
 impl Guided {
     pub fn load(source: Option<&Path>, library: Option<PathBuf>) -> Result<Self> {
@@ -82,9 +82,9 @@ impl Guided {
             offsets: Vec::new(),
         })
     }
-    fn refresh(&mut self, first: i32) {
+    fn refresh(&mut self, first: usize) {
         self.window = ListWindow::new(self.picker.rows().len());
-        self.window.scroll(first);
+        self.window.set_first(first);
     }
 }
 impl Browser for Guided {
@@ -92,7 +92,7 @@ impl Browser for Guided {
         self.window.scroll(rows);
     }
     fn open(&mut self, key: Key) -> Option<(usize, Button)> {
-        let index = self.window.first as usize + key.row_slot()?;
+        let index = self.window.first + key.row_slot()?;
         let action = self.picker.rows().get(index)?.action;
         if self.picker.choose(index) {
             if action == Action::Restart {
@@ -118,11 +118,9 @@ impl Browser for Guided {
         f.menu.title = self.picker.title().into();
         f.list = self.window;
         f.menu.rows =
-            std::array::from_fn(
-                |i| match self.picker.rows().get(self.window.first as usize + i) {
-                    Some(r) => Row::new(&r.title, &r.note, r.enabled()),
-                    None => Row::default(),
-                },
-            );
+            std::array::from_fn(|i| match self.picker.rows().get(self.window.first + i) {
+                Some(r) => Row::new(&r.title, &r.note, r.enabled()),
+                None => Row::default(),
+            });
     }
 }

@@ -1,30 +1,24 @@
 //! Across emulated resets the host holds one serialized equipment snapshot.
 //! Only the dial interprets its contents or issues commands.
 use super::*;
-use crate::{
-    config::Config,
-    platform::task,
-    sim::{self, Equipment, Fault, Physical, TvLink},
-};
-use media_clients::denon::{Compression, DynamicVolume};
+use crate::platform::task;
+use denon_client::{Compression, DynamicVolume};
+use puck_config::Config;
+use puck_sim::{self as sim, Equipment, Fault, Physical, TvLink};
 use std::fmt::Write;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 pub static SWITCHES: AtomicU32 = AtomicU32::new(1);
 
 fn read_room() -> Option<Json> {
-    unsafe extern "C" {
-        fn read(fd: i32, p: *mut u8, len: usize) -> isize;
-    }
     println!("SIMROOM?");
     let until = now() + 500;
     let mut buffer = Vec::new();
     while now() < until && buffer.len() < 16384 {
-        let mut b = 0;
-        if unsafe { read(0, &mut b, 1) } != 1 {
+        let Some(b) = crate::platform::console::read_byte() else {
             task::pause(1);
             continue;
-        }
+        };
         if matches!(b, b'\n' | b'\r') {
             return Json::parse(&buffer);
         }
@@ -91,11 +85,25 @@ pub struct Memory {
 impl Memory {
     pub fn record(&mut self, dial: &sim::Dial) {
         let p = dial.devices.snapshot(&dial.cfg);
-        let text=json!({"on":p.on,"tvOn":p.tv_on,"input":p.input,"db":p.db,"muted":p.muted,
-            "sound":p.sound,"compression":p.compression as u8,"dynamicVolume":p.dynamic_volume as u8,
-            "dynamicEq":p.dynamic_eq,"loudness":p.loudness,"link":p.link as u8,"outlets":p.outlets,
-            "testId":p.test_id,"test":p.test as u8,"tvSource":{"input":p.tv_source.input,"app":p.tv_source.app},
-            "ha":SWITCHES.load(Relaxed)}).to_string();
+        let text = json!({
+            "on": p.on,
+            "tvOn": p.tv_on,
+            "input": p.input,
+            "db": p.db,
+            "muted": p.muted,
+            "sound": p.sound,
+            "compression": p.compression as u8,
+            "dynamicVolume": p.dynamic_volume as u8,
+            "dynamicEq": p.dynamic_eq,
+            "loudness": p.loudness,
+            "link": p.link as u8,
+            "outlets": p.outlets,
+            "testId": p.test_id,
+            "test": p.test as u8,
+            "tvSource": { "input": p.tv_source.input, "app": p.tv_source.app },
+            "ha": SWITCHES.load(Relaxed)
+        })
+        .to_string();
         if self.last == text {
             return;
         }

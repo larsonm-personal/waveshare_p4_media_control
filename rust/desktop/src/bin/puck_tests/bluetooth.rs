@@ -1,6 +1,7 @@
 use super::*;
-use puck_desktop::views::hid;
-use puck_product::sim::hid::Panel;
+use puck_desktop::{app::hid_press, views::hid};
+use puck_sim::hid::Panel;
+use puck_sim::rehearsal::hid::Event;
 struct Bluetooth<'a, 'b> {
     rig: &'a mut Rig<'b>,
     panel: Panel,
@@ -23,19 +24,16 @@ impl<'a, 'b> Bluetooth<'a, 'b> {
             self.panel.tick(self.now);
         }
     }
-    fn press(&mut self, key: Key, tool: Tool) {
+    fn press(&mut self, tap: Tap) {
         self.now += 1;
-        hid::press(&mut self.panel, key, tool, self.now);
+        hid_press(&mut self.panel, tap, self.now);
     }
     #[track_caller]
     fn touch(&mut self, x: i32, y: i32) {
         self.rig.render(&self.frame());
         let tap = self.rig.tap(x, y);
-        assert!(
-            tap.key != Key::None || tap.tool != Tool::None,
-            "missing control at {x},{y}"
-        );
-        self.press(tap.key, tap.tool);
+        assert!(tap != Tap::None, "missing control at {x},{y}");
+        self.press(tap);
     }
     #[track_caller]
     fn row(&mut self, n: i32) {
@@ -68,7 +66,7 @@ impl<'a, 'b> Bluetooth<'a, 'b> {
         self.now += 60000;
         self.panel.tick(self.now);
         self.rig.render(&self.frame());
-        assert!(self.rig.display.touch(CX, CY + 30, false).key == Key::None);
+        assert!(self.rig.display.touch(CX, CY + 30, false).dial_key() == Key::None);
         assert!(
             self.frame().status == "Pairing timed out"
                 && !self.frame().hid_demo.unwrap().player_saved
@@ -91,7 +89,7 @@ impl<'a, 'b> Bluetooth<'a, 'b> {
         self.row(4);
         assert!(self.frame().face.controls.playback && self.frame().face.playing);
         let volume = self.frame().face.volume;
-        self.press(Key::None, Tool::TestNext); // a different physical button
+        self.press(Tap::Tool(Tool::Hid(Event::TestNext))); // a different physical button
         assert!(self.frame().note == "0 presses   /   0 releases" && self.frame().face.playing);
         self.now += 1;
         self.panel.turn(-1, self.now);
@@ -133,7 +131,7 @@ impl<'a, 'b> Bluetooth<'a, 'b> {
         self.panel(7);
         assert!(!self.frame().face.controls.playback);
         self.rig.render(&self.frame());
-        assert!(self.rig.tap(CX, CY).key == Key::None);
+        assert!(self.rig.key(CX, CY) == Key::None);
         self.panel(4);
         self.panel(7);
         assert!(self.frame().face.controls.playback && !self.frame().face.playing);
@@ -216,9 +214,9 @@ impl<'a, 'b> Bluetooth<'a, 'b> {
 
         self.panel(1); // cut an active Phone scene
         self.panel(4);
-        self.press(Key::Play, Tool::None);
-        self.press(Key::Mute, Tool::None);
-        self.press(Key::Scene2, Tool::None);
+        self.press(Tap::Key(Key::Play));
+        self.press(Tap::Key(Key::Mute));
+        self.press(Tap::Key(Key::Scene2));
         self.now += 1;
         self.panel.turn(6, self.now);
         assert!(self.frame().note == "0 presses   /   0 releases");
@@ -232,8 +230,8 @@ impl<'a, 'b> Bluetooth<'a, 'b> {
                 && offline.face.volume == "--"
         );
         assert!(
-            offline.face.progress == -1
-                && offline.face.time.is_empty()
+            offline.face.progress.is_none()
+                && offline.face.time().is_empty()
                 && offline.face.active == Scene::Off
         );
         assert!(
@@ -243,12 +241,12 @@ impl<'a, 'b> Bluetooth<'a, 'b> {
 
         // A held tap selects the destination on release. Only a fresh tap
         // may trigger Play/Pause in the same place.
-        assert!(self.rig.display.touch(CX, CY, true).key == Key::None);
+        assert!(self.rig.display.touch(CX, CY, true).dial_key() == Key::None);
         self.rig.render(&self.frame());
-        assert!(self.rig.display.touch(CX, CY, true).key == Key::None);
+        assert!(self.rig.display.touch(CX, CY, true).dial_key() == Key::None);
         let pick = self.rig.display.touch(CX, CY, false);
-        assert!(pick.key == Key::UseRemote);
-        self.press(pick.key, pick.tool);
+        assert!(pick.dial_key() == Key::UseRemote);
+        self.press(pick);
         self.rig.render(&self.frame());
         assert!(
             self.frame().face.remote == RemoteState::Active && self.frame().rows[3].1 == "None"
@@ -257,7 +255,7 @@ impl<'a, 'b> Bluetooth<'a, 'b> {
         assert!(
             self.frame().face.notice == "Play / Pause sent" && self.frame().rows[2].1 == "Phone"
         );
-        assert!(self.frame().rows[0].1 == "Reading expired" && self.frame().face.time.is_empty());
+        assert!(self.frame().rows[0].1 == "Reading expired" && self.frame().face.time().is_empty());
         self.rig.capture(&self.frame(), "hid-direct");
         self.tick(12);
         assert!(
@@ -328,7 +326,7 @@ impl<'a, 'b> Bluetooth<'a, 'b> {
         assert!(self.frame().face.controls.navigation && !self.frame().face.controls.playback);
         assert!(!self.frame().face.controls.volume && self.frame().rows[2].1 == "None");
         self.touch(CX, CY); // Select
-        self.press(Key::Scene1, Tool::None);
+        self.press(Tap::Key(Key::Scene1));
         assert!(self.frame().face.view == View::Remote && self.frame().status == "Routing paused");
         self.touch(CX, CY - 178);
         self.touch(CX, CY - 178); // Done

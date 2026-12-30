@@ -1,6 +1,6 @@
 //! The same bounded syntax for browser requests and native replay.
-use crate::gestures::RADIUS;
 use confirmed_volume::MAX_CHANGE;
+use puck_dial::gestures::RADIUS;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gesture {
     Turn(i32),
@@ -17,7 +17,20 @@ pub fn parse(text: &str) -> Result<Gesture, Invalid> {
     if text.len() > 64 || !text.is_ascii() || text.ends_with(|c: char| c.is_ascii_whitespace()) {
         return Err(Syntax);
     }
-    let mut parts = text.split_ascii_whitespace();
+    gesture(text.split_ascii_whitespace())
+}
+
+/// The update portal puts a gesture in an HTTP header. Unlike a replay
+/// line it uses single spaces and rejects explicit plus signs.
+pub fn header_gesture(text: &str) -> Result<Gesture, Invalid> {
+    if text.contains('+') {
+        return Err(Invalid::Syntax);
+    }
+    gesture(text.split(' '))
+}
+
+fn gesture<'a>(mut parts: impl Iterator<Item = &'a str>) -> Result<Gesture, Invalid> {
+    use Invalid::*;
     let read = |token: Option<&str>| token.and_then(|v| v.parse::<i32>().ok());
     let result = match parts.next() {
         Some("turn") => {
@@ -46,11 +59,10 @@ pub fn parse(text: &str) -> Result<Gesture, Invalid> {
 
 use crate::{
     bindings::Device,
-    menu::Tab,
-    model::Key,
     shortcuts::{Modifiers, Trigger},
 };
 use bounded_json::{Kind, Options, Value};
+use puck_dial::{menu::Tab, model::Key};
 
 /// One action can never supply device readings, worker confirmations,
 /// credentials, a clock value or a decision about its own authorization.
@@ -87,7 +99,11 @@ pub enum Reject {
 }
 
 fn serial(value: Option<Value<'_>>) -> Option<u32> {
-    let digits = value?.text()?;
+    version(value?.text()?)
+}
+
+/// Accept the same decimal revision on both browser transports.
+pub fn version(digits: &str) -> Option<u32> {
     if (digits.len() > 1 && digits.starts_with('0'))
         || !digits.bytes().all(|ch| ch.is_ascii_digit())
     {
@@ -209,4 +225,52 @@ pub fn submit(bytes: &[u8]) -> Result<Submission, Reject> {
         _ => return Err(invalid),
     };
     Ok(Submission { version, action })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_and_replay_share_bounds_but_have_distinct_separators() {
+        for (text, expected) in [
+            ("turn -6", Gesture::Turn(-6)),
+            ("turn 6", Gesture::Turn(6)),
+            ("touch 0 1 464 465", Gesture::Tap([0, 1, 464, 465])),
+        ] {
+            assert_eq!(parse(text), Ok(expected));
+            assert_eq!(header_gesture(text), Ok(expected));
+        }
+        for text in [
+            "turn 0",
+            "turn -7",
+            "turn 7",
+            "turn 2 3",
+            "touch 0 0 0 466",
+            "touch 0 2 3",
+            "touch 0 -1 2 3",
+        ] {
+            assert!(parse(text).is_err());
+            assert!(header_gesture(text).is_err());
+        }
+        for text in [
+            "turn  +1",
+            "turn +1",
+            " turn 1",
+            "turn\t1",
+            "touch 0  1 2 3",
+        ] {
+            assert!(parse(text).is_ok());
+            assert!(header_gesture(text).is_err());
+        }
+    }
+
+    #[test]
+    fn versions_are_canonical_unsigned_integers() {
+        assert_eq!(version("0"), Some(0));
+        assert_eq!(version("4294967295"), Some(u32::MAX));
+        for value in ["", "00", "01", "-1", "+1", "1 ", "4294967296"] {
+            assert_eq!(version(value), None);
+        }
+    }
 }

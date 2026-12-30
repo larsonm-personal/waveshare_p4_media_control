@@ -35,6 +35,10 @@ flowchart TD
 
 ## After
 
+This diagram shows the cutover checkpoint. See [the current package
+map](rust-modules.md) for the subsequent split. The desktop and firmware
+now depend independently on the controller and room packages.
+
 ~~~mermaid
 flowchart TD
     Browser[Webmin and puck view] --> Admin[Rust HTTPS handlers and projection]
@@ -72,9 +76,9 @@ firmware. A household does not run any of those to control the puck.
   changes Rust types and tests in [policy](../rust/app/policy/src/) and
   [product](../rust/app/product/src/). The old session event numbers, C++
   mirror types, packed control records and shared application arena are gone.
-- Add a protocol to [runtime](../rust/runtime/src/) and its live driver to
-  [board/equipment](../rust/app/product/src/board/equipment/). Client state
-  belongs to that task. [The queue](../rust/app/product/src/equipment/)
+- Add a protocol to [the clients](../rust/clients/) and its live driver to
+  [equipment drivers](../rust/app/equipment/src/drivers/). Client state
+  belongs to that task. [The queue](../rust/app/equipment/src/)
   passes observations, cancellation and receipts. A blocked device does
   not hold the controller or display lock.
 - New drawing that composes existing operations uses Rust pages and panel

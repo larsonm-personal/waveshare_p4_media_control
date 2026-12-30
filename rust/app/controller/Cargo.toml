@@ -1,0 +1,26 @@
+[package]
+name = "puck-controller"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Live dial and receiver models, Webmin projection and recorded observations"
+
+[dependencies]
+puck-dial = { path = "../dial" }
+puck-config = { path = "../config" }
+puck-panel = { path = "../panel" }
+puck-policy = { path = "../policy" }
+puck-room = { path = "../room", features = ["reports"] }
+avr-control = { path = "../../libs/avr-control", features = ["alloc"] }
+json-values = { path = "../../libs/json-values" }
+serde = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[features]
+graphics = ["puck-panel/graphics"]
+recording = []
+layout-check = ["graphics"]
+
+[[bin]]
+name = "puck_trace"
+required-features = ["graphics", "recording"]

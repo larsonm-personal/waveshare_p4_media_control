@@ -6,31 +6,9 @@ mod sdk;
 mod settings;
 #[cfg(feature = "board")]
 mod wireless;
-use crate::{
-    admin::Station,
-    platform::{controls::Doorbell, store::Nvs},
-    private::account::Access,
-};
+use crate::platform::{controls::Doorbell, store::Nvs};
 use std::sync::Mutex;
-static LEASE: Mutex<Option<Station>> = Mutex::new(None);
 static WAKE: Doorbell = Doorbell;
-fn local(host: &str) -> bool {
-    let lease = LEASE.lock().unwrap();
-    let Some(station) = lease.as_ref() else {
-        return false;
-    };
-    if !station.local(host) {
-        return false;
-    }
-    let mask = u32::from_be_bytes(station.mask);
-    let ip = u32::from(host.parse::<std::net::Ipv4Addr>().unwrap());
-    ip & !mask != 0 && ip & !mask != !mask
-}
-impl Access for Nvs {
-    fn local(&self, host: &str) -> bool {
-        local(host)
-    }
-}
 mod equipment;
 mod handsets;
 
@@ -40,37 +18,38 @@ mod controller;
 mod dispatch;
 mod editor;
 mod inbox;
+mod network;
 mod observations;
 mod pairing;
 mod reports;
 mod webmin;
-use crate::{
-    admin::{Answer, Problem},
-    device::timing,
-    display::Edge,
-    live::{self, Dial, PairReport, Publication, Receipts, SceneEvent, SceneUpdate},
-    lvgl::{Widget, admin::PasswordCard},
-    platform::{
-        controls::{self, DisplayLock, Refresh},
-        sdk::Handle,
-    },
-    prelude::*,
-};
+use crate::device::timing;
+use crate::lvgl::{Widget, admin::PasswordCard};
+use crate::platform::controls::{self, BoardDisplay, DisplayLock, Refresh};
+use crate::prelude::*;
 #[cfg(feature = "board")]
 use crate::{
     device::{
         maintenance::{self, Screen, worker},
-        update::Source,
         usb::link,
     },
     lvgl::admin::{PanelView, Startup},
 };
-use equipment::{Cancellation, Link};
+use equipment::{Cancellation, DeviceReports, Endpoint, Links};
 use media::Media;
-use puck_policy::{
-    approval, dial::browser::Action, menu::Tab, model::NetworkInfo, room as policy,
-    routing::Presses,
+use network::local;
+use puck_controller::live::{
+    self, Dial, PairReport, Publication, Receipts, SceneEvent, SceneUpdate,
 };
+use puck_controller::view::{History, Snapshots};
+use puck_dial::{menu::Tab, model::NetworkInfo};
+use puck_equipment::setup::Requester;
+use puck_panel::Edge;
+use puck_policy::network::Station;
+use puck_policy::{approval::BrowserId, dial::browser::Action, room as policy, routing::Presses};
+#[cfg(feature = "board")]
+use puck_update::Source;
+use puck_webmin::{Answer, Problem};
 use settings::Settings;
 use std::sync::{
     Arc,
@@ -110,11 +89,10 @@ impl Update {
         }
     }
 }
-#[derive(Clone, Default)]
+#[derive(Clone, Copy)]
 struct Browser {
-    id: String,
-    setup: bool,
-    on_dial: bool,
+    id: BrowserId,
+    window: Option<puck_policy::approval::Window>,
 }
 struct Room {
     settings: Settings,
@@ -122,45 +100,31 @@ struct Room {
     widget: Widget,
     refresh_timer: Refresh,
     password: PasswordCard,
-    devices: BTreeMap<&'static str, Link>,
+    devices: Links,
     level_evidence: live::volume::Evidence,
     cursor: policy::Room,
     presses: Presses,
     controls: Arc<AtomicU32>,
-    control_browser: String,
+    control_browser: Option<BrowserId>,
     output: VecDeque<String>,
-    history: VecDeque<(u64, reports::Event)>,
-    dropped: u32,
+    history: History,
     frame: Publication,
-    prepared: Option<Arc<reports::Picture>>,
+    snapshots: Snapshots,
     displayed_assets: String,
-    web_controls: Option<Arc<Json>>,
-    readings: Json,
-    keys: Json,
+    reports: DeviceReports,
     network: NetworkInfo,
     pending: Update,
     message: String,
-    open_form: String,
+    pairings: pairing::State,
     watch: bool,
-    review: approval::Review,
-    setup_owner: String,
-    window: approval::Ticket,
-    shield_prompt: bool,
     capture: capture::Capture,
     casting: bool,
     cast_message: String,
-    enrollment: Option<assistant::Setup>,
     editor_generation: u64,
-    attempt: Option<pairing::Attempt>,
-    candidates: BTreeMap<String, Json>,
-    candidate_window: u64,
-    candidate_base: u64,
     #[cfg(feature = "board")]
     maintenance: worker::Controller,
     #[cfg(feature = "board")]
     panel: PanelView,
-    #[cfg(feature = "board")]
-    next_network_check: u64,
 }
 fn contact(edge: Edge) {
     if matches!(edge, Edge::Down) {
@@ -178,24 +142,24 @@ fn contact(edge: Edge) {
     controls::from_display();
 }
 impl Room {
-    fn new(display: Handle, settings: Settings) -> Result<Box<Self>> {
-        let _display = DisplayLock::take();
-        Widget::background(0);
-        let password = unsafe { PasswordCard::attach(display) };
-        let dial = Box::new(Dial::new(
-            Some(settings.library.loader()),
+    fn new(display: BoardDisplay, settings: Settings) -> Result<Box<Self>> {
+        let display_lock = DisplayLock::take();
+        let password = PasswordCard::attach(&display, &display_lock);
+        let mut dial = Box::new(Dial::new(
+            Some(handsets::loader(&settings.library)),
             Some(settings.installed.model.clone()),
         ));
-        let widget = dial.widget(Some(Box::new(contact)));
-        let refresh_timer = unsafe { Refresh::setup(display) };
+        dial.panel.prepare_with(crate::lvgl::artwork::prepare);
+        let widget = display.widget(&display_lock, contact);
+        let refresh_timer = Refresh::setup(&display, &display_lock);
         let mut cursor = policy::Room::default();
-        cursor.boot(u32::from_ne_bytes(crate::admin::sdk::random()));
+        cursor.boot(u32::from_ne_bytes(crate::platform::random::bytes()));
         #[cfg(feature = "board")]
         let (maintenance, panel) = {
             let controller = worker::Controller::new(settings.storage.clone());
             let w = settings.storage.lock().unwrap();
-            let startup = unsafe { Startup::watch(display, w.valid())? };
-            if settings.media.radio.configured.is_empty() {
+            let startup = Startup::watch(&display, &display_lock, w.valid())?;
+            if settings.media.radio.configured().is_empty() {
                 controller.session.show(if startup.checking() {
                     Screen::Boot
                 } else {
@@ -208,6 +172,8 @@ impl Room {
                 drive: link::enabled(Source::Drive),
             };
             let panel = PanelView::new(
+                &display,
+                &display_lock,
                 startup,
                 settings.installed.model.policy.theme.into(),
                 w.setup.clone(),
@@ -221,45 +187,31 @@ impl Room {
             widget,
             password,
             refresh_timer,
-            devices: BTreeMap::new(),
+            devices: Links::default(),
             level_evidence: Default::default(),
             cursor,
             presses: Presses::default(),
             controls: Arc::new(AtomicU32::new(1)),
-            control_browser: String::new(),
+            control_browser: None,
             output: VecDeque::new(),
-            history: VecDeque::new(),
-            dropped: 0,
+            history: History::default(),
             frame: Publication::default(),
-            prepared: None,
+            snapshots: Snapshots::default(),
             displayed_assets: String::new(),
-            web_controls: None,
-            readings: Json::object(),
-            keys: Json::object(),
+            reports: DeviceReports::default(),
             network: NetworkInfo::default(),
             pending: Update::default(),
             message: String::new(),
-            open_form: String::new(),
+            pairings: pairing::State::default(),
             watch: true,
-            review: approval::Review::default(),
-            setup_owner: String::new(),
-            window: approval::Ticket::default(),
-            shield_prompt: false,
             capture: Default::default(),
             casting: false,
             cast_message: String::new(),
-            enrollment: None,
             editor_generation: 0,
-            attempt: None,
-            candidates: BTreeMap::new(),
-            candidate_window: 0,
-            candidate_base: 0,
             #[cfg(feature = "board")]
             maintenance,
             #[cfg(feature = "board")]
             panel,
-            #[cfg(feature = "board")]
-            next_network_check: 0,
         }))
     }
     fn message_line(&mut self, line: String) {
@@ -272,79 +224,6 @@ impl Room {
         let line = line.into();
         println!("OUTPUT {line}");
         self.message_line(line);
-    }
-    fn bind(&mut self, name: &str) {
-        if self
-            .attempt
-            .as_ref()
-            .is_some_and(|a| a.pending() && a.device == name)
-        {
-            self.cancel_attempt();
-        }
-        self.editor_generation += 1;
-        if name == "home_assistant" {
-            self.dial.observe_switches(&[], 0, now());
-        }
-        if name == "denon" {
-            self.dial.cancel_level(now());
-            self.pending.receipts.level = live::Outcome::None;
-            self.level_evidence = Default::default();
-            self.capture.finish();
-        }
-        if name == "shield" {
-            self.shield_prompt = false;
-        }
-        let mut config = if name == "home_assistant" {
-            self.assistant_config()
-        } else {
-            self.settings.saved.get(name)
-        };
-        if config["host"].as_str().is_some_and(|host| !local(host)) {
-            config = Json::object();
-        }
-        if let Some(d) = self.devices.get_mut(name) {
-            d.configure(config, self.watch);
-        }
-    }
-    fn bind_all(&mut self) {
-        let names = self.devices.keys().copied().collect::<Vec<_>>();
-        for name in names {
-            self.bind(name);
-        }
-    }
-    fn setup(&mut self) -> Result<()> {
-        let media = &self.settings.media;
-        let saved = &mut self.settings.saved;
-        let sta = &media.station;
-        if !saved.has("webmin") && !sta.ssid.is_empty() {
-            saved.generate_login(&Nvs, &sta.ssid, &media.random)?;
-        }
-        if sta.lan(saved.get("webmin")["wifi_ssid"].text()).prefix == 0 {
-            self.network = NetworkInfo {
-                hint: "Connect to the configured Wi-Fi".into(),
-                ..NetworkInfo::default()
-            };
-            return Ok(());
-        }
-        self.network = NetworkInfo {
-            ssid: sta.ssid.clone(),
-            ip: sta.host(),
-            bars: media.bars,
-            ..NetworkInfo::default()
-        };
-        if self.devices.is_empty() {
-            for name in ["discovery", "denon", "shield", "tv"] {
-                self.devices.insert(
-                    name,
-                    Link::start(name, self.settings.installed.model.clone())?,
-                );
-            }
-            self.bind_all();
-            self.start_assistant().map_err(|p| p.message)?;
-        } else {
-            self.bind_all();
-        }
-        Ok(())
     }
     fn configure(&mut self) -> Answer<()> {
         self.controls.fetch_add(1, Ordering::AcqRel);
@@ -359,32 +238,6 @@ impl Room {
             None,
         )
     }
-    fn serve(&mut self, first: bool) -> Option<inbox::Dashboard> {
-        if self.network.ip.is_empty() {
-            self.record("Webmin unavailable. Connect to the configured Wi-Fi.");
-            return None;
-        }
-        let dashboard = match inbox::Dashboard::open(&mut self.settings) {
-            Ok(server) => server,
-            Err(_) => {
-                self.record("Webmin unavailable. Check network settings.");
-                return None;
-            }
-        };
-        self.network.webmin = format!("https://{}:{}", self.network.ip, crate::admin::web::PORT);
-        let mut update = if first {
-            Update::page(Tab::Network)
-        } else {
-            Update::default()
-        };
-        update.network_changed = true;
-        if let Err(e) = self.advance(update, 0, None) {
-            self.record(e.message);
-        }
-        Media::sync();
-        println!("Webmin ready");
-        Some(dashboard)
-    }
     fn in_setup(&self) -> bool {
         #[cfg(feature = "board")]
         return self.maintenance.session.screen() != Screen::Room;
@@ -393,84 +246,31 @@ impl Room {
     }
     #[cfg(feature = "board")]
     fn maintenance_input(&mut self) -> bool {
-        let _display = DisplayLock::take();
+        let display_lock = DisplayLock::take();
         let session = &self.maintenance.session;
         if controls::power() && !self.panel.active(session) {
-            self.password.update(None, &self.settings.saved, now());
+            self.password
+                .update(&display_lock, None, &self.settings.saved, now());
             self.panel.open(session);
         }
         let active = self.panel.active(session);
         if active {
             self.panel.turn(controls::steps());
         }
-        let command = self.panel.tick(session, worker::connected(), |_| {});
-        drop(_display);
+        let command = self
+            .panel
+            .tick(&display_lock, session, worker::connected(), |_| {});
+        drop(display_lock);
         if let Some(command) = command {
             self.maintenance.command(command);
         }
         active || self.panel.startup.checking()
     }
-    #[cfg(feature = "board")]
-    fn poll_board(&mut self, web: &mut Option<inbox::Dashboard>) -> Result<()> {
-        let t = now();
-        let Some((station, bars)) = self.settings.media.radio.poll(t) else {
-            if t >= self.next_network_check {
-                self.next_network_check = t + 2000;
-            }
-            return Ok(());
-        };
-        self.next_network_check = t + 2000;
-        if station == self.settings.media.station {
-            if bars != self.network.bars {
-                self.settings.media.bars = bars;
-                self.network.bars = bars;
-                self.pending.network_changed = true;
-            }
-            return Ok(());
-        }
-        // Drop the request receiver before joining the TLS task, so a
-        // handler awaiting a controller response is released immediately.
-        *web = None;
-        self.end_setup();
-        self.cancel_attempt();
-        self.candidates.clear();
-        self.pending.pairing = None;
-        self.capture.discard();
-        self.control_browser.clear();
-        controls::takeover();
-        *LEASE.lock().unwrap() = Some(station.clone());
-        self.settings.media.station = station;
-        self.settings.media.bars = bars;
-        if self.settings.media.station.ssid.is_empty() {
-            for d in self.devices.values_mut() {
-                d.configure(Json::object(), false);
-            }
-            self.enrollment = None;
-            self.cursor.disconnected();
-            self.network = NetworkInfo {
-                hint: "Waiting for Wi-Fi".into(),
-                ..NetworkInfo::default()
-            };
-        } else {
-            let first = !self.settings.saved.has("webmin");
-            let ssid = &self.settings.media.radio.configured;
-            if !first && self.settings.saved.get("webmin")["wifi_ssid"] != ssid.as_str() {
-                self.settings.saved.allow_network(&Nvs, ssid)?;
-            }
-            self.setup()?;
-            *web = self.serve(first);
-        }
-        self.observe(t);
-        self.pending.network_changed = true;
-        self.pending.refresh = true;
-        Ok(())
-    }
 }
 pub fn run() -> Result<()> {
     let display = controls::start(cfg!(feature = "board"))?;
-    controls::configure()?;
     let settings = Settings::open()?;
-    let first = !settings.saved.has("webmin");
+    let first = !settings.saved.has_login();
     let mut room = Room::new(display, settings)?;
     room.setup()?;
     room.observe(now());

@@ -1,5 +1,5 @@
 // An optional ESP-EMU timing run. No physical port or live service.
-// node tests/migration/timing.mjs EMULATOR MERGED_BIN [--plain] [--load]
+// node tests/migration/timing.mjs EMULATOR MERGED_BIN [--plain] [--load] [--events]
 import assert from "node:assert/strict";
 import { trackContact } from "./contact.mjs";
 import { sample, summarize } from "./probe.mjs";
@@ -7,6 +7,7 @@ import { openRoom, password } from "../standalone/board.mjs";
 
 const [folder, image, ...options] = process.argv.slice(2);
 const plain = options.includes("--plain");
+const showEvents = options.includes("--events");
 const requireTaps = options.includes("--require-taps");
 const room = await openRoom(folder, image);
 const { board, chip } = room;
@@ -76,6 +77,7 @@ function timings(events) {
 async function contact(label, actions, during, settle) {
     const observed = await trackContact(room, actions, during, settle);
     const { state, events, heap, stack } = await collect();
+    if (showEvents) console.log("events", JSON.stringify({ label, events }));
     const row = {
         label,
         ...observed,
@@ -118,6 +120,9 @@ function checkSwipe(row) {
         assert.equal(row.timing.up, 1);
     }
     if (requireTaps) {
+        // The final displacement alone can look correct even if a cold
+        // TLS connection stalled input in the middle of a swipe.
+        assert.deepEqual(row.overwritten, [], row.label + " dropped touch reports (guest us)");
         assert.equal(board.touch.unread, false, "unread release");
         assert.equal(row.position, 17 / 60, "lost final swipe displacement");
     }
@@ -133,8 +138,22 @@ async function load() {
     );
     const text = JSON.stringify(pages);
     const draft = text + " ".repeat(16384 - Buffer.byteLength(text));
+    const previewUs = [];
+    const delivery = [];
     const preview = async () => {
-        const result = await room.api("buttons", { revision, draft, action: "preview" });
+        // Include upload and response delivery. The firmware's editor
+        // span alone omits serialization and network work outside it.
+        const start = time();
+        const response = await room.http("/api/buttons", { revision, draft, action: "preview" });
+        const end = time();
+        previewUs.push(end - start);
+        delivery.push({
+            headers: response.headersAt - start,
+            body: end - response.headersAt,
+            reused: response.reused,
+        });
+        assert.equal(response.status, 200);
+        const result = response.content;
         assert.ok(result.Settings.length > 1 && result["Home / phone"].length);
     };
     const observer = async () => {
@@ -209,6 +228,9 @@ async function load() {
     const after = await press(20, 4, undefined, "after");
     assert.equal(after.page, "handsets");
     if (!plain) assert.equal(after.timing.commands, undefined);
+    assert.equal(previewUs.length, 12);
+    console.log("preview delivery in guest us", JSON.stringify(delivery));
+    console.log("preview requests in guest us", JSON.stringify(previewUs));
     console.log("Repeated full preview, second observer, local save, stale apply and logout passed.");
 }
 

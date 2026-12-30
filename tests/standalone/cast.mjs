@@ -23,6 +23,7 @@ function packet(source, topic, body) {
 }
 export async function castReceiver(tls) {
     const calls = [];
+    const control = { silent: false, withheld: 0 };
     const root = "urn:x-cast:com.google.cast.";
     const media = root + "media";
     const server = createServer(tls, (socket) => {
@@ -61,6 +62,10 @@ export async function castReceiver(tls) {
                     continue;
                 }
                 assert.equal(type, "GET_STATUS");
+                if (control.silent) {
+                    control.withheld++;
+                    continue;
+                }
                 if (target === "receiver-0") {
                     assert.equal(topic, root + "receiver");
                     socket.write(packet(target, root + "tp.heartbeat", { type: "PING" }));
@@ -103,5 +108,5 @@ export async function castReceiver(tls) {
     });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
-    return { calls, target: { host: "127.0.0.1", port: server.address().port } };
+    return { calls, control, server, target: { host: "127.0.0.1", port: server.address().port } };
 }

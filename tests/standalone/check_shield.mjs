@@ -10,6 +10,7 @@ import { checkpoint, exercise } from "../migration/combined.mjs";
 import { begin } from "../migration/device.mjs";
 import { castReceiver } from "./cast.mjs";
 import { assistant, token } from "./assistant.mjs";
+import { inspect, outage } from "./outage.mjs";
 
 const [folder, image, certFile, keyFile] = process.argv.slice(2);
 const cert = readFileSync(certFile),
@@ -44,7 +45,7 @@ async function server(connected) {
     });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
-    return { host: "127.0.0.1", port: server.address().port };
+    return { server, target: { host: "127.0.0.1", port: server.address().port } };
 }
 const pairing = await server((peer, write) => {
     let step = 0;
@@ -114,6 +115,9 @@ const ha = await assistant();
 const denon = await receiver();
 denon.state.input = "MPLAY";
 const cast = await castReceiver({ cert, key });
+const interruptions = process.argv.includes("--outages")
+    ? { remote: outage(remote.server), cast: outage(cast.server) }
+    : undefined;
 const route = (ip, port) =>
     tv && ip === "192.0.2.20" && port === 3001
         ? tv.target
@@ -121,7 +125,7 @@ const route = (ip, port) =>
           ? ha.target
           : ip === "192.0.2.10" && port === 8080
             ? denon.target
-            : ip === host && { 6466: remote, 6467: pairing, 8009: cast.target }[port];
+            : ip === host && { 6466: remote.target, 6467: pairing.target, 8009: cast.target }[port];
 async function boot(saved) {
     s = await openRoom(folder, image, { route, saved });
     await s.until(() => s.board.ready && s.board.serial.includes("Webmin ready"), "startup");
@@ -156,6 +160,81 @@ async function press(label = "shield-up") {
     await trial?.finish(commands.length - count);
     trial = undefined;
 }
+async function recover(links) {
+    const count = commands.length;
+    await links.cast.stop();
+    const stopped = await inspect(s, "Cast to stop", (v) => !v.cast.active);
+    assert.equal(stopped.readings.cast, undefined);
+    assert.ok(stopped.cast.message);
+    await links.cast.start();
+    const sessions = links.cast.connections;
+    await s.advance(5000);
+    assert.equal((await s.api("state")).cast.active, false);
+    assert.equal(links.cast.connections, sessions);
+    await s.api("cast", { action: "start" });
+    await inspect(s, "Cast reading", (v) => v.readings.cast?.playback);
+    assert.ok(links.cast.connections > sessions);
+    console.log("Cast stopped on disconnect. An explicit Start received new playback.");
+
+    cast.control.silent = true;
+    await s.until(() => cast.control.withheld > 0, "unanswered Cast request", 5500);
+    const quiet = await inspect(s, "Cast status timeout", (v) => !v.cast.active);
+    assert.equal(quiet.readings.cast, undefined);
+    cast.control.silent = false;
+    await s.api("cast", { action: "start" });
+    await inspect(s, "Cast after timeout", (v) => v.readings.cast?.playback);
+    assert.equal(commands.length, count);
+    console.log("Cast retired a silent status request. Start restored playback without sending a key.");
+
+    await links.remote.stop();
+    await s.advance(5500);
+    const off = await s.api("state");
+    assert.ok(!off.readings.shield?.app_id);
+    assert.equal(off.cast.active, false);
+    const before = pings;
+    await links.remote.start();
+    await s.until(() => pings > before, "resumed paired session", 16000);
+    await inspect(s, "current Shield", (v) => v.readings.shield?.app_id === "org.app" && v.dial.castReady);
+    assert.equal(commands.length, count);
+    await press();
+    assert.equal(commands.length, count + 1);
+    console.log("Shield recovered with the paired identity. Only a fresh press sent a key.");
+
+    // The fixture sends one greeting and heartbeat, then deliberately
+    // leaves the socket open. A dead peer need not produce a TCP close.
+    const fresh = pings;
+    await s.until(() => pings > fresh, "reconnect after silent Shield", 43000);
+    assert.equal(commands.length, count + 1);
+    console.log("Shield also reconnected after a silent open stream, with no duplicate key.");
+
+    const replacement = process.argv.indexOf("--replacement");
+    if (replacement >= 0) await changedCertificate(links.remote, replacement);
+}
+
+// Finish with the refused handshake. The host relay can assert while
+// reusing its virtual TCP stack after a TLS rejection.
+async function changedCertificate(link, index) {
+    await link.stop();
+    await inspect(s, "Shield no longer current", (v) => !v.readings.shield?.app_id);
+    const before = pings;
+    const keys = commands.length;
+    remote.server.setSecureContext({
+        cert: readFileSync(process.argv[index + 1]),
+        key: readFileSync(process.argv[index + 2]),
+    });
+    let rejected = false;
+    remote.server.once("tlsClientError", () => {
+        rejected = true;
+    });
+    const contacts = link.connections;
+    await link.start();
+    await s.until(() => link.connections > contacts, "replacement Shield", 11000);
+    await s.until(() => rejected, "TLS refusal at the replacement Shield", 5000);
+    assert.equal(pings, before);
+    assert.equal(commands.length, keys);
+    console.log("Changed Shield certificate rejected. No new heartbeat or keys.");
+}
+
 try {
     await boot();
     if (tv) await checkpoint(s, "ready", { at: s.chip.emulated_us() });
@@ -216,6 +295,10 @@ try {
     });
     assert.ok(!JSON.stringify(view).includes("not-for-display"));
     assert.ok(cast.calls.includes("PONG"));
+    if (interruptions) {
+        await recover(interruptions);
+        process.exit(0);
+    }
     await s.api("input", { version: view.dial.version, page: "home" });
     // A wheel swipe on Home crosses Play/Pause. Only a tap should send it.
     s.board.pointer({ x: 233, y: 253 });

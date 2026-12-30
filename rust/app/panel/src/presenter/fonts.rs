@@ -1,9 +1,7 @@
 //! Font metrics and scratch space for the display thread. Viewer serialization
 //! receives fitted lines and never calls LVGL.
-use puck_policy::{
-    model::At,
-    picture::{FONT_SIZES, Font, Stroke},
-};
+use crate::picture::{FONT_SIZES, Font, Stroke};
+use puck_dial::model::At;
 use std::ffi::CStr;
 
 pub trait Fonts {

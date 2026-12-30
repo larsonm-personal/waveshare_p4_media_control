@@ -47,8 +47,8 @@ impl Outlets {
     fn satisfy(&mut self, world: &impl World, decision: Decision) {
         let cmd = decision.command;
         for (i, lane) in self.budgets[..self.active].iter_mut().enumerate() {
-            if cmd.device == Device::Outlet
-                && i == usize::from(cmd.slot)
+            if let Command::Outlet(outlet) = cmd
+                && i == usize::from(outlet.slot)
                 && decision.phase == Phase::Missing
             {
                 continue;
@@ -64,8 +64,8 @@ impl Outlets {
 
 impl Sequence {
     pub(super) fn wait(&mut self, p: Plan, now: u64, cmd: Command) -> Decision {
-        let wait = if cmd.device == Device::Outlet {
-            let Some(lane) = self.outlets.budget(cmd.slot) else {
+        let wait = if let Command::Outlet(outlet) = cmd {
+            let Some(lane) = self.outlets.budget(outlet.slot) else {
                 return Decision::new(Phase::Failed, cmd);
             };
             self.window.wait(lane, now, p.limits)
@@ -120,22 +120,23 @@ impl Sequence {
             return next;
         }
         let write = next.phase == Phase::Send;
-        let result = if cmd.device == Device::Outlet {
-            let Some(lane) = self.outlets.budget(cmd.slot) else {
+        let result = if let Command::Outlet(outlet) = cmd {
+            let Some(lane) = self.outlets.budget(outlet.slot) else {
                 return Decision::new(Phase::Failed, cmd);
             };
+            let target = Power::from(outlet.on);
             let status = lane.advance(
-                cmd.power,
-                lane.key() == Some(cmd.power),
+                target,
+                lane.key() == Some(target),
                 write,
-                Some(w.outlet(cmd.slot).time),
+                Some(w.outlet(outlet.slot).time),
                 now,
                 p.limits,
             );
             next.attempt = lane.attempt();
-            if status == Next::Exhausted && cmd.optional {
+            if status == Next::Exhausted && outlet.optional {
                 *lane = Budget::default();
-                self.outlets.skipped[usize::from(cmd.slot)] = true;
+                self.outlets.skipped[usize::from(outlet.slot)] = true;
                 self.window.extend(p.limits.interval());
                 next.phase = Phase::Skipped;
                 return next;
@@ -143,11 +144,11 @@ impl Sequence {
             status
         } else {
             let same = self.primary.key().is_some_and(|old| {
-                (cmd.device == old.device && cmd.setting == old.setting)
+                (cmd.device() == old.device() && cmd.setting() == old.setting())
                     || (!write && old.unresolved(&seen, audio))
             });
             let retry =
-                matches!(cmd.device, Device::Input | Device::Audio).then_some(seen.input_time);
+                matches!(cmd.device(), Device::Input | Device::Audio).then_some(seen.input_time);
             let status = self.primary.advance(cmd, same, write, retry, now, p.limits);
             next.attempt = self.primary.attempt();
             if status == Next::Exhausted {

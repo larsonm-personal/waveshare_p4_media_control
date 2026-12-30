@@ -347,7 +347,7 @@ cmake --build build --config Release --target puck_trace
 python -B tests/migration/trace.py --build build --save build/trace.json --compare tests/migration/pre-frame.json
 ```
 
-The [fixture](../rust/app/product/src/bin/puck_trace.rs) replays 19 ordered cases in
+The [fixture](../rust/app/controller/src/bin/puck_trace.rs) replays 19 ordered cases in
 11 pairs, alternating between an instrumented run and a plain run. It
 checks the page, tick, effect, full reply and final pixel checksums, and
 counts pixels that actually changed. The saved comparison permits changes
@@ -412,7 +412,10 @@ pixels, including a local press cue. The separate `center` timestamp
 counts the first change on row 233, well clear of the cue. Subtract
 the last injection time from `center` for release to the new page.
 With `--require-taps` the center must change after release. The 17-report
-swipe must retain its final 17 px displacement and consume the release.
+swipe must read every report, retain its final 17 px displacement and
+consume the release. The `overwritten` array gives the guest microsecond
+offset of each displaced report. A null entry means an unread report
+predated the trace. See the [two viewer trial](rust-review.md#a-new-webmin-viewer-during-a-swipe).
 A list reversal has 17 reports spaced 40 ms apart. Zero, one or two
 viewers request conditional pictures. The maximum draft is the same
 valid page document padded with JSON whitespace to 16 KiB. It tests
@@ -434,6 +437,7 @@ each invocation. It routes only to the in-process equipment fixtures.
 ```powershell
 node tests/migration/timing.mjs $env:ESP_EMU_DIR $tracedImage --load --require-taps
 node tests/migration/motion.mjs $env:ESP_EMU_DIR $normalImage
+node tests/migration/motion.mjs $env:ESP_EMU_DIR $normalImage --separate
 python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $tracedImage --timing
 python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $normalImage --combined
 python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $tracedImage --combined --timing --dial
@@ -450,6 +454,37 @@ python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $tracedImage --c
   second 240 ms reader. Use `--state` on both images to compare the full
   dashboard. The default uses the conditional dial read. Use a normal
   image to avoid filling the diagnostic ring.
+  The original test shares Node's HTTPS connection pool. Add `--separate`
+  to give the slower viewer an independent pool from login onward.
+  `readers[].newConnections` counts requests that did not reuse a socket
+  during the four seconds, excluding login. Keep the same mode on both
+  sides of a comparison. See the [paired results](rust-review.md#two-viewers-with-their-own-connections)
+  for the difference between a reconnect and a second warm device.
+  In separate dial mode a reconnect, an overwritten report, fewer than
+  55 changed panel frames/s or fewer than 10 active viewer updates/s
+  prints a warning. Repeat on three fresh boots to investigate. See
+  [the list repaint comparison](rust-review.md#scroll-damage-and-touch-latency).
+* Add `--taps` to collect the [contact sweep](../tests/migration/taps.mjs)
+  after the three swipes. Use `--separate --require-taps` on a current
+  normal image for the regression run. It injects 54 contacts in
+  ESP-EMU, with zero, one and two concurrent readers at the same 80 and
+  240 ms cadences. The slower reader is a test client. Real Webmin
+  [backs off](../modules/local_admin/room/dial_feed.js) from 80 to 240 ms
+  after 1.2 seconds without a new dial serial. See the
+  [first-change measurements](rust-review.md#first-change-after-an-idle-webmin-view).
+  Each contact must survive the next register write, show a local cue,
+  open Handsets on release, change the center scanline and reach every
+  viewer. Use `--taps` alone to count failures on an older build.
+  Each `tap` row reports guest microseconds to the first changed band
+  from touch down (`cue`), and to the changed center line (`release`)
+  and each viewer's first Handsets response (`viewers`) from lift.
+  The nine offsets in 5 ms steps and the 20 and 96 ms press durations
+  use guest time. `connections` lists socket starts, TLS completion
+  and response completion relative to the trial start. Split out cold
+  connections before comparing steady-state latency. The client stops
+  starting new reads 350 ms after lift, allowing an in-flight response
+  to finish. A missing observation is `null`. The measurements end
+  before browser rendering or physical scanout.
 * `--timing` alone runs level, discovery, assistant, room, scenes and
   Shield tests. Compare `level` records from regular images for total
   latency. Use `device` records for the firmware phase breakdown.

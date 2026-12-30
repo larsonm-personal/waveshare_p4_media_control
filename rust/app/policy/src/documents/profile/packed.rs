@@ -1,11 +1,11 @@
 //! Geometry and public assignments for an editable or installed handset.
 //! Never expose buttons until the complete geometry has passed validation.
 use super::{Failure, Kind, ResultDoc, Value, Writer};
-use crate::{
-    bindings::{Action, Device},
-    regions::{Bounds, Error, IndexedLayout, MAX_EXTENT, MAX_REGIONS, MAX_VERTICES, Point, Region},
-};
+use crate::bindings::{Action, Device};
 use bounded_json::{Options, parse, slot_capacity};
+use puck_dial::regions::{
+    Bounds, Error, IndexedLayout, MAX_EXTENT, MAX_REGIONS, MAX_VERTICES, Point, Region,
+};
 use std::sync::Arc;
 
 pub const MAX_BYTES: usize = 64 * 1024;

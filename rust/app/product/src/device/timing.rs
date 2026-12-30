@@ -23,7 +23,6 @@ mod disabled {
         pub fn finish(&mut self) {}
     }
     pub fn mark(_: &'static str, _: u32) {}
-    pub fn watch_task() {}
     pub fn art() -> super::Art {
         super::Art::Normal
     }
@@ -36,7 +35,7 @@ pub use enabled::*;
 #[cfg(all(feature = "timing", target_os = "espidf"))]
 mod enabled {
     use super::Art;
-    use crate::platform::{heap::Heap, micros, sdk::*};
+    use crate::platform::{heap::Heap, micros, task};
     use std::sync::Mutex;
     #[derive(Copy, Clone)]
     struct Sample {
@@ -50,7 +49,6 @@ mod enabled {
         dropped: u32,
         draining: bool,
         mode: Art,
-        tasks: [usize; 7],
     }
     const LIMIT: usize = 1024;
     static TRACE: Mutex<Trace> = Mutex::new(Trace {
@@ -58,7 +56,6 @@ mod enabled {
         dropped: 0,
         draining: false,
         mode: Art::Normal,
-        tasks: [0; 7],
     });
     pub fn next_art(mode: &str) {
         if mode.is_empty() {
@@ -136,14 +133,6 @@ mod enabled {
             self.finish();
         }
     }
-    pub fn watch_task() {
-        let mut trace = TRACE.lock().unwrap();
-        if let Some(task) = trace.tasks.iter_mut().find(|t| **t == 0) {
-            *task = unsafe { xTaskGetCurrentTaskHandle() } as usize;
-        } else {
-            println!("PK-STACK overflow");
-        }
-    }
     pub fn packet(ip: &[u8], port: u16) {
         if ip.len() < 40 || ip[0] >> 4 != 4 || ip[9] != 6 {
             return;
@@ -167,7 +156,7 @@ mod enabled {
         }
     }
     pub fn drain() {
-        let (mut samples, dropped, tasks) = {
+        let (mut samples, dropped) = {
             let mut trace = TRACE.lock().unwrap();
             if trace.draining {
                 return;
@@ -176,7 +165,6 @@ mod enabled {
             (
                 std::mem::take(&mut trace.samples),
                 std::mem::take(&mut trace.dropped),
-                trace.tasks,
             )
         };
         println!("PK-TIME begin {} {} {}", samples.len(), dropped, clock());
@@ -190,16 +178,8 @@ mod enabled {
                 stats.free, stats.largest, stats.minimum, stats.blocks
             );
         }
-        println!("PK-STACK web {}", unsafe {
-            uxTaskGetStackHighWaterMark(std::ptr::null_mut())
-        });
-        for task in tasks.into_iter().filter(|&t| t != 0) {
-            let task = task as Handle;
-            let name = unsafe { std::ffi::CStr::from_ptr(pcTaskGetName(task)) }.to_string_lossy();
-            println!("PK-STACK {name} {}", unsafe {
-                uxTaskGetStackHighWaterMark(task)
-            });
-        }
+        println!("PK-STACK web {}", task::stack_left());
+        task::worker_stacks(|name, left| println!("PK-STACK {name} {left}"));
         println!("PK-TIME end");
         let mut trace = TRACE.lock().unwrap();
         trace.samples = samples;

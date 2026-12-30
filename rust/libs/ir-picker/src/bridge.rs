@@ -64,7 +64,7 @@ pub(crate) mod ffi {
         fn size(self: &Engine) -> u32;
         fn brand(self: &Engine, id: u32) -> u32;
         fn set(self: &Engine, id: u32) -> u32;
-        fn group(self: &Engine, id: u32) -> u8;
+        fn group(self: &Engine, id: u32) -> Group;
         fn category(self: &Engine, id: u32) -> String;
         fn model(self: &Engine, id: u32) -> String;
         fn path(self: &Engine, id: u32) -> String;
@@ -81,7 +81,7 @@ pub(crate) mod ffi {
         fn press(self: Pin<&mut Engine>, data: &[u32], note: &mut String) -> bool;
         fn missing_key(self: Pin<&mut Engine>);
         fn choose_brand(self: Pin<&mut Engine>, id: u32);
-        fn choose_group(self: Pin<&mut Engine>, id: u8);
+        fn choose_group(self: Pin<&mut Engine>, group: Group);
         fn other(self: Pin<&mut Engine>);
         fn skip(self: Pin<&mut Engine>);
         fn done(self: &Engine) -> bool;

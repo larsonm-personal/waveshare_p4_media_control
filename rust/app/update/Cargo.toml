@@ -1,0 +1,13 @@
+[package]
+name = "puck-update"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Puck firmware inspection, update sessions and USB framing"
+
+[dependencies]
+crc32fast = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[dev-dependencies]
+sha2 = "0.10"

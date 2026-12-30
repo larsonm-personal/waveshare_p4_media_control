@@ -3,7 +3,7 @@
 The puck's production writer and signed boot path now cover the former
 standalone C++ probe. Run these from the repository root.
 
-- `cargo test --manifest-path rust/Cargo.toml -p puck-product --test update`
+- `cargo test --manifest-path rust/Cargo.toml --locked -p puck-update --test update`
   checks exact lengths, prefix validation, interruption after 4096 bytes,
   concurrent writers, retry, framing, local approval and slot selection.
 - `desktop/firmware/build.ps1 -Ota -Check` builds the signed test image

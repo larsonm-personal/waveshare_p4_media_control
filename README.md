@@ -6,11 +6,11 @@
 
 **Pair equipment** in Webmin can look for a Denon, LG, Shield and Home Assistant on the configured Wi-Fi. Confirm the intended address and follow each prompt. The dial also supports discovery. Use the phone for text entry.
 
-**Test without controlling anything.** `.\desktop\firmware\build.ps1 -LiveRoom -Check` boots the live image with [loopback peers](tests/standalone). These tests never use your saved flash. See the [firmware architecture](docs/design.md#standalone-room-control).
+**Test without controlling anything.** `.\desktop\firmware\build.ps1 -LiveRoom -Check` boots the live image with [loopback peers](tests/standalone). These tests never use your saved flash. The [network recovery study](docs/network-recovery.md) describes what returns automatically and how to [repeat the outage tests](docs/network-recovery.md#repeating-the-checks).
 
 `.\run.ps1 -Firmware` starts the separate offline exercise with simulated equipment. The native desktop app has a [read-only room viewer](#follow-the-denon-input-automatically) and development tools.
 
-[Backlog](docs/backlog.md) | [Completed work and review findings](docs/done.md) | [Source layout](docs/design.md#module-boundaries) | [Design and device survey](docs/design.md) | [Embedding the LVGL dial](src/README.md) | [Desktop source guide](desktop/README.md)
+[Backlog](docs/backlog.md) | [Completed work and review findings](docs/done.md) | [Firmware architecture](docs/design.md#standalone-room-control) | [Rust package map](docs/rust-modules.md) | [Design and device survey](docs/design.md) | [Embedding the LVGL dial](src/README.md) | [Desktop source guide](desktop/README.md) | [Source layout](docs/design.md#module-boundaries)
 
 **[Factory configuration](src/defaults/README.md)** lives in the repository. [Room](src/defaults/room.json) sets startup and timing, [Scenes](src/defaults/scenes.json) defines the equipment targets, [Pages](src/defaults/pages/) assigns buttons and tap regions, and [Display](src/defaults/display.json) sets the theme and display preferences. The live puck, offline P4 exercises and native preview all build from these files.
 
@@ -270,7 +270,7 @@ The [Rust scene planner](rust/app/policy/src/scene.rs) compares the chosen scene
 
 ## Try Bluetooth media keys offline
 
-Run `.\run.ps1 -Firmware -HidDemo` for the [emulated P4](desktop/firmware/README.md#bluetooth-media-keys) or `.\run.ps1 -HidDemo` for native Windows. The extracted Windows bundle also accepts `.\puck.exe --hid-demo`. Both builds use the same [pairing and key routing](rust/app/product/src/sim/hid.rs). The simulated devices appear below the puck in the browser and on the right in Windows.
+Run `.\run.ps1 -Firmware -HidDemo` for the [emulated P4](desktop/firmware/README.md#bluetooth-media-keys) or `.\run.ps1 -HidDemo` for native Windows. The extracted Windows bundle also accepts `.\puck.exe --hid-demo`. Both builds use the same [pairing and key routing](rust/app/sim/src/hid.rs). The simulated devices appear below the puck in the browser and on the right in Windows.
 
 The rehearsal starts on the Bluetooth page with a simulated Phone scene. It uses the embedded factory configuration. No radio, audio playback or network connection is used. Pairings last until you exit.
 
@@ -285,7 +285,7 @@ To try [direct Bluetooth navigation](docs/player-navigation.md#direct-bluetooth-
 
 <img src="docs/screenshots/bluetooth/hid-clicker.png" width="48%" alt="Try a button on the simulated clicker"> <img src="docs/screenshots/bluetooth/hid-binding.png" width="48%" alt="The Previous button now sends Play/Pause">
 
-The [emulated P4 test](modules/hid_remote/README.md#check-the-p4-without-a-radio) found that the SDK helper could send the next report to a clicker connected after the phone. The optional [NimBLE player adapter](modules/hid_remote/README.md#send-to-one-nimble-player) sent reports to the phone in both connection orders. See the [hardware backlog](docs/backlog.md#bluetooth-media-keys). The mock player supplies playback data. Whether the phone or a Shield app accepts the key still needs a physical trial.
+The [emulated P4 test](modules/hid_remote/README.md#check-the-p4-without-a-radio) found that the SDK helper could send the next report to a clicker connected after the phone. The optional [NimBLE player adapter](modules/hid_remote/README.md#check-the-p4-without-a-radio) sent reports to the phone in both connection orders. See the [hardware backlog](docs/backlog.md#bluetooth-media-keys). The mock player supplies playback data. Whether the phone or a Shield app accepts the key still needs a physical trial.
 
 ### Rehearse a LAN outage
 
@@ -368,7 +368,7 @@ Compare the timeline with the receiver's INFO screen. The dial and the offline t
 
 ## Rehearse a single half-step
 
-Run `.\run.ps1 -Firmware -DenonStepDemo` for the [Waveshare simulation](desktop/firmware/README.md#one-denon-step) with a receiver on the chip's own HTTP loopback. Use `.\run.ps1 -DenonStepDemo` or `puck.exe --denon-step-demo` for a native Windows rehearsal with an in-memory receiver. Both use the [same controller](rust/app/product/src/receiver/step.rs) and start at -45.0 dB. Neither connects to your room.
+Run `.\run.ps1 -Firmware -DenonStepDemo` for the [Waveshare simulation](desktop/firmware/README.md#one-denon-step) with a receiver on the chip's own HTTP loopback. Use `.\run.ps1 -DenonStepDemo` or `puck.exe --denon-step-demo` for a native Windows rehearsal with an in-memory receiver. Both use the [same controller](rust/app/monitor/src/step.rs) and start at -45.0 dB. Neither connects to your room.
 
 Tap **Arm one step** at the top of the dial. Within ten seconds, turn the rim down, scroll down or tap the highlighted lower sector. With a normal reply the display should change to -45.5 dB and lock. Restart to rehearse again.
 
@@ -621,7 +621,7 @@ The demo starts during a Shield session. Try **Scenes > All off**, wait for stan
 | [tests](tests/) | Cross-module tests and board fixtures. Unit tests live under each component's own `tests/` folder. |
 | [third_party](third_party/README.md) | Dependency versions, acquisition, build integration and interpreter selection |
 
-Start with [the page painters](rust/app/policy/src/pages/) for a page change, [public configuration](rust/app/product/src/config/) for settings, [the live dial](rust/app/product/src/live/) for input and [the firmware controller](rust/app/product/src/board/) for device integration.
+Start with [the page painters](rust/app/panel/src/pages/) for a page change, [public configuration](rust/app/config/src/) for settings, [the live dial](rust/app/controller/src/live/) for input and [the firmware controller](rust/app/product/src/board/) for device integration.
 
 [Third-party dependencies](third_party/README.md) lists the libraries and setup commands. Edit [the pins](third_party/versions.json) in one place. Run `python third_party/deps.py updates` for a read-only upstream comparison or `python third_party/deps.py check` for an offline consistency check.
 

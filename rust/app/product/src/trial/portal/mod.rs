@@ -6,15 +6,14 @@ mod editor;
 mod server;
 mod viewer;
 use super::*;
-use crate::{
-    admin::{self, LoginLimit, Style, Window},
-    device::maintenance::worker::Settings,
-    platform::task,
-    private::Secret,
-    sim,
-};
-pub(super) use client::{body, header};
-use media_clients::lan::Identity;
+use crate::device::maintenance::worker::Settings;
+use crate::platform::task;
+pub(super) use client::Headers;
+use player_clients::Identity;
+use puck_policy::network::{Station, Subnet};
+use puck_profiles::Secret;
+use puck_sim as sim;
+use puck_webmin::{LoginLimit, Style, Window};
 use std::{
     ffi::CStr,
     sync::{
@@ -34,25 +33,31 @@ const SSID: &str = "Puck test network";
 
 pub(super) fn network() -> Result<()> {
     static READY: OnceLock<bool> = OnceLock::new();
+    // SAFETY: OnceLock restricts loopback setup and the test clock to one
+    // call for this firmware boot.
     if *READY.get_or_init(|| unsafe { sdk::media_test_network() }) {
         Ok(())
     } else {
         Err("Loopback unavailable".into())
     }
 }
-// SAFETY: IDF's EMBED_TXTFILES objects are static, NUL-terminated PEM files.
 pub(super) fn ca() -> &'static CStr {
+    // SAFETY: EMBED_TXTFILES links a permanent, terminated CA file.
     unsafe { CStr::from_ptr(&raw const sdk::_binary_cacert_pem_start) }
 }
 pub(super) fn identity() -> Identity {
+    // SAFETY: both test PEM files have static storage and terminators
+    // supplied by the IDF text embedding step.
     unsafe {
         Identity {
             certificate: CStr::from_ptr(&raw const sdk::_binary_servercert_pem_start)
                 .to_string_lossy()
                 .into_owned(),
-            key: CStr::from_ptr(&raw const sdk::_binary_prvtkey_pem_start)
-                .to_string_lossy()
-                .into_owned(),
+            key: Secret::new(
+                CStr::from_ptr(&raw const sdk::_binary_prvtkey_pem_start)
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
         }
     }
 }
@@ -60,7 +65,7 @@ fn fingerprint(der: &[u8]) -> Result<String> {
     if der.is_empty() {
         return Err("No certificate".into());
     }
-    Ok(crate::device::records::checksum(der)?.to_ascii_uppercase())
+    Ok(puck_storage::records::checksum(der)?.to_ascii_uppercase())
 }
 
 #[derive(Default)]
@@ -91,17 +96,16 @@ impl Gate {
         }
     }
     fn trusted(&self, peer: &[u8]) -> bool {
-        let station = admin::Station {
+        let station = Station {
             interface: "st1".into(),
             ssid: SSID.into(),
             address: [192, 0, 2, 161],
             mask: [255, 255, 255, 224],
         };
-        let lan = station.lan(SSID);
-        let loopback = admin::Subnet {
-            network: [127, 0, 0, 1],
-            prefix: 32,
+        let Some(lan) = station.lan(SSID) else {
+            return false;
         };
+        let loopback = Subnet::host([127, 0, 0, 1]);
         self.connected()
             && loopback.allows(peer)
             && match self.peer.load(Acquire) {
@@ -124,7 +128,7 @@ pub struct Ui {
     shared: Option<Arc<Shared>>,
     keys: Option<mpsc::Receiver<viewer::Input>>,
     tx: Option<mpsc::SyncSender<String>>,
-    start: Arc<puck_policy::model::Face>,
+    start: Arc<puck_dial::model::Face>,
     css: String,
 }
 impl Ui {
@@ -176,7 +180,7 @@ impl Ui {
             service.finish(work, outcome?)
         });
     }
-    pub fn action(&self, action: Action, dial: &sim::Dial) {
+    pub fn action(&self, action: Action, dial: &sim::Dial, screen: &mut Display) {
         let Some(shared) = &self.shared else {
             return;
         };
@@ -188,8 +192,9 @@ impl Ui {
                 let control = action == Action::Control;
                 shared.session.state().login.control = control;
                 shared.frame.lock().unwrap().control = control;
-                let _lock = DisplayLock::take();
-                self.publish(&dial.face, true);
+                let lock = DisplayLock::take();
+                screen.show(&dial.face);
+                self.publish(screen, lock, true);
                 self.send("follow");
             }
             _ => {}

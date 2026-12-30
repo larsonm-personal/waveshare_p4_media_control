@@ -2,11 +2,11 @@
 //! Return both the dial keys and any actions that need product data.
 mod catalog;
 use super::{Kind, MENUS, ResultDoc, Value, Writer, actions::*, geometry::Layout};
-use crate::model::{Bindings, HOME_SLOTS, Key, MenuBindings, SECTION_KEYS, SETTING_KEYS};
 use crate::shortcuts::Shortcut;
 use catalog::field_at;
 pub use catalog::{Control, FIELDS};
 use core::fmt;
+use puck_dial::model::{Bindings, HOME_SLOTS, Key, MenuBindings, SECTION_KEYS, SETTING_KEYS};
 
 pub const ROWS: &[Key] = &SETTING_KEYS;
 pub const SECTIONS: &[Key] = &SECTION_KEYS;
@@ -212,8 +212,7 @@ impl Writer<'_> {
         if (page, name) == ("settings", "list") {
             return self.list_edits(layout, None, value, format_args!("pages.settings"));
         }
-        if self.content_field(page, name, value)? {
-            super::content::apply(&mut layout.bindings.layout, page, name, value);
+        if self.content_field(page, name, value, Some(&mut layout.bindings.layout))? {
             return Ok(());
         }
 

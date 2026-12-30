@@ -3,7 +3,7 @@
 use std::ffi::{c_char, c_void};
 pub type Handle = *mut c_void;
 unsafe extern "C" {
-    pub fn media_lv_height(font: u32) -> i32;
+    pub safe fn media_lv_height(font: u32) -> i32;
     pub fn media_lv_width(font: u32, spacing: i32, text: *const c_char) -> i32;
     pub fn media_lv_glyph(font: u32, code: u32) -> bool;
     pub fn media_lv_arc_bounds(
@@ -55,7 +55,7 @@ unsafe extern "C" {
     pub fn media_lv_full(widget: Handle) -> bool;
     pub fn media_lv_invalidate(widget: Handle, x1: i32, y1: i32, x2: i32, y2: i32);
     pub fn media_lv_background(widget: Handle, color: u32);
-    pub fn lv_screen_active() -> Handle;
+    pub fn lv_display_get_screen_active(screen: Handle) -> Handle;
     pub fn lv_obj_delete(widget: Handle);
 }
 #[cfg(any(not(target_os = "espidf"), feature = "framebuffer"))]
@@ -69,12 +69,11 @@ unsafe extern "C" {
         size: u32,
         full: bool,
     ) -> Handle;
-    pub fn media_lv_pointer(screen: Handle, owner: Handle) -> Handle;
+    pub fn media_lv_pointer(screen: Handle) -> Handle;
     pub fn media_lv_send(pointer: Handle, x: i32, y: i32, down: bool);
     pub fn lv_init();
     pub fn lv_deinit();
     pub fn lv_display_delete(screen: Handle);
-    pub fn lv_display_get_screen_active(screen: Handle) -> Handle;
     pub fn lv_display_set_default(screen: Handle);
     pub fn lv_refr_now(screen: Handle);
     pub fn lv_indev_delete(id: Handle);
@@ -119,7 +118,7 @@ unsafe extern "C" fn media_lv_flush(
     y2: i32,
     stride: u32,
 ) {
-    unsafe {
-        super::flush(owner, pixels, x1, y1, x2, y2, stride);
-    }
+    // SAFETY: the display retains owner through this synchronous flush.
+    // Pixels is either a band with the given stride or a null trace event.
+    unsafe { super::flush(owner, pixels, x1, y1, x2, y2, stride) };
 }

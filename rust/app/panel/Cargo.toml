@@ -10,7 +10,8 @@ graphics = []
 framebuffer = ["graphics"]
 
 [dependencies]
-puck-policy = { path = "../policy" }
+itoa = "1"
+puck-dial = { path = "../dial" }
 
 [[example]]
 name = "press_release"

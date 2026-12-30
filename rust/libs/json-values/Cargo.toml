@@ -1,0 +1,15 @@
+[package]
+name = "json-values"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Owned serde_json values for checked documents and optional fields"
+
+[dependencies]
+bounded-json = { path = "../bounded-json" }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+zeroize = { version = "1.8", optional = true }
+
+[features]
+secrets = ["dep:zeroize"]
+packet = ["dep:zeroize"]

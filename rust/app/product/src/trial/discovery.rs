@@ -1,7 +1,8 @@
 //! A DNS-SD announcement on an isolated lwIP interface. The query
 //! takes the same IDF mDNS path as the standalone board.
 use super::*;
-use crate::{admin::Station, platform::discovery};
+use crate::platform::discovery;
+use puck_policy::network::Station;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 static PEERS: AtomicU32 = AtomicU32::new(0);
@@ -24,6 +25,7 @@ pub fn prepare(mode: &str) -> Result<()> {
         Relaxed,
     );
     let s = station();
+    // SAFETY: the adapter copies the four bytes of each IPv4 array during startup.
     if !unsafe { sdk::media_virtual_station(s.address.as_ptr(), s.mask.as_ptr()) } {
         return Err("mDNS interface unavailable".into());
     }
@@ -142,7 +144,7 @@ fn announce(host: u8, name: &str, port: usize, url: &str) {
         word(&mut frame, value);
     }
     frame.extend_from_slice(&dns);
-    unsafe {
-        sdk::media_virtual_receive(frame.as_ptr(), frame.len());
-    }
+    // SAFETY: the network adapter copies the complete frame before handing
+    // its own buffer to ESP-NETIF.
+    unsafe { sdk::media_virtual_receive(frame.as_ptr(), frame.len()) };
 }

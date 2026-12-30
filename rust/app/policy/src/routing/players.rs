@@ -1,6 +1,6 @@
 //! Group presets once when installing a room. The panel, worker and simulator
 //! use the same receiver and TV ownership rules for control and playback.
-use crate::model::Scene;
+use puck_dial::model::{Key, Scene};
 
 #[derive(Clone, Copy, Default)]
 pub struct Entry<'a> {
@@ -24,8 +24,8 @@ pub struct Reading<'a> {
     pub roku: u32,
 }
 
-pub const ARROWS: u32 = (1 << 7) - 1;
-pub const ALL: u32 = (1 << 12) - 1;
+pub const ARROWS: u32 = Key::NAVIGATION_MASK;
+pub const ALL: u32 = Key::PLAYER_MASK;
 pub const PLAYBACK: u32 = ALL ^ ARROWS;
 
 #[derive(Default, Debug, PartialEq, Eq)]

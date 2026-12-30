@@ -39,11 +39,31 @@ export async function assistant() {
         const path = req.url;
         if (req.method === "GET") {
             reads.push(path);
-            if (path === "/api/states") return json(Object.keys(devices).map(state));
+            if (path === "/api/states") {
+                if (control.discoveryStatus) {
+                    res.writeHead(control.discoveryStatus);
+                    return res.end();
+                }
+                if (control.holdDiscovery) {
+                    delete control.holdDiscovery;
+                    await new Promise((resolve) => {
+                        control.resumeDiscovery = resolve;
+                    });
+                    delete control.resumeDiscovery;
+                }
+                return json(Object.keys(devices).map(state));
+            }
             const id = path.slice("/api/states/".length);
             if (path.startsWith("/api/states/") && id in devices) {
                 if (id === "light.lamp") control.trace?.("read");
                 traffic.push("read " + id);
+                const failure = control.failedRead;
+                if (id === failure?.id) {
+                    ++failure.count;
+                    if (failure.silent) return;
+                    res.writeHead(failure.status);
+                    return res.end(failure.body);
+                }
                 if (id === control.holdRead) {
                     delete control.holdRead;
                     await new Promise((resolve) => {
@@ -89,6 +109,7 @@ export async function assistant() {
     await once(server, "listening");
     return {
         control,
+        server,
         writes,
         reads,
         devices,

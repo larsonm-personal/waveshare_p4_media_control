@@ -2,15 +2,14 @@
 //! Synthetic inputs never send equipment commands on a household network.
 #[cfg(not(feature = "ota"))]
 use crate::{
-    display::Area,
-    lvgl::{
-        Widget,
-        trial::{Dial, Display},
-    },
+    lvgl::Display,
     platform::controls::{DisplayLock, Doorbell, Refresh},
-    room::Log,
 };
 use crate::{platform::controls, prelude::*};
+#[cfg(not(feature = "ota"))]
+use puck_dial::Dial;
+#[cfg(not(feature = "ota"))]
+use puck_room::Log;
 
 #[cfg(feature = "hid-demo")]
 mod hid;
@@ -40,7 +39,6 @@ trait Exercise: Dial {
 
 fn run() -> Result<()> {
     let display = controls::start(cfg!(feature = "ota"))?;
-    controls::configure()?;
     #[cfg(feature = "demo")]
     let mut exercise = room::Room::new()?;
     #[cfg(feature = "hid-demo")]
@@ -55,12 +53,8 @@ fn run() -> Result<()> {
     {
         let mut console = Console::default();
         let guard = DisplayLock::take();
-        // SAFETY: The default screen remains mounted for the life of the
-        // firmware. Only access LVGL and the view under the display lock.
-        let timer = unsafe { Refresh::setup(display) };
-        Widget::background(0);
-        let mut view =
-            unsafe { Display::new(Area::FULL, Some(Box::new(|_| controls::from_display()))) };
+        let timer = Refresh::setup(&display, &guard);
+        let mut view = Display::new(display.widget(&guard, |_| controls::from_display()));
         view.show(exercise.face());
         drop(guard);
         exercise.report();
@@ -82,9 +76,9 @@ fn run() -> Result<()> {
                 next = time + 125;
             }
             if dirty {
-                let _guard = DisplayLock::take();
+                let guard = DisplayLock::take();
                 view.show(exercise.face());
-                timer.ready();
+                timer.ready(&guard);
             }
             if dirty || due {
                 exercise.report();

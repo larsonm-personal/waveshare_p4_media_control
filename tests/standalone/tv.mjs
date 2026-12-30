@@ -9,8 +9,10 @@ export async function television(identity, host = "192.0.2.20") {
     const https = createServer(identity);
     const server = new WebSocketServer({ server: https });
     const log = { approvals: 0, resumptions: 0, keys: [], inputs: 0, controls: 0, errors: [], requests: [] };
-    let hold = false,
+    let reject = false,
+        hold = false,
         approve,
+        control,
         input;
     let appId = "com.webos.app.hdmi1";
     https.on("tlsClientError", (e) => log.errors.push(e.code));
@@ -26,6 +28,7 @@ export async function television(identity, host = "192.0.2.20") {
             return;
         }
         assert.equal(req.url, "/");
+        control = socket;
         ++log.controls;
         socket.on("message", (frame) => {
             const { type, id, payload, uri } = JSON.parse(frame.toString());
@@ -39,6 +42,7 @@ export async function television(identity, host = "192.0.2.20") {
             if (type === "register") {
                 if (payload["client-key"]) {
                     assert.equal(payload["client-key"], "fixture-key");
+                    if (reject) return send("error", {});
                     log.resumptions++;
                 } else {
                     log.approvals++;
@@ -83,13 +87,28 @@ export async function television(identity, host = "192.0.2.20") {
     await once(https, "listening");
     return {
         log,
+        server: https,
         target: { host: "127.0.0.1", port: https.address().port },
+        rejectKey(on) {
+            reject = on;
+        },
         holdApproval(on) {
             hold = on;
             if (!on) {
                 approve?.();
                 approve = null;
             }
+        },
+        pause() {
+            for (const socket of server.clients) socket.pause();
+            return server.clients.size;
+        },
+        pauseChannel(channel) {
+            const socket = channel === "control" ? control : input;
+            socket.pause();
+            return () => {
+                if (socket.readyState === socket.OPEN) socket.resume();
+            };
         },
         dropInput() {
             input.terminate();

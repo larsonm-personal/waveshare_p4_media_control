@@ -6,7 +6,7 @@ compiles peer report maps and handles one subscription per player
 characteristic. Firmware owns Bluetooth and dispatch. Both libraries
 are usable without a room model or UI.
 
-In the full checkout, `.\run.ps1 -Firmware -HidDemo` opens the [Waveshare emulator](../../desktop/firmware/README.md#bluetooth-media-keys). The Windows and P4 simulations share [HidDial](../../rust/app/product/src/sim/hid.rs). Its [pairing menu](../../rust/app/policy/src/rehearsal/hid/pair.rs) supplies synthetic peers and example codes. The P4 simulator sends sample reports through the same decoder as Windows. Actual radio pairing and GATT delivery remain separate hardware work.
+In the full checkout, `.\run.ps1 -Firmware -HidDemo` opens the [Waveshare emulator](../../desktop/firmware/README.md#bluetooth-media-keys). The Windows and P4 simulations share [HidDial](../../rust/app/sim/src/hid.rs). Its [pairing menu](../../rust/app/sim/src/rehearsal/hid/pair.rs) supplies synthetic peers and example codes. The P4 simulator sends sample reports through the same decoder as Windows. Actual radio pairing and GATT delivery remain separate hardware work.
 
 ## Try both roles on Windows
 

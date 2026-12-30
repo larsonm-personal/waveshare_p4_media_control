@@ -43,7 +43,7 @@ Run `.\run.ps1 -Firmware -Ota` and choose **Open dial**. The same [room controls
 3. Choose **Open dial**. The two plug readings and changed volume should return. The puck has no shutdown to retry. In **Equipment** check that no standby command appears.
 4. Set Plug B to **Normal** and click **Apply**. Choose **Scenes > Shield**. Only Plug A needs turning on. Reload the browser tab to reset the whole trial.
 
-The [firmware fixture](../../rust/app/product/src/trial/memory.rs) sends only changed equipment records over the simulated UART. The [host](emulator/room_memory.mjs) keeps the last complete record in memory across a software reset or EN pulse. It supplies the record before the next initial poll. The [same C++ mock](../../rust/app/product/src/sim/equipment.rs) owns device behavior. Settings and approved edits stay in virtual flash.
+The [firmware fixture](../../rust/app/product/src/trial/memory.rs) sends only changed equipment records over the simulated UART. The [host](emulator/room_memory.mjs) keeps the last complete record in memory across a software reset or EN pulse. It supplies the record before the next initial poll. The [same Rust mock](../../rust/app/sim/src/equipment.rs) owns device behavior. Settings and approved edits stay in virtual flash.
 
 The record covers receiver and TV power, receiver input, observed TV source, actual volume and mute, audio settings, HDMI-CEC behavior and switch states and faults by role ID. The configured initial scene seeds a fresh room. A restart leaves these devices as observed, even after a change to the wheel. Player clocks and network tests restart. Unfinished device writes, pending turns, cached readings, scene requests, retry counters and approvals are discarded. This is a snapshot between boots. It does not advance a player or complete a delayed device write while the P4 is down.
 
@@ -96,7 +96,7 @@ To try the [stock handsets](../../docs/full-remotes.md#handsets-on-the-p4-usb-dr
 
 Eject and confirm on the dial to install. For an existing selection, edits to just the map or drawing also trigger review. Cancel keeps the installation intact and leaves the source edits on the drive. After restart, reopen `room.jsonc` to check the saved selection. To try a rejection, change the Panasonic revision to `31` and eject again. The update simulator and the live emulator have independent flash. Use the live room for interactive handset control.
 
-The [file adapter](../../rust/app/product/src/config/files.rs) uses the existing wheel, page, theme and switch validators. The [P4 store](../../rust/app/product/src/device/wheel.rs) also reads display preferences from earlier builds. A USB save captures the complete public configuration, so later firmware defaults stay available through the templates. The [drive fixture](../../rust/app/product/src/device/usb/volume.rs) uses ESP-IDF FatFs with a simulated USB host. Explorer and a physical cable still need a board test.
+The [file adapter](../../rust/app/config/src/files.rs) uses the existing wheel, page, theme and switch validators. The [P4 store](../../rust/app/storage/src/wheel.rs) also reads display preferences from earlier builds. A USB save captures the complete public configuration, so later firmware defaults stay available through the templates. The [drive fixture](../../rust/app/product/src/device/usb/volume.rs) uses ESP-IDF FatFs with a simulated USB host. Explorer and a physical cable still need a board test.
 
 ## USB Wi-Fi setup
 
@@ -126,7 +126,7 @@ Open `build\Media-puck-updates.html` or run `.\run.ps1 -Firmware -Ota`. The sign
 | Dial | Virtual PC | What runs on the P4 |
 | --- | --- | --- |
 | LAN admin | Sign in, then Upload | The ESP-IDF HTTPS server accepts one authorized upload on loopback. HTTP 202 carries the pending comparison. No port opens on the PC or LAN. |
-| USB tool | Send file | The espp parsers receive split frames in both directions. The tool gets a pending review frame. A successful FINISH reply waits for approval and signature verification. |
+| USB tool | Send file | The Rust parser handles split espp frames in both directions. The tool gets a pending review frame. A successful FINISH reply waits for approval and signature verification. |
 | USB drive | Copy to drive, then Eject drive | The simulated PC writes to the same FAT volume as the [Wi-Fi template](#usb-wi-fi-setup). With no Wi-Fi or wheel edit, the P4 scans for one `.bin` on eject, measures it and reads it again during installation. The board monitor shows the local review over serial. The drive has no return channel after eject. |
 
 **Rehearse a failure.** Select the test condition before sending. The available conditions follow the method selected on the dial.
@@ -178,7 +178,7 @@ The virtual PC reads the public example certificate from a verified TLS connecti
 3. Select **Review on puck**. For a validation example, set screen off to 90 seconds and deep sleep to one minute. The puck will reject that combination. Correct the timers and try again in the same session.
 4. Once the dial shows **Apply settings?**, LAN admin has closed. **Cancel** discards the change. **Apply** saves the wheel and restarts the puck. Reopen LAN admin or [USB drive > Edit settings](#usb-wheel-settings) to check the saved values.
 
-For [display settings](../../modules/local_admin/web/display_editor.js), the [shared editor](../../modules/local_admin/web/settings_editor.js) sends only the display object. In JSON view, omit the outer `"display"` key. The P4 uses the [USB validator](../../rust/app/product/src/config/files.rs). A rejected or unchanged submission keeps your draft and leaves the session open. To restore the original display, copy `display.template.jsonc` to the live file in USB drive. Restart keeps saved settings in virtual flash. Reloading the browser tab starts a fresh simulation.
+For [display settings](../../modules/local_admin/web/display_editor.js), the [shared editor](../../modules/local_admin/web/settings_editor.js) sends only the display object. In JSON view, omit the outer `"display"` key. The P4 uses the [USB validator](../../rust/app/config/src/files.rs). A rejected or unchanged submission keeps your draft and leaves the session open. To restore the original display, copy `display.template.jsonc` to the live file in USB drive. Restart keeps saved settings in virtual flash. Reloading the browser tab starts a fresh simulation.
 
 ## Watch the running dial
 
@@ -188,7 +188,7 @@ For [display settings](../../modules/local_admin/web/display_editor.js), the [sh
 4. Try a local knob turn while holding a browser gesture. The puck gives local input priority and drops the stale gesture. Display saves, reset confirmation, outlet link confirmation and draft saves or discard confirmations require the puck.
 5. Tap **Stop** on the indicator at the top of the puck or choose **Stop sharing** on the virtual PC. The listener closes and the dial keeps running. **Network test > Change Wi-Fi** and **Skip to last 5 s** exercise forced disconnects. Use **Restart** to return to setup.
 
-The P4 sends [the current page](../../rust/app/product/src/display/vectors.rs) through [authenticated HTTPS](../../modules/local_admin/README.md#live-view). The client waits 250 ms between reads and skips unchanged frames. Quick transitions may be skipped. [The live check](tests/updates/check_live.mjs) checks both local and remote inputs, stale gestures, local priority, confirmation refusal and closure. This test uses loopback and simulated equipment. The physical release has its own [room Webmin](../../docs/live-room.md).
+The P4 sends [the current page](../../rust/app/controller/src/view/vectors.rs) through [authenticated HTTPS](../../modules/local_admin/README.md#live-view). The client waits 250 ms between reads and skips unchanged frames. Quick transitions may be skipped. [The live check](tests/updates/check_live.mjs) checks both local and remote inputs, stale gestures, local priority, confirmation refusal and closure. This test uses loopback and simulated equipment. The physical release has its own [room Webmin](../../docs/live-room.md).
 
 ## Preview the dial as SVG
 
@@ -198,7 +198,7 @@ Choose **Edit display**, **Edit buttons** or **Edit scenes**, change a field or 
 
 Both previews use playback data captured at startup. The tabs show each layout even if its shortcut is hidden. The puck still displays the setup menu during administration. Previewing cannot operate equipment or save settings.
 
-The [P4 drawing adapter](../../rust/app/product/src/display/vectors.rs) runs the same page drawing functions as the LVGL display. Authenticated `GET /api/dial` supplies lists of drawing commands. Both webmin and the virtual PC use the [SVG renderer](../../modules/local_admin/web/dial_svg.js). The firmware fits the text. The browser uses the dial's Montserrat and LVGL symbol artwork. Font metrics and antialiasing can differ slightly. Use the simulated panel to check the actual pixels.
+The [P4 drawing adapter](../../rust/app/controller/src/view/vectors.rs) runs the same page drawing functions as the LVGL display. Authenticated `GET /api/dial` supplies lists of drawing commands. Both webmin and the virtual PC use the [SVG renderer](../../modules/local_admin/web/dial_svg.js). The firmware fits the text. The browser uses the dial's Montserrat and LVGL symbol artwork. Font metrics and antialiasing can differ slightly. Use the simulated panel to check the actual pixels.
 
 ## Edit buttons in webmin
 
@@ -312,7 +312,7 @@ The [USB uploader test](usb/README.md) runs a separate Python client against the
 ## Save display settings
 
 1. Open **Scenes > Settings**. Change the playback clock or one of the two timers. The volume ring, audio format and video format switches also belong to this group.
-2. Scroll to **Save display**. Wait for **Display saved** and the matching entry in **Equipment**. Edits take effect immediately. Save writes the six choices to [P4 flash](../../rust/app/product/src/device/wheel.rs) or updates the active [USB wheel](#usb-wheel-settings).
+2. Scroll to **Save display**. Wait for **Display saved** and the matching entry in **Equipment**. Edits take effect immediately. Save writes the six choices to [P4 flash](../../rust/app/storage/src/wheel.rs) or updates the active [USB wheel](#usb-wheel-settings).
 3. Press **Restart** on the monitor and reopen Settings. The saved values return even if you made more changes without saving. The firmware starts the simulated room from its initial state.
 4. Choose **Restore defaults** and confirm. Restart again to check the values from the embedded JSON. A custom preview returns to the values compiled into that preview.
 
@@ -413,7 +413,7 @@ Open `build\Media-puck-hid.html` in Edge or Chrome, or run `.\run.ps1 -Firmware 
 4. Try **Hold key > Drop LAN > Release**. The receiver readings disappear and a clicker tap does nothing. Tap **Connect Phone** if needed, then **Control Phone**. The next tap sends a key. **Exit remote**, a phone disconnect or **Restore LAN** ends this direct route.
 5. With the LAN back, open **Scenes > Settings** and pair **Shield**. Return to **Player** and hold the clicker. Tap **Scenes > Shield**, wait for the receiver input to change and choose **Release**. The held key belonged to Phone. Only a new tap reaches Shield.
 
-The [native Windows demo](../../README.md#try-bluetooth-media-keys-offline) and this image use the same [C++ controller](../../rust/app/product/src/sim/hid.rs), [clicker decoder](../../rust/hid/src/lib.rs) and room. This checks both directions of key routing with simulated peers. Actual BLE connections, bonding and simultaneous radio roles still need [hardware trials](../../docs/backlog.md#bluetooth-media-keys).
+The [native Windows demo](../../README.md#try-bluetooth-media-keys-offline) and this image use the same [Rust controller](../../rust/app/sim/src/hid.rs), [clicker decoder](../../rust/hid/src/lib.rs) and room. This checks both directions of key routing with simulated peers. Actual BLE connections, bonding and simultaneous radio roles still need [hardware trials](../../docs/backlog.md#bluetooth-media-keys).
 
 ### Virtual keyboard
 
@@ -452,6 +452,13 @@ local display, flash, file access and network transport. It never translates
 button commands. Closing a browser tab leaves the emulator running. To stop
 it, select **Quit media puck** on the local display.
 
+For [service restarts and saved addresses](../../docs/network-recovery.md#repeating-the-checks),
+run the same test module with `--outages`. It uses temporary flash and
+loopback endpoints. The checks interrupt HEOS at startup and during
+playback, replace the server at a saved address, withhold replies and
+restart each service. The emulator receives a lease at boot. It cannot
+qualify the external Wi-Fi radio.
+
 ### What crosses the link
 
 [Guest lwIP](../../rust/app/product/src/board/cable.rs) exchanges IP packets
@@ -481,7 +488,7 @@ Run `.\run.ps1 -Firmware -DenonStepDemo` or open `build\Media-puck-step.html` in
 | New input | The receiver accepts the step, then switches from BD to MPLAY. Even though the new input reports -45.5 dB, the result is **Not confirmed**. |
 | Takeover | After the receiver confirms -45.5 dB, a remote sets -47.0 dB. The large reading follows the remote. The original confirmation and its timing stay visible. |
 
-The [shared controller](../../rust/app/product/src/receiver/step.rs) measures from the turn or tap to the result, including any poll already in flight and confirmation reads. Both hosts use a three-second deadline. The browser shows P4 clock time. Use the [live test](../../README.md#optional-live-test-on-the-avr-x3900h) to measure your own receiver. No volume command is retried.
+The [shared controller](../../rust/app/monitor/src/step.rs) measures from the turn or tap to the result, including any poll already in flight and confirmation reads. Both hosts use a three-second deadline. The browser shows P4 clock time. Use the [live test](../../README.md#optional-live-test-on-the-avr-x3900h) to measure your own receiver. No volume command is retried.
 
 ## Read-only Denon
 
@@ -525,7 +532,7 @@ The [shared player adapter](../../rust/desktop/src/views/player.rs) accepts data
 | [tests](tests/) | Board test harness and checks for each profile. [tests/updates](tests/updates/) exercises signed images, settings, Webmin and recovery. |
 | [usb](usb/) | [USB uploader](usb/README.md) and its test connection to the emulated board. |
 
-Change the dial itself in [Rust page plans](../../rust/app/policy/src/pages/). The firmware runs the [equipment and scene logic](../../modules/room_sim/README.md). The [maintenance panel](../../rust/app/product/src/device/maintenance/view.rs), [drive](../../rust/app/product/src/device/usb/mod.rs) and [settings](../../hardware/main/settings/) are shared with the factory build. [Test clients](../../tests/board/clients/) and [virtual peripherals](../../tests/board/peripherals/) provide the simulator side of each connection.
+Change the dial itself in [Rust page plans](../../rust/app/panel/src/pages/). The firmware runs the [equipment and scene logic](../../modules/room_sim/README.md). The [maintenance panel](../../rust/app/product/src/device/maintenance/view.rs), [drive](../../rust/app/storage/src/drive/mod.rs) and [settings](../../rust/app/config/src/settings.rs) are shared with the factory build. [Test clients](../../rust/app/product/src/trial/) and [virtual peripherals](../../desktop/firmware/host/board.mjs) provide the simulator side of each connection.
 
 ## Build and check
 

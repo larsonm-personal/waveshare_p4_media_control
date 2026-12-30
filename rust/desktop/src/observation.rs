@@ -1,10 +1,8 @@
 //! The standalone dashboard's room layout and polling order.
 //! These field names and device roles are specific to the desktop demo.
-use media_clients::{
-    assistant::{Entity, Outcome, server, switch, valid_id},
-    http::Server,
-    value::{Json, JsonExt},
-};
+use assistant_client::{Entity, Outcome, server, switch, valid_id};
+use json_values::{Json, JsonExt};
+use media_transport::http::Server;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Role {

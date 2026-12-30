@@ -62,7 +62,7 @@ fn picked(stage: Stage, listen: bool, row: usize, items: usize) -> (Pick, usize)
         (Stage::Saved, _) => (&[Pick::Ignore], None),
         (Stage::Failed, _) => (&[Pick::Ignore, Pick::Form], None),
     };
-    crate::menu::entry(actions, block, row, items).unwrap_or((Pick::Ignore, 0))
+    puck_dial::menu::entry(actions, block, row, items).unwrap_or((Pick::Ignore, 0))
 }
 
 impl Pairing {

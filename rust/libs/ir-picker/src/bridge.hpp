@@ -83,7 +83,7 @@ public:
     uint32_t size() const { return uint32_t(index.remotes.size()); }
     uint32_t brand(uint32_t id) const { return index.remotes.at(id).brand; }
     uint32_t set(uint32_t id) const { return index.remotes.at(id).codeset; }
-    uint8_t group(uint32_t id) const { return uint8_t(index.remotes.at(id).group); }
+    Group group(uint32_t id) const { return index.remotes.at(id).group; }
     rust::String category(uint32_t id) const { return bh::groupLabel(index.remotes.at(id).group); }
     rust::String model(uint32_t id) const { return index.strings.at(index.remotes.at(id).model); }
     rust::String path(uint32_t id) const { return index.strings.at(index.remotes.at(id).path); }
@@ -113,7 +113,7 @@ public:
     }
     void missing_key() { matcher.answerNoSuchButton(question.btn); }
     void choose_brand(uint32_t id) { matcher.answerBrand(id); }
-    void choose_group(uint8_t id) { matcher.answerCategory(bh::Group(id)); }
+    void choose_group(Group group) { matcher.answerCategory(group); }
     void other() { matcher.answerBrandOther(question.values); }
     void skip() { matcher.skip(question); }
     bool done() const { return matcher.done(); }

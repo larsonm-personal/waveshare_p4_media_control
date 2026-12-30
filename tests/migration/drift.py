@@ -48,6 +48,14 @@ class SdkHeaders(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "LVGL tag"):
                 self.prototypes(down, invalid)
 
+    def test_usb_events_have_a_separate_numeric_assignment(self):
+        host = "const MEDIA_USB_EVENT_HOST: u32 = 1;"
+        header = self.prototypes(host, host.replace("USB", "LV"))
+        self.assertIn("#define MEDIA_USB_EVENT_HOST 1u", header)
+        for invalid in [host, host.replace("HOST", "RETURNED"), host.replace("1", "0x1")]:
+            with self.assertRaisesRegex(ValueError, "USB tag"):
+                self.prototypes(host, invalid)
+
     def test_supported_fonts_are_data(self):
         def table(sizes):
             return f"pub const FONT_SIZES: &[u8] = &[{sizes}];\nfn unrelated() -> u32 {{ 999 }}"
@@ -61,7 +69,8 @@ class SdkHeaders(unittest.TestCase):
         for scope, representative in [
             ("product", "media_test_frame"),
             ("panel", "media_lv_widget"),
-            ("clients", "media_http_method"),
+            ("http", "media_http_method"),
+            ("players", "media_tls_connect"),
             ("hid", "media_hid_parse"),
         ]:
             folder = self.out / scope
@@ -74,13 +83,19 @@ class SdkHeaders(unittest.TestCase):
             self.assertEqual("media_gfx_frame" in names, scope == "product")
             self.assertEqual(len(names), len(set(names)))
             self.assertEqual("media_hid_parse" in names, scope == "hid")
-            self.assertEqual("media_http_method" in names, scope in {"clients", "product"})
+            self.assertEqual("media_http_method" in names, scope in {"http", "product"})
+            for stream in ("media_hash", "media_nodelay", "media_tls_connect", "media_verify"):
+                self.assertEqual(stream in names, scope in {"players", "product"})
             self.assertEqual((folder / "media_fonts.inc").exists(), scope in {"panel", "product"})
             tags = set(re.findall(r"#define (MEDIA_LV_[A-Z]+_\w+)", header))
             used = set(re.findall(r"\bMEDIA_LV_[A-Z]+_\w+", (BRIDGE / "graphics.c").read_text(encoding="ascii")))
             if scope == "panel":
                 used = {tag for tag in used if tag.startswith("MEDIA_LV_EVENT_")}
             self.assertEqual(tags, used if scope in {"panel", "product"} else set())
+            usb = set(re.findall(r"#define (MEDIA_USB_EVENT_\w+)", header))
+            events = set(re.findall(r"\bMEDIA_USB_EVENT_\w+", (BRIDGE / "usb.c").read_text(encoding="ascii")))
+            self.assertTrue(events)
+            self.assertEqual(usb, events if scope == "product" else set())
             before = path.stat().st_mtime_ns
             subprocess.run(command, check=True)
             self.assertEqual(before, path.stat().st_mtime_ns)

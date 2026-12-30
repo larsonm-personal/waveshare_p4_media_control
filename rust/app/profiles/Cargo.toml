@@ -1,0 +1,21 @@
+[package]
+name = "puck-profiles"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Private enrollment, stored peer profiles and worker subscriptions"
+
+[dependencies]
+puck-config = { path = "../config" }
+puck-policy = { path = "../policy" }
+assistant-client = { path = "../../clients/assistant" }
+json-values = { path = "../../libs/json-values", features = ["secrets"] }
+media-transport = { path = "../../clients/transport", features = ["http"] }
+player-clients = { path = "../../clients/players" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+zeroize = "1.8"
+subtle = { version = "2", default-features = false }
+
+[target.'cfg(not(target_os = "espidf"))'.dependencies]
+sha2 = "0.10"

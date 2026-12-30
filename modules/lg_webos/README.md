@@ -1,10 +1,10 @@
 # LG webOS client
 
-The [Rust client](../../rust/runtime/src/lan/webos.rs) runs on the board and in ESP-EMU. It uses the [firmware WebSocket transport](../../rust/runtime/src/lan/mod.rs) for the control and input connections. The [TV task](../../rust/app/product/src/board/equipment/players.rs) reconnects for observation and never repeats a key on reconnect. The [firmware tests](../../tests/standalone/check_room.mjs) exercise a separate local webOS peer.
+The [Rust client](../../rust/clients/players/src/webos.rs) runs on the board and in ESP-EMU. It uses the [firmware WebSocket transport](../../rust/clients/players/src/lib.rs) for the control and input connections. The [TV task](../../rust/app/equipment/src/drivers/players.rs) reconnects for observation and never repeats a key on reconnect. The [firmware tests](../../tests/standalone/check_room.mjs) exercise a separate local webOS peer.
 
 ## Independent ESP-IDF component
 
-The LG webOS protocol is part of [media-clients](../../rust/runtime/).
+The LG webOS protocol is part of [player-clients](../../rust/clients/players/).
 The [standalone kiosk](../../docs/module-reuse.md#esp-idf-clients-outside-the-checkout)
 shows the compiler, required transport adapters and example consumer.
 The puck does not call the optional Python tools below.
@@ -49,7 +49,7 @@ For the standalone tool, start in `modules` with the TV already on. Substitute i
 
 ## Picture observations
 
-The [live room check](../../docs/live-room.md#compare-the-tv-and-receiver) calls `tv.picture(group)` on the existing connection. The [firmware session](../../rust/runtime/src/lan/webos.rs) checks that the TV is active and the same source is selected before and after the requests. It makes a separate `settings/getSystemSettings` request per candidate, including `pictureMode`, with a four-second timeout and no retries. One rejected key cannot hide the other results. No write, alert, internal service call or extra dependency is required.
+The [live room check](../../docs/live-room.md#compare-the-tv-and-receiver) calls `tv.picture(group)` on the existing connection. The [firmware session](../../rust/clients/players/src/webos.rs) checks that the TV is active and the same source is selected before and after the requests. It makes a separate `settings/getSystemSettings` request per candidate, including `pictureMode`, with a four-second timeout and no retries. One rejected key cannot hide the other results. No write, alert, internal service call or extra dependency is required.
 
 The query shape follows [LGWebOSRemote](https://github.com/klattimer/LGWebOSRemote/blob/master/LGTV/remote.py). Candidate keys come from [LGTVCompanion](https://github.com/JPersson77/LGTVCompanion/blob/master/Common/lg_api_commands.h) and [aiopylgtv](https://github.com/bendavid/aiopylgtv/blob/master/aiopylgtv/webos_client.py). The physical TV decides what a paired client may read. A missing key alone does not establish that a feature is absent.
 

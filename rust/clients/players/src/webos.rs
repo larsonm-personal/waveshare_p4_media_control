@@ -1,0 +1,378 @@
+use super::*;
+use crate::value::Document;
+use json_values::{Json, JsonExt, json};
+use player_wire::webos::{Context, Event, Query, Registration, Setting, Source, Stage};
+use std::collections::BTreeMap;
+
+use std::sync::Arc;
+
+/// The driver owns the sockets. Room snapshots share the input table
+/// until the TV announces a different set of ports or labels.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Reading {
+    pub model: String,
+    pub power: String,
+    pub app: String,
+    pub sound: String,
+    pub on: Option<bool>,
+    pub inputs: Arc<BTreeMap<String, String>>,
+    pub input: String,
+    pub buttons: bool,
+}
+impl Reading {
+    pub fn keys(&self) -> impl Iterator<Item = &'static str> {
+        let available = self.on == Some(true) && self.buttons;
+        player_wire::webos::keys().filter(move |_| available)
+    }
+}
+
+/// The source is fixed for the duration of the settings request. The
+/// values and per-setting issues are ready for the Webmin settings form.
+pub struct Picture {
+    pub model: String,
+    pub input: String,
+    pub app: String,
+    pub sound: String,
+    pub settings: Json,
+}
+
+#[derive(Default)]
+pub struct Client {
+    peer: Peer,
+    control: WebSocket,
+    input: WebSocket,
+    pub key: Zeroizing<String>,
+    reading: Reading,
+    ports: BTreeMap<String, String>,
+    next_ping: u64,
+    next_input: u64,
+    serial: u32,
+    pub revision: u32,
+    collecting: String,
+    settings: Json,
+    scratch: Document,
+}
+
+impl Client {
+    pub fn connected(&self) -> bool {
+        self.control.connected() && !self.key.is_empty()
+    }
+    pub fn fingerprint(&self) -> &str {
+        &self.peer.fingerprint
+    }
+    pub fn reading(&self) -> Option<&Reading> {
+        self.connected().then_some(&self.reading)
+    }
+    pub fn close(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        self.input.close();
+        self.control.close();
+        self.key.zeroize();
+        self.reading = Reading::default();
+        self.ports.clear();
+        self.collecting.clear();
+    }
+
+    pub fn connect(
+        &mut self,
+        peer: Peer,
+        key: &str,
+        client: &str,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<()> {
+        self.close();
+        if key.is_empty() && !peer.enroll {
+            return Err(Fault::Rejected);
+        }
+        self.peer = peer;
+        let result = self.register(key, client, cancelled);
+        if result.is_err() {
+            self.close();
+        }
+        result
+    }
+    fn register(&mut self, key: &str, client: &str, cancelled: impl Fn() -> bool) -> Result<()> {
+        self.control.open(&mut self.peer, "/")?;
+        self.send(Query::Hello, client)?;
+        let mut mode = Stage::Hello;
+        let mut deadline = now() + 8000;
+        while now() < deadline {
+            if cancelled() {
+                return Err(Fault::Cancelled);
+            }
+            let Some(data) = self.control.receive(100)? else {
+                continue;
+            };
+            let bytes = Zeroizing::new(data);
+            let reply = self
+                .scratch
+                .read(&bytes)
+                .map(|packet| mode.accept(packet, |value| self.key = Zeroizing::new(value.into())));
+            self.scratch.erase_bytes();
+            match reply {
+                Some(Registration::Register) => {
+                    self.send(Query::Register, key)?;
+                    mode = if key.is_empty() {
+                        Stage::Pair
+                    } else {
+                        Stage::Resume
+                    };
+                    deadline = now() + if key.is_empty() { 120_000 } else { 8000 };
+                }
+                Some(Registration::Registered) => {
+                    if self.key.is_empty() {
+                        self.key = Zeroizing::new(key.into());
+                    }
+                    if self.key.is_empty() || self.key.len() > 512 {
+                        return Err(Fault::Invalid);
+                    }
+                    self.next_ping = now() + 10_000;
+                    self.next_input = now() + 5000;
+                    return self.send(Query::Listen, "");
+                }
+                Some(Registration::Rejected) => return Err(Fault::Rejected),
+                Some(Registration::Ignore) => {}
+                Some(Registration::Invalid) | None => return Err(Fault::Invalid),
+            }
+        }
+        Err(Fault::Timeout)
+    }
+    fn send(&mut self, query: Query, value: &str) -> Result<()> {
+        for i in 0.. {
+            let mut packet = String::new();
+            let sent = query
+                .write(&mut packet, value, self.serial, i, bounded_json::quoted)
+                .map_err(|_| Fault::Invalid)?;
+            if let Some(name) = sent.name {
+                self.settings.set(name, Json::Null);
+            }
+            self.control.send(packet.into_bytes())?;
+            if !sent.more {
+                return Ok(());
+            }
+        }
+        Err(Fault::Invalid)
+    }
+    fn on(&self) -> bool {
+        self.connected() && self.reading.on == Some(true)
+    }
+    fn current(&self) -> &str {
+        if self.on() { &self.reading.input } else { "" }
+    }
+    fn refresh_port(&mut self) {
+        let r = &mut self.reading;
+        if let Some(id) = self.ports.get(&r.app).filter(|_| r.on == Some(true)) {
+            r.input.clone_from(id);
+        } else {
+            r.input.clear();
+        }
+    }
+    fn update(&mut self, data: &[u8]) -> Result<()> {
+        let packet = self.scratch.read(data).ok_or(Fault::Invalid)?;
+        let context = Context {
+            host: &self.peer.host,
+            app: &self.reading.app,
+            power: &self.reading.power,
+            collecting: &self.collecting,
+        };
+        let mut inputs = BTreeMap::new();
+        let mut ports = BTreeMap::new();
+        let reply = context.accept(packet, |port| {
+            inputs.insert(port.id.to_owned(), port.label.to_owned());
+            if !port.app.is_empty() {
+                ports.insert(port.app.to_owned(), port.id.to_owned());
+            }
+        });
+        match reply {
+            Event::Invalid => return Err(Fault::Invalid),
+            Event::Ignore => {}
+            Event::Pointer(path) => {
+                let _ = self.input.open(&mut self.peer, path);
+            }
+            Event::Source {
+                source,
+                on,
+                changed,
+            } => {
+                self.reading.on = on;
+                if changed {
+                    match source {
+                        Source::Power(state) => state.clone_into(&mut self.reading.power),
+                        Source::Foreground(app) => app.clone_into(&mut self.reading.app),
+                    }
+                    self.revision = self.revision.wrapping_add(1);
+                }
+                self.refresh_port();
+            }
+            Event::System(model) => model.clone_into(&mut self.reading.model),
+            Event::Sound(sound) => sound.clone_into(&mut self.reading.sound),
+            Event::Inputs => {
+                if self.reading.on == Some(true)
+                    && self.ports.get(&self.reading.app) != ports.get(&self.reading.app)
+                {
+                    self.revision = self.revision.wrapping_add(1);
+                }
+                if *self.reading.inputs != inputs {
+                    self.reading.inputs = Arc::new(inputs);
+                }
+                self.ports = ports;
+                self.refresh_port();
+            }
+            Event::Setting { key, value } => {
+                if let Some(item) = self.settings.get_mut(key) {
+                    *item = match value {
+                        Setting::Text(text) => json!({ "value": text }),
+                        Setting::Boolean(enabled) => json!({ "value": enabled }),
+                        Setting::Integer(token) => {
+                            json!({ "value": Json::parse(token).ok_or(Fault::Invalid)? })
+                        }
+                        Setting::Missing => json!({ "issue": "Not reported" }),
+                    };
+                }
+            }
+        }
+        Ok(())
+    }
+    fn advance(&mut self, wait_ms: u32) -> Result<()> {
+        if !self.connected() {
+            return Err(Fault::Closed);
+        }
+        if let Some(data) = self.control.receive(wait_ms)? {
+            self.update(&data)?;
+        }
+        if self.input.connected() {
+            let _ = self.input.receive(0);
+        }
+        self.reading.buttons = self.on() && self.input.connected();
+        let at = now();
+        if self.on() && !self.input.connected() && at >= self.next_input {
+            self.next_input = at + 5000;
+            self.send(Query::Pointer, "")?;
+        }
+        if at >= self.next_ping {
+            self.next_ping = at + 10_000;
+            self.control.ping()?;
+            if self.input.connected() {
+                let _ = self.input.ping();
+            }
+        }
+        Ok(())
+    }
+    pub fn poll(&mut self, wait_ms: u32) -> bool {
+        if self.advance(wait_ms).is_ok() {
+            return true;
+        }
+        self.close();
+        false
+    }
+    pub fn press(&mut self, name: &str) -> Delivery {
+        if !self.on() || !self.input.connected() {
+            return Delivery::Unavailable;
+        }
+        let mut packet = String::new();
+        if Query::Press
+            .write(&mut packet, name, 0, 0, bounded_json::quoted)
+            .is_err()
+        {
+            return Delivery::Unavailable;
+        }
+        if self.input.send(packet.into_bytes()).is_ok() {
+            Delivery::Submitted
+        } else {
+            Delivery::Uncertain
+        }
+    }
+    pub fn select_input(&mut self, id: &str) -> Delivery {
+        if !self.on() || !self.reading.inputs.contains_key(id) {
+            return Delivery::Unavailable;
+        }
+        if self.current() == id {
+            return Delivery::Unchanged;
+        }
+        self.serial = self.serial.wrapping_add(1);
+        if self.send(Query::Switch, id).is_ok() {
+            let deadline = now() + 3000;
+            while now() < deadline && self.poll(80) && self.on() {
+                if self.current() == id {
+                    return Delivery::Confirmed;
+                }
+            }
+        }
+        Delivery::Uncertain
+    }
+    pub fn picture(&mut self, group: &str) -> Option<Picture> {
+        if !self.on() || self.reading.app.is_empty() || self.reading.power == "Screen Off" {
+            return None;
+        }
+        let app = self.reading.app.clone();
+        self.serial = self.serial.wrapping_add(1);
+        self.settings = Json::object();
+        self.send(Query::Picture, group).ok()?;
+        self.collecting = format!("settings{}.", self.serial);
+        let deadline = now() + 4000;
+        while now() < deadline && self.settings.fields().any(|(_, v)| v.is_null()) {
+            if !self.poll(100) || !self.on() || self.reading.app != app {
+                self.collecting.clear();
+                return None;
+            }
+        }
+        self.collecting.clear();
+        if let Json::Object(items) = &mut self.settings {
+            for value in items.values_mut() {
+                if value.is_null() {
+                    *value = json!({ "issue": "Timed out" });
+                }
+            }
+        }
+        Some(Picture {
+            model: self.reading.model.clone(),
+            input: self.current().to_owned(),
+            app,
+            sound: self.reading.sound.clone(),
+            settings: mem::take(&mut self.settings),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_tracks_the_port_table_in_either_arrival_order() {
+        const APP: &[u8] = br#"{"id":"foreground","payload":{"appId":"movie"}}"#;
+        const PORTS: &[u8] = br#"{"id":"inputs","payload":{"devices":[{"id":"HDMI_2","appId":"movie","label":"Cinema"}]}}"#;
+        const RENAME: &[u8] = br#"{"id":"inputs","payload":{"devices":[{"id":"HDMI_2","appId":"movie","label":"Disc"}]}}"#;
+        for (first, second) in [(APP, PORTS), (PORTS, APP)] {
+            let mut tv = Client::default();
+            tv.update(first).unwrap();
+            assert!(tv.reading.input.is_empty());
+            tv.update(second).unwrap();
+            assert_eq!(tv.reading.on, Some(true));
+            assert_eq!(tv.reading.input, "HDMI_2");
+            let route = tv.revision;
+            let displayed = tv.reading.clone();
+            tv.update(PORTS).unwrap();
+            assert!(Arc::ptr_eq(&displayed.inputs, &tv.reading.inputs));
+            tv.update(RENAME).unwrap();
+            assert_eq!(tv.revision, route);
+            assert_eq!(displayed.inputs["HDMI_2"], "Cinema");
+            assert_eq!(tv.reading.inputs["HDMI_2"], "Disc");
+            tv.update(br#"{"id":"power","payload":{"state":"Standby"}}"#)
+                .unwrap();
+            assert!(tv.reading.input.is_empty());
+            assert_ne!(tv.revision, route);
+            tv.update(br#"{"id":"power","payload":{"state":"Active"}}"#)
+                .unwrap();
+            assert_eq!(tv.reading.input, "HDMI_2");
+            let active = tv.revision;
+            tv.update(br#"{"id":"inputs","payload":{"devices":[]}}"#)
+                .unwrap();
+            assert_ne!(tv.revision, active);
+            assert!(tv.reading.input.is_empty());
+            tv.close();
+            assert_eq!(tv.reading, Reading::default());
+            assert!(tv.reading().is_none());
+        }
+    }
+}

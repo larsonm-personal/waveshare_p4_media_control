@@ -4,6 +4,19 @@ The physical board and ESP-EMU run the [same room controller](../rust/app/produc
 It owns the dial, Webmin, JSON settings, device clients and credentials. On a physical
 puck the phone talks directly to the puck. There is no room service to install.
 
+For outages, see [what recovers by itself](network-recovery.md).
+A restarted receiver, TV or Home Assistant normally reconnects at the
+same address. A long router outage can exhaust Wi-Fi retries. If the
+router is back and the physical dial stays offline, check its network
+settings and restart the puck. Find the new Webmin address on the dial.
+
+Reserve the receiver's address in DHCP if you can. If equipment moves,
+check which unit is answering before turning the dial. The puck can
+[confuse two receivers of the same model](network-recovery.md#a-different-receiver-at-the-saved-address).
+An old TV key can also arrive late when an input socket resumes. Check
+the TV before pressing again. A disconnected HEOS comparison needs a
+new recording. For Cast, choose **Start** again once the app is back.
+
 ## Start the emulator
 
 Use the **Media Puck** desktop shortcut or run `.\run.ps1`
@@ -170,7 +183,7 @@ upload route yet. Physical USB and recovery checks are tracked in the
 ## Code layout
 
 - The [board](../rust/app/product/src/board/mod.rs) supplies Wi-Fi, flash and USB.
-  The [virtual peripherals](../hardware/main/virtual) supply a virtual station,
+  The [virtual peripherals](../rust/app/product/src/device/emulator.rs) supply a virtual station,
   entropy and storage to the same controller.
 - The [emulator host](../desktop/firmware/host) runs ESP-EMU, connects the display,
   GPIO and local disk, and relays network bytes. TLS, login, discovery and device

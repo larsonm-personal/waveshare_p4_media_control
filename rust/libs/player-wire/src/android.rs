@@ -36,14 +36,15 @@ pub struct Status<'a> {
 }
 
 impl Status<'_> {
-    fn available(&self) -> impl Iterator<Item = &'static (&'static str, u8)> {
+    fn available(&self) -> impl Iterator<Item = &'static (&'static str, u8)> + use<> {
         let enabled = self.on == Some(true) && self.features & KEYS != 0;
+        let app = enabled && !self.app.is_empty();
         SYSTEM
             .iter()
             .filter(move |_| enabled)
-            .chain(APP.iter().filter(move |_| enabled && !self.app.is_empty()))
+            .chain(APP.iter().filter(move |_| app))
     }
-    pub fn keys(&self) -> impl Iterator<Item = &'static str> {
+    pub fn keys(&self) -> impl Iterator<Item = &'static str> + use<> {
         self.available().map(|&(name, _)| name)
     }
     /// No output for an obsolete revision, unavailable key or missing app.

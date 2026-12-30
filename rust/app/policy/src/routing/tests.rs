@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::model::Scene;
+use puck_dial::model::Scene;
 
 #[test]
 fn shared_inputs_and_explicit_ports() {

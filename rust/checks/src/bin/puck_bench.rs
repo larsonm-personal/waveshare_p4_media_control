@@ -1,15 +1,15 @@
 //! Six warm, offline workloads. Timing includes publication and the real
 //! browser decoder. Keep file reads, printing and image copies outside it.
-use media_clients::denon::{Power, Reading, Zone};
+use denon_client::{Power, Reading, Zone};
+use json_values::{Json, json};
+
+use puck_config::files::factory;
+use puck_controller::live::{Dial, Effects, Order, Outcome, Volume, volume::Update};
+use puck_controller::replay::Turn;
+use puck_panel::Area;
+use puck_panel::lvgl::{Runtime, Screen, Widget};
 use puck_policy::{dial::Controls, level::Input};
-use puck_product::{
-    config::files::factory,
-    desktop::replay::Turn,
-    live::{Dial, Effects, Order, Outcome, Volume, volume::Update},
-    lvgl::{Runtime, Screen, Widget},
-    prelude::*,
-    room::Log,
-};
+use puck_room::Log;
 use std::{
     collections::BTreeMap,
     hint::black_box,
@@ -95,7 +95,7 @@ impl<'a> Panel<'a> {
     fn new(runtime: &'a Runtime) -> Self {
         let screen = Screen::panel(runtime, 466);
         let dial = Dial::new(None, None);
-        let widget = dial.widget(None);
+        let widget = screen.widget(Area::FULL);
         let mut panel = Self {
             widget,
             dial,

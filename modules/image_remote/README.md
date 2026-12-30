@@ -158,7 +158,7 @@ python -B -m desktop.remotes preview --profiles build/private-remotes --out buil
 
 The [Rust reader](../../rust/app/policy/src/documents/profile/packed.rs) accepts two kinds of input. Use an editable source to validate the complete set of buttons, resolve IP commands and retain catalog provenance during a preview. An installed map has no protocol declarations, visibility tags or private assignments. A malformed installed map cannot fall back to the editable reader.
 
-The [product reader](../../rust/app/product/src/config/handsets.rs)
+The [product reader](../../rust/app/config/src/handsets.rs)
 accepts a JSON value through `handsets::parse` or the bytes of an installed
 map through `handsets::installed`. Check the actual image against the
 reported metadata before use.
@@ -174,10 +174,10 @@ sending a command.
 Use `handsets::bind` for a role's equipment, revision and button
 overrides. Keep its visibility decisions aligned with the original
 button order. After checking the input digest, pass the original
-document, SVG and selection to [artwork::selected_art](../../rust/app/product/src/config/artwork.rs).
+document, SVG and selection to [handset_artwork::map::selected_art](../../rust/libs/handset-artwork/src/map.rs).
 It validates the SVG structure and dimensions with roxmltree and filters
 the drawing and keys together. Update the image digest if the bytes
-changed. A gallery can use `artwork::prepare` with its hidden tags.
+changed. A gallery can use `handset_artwork::map::prepare` with its hidden tags.
 
 Run `ctest --test-dir build -C Release -R "^(remote_|regions_compare)" --output-on-failure`
 after building the tests and checker. The full build compares projected

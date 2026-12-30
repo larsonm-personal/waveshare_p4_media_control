@@ -2,7 +2,7 @@
 
 All profiles build the [Rust application](../rust/README.md). Install both pinned compilers and nightly rust-src before building. ESP-IDF still controls the final link and packaging.
 
-This target is for the **ESP32-P4-Knob-Touch-AMOLED-1.75**. It starts the Waveshare display and touch drivers and mounts the same [LVGL pages](../src/README.md) and [demo controller](../rust/app/product/src/sim/dial.rs) as the emulated dial. The panel uses the vendor LVGL task. The standard build has no browser command parser or test framebuffer.
+This target is for the **ESP32-P4-Knob-Touch-AMOLED-1.75**. It starts the Waveshare display and touch drivers and mounts the same [LVGL pages](../src/README.md) and [demo controller](../rust/app/sim/src/dial.rs) as the emulated dial. The panel uses the vendor LVGL task. The standard build has no browser command parser or test framebuffer.
 
 **The room is simulated.** Tap the middle to pause, select a scene or drag through Settings. The [knob driver](../rust/app/product/src/platform/controls.rs) collects direction pulses for volume and scrolling. The [factory JSON files](../src/defaults/README.md) are compiled in. The UART log labels equipment actions `SIM`. The board initializes the wireless coprocessor link after starting the display. It has no network credentials, starts no scan or pairing, and sends no room commands. Physical pulse measurements, sleep and a power-cycle check still need the board.
 
@@ -12,7 +12,7 @@ At boot, `SWITCH` lines give the slot, selection flag and public label for each 
 
 **Review draft > Save draft JSON** sends a single line starting with `DRAFT` and a space on UART. The JSON that follows is a [scene object](../docs/switch-subscenes.md#save-a-scene-object) with public route names and switch group IDs. The browser monitor offers that object as a file. The board leaves flash and equipment alone.
 
-In the basic display demo, **Save display** writes one [ESP-IDF NVS record](../rust/app/product/src/device/wheel.rs) named `puck/display_v1`. It contains the screen timeout in seconds, sleep timeout in minutes and four switches. Boot reads it over the built-in settings. A missing record leaves the compiled values intact. Confirming **Restore defaults** saves the factory display policy. A failed save or erase leaves the current display in place for retry.
+In the basic display demo, **Save display** writes one [ESP-IDF NVS record](../rust/app/storage/src/wheel.rs) named `puck/display_v1`. It contains the screen timeout in seconds, sleep timeout in minutes and four switches. Boot reads it over the built-in settings. A missing record leaves the compiled values intact. Confirming **Restore defaults** saves the factory display policy. A failed save or erase leaves the current display in place for retry.
 
 Run this exact application on Windows with the [board simulator](../desktop/firmware/README.md). The browser models the CST9217, GPIO inputs and panel around the ESP32-P4. The hardware project stays independent of the emulator.
 
@@ -60,7 +60,7 @@ Builds with setup and recovery compile the [setup page files](../src/defaults/pa
 
 On the board profile, **Restore defaults** requires a separate local confirmation. It clears the saved display preferences, setup layouts and public wheel, then restarts so the startup task rebuilds the dial. Wi-Fi and equipment links stay in place. The [release test](../desktop/firmware/tests/updates/check_release.mjs) verifies that the reset starts on its own and the factory display settings return.
 
-Follow the [release instructions](release/README.md) for an independently verifiable app and a serial recovery ZIP. Run `python -B -m hardware.release.tests.check_release` from the repository root in the activated build environment for a disposable rehearsal. It uses the same project, display drivers, factory JSON and NVS. The [board controller](../rust/app/product/src/board/mod.rs) starts local setup on an unconfigured puck. The [startup checks](../rust/app/product/src/device/update/mod.rs) run on both signed profiles. Only the simulator includes the test upload services.
+Follow the [release instructions](release/README.md) for an independently verifiable app and a serial recovery ZIP. Run `python -B -m hardware.release.tests.check_release` from the repository root in the activated build environment for a disposable rehearsal. It uses the same project, display drivers, factory JSON and NVS. The [board controller](../rust/app/product/src/board/mod.rs) starts local setup on an unconfigured puck. The [startup checks](../rust/app/update/src/lib.rs) run on both signed profiles. Only the simulator includes the test upload services.
 
 The release build has its own defaults and configuration under `build-release`. The tool signs the application after IDF finishes. Ignore the generic flashing suggestion from IDF. Its intermediate `media_puck.bin` is unsigned. The [serial package](release/README.md#inspect-the-serial-package) uses the final signed file.
 

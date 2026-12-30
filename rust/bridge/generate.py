@@ -51,16 +51,17 @@ def declarations(files):
     )
     for source in files:
         rust = re.sub(r"//[^\n]*", "", source.read_text(encoding="ascii"))
-        for declaration in re.finditer(r"\bconst\s+(MEDIA_LV_[A-Z]+_\w+)\b([^;]*);", rust):
+        for declaration in re.finditer(r"\bconst\s+(MEDIA_(?:LV|USB)_[A-Z]+_\w+)\b([^;]*);", rust):
             name, definition = declaration.groups()
-            group = name.split("_")[2]
+            group = tuple(name.split("_")[1:3])
+            kind = "LVGL" if group[0] == "LV" else "USB"
             registered = tags.setdefault(group, {})
             value = re.fullmatch(r"\s*:\s*u32\s*=\s*([0-9]+)\s*", definition)
             if not value:
-                raise ValueError(f"Expected a u32 LVGL tag for {name}")
+                raise ValueError(f"Expected a u32 {kind} tag for {name}")
             number = int(value[1])
             if name in registered or number in registered.values() or number > 0xffffffff:
-                raise ValueError(f"Invalid or duplicate LVGL tag {name}")
+                raise ValueError(f"Invalid or duplicate {kind} tag {name}")
             registered[name] = number
             header.append(f"#define {name} {number}u")
         for function in re.finditer(r"\bfn\s+(media_\w+)\b", rust):
@@ -108,19 +109,25 @@ def font_sizes(source):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
-    parser.add_argument("--scope", choices=("product", "panel", "clients", "hid"), default="product")
+    parser.add_argument("--scope", choices=("product", "panel", "http", "players", "hid"), default="product")
     args = parser.parse_args()
     args.folder.mkdir(exist_ok=True, parents=True)
-    clients = [HERE.parent / "runtime/src/lan/sdk.rs", HERE.parent / "runtime/src/http/idf.rs"]
+    players = HERE.parent / "clients/players/src"
+    transport = HERE.parent / "clients/transport/src"
+    stream_api = [players / "sdk.rs", players / "sdk/identity.rs", transport / "lib.rs"]
+    http_api = [transport / "http/esp.rs"]
     panel = HERE.parent / "app/panel/src/lvgl/sdk.rs"
     header = args.folder / "media_sdk.h"
     if args.scope == "hid":
         emit(header, declarations([HERE.parent / "probes/src/hid/sdk.rs"]))
         return
-    if args.scope == "clients":
-        emit(header, declarations(clients))
+    if args.scope == "players":
+        emit(header, declarations(stream_api))
         return
-    source = (HERE.parent / "app/policy/src/picture.rs").read_text(encoding="ascii")
+    if args.scope == "http":
+        emit(header, declarations(http_api))
+        return
+    source = (HERE.parent / "app/panel/src/picture.rs").read_text(encoding="ascii")
     fonts = font_sizes(source)
     cases = [f"case {px}: return &lv_font_montserrat_{px};" for px in fonts]
     # The desktop heading uses a smaller face outside the dial. Keep it
@@ -130,8 +137,11 @@ def main():
     emit(args.folder / "media_fonts.inc", "\n".join(cases))
     files = [panel]
     if args.scope == "product":
-        files.extend(clients)
-        files.extend(sorted((HERE.parent / "app/product/src").rglob("sdk.rs")))
+        files.extend(stream_api)
+        files.extend(http_api)
+        product = HERE.parent / "app/product/src"
+        files.extend(sorted(product.rglob("sdk.rs")))
+        files.append(product / "device/usb/link.rs")
     emit(header, declarations(files))
 
 

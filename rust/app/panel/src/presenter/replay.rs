@@ -2,13 +2,13 @@
 //! Only the panel gets culling bounds. A viewer needs all rows to scroll
 //! independently, and never needs access to the original label text.
 use super::{
-    Area, Profile,
+    Area,
     fonts::Heights,
     frame::{Frame, line},
 };
-use puck_policy::{
+use crate::picture::{Artwork, Element, Font, Image, List, Operation, Stroke};
+use puck_dial::{
     model::{At, Rect},
-    picture::{Artwork, Element, Font, Image, List, Operation, Stroke},
     regions::Point,
 };
 use std::ffi::CStr;
@@ -28,7 +28,9 @@ pub trait Drawing {
     }
 }
 
-struct Replay<'a> {
+/// Borrowed public commands. No local hit targets or untruncated text
+/// are exposed to the consumer.
+pub struct FrameView<'a> {
     ops: &'a [Operation],
     lines: &'a [u8],
     heights: &'a Heights,
@@ -37,8 +39,8 @@ struct Replay<'a> {
 }
 
 impl Frame {
-    fn commands(&self) -> Replay<'_> {
-        Replay {
+    pub(super) fn commands(&self) -> FrameView<'_> {
+        FrameView {
             ops: &self.data.ops,
             lines: &self.lines,
             heights: &self.heights,
@@ -47,9 +49,9 @@ impl Frame {
         }
     }
 
-    pub(super) fn replay(&self, target: &mut dyn Drawing, cull: bool, stats: Option<&mut Profile>) {
+    pub(super) fn replay(&self, target: &mut dyn Drawing, cull: bool) {
         self.commands()
-            .draw(target, cull.then_some(self.extents.as_slice()), stats);
+            .draw(target, cull.then_some(self.extents.as_slice()));
     }
 }
 
@@ -75,25 +77,32 @@ impl ViewerFrame {
         }
     }
 
-    pub fn replay(&self, target: &mut dyn Drawing) {
-        Replay {
+    pub fn commands(&self) -> FrameView<'_> {
+        FrameView {
             ops: &self.ops,
             lines: &self.lines,
             heights: &self.heights,
             points: &self.points,
             image: self.image.as_ref(),
         }
-        .draw(target, None, None);
     }
 }
 
-impl Replay<'_> {
-    fn draw(
-        &self,
-        target: &mut dyn Drawing,
-        extents: Option<&[Area]>,
-        mut stats: Option<&mut Profile>,
-    ) {
+impl FrameView<'_> {
+    /// Label positions after fitting and anchoring, in viewer order.
+    pub fn labels(&self) -> impl Iterator<Item = (At, &str)> {
+        self.ops.iter().filter_map(|op| {
+            let fitted = line(self.lines, op.label()?);
+            let text = fitted.to_str().expect("fitted UTF-8");
+            (!text.is_empty()).then_some((op.at(), text))
+        })
+    }
+
+    pub fn replay(&self, target: &mut dyn Drawing) {
+        self.draw(target, None);
+    }
+
+    fn draw(&self, target: &mut dyn Drawing, extents: Option<&[Area]>) {
         let parent = target.clip();
         let mut current = parent;
         let mut end = 0;
@@ -109,17 +118,11 @@ impl Replay<'_> {
             let op = self.ops[index];
             let i = index;
             index += 1;
-            if let Some(profile) = &mut stats {
-                profile.visits += 1;
-            }
             if let (Some(boxes), Some(clip)) = (extents, current)
                 && !matches!(op.element, Element::List(_))
                 && !boxes[i].overlaps(clip)
             {
                 continue;
-            }
-            if let Some(profile) = &mut stats {
-                profile.painted += 1;
             }
             let At(x, y, width) = op.at();
             match op.element {

@@ -1,5 +1,6 @@
 //! Structures, macros and inline functions owned by the current ESP-IDF.
 unsafe extern "C" {
+    pub(super) fn esp_fill_random(dst: *mut u8, len: usize);
     pub fn media_storage_protected() -> bool;
     pub fn media_aead(
         encrypt: bool,
@@ -43,6 +44,8 @@ unsafe extern "C" {
 }
 #[unsafe(no_mangle)]
 unsafe extern "C" fn media_task_entry(context: Handle) {
+    // SAFETY: the task adapter gives this callback the original owned
+    // context exactly once, and deletes the task on return.
     unsafe {
         super::task::run(context);
     }

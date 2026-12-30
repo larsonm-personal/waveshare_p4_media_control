@@ -1,15 +1,29 @@
 use super::*;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct TvReport {
+    input_id: Option<String>,
+    input_label: Option<String>,
+    app_title: Option<String>,
+    app_id: Option<String>,
+    power: Option<String>,
+    model: Option<String>,
+    sound_output: Option<String>,
+    unavailable: Option<bool>,
+}
+
 #[derive(Default)]
 pub struct TvView {
     reports: Reports,
-    latest: Json,
+    latest: Option<TvReport>,
     sampled: u64,
     stopped: bool,
 }
 impl TvView {
     pub fn feed(&mut self, bytes: &[u8], now: u64) {
-        for (t, v) in self.reports.feed(bytes, now) {
-            self.latest = v;
+        for (t, report) in self.reports.feed::<TvReport>(bytes, now) {
+            self.latest = report;
             self.sampled = t;
         }
     }
@@ -28,12 +42,14 @@ impl TvView {
             d.face.audio.clone_from(&d.status);
             d.face.notice.clear();
         }
-        let tv = &self.latest;
-        let waiting = !self.stopped && tv.is_null();
+        let waiting = !self.stopped && self.latest.is_none();
         let expired = now.saturating_sub(self.sampled) >= 4000;
-        let fresh = !self.stopped && tv.is_object() && !tv.contains("unavailable") && !expired;
-        d.face.warning = !waiting && !fresh;
-        if !fresh {
+        let reading = self
+            .latest
+            .as_ref()
+            .filter(|tv| !self.stopped && tv.unavailable.is_none() && !expired);
+        d.face.warning = !waiting && reading.is_none();
+        let Some(tv) = reading else {
             d.status = if self.stopped {
                 "LG reader stopped"
             } else if waiting {
@@ -54,12 +70,12 @@ impl TvView {
                 row("Sound out", "--"),
             ];
             return d;
-        }
-        let input = tv["input_id"].text();
-        let title = tv["app_title"].text();
-        let app = tv["app_id"].text();
-        let power = tv["power"].text();
-        let model = tv["model"].text();
+        };
+        let input = tv.input_id.as_deref().unwrap_or_default();
+        let title = tv.app_title.as_deref().unwrap_or_default();
+        let app = tv.app_id.as_deref().unwrap_or_default();
+        let power = tv.power.as_deref().unwrap_or_default();
+        let model = tv.model.as_deref().unwrap_or_default();
         let source = [input, title, app, power]
             .into_iter()
             .find(|s| !s.is_empty())
@@ -73,14 +89,17 @@ impl TvView {
         d.note = if input.is_empty() {
             title
         } else {
-            tv["input_label"].text()
+            tv.input_label.as_deref().unwrap_or_default()
         }
         .into();
         d.extra_rows = [
             row("LG power", shown(power)),
             row("LG input", shown(input)),
             row("App ID", shown(app)),
-            row("Sound out", shown(tv["sound_output"].text())),
+            row(
+                "Sound out",
+                shown(tv.sound_output.as_deref().unwrap_or_default()),
+            ),
         ];
         d
     }

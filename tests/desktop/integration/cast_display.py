@@ -1,4 +1,4 @@
-"""Pass the actual launcher demo stream to the off-screen Windows or C++ display."""
+"""Pass the actual launcher demo stream to the Rust host's offscreen display."""
 
 import json
 import subprocess

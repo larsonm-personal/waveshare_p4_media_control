@@ -3,9 +3,9 @@
 use super::{Kind, ResultDoc, Value, Writer};
 use crate::{
     bindings,
-    model::Scene,
     scene::{AudioSetting, Power},
 };
+use puck_dial::model::Scene;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Goal {

@@ -13,28 +13,23 @@ mod sdk;
 mod usb;
 
 use crate::{
-    config::setup::Action,
     demo::Console,
-    device::{
-        maintenance::{
-            Available, Command, Screen, Session,
-            worker::{Controller, Work},
-        },
-        update::Source,
+    device::maintenance::{
+        Available, Command, Screen, Session,
+        worker::{Controller, Work},
     },
-    display::Area,
     lvgl::{
-        Widget,
+        Display,
         admin::{PanelView, Startup},
-        trial::Display,
     },
     platform::{
-        controls::{self, DisplayLock, Doorbell, Refresh},
-        sdk::Handle,
+        controls::{self, BoardDisplay, DisplayLock, Doorbell, Refresh},
         store::Nvs,
     },
     prelude::*,
 };
+use puck_config::setup::Action;
+use puck_update::Source;
 use std::sync::{Arc, Mutex};
 
 struct Trial {
@@ -48,19 +43,15 @@ struct Trial {
     web: portal::Ui,
 }
 impl Trial {
-    fn start(display: Handle) -> Result<Self> {
+    fn start(display: BoardDisplay) -> Result<Self> {
         let (room, controller) = room::Room::load();
         let store = controller.data.lock().unwrap().storage.clone();
         let wheel = store.lock().unwrap();
-        let _lock = DisplayLock::take();
-        // SAFETY: these widgets live on the mounted display. All calls
-        // that can reach LVGL are serialized by the board display lock.
-        let refresh = unsafe { Refresh::setup(display) };
-        Widget::background(0);
-        let mut screen =
-            unsafe { Display::new(Area::FULL, Some(Box::new(|_| controls::from_display()))) };
+        let display_lock = DisplayLock::take();
+        let refresh = Refresh::setup(&display, &display_lock);
+        let mut screen = Display::new(display.widget(&display_lock, |_| controls::from_display()));
         screen.show(&room.dial.face);
-        let startup = unsafe { Startup::watch(display, wheel.valid())? };
+        let startup = Startup::watch(&display, &display_lock, wheel.valid())?;
         controller.session.show(if startup.checking() {
             Screen::Boot
         } else {
@@ -72,6 +63,8 @@ impl Trial {
             drive: true,
         };
         let panel = PanelView::new(
+            &display,
+            &display_lock,
             startup,
             room.dial.face.settings.theme.into(),
             wheel.setup.clone(),
@@ -101,7 +94,7 @@ impl Trial {
                 self.web
                     .open(&self.controller, &self.room.dial, self.pc.preview.clone());
             }
-            Command::Lan(a) => self.web.action(a, &self.room.dial),
+            Command::Lan(a) => self.web.action(a, &self.room.dial, &mut self.screen),
             other => self.controller.command(other),
         }
     }
@@ -144,10 +137,10 @@ impl Trial {
         let session = self.controller.session.clone();
         let power = controls::power();
         let steps = controls::steps();
-        let _lock = DisplayLock::take();
-        let command = self
-            .panel
-            .tick(&session, true, |s| self.pc.show(s, &mut self.room));
+        let display_lock = DisplayLock::take();
+        let command = self.panel.tick(&display_lock, &session, true, |s| {
+            self.pc.show(s, &mut self.room)
+        });
         let screen = session.screen();
         let room = matches!(screen, Screen::Room | Screen::Live);
         let mut changed = room && self.screen.collect(&mut *self.room.dial, time);
@@ -162,7 +155,7 @@ impl Trial {
                 self.panel.turn(steps);
             }
         }
-        drop(_lock);
+        drop(display_lock);
         if let Some(command) = command {
             self.action(command);
         }
@@ -181,19 +174,22 @@ impl Trial {
         let dirty = due && self.room.tick(time);
         let dial = &mut self.room.dial;
         if changed || dirty {
-            let _lock = DisplayLock::take();
+            let display_lock = DisplayLock::take();
             self.screen.show(&dial.face);
-            self.refresh.ready();
+            self.refresh.ready(&display_lock);
             if screen == Screen::Live {
                 let invalidate = changed
                     || prior.0 != dial.face.screen
                     || prior.1 != dial.face.view
                     || prior.2 != dial.face.choices.title;
-                self.web.publish(&dial.face, invalidate);
+                self.web.publish(&mut self.screen, display_lock, invalidate);
             }
         }
-        if screen == Screen::Live && self.web.input(&session, dial, &mut self.screen, time) {
-            self.refresh.ready();
+        if screen == Screen::Live
+            && self
+                .web
+                .input(&session, dial, &mut self.screen, &self.refresh, time)
+        {
             changed = true;
         }
         if changed || due {
@@ -202,7 +198,7 @@ impl Trial {
     }
 }
 
-pub fn run(display: Handle) -> Result<()> {
+pub fn run(display: BoardDisplay) -> Result<()> {
     let mut trial = Trial::start(display)?;
     let mut next = 0;
     loop {

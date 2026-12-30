@@ -4,10 +4,8 @@ use super::{
     host::{Card, Selection},
     *,
 };
-use crate::{
-    device::update::wire::{self, Packet, Upload},
-    platform::task,
-};
+use crate::platform::task;
+use puck_update::wire::{self, Packet, Upload};
 use std::fmt::Write;
 
 fn exchange(
@@ -24,8 +22,8 @@ fn exchange(
             break;
         }
     }
-    if let Some(error) = device.error.take() {
-        return Err(error);
+    if let Some(error) = device.error() {
+        return Err(error.into());
     }
     match wire::decode(&response)? {
         Some(Packet::Review(payload)) => {
@@ -88,7 +86,7 @@ pub fn send(
             _ => println!("OTA USB FINISH invalid"),
         }
     }));
-    session.state().review = device.review.map(Arc::new);
+    session.state().review = Some(Arc::new(device.into_review()?));
     Ok(Screen::Review)
 }
 
@@ -120,15 +118,13 @@ pub fn cable(work: &mut Work, session: &Session) -> Result<Screen> {
             continue;
         }
         send_bulk(&reply);
-        if let Some(error) = upload.error.take() {
-            return Err(error);
-        }
-        if let Some(review) = upload.review.take() {
+        let Some(length) = upload.pending() else {
+            let review = upload.into_review()?;
             work.finish = Some(Box::new(|ok, n| send_bulk(&wire::finish_reply(ok, n))));
             session.state().review = Some(Arc::new(review));
             return Ok(Screen::Review);
-        }
-        session.progress(work.writer.received(), upload.length)?;
+        };
+        session.progress(work.writer.received(), length)?;
     }
     Err("Transfer cancelled".into())
 }

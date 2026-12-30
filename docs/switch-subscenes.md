@@ -14,7 +14,7 @@ Run the following from the checkout root. Only the switch fields are checked. Th
 
 Try removing `after_route` from a copy of the Shield scene. The receiver-on template still includes Audio on. The Shield preview now shows no switch requests. To explicitly silence the subs, add `"before": ["audio_off"]`. This leaves the receiver on.
 
-The same reader can emit a portable C++ header with `--cpp`. The [compiled example](../rust/app/product/tests/settings.rs) checks the plan without linking a JSON library.
+Add `--json` to inspect the resolved plan from [puck_config](../rust/tools/src/bin/puck_config.rs). The [document reader](../rust/app/policy/src/documents/switches.rs) resolves groups once when loading a configuration. The [settings tests](../rust/app/config/tests/settings.rs) check the resulting plan.
 
 ## Rehearse switches offline
 
@@ -74,7 +74,7 @@ $links = '.\docs\examples\home-assistant-links.example.json'
 
 The first reports all three roles as **Unlinked**. The second reports three **Linked** roles. The checker never fetches a state, reads a token or saves a file. A single connection-only file uses the factory room. In that case the lamp counts as one unused assignment.
 
-The [resolver](../rust/app/product/src/private/devices.rs) matches each public ID to `home_assistant.switches.<id>.entity_id`. Only an explicit mapping can bind a role. Missing roles are allowed and stay unlinked. A malformed ID, wrong domain or duplicate outlet on active roles fails the check. Entries left behind by a room change are counted and ignored. The read-only viewer's `home_assistant.subwoofers` list never fills gaps.
+The [resolver](../rust/app/profiles/src/devices.rs) matches each public ID to `home_assistant.switches.<id>.entity_id`. Only an explicit mapping can bind a role. Missing roles are allowed and stay unlinked. A malformed ID, wrong domain or duplicate outlet on active roles fails the check. Entries left behind by a room change are counted and ignored. The read-only viewer's `home_assistant.subwoofers` list never fills gaps.
 
 ## Inspect a switch on the wheel
 
@@ -182,12 +182,12 @@ Keep targeted reads for now. Measure the first read after each physical change i
 
 ### Using the switch adapter
 
-The C++17 `ha_switches` target depends on the observer decoder and the sequencer. The owner keeps a single monotonic clock and runs transport work off the display thread.
+The [Rust outlet adapter](../rust/app/room/src/outlets.rs) holds one set of observations per room. Its [test harness](../rust/checks/src/bin/ha_switch_tests.rs) runs the same [sequencer](../rust/app/policy/src/scene.rs) against exact timestamps and a local HTTP peer. Use one monotonic clock. Keep transport work off the display thread.
 
-1. Construct `ha::Switches` with the resolved entities in plan order and the worker's policy. Call `startScene()` when starting or replacing a goal. A replacement keeps the previous write in flight and discards earlier reads.
-2. Call `sample(seen)` and pass `inFlight()` to the sequencer. Between scenes, `refresh(now)` can read one linked outlet whose observation is missing or halfway to expiry. A failed idle poll waits for a new scene or reconnect. For a missing or confirming step, `nextRead(step, now)` can request one GET. It also refreshes long standby waits. Complete each read once with `recordRead(reply, now)`, checking the reply against the requested entity.
-3. At dispatch, `beginWrite(step, now)` returns an action only for a send decision with a fresh, opposite reading. The Windows worker passes it to `sim::sendSwitch` and records the result with `recordWrite(outcome)`. The service response never supplies a switch reading.
-4. `lastWrite()` reports the acknowledgement. Both success and an ambiguous network failure require a new GET. A fresh on/off reading releases the pending command even on a mismatch. Only the sequencer can request another attempt. A permanent entity error disables that role. A permanent session error clears all observations and sets `stopped()`. Rebuild the adapter after fixing the connection.
+1. Resolve the private links in public role order and call `Switches::new(links.entities, &cfg)`. Call `start_scene()` when starting or replacing a goal. An older write can still need confirmation. Obsolete reads must finish before the next read starts.
+2. Call `sample(&mut seen)` and pass `waiting()` to the sequencer. For the resulting decision, `read(step, now)` can return one role index and entity ID. This covers idle refresh, missing feedback, write confirmation and long standby waits. Decode the response against the requested ID and call `record_read(&reply, now)` once.
+3. For a send decision, `begin_write(step, now)` returns an entity and desired state only when a fresh reading disagrees. Give the [Home Assistant client](../rust/clients/assistant/src/lib.rs) that explicit state. Pass the result to `record_write(outcome)`.
+4. A successful service response and an ambiguous network failure both need a fresh GET. An on/off report releases the pending command even on a mismatch. Only the sequencer can request another attempt. A permanent entity error disables that role. A permanent session error clears all observations and sets `stopped()`. Rebuild the adapter after fixing the connection.
 
 After building the Windows Release tests, run both the portable timelines and the local HTTP checks from the repository root.
 
@@ -230,7 +230,7 @@ The [scene test](../tests/standalone/check_scenes.mjs) runs the live P4 firmware
 
 ## One implementation and a baseline
 
-The Windows app, console planner and P4 demo now tick one [scene controller](../modules/room_sim/README.md). The [host comparison](../rust/app/product/tests/sequence/feedback.rs) interrupts shutdown while a plug request is outstanding and again on the last tick before receiver standby. Both hosts keep the accepted write and cancel the pending standby. The planner resolves each group once at load time and passes indexed targets to the same controller. The [Rust scene planner](../rust/app/policy/src/scene.rs) has no JSON, Home Assistant or rendering dependencies.
+The Windows app, console planner and P4 demo now tick one [scene controller](../modules/room_sim/README.md). The [host comparison](../rust/app/room/tests/sequence/feedback.rs) interrupts shutdown while a plug request is outstanding and again on the last tick before receiver standby. Both hosts keep the accepted write and cancel the pending standby. The planner resolves each group once at load time and passes indexed targets to the same controller. The [Rust scene planner](../rust/app/policy/src/scene.rs) has no JSON, Home Assistant or rendering dependencies.
 
 These baselines use indexed switch readings and the factory settings.
 

@@ -44,7 +44,7 @@ if ($code -eq 'broken') { exit 3 }
 $api = Get-Content -Raw -LiteralPath rust/bridge/generate.py
 $web = Get-Content -Raw -LiteralPath hardware/main/view.js
 $extra = ''
-if (Test-Path rust/app/product/src/new.rs) { $extra = Get-Content -Raw -LiteralPath rust/app/product/src/new.rs }
+if (Test-Path rust/app/config/build_support/setup.rs) { $extra = Get-Content -Raw -LiteralPath rust/app/config/build_support/setup.rs }
 [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'hardware/build-live/board-merged.bin'),"$code$api$web$extra")
 `,
 );
@@ -71,6 +71,9 @@ const expect = async (edit, message, values) => {
 };
 try {
     put("rust/target/generated.rs", "ignored");
+    put("rust/app/sim/src/dial.rs", "offline");
+    put("rust/tools/src/settings.rs", "offline");
+    put("rust/desktop/src/app.rs", "offline");
     await delay(1400);
     assert.equal(builds, 0);
     const src = "rust/app/product/src/lib.rs";
@@ -87,7 +90,7 @@ try {
     await expect(() => put(src, "Y"), "Firmware updated.", ["XBC", "YBC"]);
     await expect(() => put("rust/bridge/generate.py", "T"), "Firmware updated.", ["XBC", "YBC", "YTC"]);
     await expect(() => put("hardware/main/view.js", "U"), "Firmware updated.", ["XBC", "YBC", "YTC", "YTU"]);
-    const extra = "rust/app/product/src/new.rs";
+    const extra = "rust/app/config/build_support/setup.rs";
     await expect(() => put(extra, "+"), "Firmware updated.", ["XBC", "YBC", "YTC", "YTU", "YTU+"]);
     await expect(() => unlinkSync(path(extra)), "Firmware updated.", [
         "XBC",

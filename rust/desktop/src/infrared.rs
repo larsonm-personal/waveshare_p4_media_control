@@ -1,22 +1,19 @@
 //! Offline IR menus are read locally. Only an explicit Home selection
 //! saves a binding, and only learned presses can become private shortcuts.
 use super::*;
-use puck_policy::{
-    documents::Binding,
-    model::{Face, HOME_SLOTS, ListWindow, Row},
-};
-use puck_product::{
-    config::{Button, IrSource, Pages},
-    desktop::settings,
-    sim::Browser,
-};
+use puck_config::{Button, IrSource, Pages};
+use puck_dial::model::{Face, HOME_SLOTS, ListWindow, Row};
+use puck_policy::documents::Binding;
+use puck_sim::Browser;
+use puck_tools::settings;
+use std::{collections::BTreeMap, mem};
 use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
-#[derive(Default, Clone, Deserialize)]
+#[derive(Default, Clone, serde::Deserialize)]
 struct Item {
     title: String,
     #[serde(default)]
@@ -191,7 +188,7 @@ impl Browser for Catalog {
         self.window.scroll(rows);
     }
     fn open(&mut self, key: Key) -> Option<(usize, Button)> {
-        let slot = self.window.first as usize + key.row_slot()?;
+        let slot = self.window.first + key.row_slot()?;
         if self.linking.is_some() {
             return self.bind(slot);
         }
@@ -225,7 +222,7 @@ impl Browser for Catalog {
                 .map_or(item.profile.as_str(), |(_, name)| name)
                 .to_owned();
             self.recent.insert(0, copy);
-            self.recent.truncate(ListWindow::VISIBLE as usize);
+            self.recent.truncate(ListWindow::VISIBLE);
         }
         self.parents
             .push((mem::replace(&mut self.current, item), self.window, slot));
@@ -262,7 +259,7 @@ impl Browser for Catalog {
         }
         self.current = parent;
         self.reset_window();
-        self.window.scroll(window.first);
+        self.window.set_first(window.first);
         true
     }
     fn show(&self, f: &mut Face) {
@@ -294,7 +291,7 @@ impl Browser for Catalog {
             }
             .into();
             f.menu.rows = std::array::from_fn(|i| {
-                let index = self.window.first as usize + i;
+                let index = self.window.first + i;
                 match self.current.items.get(index) {
                     Some(item) => Row::new(&item.title, &item.note, item.opens()),
                     None if index == self.current.items.len() && self.can_link() => {

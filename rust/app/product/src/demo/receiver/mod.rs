@@ -1,16 +1,18 @@
 //! Board display exercises sharing the P4 loopback service.
 use super::*;
-use crate::receiver::{fixture, loopback::Loopback};
+#[cfg(feature = "loopback")]
+use crate::receiver::fixture;
+use crate::receiver::loopback::Loopback;
 #[cfg(feature = "step")]
 use crate::{
     platform::task,
     receiver::loopback::{Request, Response},
 };
 #[cfg(feature = "loopback")]
-use media_clients::denon::Receiver;
+use denon_client::Receiver;
 #[cfg(feature = "step")]
-use media_clients::denon::sample;
-use puck_policy::model::{Face, Key};
+use denon_client::sample;
+use puck_dial::model::{Face, Key};
 #[cfg(feature = "loopback")]
 mod monitor;
 #[cfg(feature = "loopback")]

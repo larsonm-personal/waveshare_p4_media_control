@@ -2,12 +2,12 @@
 //! compiler padding, addresses and the build date never enter the fixture.
 use super::{
     PageProbe, TouchSurface,
-    picture::{Storage, plan},
+    storage::{Storage, plan},
 };
-use puck_policy::{
+use crate::picture::Element;
+use puck_dial::{
     menu::{Outcome, Request, Session},
     model::*,
-    picture::Element,
 };
 
 const BASIS: u64 = 14_695_981_039_346_656_037;
@@ -196,7 +196,7 @@ impl Pages {
             ip: "192.0.2.3".into(),
             webmin: "https://puck.local".into(),
             hint: "Open from phone".into(),
-            bars: 3,
+            bars: Some(3),
         });
         f.player_filter.block(Key::Next);
         f.player_filter.block(Key::NavBack);
@@ -225,7 +225,11 @@ impl Pages {
                 navigation: j < 5,
             };
             f.notice = if odd { "Issue" } else { "" }.into();
-            f.progress = if j < 4 { j * 33 } else { -1 };
+            f.progress = (j < 4).then(|| PlaybackProgress {
+                percent: j * 33,
+                label: "1:03".into(),
+                ..Default::default()
+            });
             f.warning = j % 3 == 0;
             f.muted = odd;
             f.media_format = if j % 3 == 0 { "" } else { "Atmos" }.into();
@@ -293,8 +297,8 @@ impl Pages {
             }
             f.choices.rows.push(row);
         }
-        f.choices.cursor = 4;
-        f.choices.current = 3;
+        f.choices.cursor = Some(4);
+        f.choices.current = Some(3);
         for page in [
             View::Choices,
             View::Shortcuts,
@@ -308,7 +312,7 @@ impl Pages {
                 f.list = ListWindow {
                     first: j,
                     count: 12,
-                    offset: if f.choice_list() { j * 13 } else { 0 },
+                    offset: if f.choice_list() { j as i32 * 13 } else { 0 },
                 };
                 let menu = &mut f.pages_mut().menus[source];
                 menu.select = j != 2;
@@ -356,7 +360,6 @@ fn page_plans_and_active_controls() {
     f.audio = "Audio".into();
     f.video = "Video".into();
     f.preset = "Preset".into();
-    f.time = "1:03".into();
     f.notice = "Observe".into();
     f.detail = "Two lines".into();
     f.settings.theme = Theme {
@@ -475,7 +478,11 @@ fn page_plans_and_active_controls() {
             };
             f.playback_known = j >= 2;
             f.playing = j % 2 != 0;
-            f.progress = j * 32;
+            f.progress = Some(PlaybackProgress {
+                percent: j * 32,
+                label: "1:03".into(),
+                ..Default::default()
+            });
             f.level = i as i32;
             f.muted = j == 1;
             f.settings.show_audio = j % 2 != 0;

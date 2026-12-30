@@ -1,0 +1,15 @@
+[package]
+name = "puck-monitor"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Receiver and player monitor driven by observations and a monotonic clock"
+
+[features]
+step = ["dep:puck-policy", "dep:puck-room"]
+
+[dependencies]
+avr-control = { path = "../../libs/avr-control", features = ["alloc"] }
+puck-dial = { path = "../dial" }
+puck-policy = { path = "../policy", optional = true }
+puck-room = { path = "../room", optional = true }

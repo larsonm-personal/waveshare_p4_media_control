@@ -1,11 +1,11 @@
 //! Apply page edits to a private copy of the logical layout.
-use super::{CIRCLES, DIRECTIONS, TILES};
-use crate::{
-    documents::{Kind, MENUS, PageActions, ResultDoc, Value, Writer},
-    gestures::RADIUS,
-    model::{Bindings, Rect, RingRegions},
-};
+use super::RingKind;
+use crate::documents::{Kind, MENUS, PageActions, ResultDoc, Value, Writer};
 use core::fmt::Arguments;
+use puck_dial::{
+    gestures::RADIUS,
+    model::{Bindings, KEYPAD_SLOTS, Rect, RingRegions},
+};
 
 #[derive(Default)]
 pub(in crate::documents) struct Layout {
@@ -13,18 +13,15 @@ pub(in crate::documents) struct Layout {
     pub menus: [Option<usize>; MENUS.len()],
     pub actions: PageActions,
 }
-fn ring<'a>(
-    b: &'a mut Bindings,
-    page: &str,
-) -> Option<(&'a mut RingRegions, &'static [&'static str; 4])> {
+fn ring<'a>(b: &'a mut Bindings, page: &str) -> Option<(&'a mut RingRegions, RingKind)> {
     Some(match page {
-        "home" => (&mut b.home.regions, &DIRECTIONS),
-        "favorites" => (&mut b.favorites.regions, &DIRECTIONS),
-        "scenes" => (&mut b.scenes.regions, &TILES),
-        "handsets" => (&mut b.handsets.regions, &TILES),
-        "receiver" => (&mut b.receiver.regions, &DIRECTIONS),
-        "remote" => (&mut b.remote.regions, &DIRECTIONS),
-        "step" => (&mut b.step.regions, &["top", "", "bottom", ""]),
+        "home" => (&mut b.home.regions, RingKind::Buttons),
+        "favorites" => (&mut b.favorites.regions, RingKind::Buttons),
+        "scenes" => (&mut b.scenes.regions, RingKind::Tiles),
+        "handsets" => (&mut b.handsets.regions, RingKind::Tiles),
+        "receiver" => (&mut b.receiver.regions, RingKind::Buttons),
+        "remote" => (&mut b.remote.regions, RingKind::Buttons),
+        "step" => (&mut b.step.regions, RingKind::Step),
         _ => return None,
     })
 }
@@ -116,7 +113,7 @@ impl Writer<'_> {
                 if shape.kind() != Kind::Object {
                     return Err(self.invalid(format_args!("Expected a shape at {path}")));
                 }
-                let i = CIRCLES
+                let i = KEYPAD_SLOTS
                     .iter()
                     .position(|&s| s == name)
                     .ok_or_else(|| self.invalid(format_args!("Unknown circle at {path}")))?;
@@ -140,7 +137,7 @@ impl Writer<'_> {
                         }
                     }
                 }
-            } else if let Some((region, slots)) = ring(w, page) {
+            } else if let Some((region, kind)) = ring(w, page) {
                 if name == "center"
                     && shape.count() == 1
                     && let Some(radius) = shape.get("radius")
@@ -149,10 +146,11 @@ impl Writer<'_> {
                         self.number(radius, 0, RADIUS, format_args!("{path}.radius"))?;
                     continue;
                 }
-                let index = slots
-                    .iter()
-                    .position(|&s| s == name)
-                    .filter(|_| !name.is_empty() && shape.kind() == Kind::Object)
+                let index = kind
+                    .names()
+                    .into_iter()
+                    .position(|slot| slot == Some(name))
+                    .filter(|_| shape.kind() == Kind::Object)
                     .ok_or_else(|| {
                         self.invalid(format_args!("Unknown region or invalid object at {path}"))
                     })?;
@@ -193,11 +191,11 @@ impl Writer<'_> {
         values: Value<'_>,
         path: Arguments<'_>,
     ) -> ResultDoc {
-        self.list_labels(values, path)?;
         let list = match menu {
             Some(n) => &mut layout.bindings.layout.menus[n],
             None => &mut layout.bindings.layout.settings.list,
         };
+        self.list_labels(values, path, Some(list))?;
         let out = &mut list.geometry;
         for (k, v) in values.members() {
             let field = format_args!("{path}.list.{k}");
@@ -206,8 +204,7 @@ impl Writer<'_> {
                 "width" => out.width = self.number(v, 316, 344, field)?,
                 "height" => out.height = self.number(v, 54, 66, field)?,
                 "exit" => self.rectangle(&mut out.exit, v, field)?,
-                "title" => list.title = v.text().unwrap_or_default().into(),
-                "exit_label" => list.exit_label = v.text().unwrap_or_default().into(),
+                "title" | "exit_label" => (),
                 _ => return Err(self.invalid(format_args!("Unknown setting at {field}"))),
             }
         }

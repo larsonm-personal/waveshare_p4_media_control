@@ -5,12 +5,18 @@ edition = "2024"
 publish = false
 
 [features]
-graphics = ["puck-product/graphics"]
+graphics = ["puck-controller/graphics", "puck-panel/graphics"]
 
 [dependencies]
-puck-product = { path = "../app/product", features = ["fixtures"] }
+puck-config = { path = "../app/config" }
+puck-room = { path = "../app/room" }
+puck-controller = { path = "../app/controller", features = ["recording"] }
+puck-panel = { path = "../app/panel" }
 puck-policy = { path = "../app/policy" }
-media-clients = { path = "../runtime", features = ["fixtures"] }
+assistant-client = { path = "../clients/assistant" }
+denon-client = { path = "../clients/denon", features = ["fixtures"] }
+json-values = { path = "../libs/json-values" }
+media-transport = { path = "../clients/transport", features = ["http"] }
 serde_json = "1"
 hid-input = { path = "../hid", features = ["fixtures"] }
 

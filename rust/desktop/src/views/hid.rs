@@ -1,32 +1,8 @@
 use super::*;
-use puck_policy::{
-    model::{RemoteState, View},
-    rehearsal::hid::Event,
-};
-use puck_product::{
-    room::Phase,
-    sim::hid::{Panel, Snapshot},
-};
-pub fn press(panel: &mut Panel, key: Key, tool: Tool, now: u64) {
-    let event = match tool {
-        Tool::Bluetooth => Event::Bluetooth,
-        Tool::Lan => Event::Lan,
-        Tool::Phone => Event::Phone,
-        Tool::Shield => Event::Shield,
-        Tool::PairRequest => Event::PairRequest,
-        Tool::BadCode => Event::BadCode,
-        Tool::ClickerTap => Event::ClickerTap,
-        Tool::HoldKey => Event::HoldKey,
-        Tool::ClickerLink => Event::ClickerLink,
-        Tool::PlayerLink => Event::PlayerLink,
-        Tool::TestPlay => Event::TestPlay,
-        Tool::TestNext => Event::TestNext,
-        Tool::TestPrevious => Event::TestPrevious,
-        Tool::TestVolume => Event::TestVolume,
-        _ => return panel.press(key, now),
-    };
-    panel.simulate(event, now);
-}
+use puck_dial::model::{RemoteState, View};
+use puck_room::Phase;
+use puck_sim::hid::{Panel, Snapshot};
+
 pub fn snapshot(panel: &Panel, now: u64) -> Dashboard {
     let host = &panel.room.run.host;
     let lan = host.connected();

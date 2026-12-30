@@ -1,6 +1,7 @@
 //! Synthetic responses used by the display trials and desktop replays.
-use super::*;
-use media_clients::denon::sample;
+use denon_client::sample;
+use puck_dial::model::Playback;
+use puck_monitor::Player;
 
 pub fn player(line: &str, time: u64) -> Option<(&'static str, &'static str, Player)> {
     let mut p = Player {
@@ -66,5 +67,3 @@ pub fn large() -> Vec<u8> {
     out.extend_from_slice(rest);
     out
 }
-
-pub use sample::level;

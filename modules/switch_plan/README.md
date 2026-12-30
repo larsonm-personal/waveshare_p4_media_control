@@ -19,7 +19,7 @@ The command checks only the switch fields of a version 4 document. To exercise t
 
 ## Reuse the loader
 
-The [configuration adapter](../../rust/app/product/src/config/roles.rs)
+The [configuration adapter](../../rust/app/config/src/roles.rs)
 reads the public projection. The [switch compiler](../../rust/app/policy/src/documents/switches.rs)
 validates its names and groups and returns a [typed plan](../../rust/app/policy/src/switches.rs).
 Use `Plan::expand` for the same merge and early power checks as the editor.
@@ -34,7 +34,7 @@ separately, after resolving roles.
 ## Inspect the resolved plan
 
 `puck_config switches FILE --json` exports the public plan. The
-[offline preview](../../rust/app/product/src/bin/puck_config.rs)
+[offline preview](../../rust/tools/src/bin/puck_config.rs)
 uses the same resolver for text and JSON. [Fixtures](../../tests/config/switch_preview.py)
 check expanded order, guards, timings and invalid combinations. Serialization
 is optional in the policy crate. The device uses Rust values directly.

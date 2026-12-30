@@ -225,7 +225,7 @@ fn a_player_alias_must_be_the_original_visible_key() {
 
 #[test]
 fn player_projection_only_contains_visible_assigned_disc_aliases() {
-    use crate::model::Key;
+    use puck_dial::model::Key;
     for mode in [IpOnly, IpFirst, IrOnly] {
         let mut map = Map::new(Device::Disc, mode);
         let up = if mode == IpOnly {

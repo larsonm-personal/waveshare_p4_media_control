@@ -10,15 +10,16 @@ doctest = false
 
 [features]
 hid = ["dep:hid-input"]
-receiver = ["dep:media-clients","media-clients/fixtures"]
+receiver = ["dep:denon-client", "dep:media-transport", "denon-client/fixtures"]
 ir-pack = []
-ir-home = ["ir-pack", "dep:puck-panel", "dep:puck-policy", "puck-panel/graphics"]
+ir-home = ["ir-pack", "dep:puck-panel", "dep:puck-dial", "puck-panel/framebuffer"]
 
 [dependencies]
 hid-input = { path = "../hid", optional = true, features = ["fixtures"] }
-media-clients = { path = "../runtime", optional = true }
+denon-client = { path = "../clients/denon", optional = true }
+media-transport = { path = "../clients/transport", optional = true }
 puck-panel = { path = "../app/panel", optional = true }
-puck-policy = { path = "../app/policy", optional = true }
+puck-dial = { path = "../app/dial", optional = true }
 
 [[bin]]
 name = "ir_pack_tests"

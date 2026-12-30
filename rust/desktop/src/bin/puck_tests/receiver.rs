@@ -1,16 +1,14 @@
 use super::*;
-use media_clients::denon::{Command, Power, Reading, SendResult, Signal, Zone};
+use denon_client::{Command, Power, Reading, SendResult, Signal, Zone};
 use puck_desktop::{
     device::{denon::Model, step::Trial},
     recording::Replay,
 };
-use puck_product::{
-    receiver::{
-        Monitor, Poll,
-        step::{Reply, Step},
-    },
-    sim::Fault,
+use puck_monitor::{
+    Monitor, Poll,
+    step::{Reply, Step},
 };
+use puck_sim::Fault;
 mod trial;
 fn zone(level: f64) -> Zone {
     Zone {
@@ -85,7 +83,7 @@ fn polling() {
     p.record(sample(&z, false), 18300, 18400, true);
     assert!(snapshot(&p, 18400).connected && !p.due(18400));
 
-    let mut dial = Monitor::new(0);
+    let mut dial = Monitor::new(0, puck_config::files::factory_face());
     let z = zone(-40.);
     for (start, details) in [(0, false), (100, true), (4100, false)] {
         dial.begin(start);
@@ -204,7 +202,7 @@ fn wake(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
         d.turn(1, idle + 5);
         assert!(
             d.face.screen == Screen::Awake
-                && d.run.host.seen.receiver.at(idle + 5) == puck_product::room::Power::Off
+                && d.run.host.seen.receiver.at(idle + 5) == puck_room::Power::Off
         );
     }
     let mut m = Model::default();
@@ -234,6 +232,7 @@ fn wake(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
     m.update(7400);
     m.update(7425);
     assert_eq!(m.snapshot().status, "Turn expired");
+    assert_eq!(m.snapshot().note, "No volume request sent");
     assert_level(&m, "-47.5", 1);
     rig.capture(&m.snapshot(), "denon-wake-expired");
     m.press(Key::ScreenOff, 7500);
@@ -269,7 +268,7 @@ fn demo(rig: &mut Rig<'_>) {
         (710, 580, Link),
         (830, 580, Standby),
     ] {
-        assert_eq!(rig.tool(x, y), tool);
+        assert_eq!(rig.tap(x, y), Tap::Tool(tool));
     }
     for (dx, dy, key) in [
         (-178, 0, Key::Quieter),
@@ -310,8 +309,11 @@ fn demo(rig: &mut Rig<'_>) {
     m.turn(5, 1300);
     m.update(2375);
     assert_eq!(m.snapshot().face.volume, "--");
+    assert_eq!(m.snapshot().status, "Timed out");
+    assert_eq!(m.snapshot().note, "Refreshing without retry");
     m.update(2400);
     assert_eq!(m.snapshot().status, "Recovered");
+    assert_eq!(m.snapshot().note, "Reply lost, refreshed without retry");
     assert_level(&m, "-42.0", 4);
     m.turn(3, 2500);
     m.update(2575);
@@ -328,7 +330,9 @@ fn demo(rig: &mut Rig<'_>) {
     rig.render(&d);
     assert_eq!(rig.key(CX - 178, CY), Key::None);
     m.tool(Link, 3400);
+    assert_eq!(m.snapshot().status, "Reading state");
     m.update(3425);
+    assert_eq!(m.snapshot().status, "Reconnected");
     assert_level(&m, "-42.5", 5);
     m.tool(Standby, 3500);
     m.turn(-1, 3550);

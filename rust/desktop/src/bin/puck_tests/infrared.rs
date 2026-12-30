@@ -23,23 +23,23 @@ fn navigation(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
     assert!(room.snapshot(0).face.menu.rows[0].title == "Index unavailable");
     room.press(Key::Back, 0);
     rig.render(&room.snapshot(0));
-    assert!(rig.display.touch(CX, CY - 90, true).key == Key::None);
+    assert!(rig.display.touch(CX, CY - 90, true).dial_key() == Key::None);
     room.turn(-1, 1);
     rig.render(&room.snapshot(1));
-    assert!(rig.display.touch(CX, CY - 90, false).key == Key::None); // Wheel moved the row under a finger.
+    assert!(rig.display.touch(CX, CY - 90, false).dial_key() == Key::None); // Wheel moved the row under a finger.
     room.turn(-10, 2);
     rig.render(&room.snapshot(2));
-    room.press(rig.tap(CX, CY + 90).key, 3);
+    room.press(rig.key(CX, CY + 90), 3);
     let detail = room.snapshot(3).face;
     assert!(detail.menu.rows[0].title == "Details for Family 6" && detail.list.first == 0);
     rig.render(&room.snapshot(3));
-    assert!(rig.tap(CX, CY - 90).key == Key::None && rig.tap(CX, CY + 30).key == Key::None);
-    room.press(rig.tap(CX, CY + 177).key, 4);
+    assert!(rig.key(CX, CY - 90) == Key::None && rig.key(CX, CY + 30) == Key::None);
+    room.press(rig.key(CX, CY + 177), 4);
     assert!(room.snapshot(4).face.list.first == 2 && room.snapshot(4).face.volume == before.volume);
     room.press(Key::Back, 5);
     assert!(room.snapshot(5).face.view == View::Settings);
     rig.render(&room.snapshot(5));
-    room.press(rig.tap(CX, CY + 90).key, 6);
+    room.press(rig.key(CX, CY + 90), 6);
     assert!(
         room.snapshot(6).face.view == View::Browser
             && room.snapshot(6).face.active == before.active
@@ -53,11 +53,11 @@ fn navigation(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
     nested.browse(browser());
     nested.press(Key::Row2, 1);
     rig.render(&nested.snapshot(1));
-    let exit = rig.tap(CX, CY + 177).key;
+    let exit = rig.key(CX, CY + 177);
     assert!(exit == Key::CloseMenu);
     nested.press(exit, 2);
     rig.render(&nested.snapshot(2));
-    let open = rig.tap(CX, CY - 90).key;
+    let open = rig.key(CX, CY - 90);
     assert!(open == Key::Remotes);
     nested.press(open, 3);
     assert!(nested.snapshot(3).face.menu.title == before.menu.title);
@@ -65,8 +65,8 @@ fn navigation(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
     let mut labels = demo(&Arc::new(custom));
     labels.browse(browser());
     rig.render(&labels.snapshot(0));
-    assert!(rig.tap(CX, CY - 30).key == Key::None);
-    assert!(rig.tap(CX, CY + 177).key == Key::CloseMenu);
+    assert!(rig.key(CX, CY - 30) == Key::None);
+    assert!(rig.key(CX, CY + 177) == Key::CloseMenu);
 }
 
 struct MenuDriver<'a, 'b> {
@@ -78,7 +78,7 @@ impl<'a, 'b> MenuDriver<'a, 'b> {
     fn new(
         rig: &'a mut Rig<'b>,
         cfg: &Arc<Config>,
-        browser: impl puck_product::sim::Browser + 'static,
+        browser: impl puck_sim::Browser + 'static,
     ) -> Self {
         let mut room = demo(cfg);
         room.browse(Box::new(browser));
@@ -383,7 +383,7 @@ fn generated_catalog(rig: &mut Rig<'_>, cfg: &Arc<Config>, path: &Path) {
     assert!(!menu.room.face.menu.rows[0].opens && !menu.room.face.menu.rows[2].opens);
     menu.capture("ir-outcome");
     menu.rig.display.touch(CX, CY - 90, true);
-    assert!(menu.rig.display.touch(CX, CY - 90, false).key == Key::None);
+    assert!(menu.rig.display.touch(CX, CY - 90, false).dial_key() == Key::None);
     menu.choose("Button details");
     assert!(menu.room.face.menu.rows[2].note == "demo.back" && !menu.room.face.menu.rows[2].opens);
     menu.back(3);

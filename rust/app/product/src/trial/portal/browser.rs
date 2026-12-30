@@ -48,7 +48,7 @@ impl Pc {
         }
     }
     fn client(&self, path: &str) -> Result<Client> {
-        let client = Client::new(path)?;
+        let mut client = Client::new(path)?;
         if !self.session.is_empty() {
             client.set(c"X-Puck-Session", &self.session)?;
         }
@@ -131,7 +131,7 @@ impl Pc {
         let response = self
             .client("/api/session")?
             .request(&self.shared.session, Body::Bytes(password))?;
-        self.shared.session.state().login.status = response.status.into();
+        self.shared.session.state().login.progress.status = response.status.into();
         println!("OTA HTTPS login {}", response.status);
         match response.status {
             401 | 403 | 429 => Ok(Screen::Login),
@@ -284,8 +284,8 @@ impl Pc {
         }
         if left != self.seconds || retry != self.retry {
             let mut s = self.shared.session.state();
-            s.login.remaining = left;
-            s.login.retry = retry;
+            s.login.progress.remaining = left;
+            s.login.progress.retry = retry;
             if self.seconds != left {
                 self.seconds = left;
                 println!("OTA LAN time {left}");
@@ -397,7 +397,7 @@ impl Pc {
                     "OTA frame {} bytes {} ms {} free",
                     r.text.len(),
                     now() - start,
-                    unsafe { sdk::esp_get_free_heap_size() }
+                    sdk::esp_get_free_heap_size()
                 );
             } else if r.status == 304 && r.text.is_empty() {
                 unchanged += 1;

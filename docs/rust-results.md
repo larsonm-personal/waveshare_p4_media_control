@@ -338,10 +338,10 @@ for rendering work. Device display latency needs a separate measurement.
 
 ## Recorded presenter
 
-[Generated bindings](../rust/README.md#drawing-and-revisions) now expose
+[Generated bindings](rust-modules.md#from-an-https-request-to-a-reply) now expose
 five forward calls, including `pk_frame`, and the same single reverse
 receiver query. At this point the recorder still walked native page layouts.
-[RUST-12](#all-display-consumers) replaced that recorder. [Rust](../rust/app/policy/src/picture.rs) rejects
+[RUST-12](#all-display-consumers) replaced that recorder. [Rust](../rust/app/panel/src/picture.rs) rejects
 ambiguous plans, removes hidden rows from the panel and packs the two
 projections. The presenter (`src/ui/presenter.cpp`) measures
 labels, retains the matching raster callback and skips draw calls outside
@@ -460,8 +460,10 @@ elapsed-time repaint preserve a press. The owner makes a detached copy
 before the HTTPS server writes. A POST returns the accepted control state
 and message, without waiting for another SVG projection. A captured or
 queued local gesture takes priority, including a turn awaiting pickup.
-The browser keeps one conditional GET, starts 80 ms apart for 1.2 s after
-change, backs off to 600 ms idle or 1.5 s on failure, and stops on hide.
+At this milestone the browser kept one conditional GET, started 80 ms
+apart for 1.2 s after change, backed off to 600 ms idle or 1.5 s on
+failure, and stopped on hide. The [later idle trial](rust-review.md#first-change-after-an-idle-webmin-view)
+reduced visible idle spacing to 240 ms.
 The next visible state starts with a full read. A 409 drops the gesture.
 Only motion against the acknowledged version can continue.
 
@@ -671,7 +673,7 @@ against the displayed controls, source generations, configuration and
 image serial. LVGL still owns input and all display resources. The SVG
 view and emulator retain their different wheel rules.
 
-[Home, Settings and the two handset views](../rust/app/policy/src/pages.rs)
+[Home, Settings and the two handset views](../rust/app/panel/src/pages.rs)
 use generated fields and the existing drawing operations. The first pass
 checks capacities and the second fills borrowed command and text buffers.
 The host comparison found two differences before switching. The picker
@@ -747,7 +749,7 @@ through publication. Neither native handle crosses the ABI.
 
 ## All display consumers
 
-RUST-12, 28 December 2026. The [planner](../rust/app/policy/src/pages.rs)
+RUST-12, 28 December 2026. The [planner](../rust/app/panel/src/pages.rs)
 now publishes the drawing and valid targets for all 15 page kinds.
 Receiver, observer, playback and the limited step trial share readout
 helpers. Scenes, Favorites, the keypad, direct remote, Settings, pairing,
@@ -1228,7 +1230,7 @@ tests and [firmware link check](../tests/migration/firmware.py).
   has no Windows receiver transport. Native Denon library comparisons
   and read-only export stay available. The independent live trial
   retains its explicit arming and final transport guard.
-* [Demo volume](../rust/app/policy/src/rehearsal.rs) and
+* [Demo volume](../rust/app/sim/src/rehearsal.rs) and
   [the one-step trial](../rust/app/policy/src/trial.rs) use distinct
   controller modes. A demo cannot submit a live write. Arming the trial
   is transient and a second turn cannot resend the command. Each
@@ -1244,7 +1246,7 @@ tests and [firmware link check](../tests/migration/firmware.py).
   either order, cancel, deletion, failed-save retry, the 400 ms Ctrl
   hint and the ten-second listening deadline run there. The generated
   bridge reads saved key codes without constructing a list per press.
-  Keyboard and panel eligibility share [one Home rule](../rust/app/policy/src/pages/home.rs).
+  Keyboard and panel eligibility share [one Home rule](../rust/app/panel/src/pages/home.rs).
   A shortcut passes a 28-byte input and receives one 32-bit key. The
   editor can request a save but cannot execute equipment actions.
   Renaming the native trigger failed the generated checks under both
@@ -1759,7 +1761,7 @@ An approved flash write can still delay the controller.
 ### Press feedback and completion
 
 The original Home tap changed only after release. The migrated
-[gesture owner](../rust/app/policy/src/gestures.rs) already returns
+[gesture owner](../rust/app/dial/src/gestures.rs) already returns
 `pressed` while a held key remains eligible. The
 dial (`modules/live_room/dial.cpp`) draws a thin accent ring at
 the original contact using that value. This needs no new ABI record,

@@ -2,23 +2,23 @@
 //! path when nobody is watching or a reader is slow.
 use super::{
     TouchSurface,
-    picture::{Storage, plan},
+    storage::{Storage, plan},
 };
-use puck_policy::{
-    model::Face,
-    picture::{Invalid, Projection, Surface},
-};
+use crate::picture::{Invalid, Projection, Surface};
+use puck_dial::model::Face;
 use std::{mem::swap, sync::Arc};
 
 mod damage;
 mod fonts;
 mod frame;
+mod preview;
 mod replay;
 pub use damage::Area;
 use damage::Damage;
 pub use fonts::{Fitter, Fonts};
 use frame::Frame;
-pub use replay::{Drawing, ViewerFrame};
+pub use preview::PreviewRenderer;
+pub use replay::{Drawing, FrameView, ViewerFrame};
 
 #[derive(Default, Copy, Clone, Debug)]
 pub struct Profile {
@@ -29,18 +29,28 @@ pub struct Profile {
     pub fitted: usize,
     pub reserved: usize,
     pub fits: usize,
-    pub visits: usize,
-    pub painted: usize,
     pub panels: usize,
     pub viewers: usize,
+}
+
+/// Immutable fitted operations for one complete refresh. The display can
+/// replay these while the controller prepares a viewer from the same frame.
+/// This handle stays with the local panel. Only ViewerFrame leaves the device
+/// controller for the web task.
+#[derive(Clone)]
+pub struct PanelFrame(Arc<Frame>);
+impl PanelFrame {
+    pub fn draw(&self, target: &mut dyn Drawing, cull: bool) {
+        self.0.replay(target, cull);
+    }
 }
 
 #[derive(Default)]
 pub struct Presenter {
     snapshot: Storage,
     scratch: Storage,
-    active: Frame,
-    staging: Frame,
+    active: Arc<Frame>,
+    staging: Arc<Frame>,
     web: Frame,
     serial: u64,
     web_serial: u64,
@@ -48,7 +58,6 @@ pub struct Presenter {
     web_staged: bool,
     damage: Damage,
     stats: Profile,
-    instrument: Option<bool>,
     fitter: Fitter,
 }
 impl Presenter {
@@ -70,11 +79,15 @@ impl Presenter {
             return Ok(false);
         }
         let checked = self.scratch.checked()?;
-        self.staging.data.project(&checked, Surface::Panel);
-        self.stats.fits += self
-            .staging
-            .resolve(Some(&self.active), fonts, &mut self.fitter);
-        self.damage.between(&self.active, &self.staging);
+        // A publish normally releases the previous frame before the next
+        // record. If a screen is still displaying it, leave its lines alone.
+        if Arc::strong_count(&self.staging) != 1 {
+            self.staging = Arc::default();
+        }
+        let staging = Arc::get_mut(&mut self.staging).expect("private staging frame");
+        staging.data.project(&checked, Surface::Panel);
+        self.stats.fits += staging.resolve(Some(&self.active), fonts, &mut self.fitter);
+        self.damage.between(&self.active, staging);
         self.scroll = checked.projection() == Projection::Scroll;
         swap(&mut self.active, &mut self.staging);
         swap(&mut self.snapshot, &mut self.scratch);
@@ -88,12 +101,8 @@ impl Presenter {
     pub fn damage(&self) -> &[Area] {
         self.damage.areas()
     }
-    pub fn draw(&mut self, target: &mut dyn Drawing) {
-        self.active.replay(
-            target,
-            self.instrument.unwrap_or(true),
-            self.instrument.map(|_| &mut self.stats),
-        );
+    pub fn panel(&self) -> Option<PanelFrame> {
+        (self.serial != 0).then(|| PanelFrame(Arc::clone(&self.active)))
     }
     fn viewer(&self) -> Option<&Frame> {
         (self.serial != 0 && self.web_serial == self.serial).then_some(if self.scroll {
@@ -137,12 +146,8 @@ impl Presenter {
     pub fn capture_viewer(&self) -> Option<Arc<ViewerFrame>> {
         Some(Arc::new(ViewerFrame::capture(self.viewer()?)))
     }
-    pub fn replay(&self, target: &mut dyn Drawing) -> Result<(), Invalid> {
-        self.viewer().ok_or(Invalid)?.replay(target, false, None);
-        Ok(())
-    }
-    pub fn instrument(&mut self, cull: bool) {
-        self.instrument = Some(cull);
+    pub fn commands(&self) -> Option<FrameView<'_>> {
+        self.viewer().map(Frame::commands)
     }
     pub fn usage(&self) -> Profile {
         Profile {
@@ -152,6 +157,7 @@ impl Presenter {
             bounds: self.active.extents.len() * size_of::<Area>(),
             fitted: self.active.lines.len(),
             reserved: size_of::<Self>()
+                + 2 * size_of::<Frame>()
                 + self.snapshot.reserved()
                 + self.scratch.reserved()
                 + self.active.capacity_bytes()

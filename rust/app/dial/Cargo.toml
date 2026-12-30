@@ -1,0 +1,9 @@
+[package]
+name = "puck-dial"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Round dial model, menu navigation and ordered input"
+
+[dependencies]
+touch-regions = { path = "../../libs/touch-regions", features = ["alloc"] }

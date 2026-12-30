@@ -1,0 +1,17 @@
+[package]
+name = "puck-equipment"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Device queues, drivers, observations and delivery receipts"
+
+[dependencies]
+puck-config = { path = "../config" }
+puck-room = { path = "../room", features = ["reports"] }
+puck-policy = { path = "../policy" }
+puck-profiles = { path = "../profiles" }
+assistant-client = { path = "../../clients/assistant" }
+denon-client = { path = "../../clients/denon" }
+json-values = { path = "../../libs/json-values" }
+media-transport = { path = "../../clients/transport", features = ["http"] }
+player-clients = { path = "../../clients/players" }

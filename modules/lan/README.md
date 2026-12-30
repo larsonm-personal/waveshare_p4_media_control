@@ -1,9 +1,9 @@
 # LAN clients
 
-[media-clients](../../rust/runtime/src/lan/) owns synchronous TLS,
-WebSocket message assembly and player packets. Its [ESP-IDF adapter](../../rust/runtime/src/lan/sdk.rs)
+[player-clients](../../rust/clients/players/src/) owns synchronous TLS,
+WebSocket message assembly and player packets. Its [ESP-IDF adapter](../../rust/clients/players/src/sdk.rs)
 uses [the SDK bridge](../../rust/bridge/) and the project's
-[SDK defaults](../../hardware/sdkconfig.defaults). The [offline transport](../../rust/runtime/src/lan/offline.rs)
+[SDK defaults](../../hardware/sdkconfig.defaults). The [offline transport](../../rust/clients/players/src/offline.rs)
 uses synthetic responses for host tests. The reusable
 [player-wire](../../rust/libs/player-wire/) crate handles frame boundaries
 and protocol payloads without opening sockets.
@@ -18,6 +18,6 @@ An error ends the attempt. The equipment owner decides when to reconnect
 and whether a command is safe to repeat. WebSocket messages are capped at
 256 KiB. Each stream protocol has its own frame limit.
 
-From [rust](../../rust/) run `cargo test --offline -p media-clients -p player-wire`.
-The [LAN tests](../../rust/runtime/src/lan/tests.rs) exercise packet
+From [rust](../../rust/) run `cargo test --offline -p player-clients -p player-wire`.
+The [LAN tests](../../rust/clients/players/src/tests.rs) exercise packet
 assembly and delivery using offline connections.

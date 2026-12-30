@@ -1,10 +1,10 @@
+use puck_dial::regions::{MAX_REGIONS, Point};
 use puck_policy::{
     bindings::{Action, Device},
     documents::{
         Failure, Writer,
         profile::packed::{self, MAX_BYTES},
     },
-    regions::{MAX_REGIONS, Point},
 };
 fn map(last: &str) -> String {
     format!(

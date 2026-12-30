@@ -29,7 +29,7 @@ class DriveTests(unittest.TestCase):
         config = json.loads((OUT / "config/sdkconfig.json").read_bytes())
         self.assertEqual(config["WL_SECTOR_SIZE"], SECTOR)
         self.assertTrue(config["FATFS_SECTOR_4096"] and config["FATFS_LFN_HEAP"])
-        # volume.cpp requests 4096-byte allocation units. IDF 6.1 f_mkfs uses
+        # rust/bridge/fat.c requests 4096-byte allocation units. IDF 6.1 f_mkfs uses
         # two FATs and a 512-entry root on this size of wear-levelled volume.
         self.media = WLFATFS(
             size=VOLUME,

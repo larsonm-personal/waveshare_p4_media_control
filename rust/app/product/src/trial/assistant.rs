@@ -2,20 +2,16 @@
 //! cannot redirect a saved token or a physical command to a real server.
 mod peer;
 use super::{Nvs, portal};
-use crate::{
-    admin::sdk::Server,
-    config::Config,
-    platform::task,
-    prelude::*,
-    private::account::{Access, Account},
-    room::{self, LightingResult, Lights, Log, outlets::Switches},
-    sim,
-};
-use media_clients::{
-    assistant::{Choice, Choices, Outcome, Reading},
-    http,
-};
-use std::sync::mpsc;
+use crate::admin::sdk::Server;
+use crate::platform::task;
+use crate::prelude::*;
+use assistant_client::{Choice, Choices, Outcome, Reading, switch_state};
+use media_transport::http;
+use puck_config::Config;
+use puck_profiles::account::{Access, Account};
+use puck_room::{self as room, LightingResult, Lights, Log, outlets::Switches};
+use puck_sim as sim;
+use std::sync::{Arc, mpsc};
 
 pub use peer::revoke;
 const ORIGIN: &str = "https://192.0.2.163:8444";
@@ -42,14 +38,12 @@ impl Access for Nvs {
 
 fn read(cfg: &Config) -> Result<Json> {
     let account = Account::load(&Nvs, &cfg.plan.roles)?.ok_or("Set up Home Assistant first.")?;
+    let account = Arc::new(account);
     let mut client = account.connect(&Nvs)?;
     let _server = peer::start(false)?;
     let mut states = Json::object();
-    for (role, id) in cfg.switches().iter().zip(client.account.entities.clone()) {
-        if id.is_empty() {
-            continue;
-        }
-        let reply = client.read(&Nvs, &id);
+    for link in account.switches.iter().flatten() {
+        let reply = client.read(&Nvs, &link.entity);
         let state = match &reply {
             Ok(reading) => match reading.state.as_str() {
                 s @ ("on" | "off" | "unavailable") => s,
@@ -65,7 +59,7 @@ fn read(cfg: &Config) -> Result<Json> {
                 _ => "unavailable",
             },
         };
-        states[&role.id] = state.into();
+        states[&link.role] = state.into();
     }
     Ok(json!({"states":states}))
 }
@@ -94,7 +88,7 @@ enum Completion {
 
 struct Linked {
     _server: Server,
-    account: Account,
+    account: Arc<Account>,
     switches: Switches,
     labels: Vec<String>,
     tx: mpsc::SyncSender<Request>,
@@ -111,8 +105,13 @@ impl Linked {
             return Err(WRONG.into());
         }
         let server = peer::start(true)?;
-        let switches = Switches::new(&account.entities, cfg);
-        let client = account.clone();
+        let ids = account.switches.iter().map(|link| match link {
+            Some(switch) => switch.entity.clone(),
+            None => String::new(),
+        });
+        let switches = Switches::new(ids, cfg);
+        let account = Arc::new(account);
+        let client = Arc::clone(&account);
         let (tx, requests) = mpsc::sync_channel::<Request>(1);
         let (results, rx) = mpsc::sync_channel(1);
         // One long-lived worker owns the HTTP connection. An outlet
@@ -203,7 +202,7 @@ impl Linked {
                 }
             }
             Completion::Read { label, reply } => {
-                if self.switches.record_read(&reply, now)
+                if self.switches.record_read(switch_state(&reply), now)
                     && let (Some(label), Ok(reading)) = (label, reply)
                 {
                     // Log before the next command can reach the other task.
@@ -219,7 +218,7 @@ impl sim::SwitchPort for Linked {
             return false;
         }
         let (tx, rx) = mpsc::sync_channel(1);
-        let account = self.account.clone();
+        let account = Arc::clone(&self.account);
         let role = role.to_owned();
         let result = task::start("ha_scene", 24576, 4, move || {
             let outcome = match account.connect(&Nvs) {

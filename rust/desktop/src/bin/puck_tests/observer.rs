@@ -1,5 +1,5 @@
 use super::*;
-use media_clients::assistant::{self, Outcome, ReadError};
+use assistant_client::{self as assistant, Outcome, ReadError};
 use puck_desktop::observation::Endpoint;
 
 fn endpoint() -> Endpoint {
@@ -90,18 +90,24 @@ fn playback(rig: &mut Rig<'_>) {
         "media_position_updated_at":"2026-01-01T00:00:00.000000+00:00"});
     record(&mut ep, 2, "playing", &media, 100, 200);
     let playing = frame(&ep, 200);
-    assert!(playing.face.progress == 50 && playing.face.time == "-1:00" && playing.face.playing);
+    assert!(
+        playing.face.percentage() == Some(50)
+            && playing.face.time() == "-1:00"
+            && playing.face.playing
+    );
     let prefs = Settings {
         elapsed: true,
         show_audio: false,
         ..Default::default()
     };
     let compact = observed(&ep, 200, 1767225615, prefs);
-    assert!(compact.face.time == "1:00" && compact.face.progress == playing.face.progress);
+    assert!(
+        compact.face.time() == "1:00" && compact.face.percentage() == playing.face.percentage()
+    );
     assert!(compact.face.audio.is_empty() && compact.face.detail == "A sample chapter");
     rig.capture(&playing, "observer-progress");
     assert_eq!(rig.key(CX, CY), Key::None);
-    assert!(!playing.face.controls.playback && frame(&ep, 12100).face.progress < 0);
+    assert!(!playing.face.controls.playback && frame(&ep, 12100).face.progress.is_none());
     for (i, state) in ["paused", "idle", "playing", "playing"].iter().enumerate() {
         if i == 2 {
             media
@@ -115,9 +121,9 @@ fn playback(rig: &mut Rig<'_>) {
         record(&mut ep, 2, state, &media, 100, 200);
         let f = frame(&ep, 300 + 100 * i as u64).face;
         if i % 2 == 0 {
-            assert_eq!(f.time, "-1:15");
+            assert_eq!(f.time(), "-1:15");
         } else {
-            assert!(f.progress < 0);
+            assert!(f.progress.is_none());
         }
         if i == 0 {
             assert!(!f.playing);
@@ -135,7 +141,7 @@ fn retries(rig: &mut Rig<'_>) {
         100,
     );
     record(&mut ep, 1, "on", &json!({"source":"HDMI 2"}), 100, 200);
-    let failure = || Err(ReadError::Transport(media_clients::http::Error::Timeout));
+    let failure = || Err(ReadError::Transport(media_transport::http::Error::Timeout));
     ep.sources[2].entity.record(failure(), 200, 3700);
     let d = frame(&ep, 3700);
     assert!(d.connected && d.face.volume == "48" && d.rows[2].1 == "Unknown");
@@ -143,14 +149,14 @@ fn retries(rig: &mut Rig<'_>) {
     assert!(ep.next(5099).is_none() && ep.next(5100) == Some(0));
     rig.capture(&d, "observer-partial");
     assert_eq!(rig.key(CX, CY), Key::None);
-    assert!(rig.tool(830, 580) == Tool::None && rig.tool(710, 480) == Tool::None);
+    assert!(rig.tap(830, 580) == Tap::None && rig.tap(710, 480) == Tap::None);
     let player = &mut ep.sources[2].entity;
     player.record(failure(), 5700, 5900);
     player.record(failure(), 9900, 10000);
     let stopped = frame(&ep, 10000);
     rig.capture(&stopped, "observer-retry");
-    assert!(stopped.retry && rig.tool(830, 580) == Tool::Retry);
-    assert!(rig.tool(710, 580) == Tool::None && rig.key(CX, CY) == Key::None);
+    assert!(stopped.retry && rig.tap(830, 580) == Tap::Tool(Tool::Retry));
+    assert!(rig.tap(710, 580) == Tap::None && rig.key(CX, CY) == Key::None);
     for s in &mut ep.sources {
         s.entity.retry();
     }

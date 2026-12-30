@@ -12,15 +12,16 @@ export async function trackContact(room, actions, during, settle = 350, onFrame)
     const stride = 466 * 2;
     const zero = time(),
         observations = [],
-        samples = [];
-    let missed = 0,
-        first,
+        samples = [],
+        overwritten = [];
+    let first,
         center,
         reads = board.touch.reads,
         changed = 0;
     board.input = function (now) {
         if (observations.length < actions.length && now - zero >= actions[observations.length][0] * 1000) {
-            if (board.touch.unread) ++missed;
+            // Record the time of the report that was displaced, not its replacement.
+            if (board.touch.unread) overwritten.push(observations.at(-1) ?? null);
             const [, point] = actions[observations.length];
             board.touch.unread = false;
             board.nextAt = 0;
@@ -66,7 +67,8 @@ export async function trackContact(room, actions, during, settle = 350, onFrame)
     reads = board.touch.reads - reads;
     return {
         observations,
-        missed,
+        missed: overwritten.length,
+        overwritten,
         reads,
         first,
         center,

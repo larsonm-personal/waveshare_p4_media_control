@@ -1,4 +1,4 @@
-//! Paired webOS connections. Native code owns both WebSockets, the
+//! Paired webOS connections. The caller owns both WebSockets, the
 //! credential store, timeouts and cancellation. A request is written once.
 use super::Json;
 use core::fmt::{self, Write};
@@ -209,30 +209,43 @@ pub enum Stage {
     Hello,
     Pair,
     Resume,
-    Live,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Event {
-    Invalid,
+pub enum Registration {
     Ignore,
     Register,
     Registered,
     Rejected,
-    Pointer,
-    Power,
-    Foreground,
-    System,
-    Sound,
-    Inputs,
-    Text,
-    Boolean,
-    Integer,
-    Missing,
+    Invalid,
+}
+
+impl Stage {
+    /// Only a successful registration can hand a client key to its owner.
+    /// A TV resuming a session may omit the key it already accepted.
+    pub fn accept<'a>(self, packet: impl Json<'a>, save: impl FnOnce(&'a str)) -> Registration {
+        use Registration::*;
+        match packet.string("type") {
+            Some("hello") if self == Self::Hello => Register,
+            Some("registered") if self != Self::Hello => {
+                let Some(body) = packet.get("payload") else {
+                    return Ignore;
+                };
+                let key = body.string("client-key").unwrap_or("");
+                if key.len() > 512 {
+                    return Invalid;
+                }
+                save(key);
+                Registered
+            }
+            Some("error") => Rejected,
+            Some("response") if self == Self::Resume => Rejected,
+            _ => Ignore,
+        }
+    }
 }
 
 pub struct Context<'a> {
-    pub stage: Stage,
     pub host: &'a str,
     pub app: &'a str,
     pub power: &'a str,
@@ -245,13 +258,58 @@ pub struct Input<'a> {
     pub app: &'a str,
 }
 
-pub struct Reply<'a> {
-    pub event: Event,
-    pub key: &'a str,
-    pub value: &'a str,
-    pub on: Option<bool>,
-    pub changed: bool,
-    pub enabled: bool,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source<'a> {
+    Power(&'a str),
+    Foreground(&'a str),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting<'a> {
+    Text(&'a str),
+    Boolean(bool),
+    /// The original integral token, including its sign.
+    Integer(&'a str),
+    Missing,
+}
+
+impl<'a> Setting<'a> {
+    fn read(value: Option<impl Json<'a>>) -> Self {
+        let Some(value) = value else {
+            return Self::Missing;
+        };
+        if let Some(text) = value.text().filter(|s| s.len() <= 48) {
+            return Self::Text(text);
+        }
+        if let Some(enabled) = value.boolean() {
+            return Self::Boolean(enabled);
+        }
+        if let Some(number) = value.number()
+            && (number.parse::<i64>().is_ok() || number.parse::<u64>().is_ok())
+        {
+            return Self::Integer(number);
+        }
+        Self::Missing
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event<'a> {
+    Invalid,
+    Ignore,
+    Pointer(&'a str),
+    Source {
+        source: Source<'a>,
+        on: Option<bool>,
+        changed: bool,
+    },
+    System(&'a str),
+    Sound(&'a str),
+    Inputs,
+    Setting {
+        key: &'a str,
+        value: Setting<'a>,
+    },
 }
 
 fn powered(power: &str, app: &str) -> Option<bool> {
@@ -276,75 +334,42 @@ fn pointer<'a>(host: &str, url: &'a str) -> Option<&'a str> {
 }
 
 impl Context<'_> {
-    pub fn accept<'a>(&self, packet: impl Json<'a>, mut port: impl FnMut(Input<'a>)) -> Reply<'a> {
-        use Event::*;
-        let mut reply = Reply {
-            event: Ignore,
-            key: "",
-            value: "",
-            on: None,
-            changed: false,
-            enabled: false,
-        };
-        let body = packet.get("payload");
-        if self.stage != Stage::Live {
-            let sent = self.stage != Stage::Hello;
-            reply.event = match packet.string("type") {
-                Some("hello") if !sent => Register,
-                Some("registered") if sent && body.is_some() => {
-                    reply.value = body.and_then(|b| b.string("client-key")).unwrap_or("");
-                    if reply.value.len() > 512 {
-                        Invalid
-                    } else {
-                        Registered
-                    }
-                }
-                Some("error") => Rejected,
-                Some("response") if self.stage == Stage::Resume => Rejected,
-                _ => Ignore,
-            };
-            return reply;
-        }
+    /// Live messages cannot change registration state. Returned fields
+    /// borrow the packet and the caller receives each valid input once.
+    pub fn accept<'a>(&self, packet: impl Json<'a>, mut port: impl FnMut(Input<'a>)) -> Event<'a> {
         if !packet.object() {
-            reply.event = Invalid;
-            return reply;
+            return Event::Invalid;
         }
-        let Some(data) = body.filter(|v| v.object()) else {
-            return reply;
+        let Some(data) = packet.get("payload").filter(|v| v.object()) else {
+            return Event::Ignore;
         };
         let id = packet.string("id").unwrap_or("");
         let field = |name: &str| data.string(name).unwrap_or("");
-        reply.event = match id {
+        match id {
             "pointer" => {
-                let Some(path) = pointer(self.host, field("socketPath")) else {
-                    return reply;
-                };
-                reply.value = path;
-                Pointer
+                pointer(self.host, field("socketPath")).map_or(Event::Ignore, Event::Pointer)
             }
             "power" => {
-                reply.value = field("state");
-                reply.changed = reply.value != self.power;
-                reply.on = powered(reply.value, self.app);
-                Power
+                let state = field("state");
+                Event::Source {
+                    source: Source::Power(state),
+                    on: powered(state, self.app),
+                    changed: state != self.power,
+                }
             }
             "foreground" => {
-                reply.value = field("appId");
-                reply.changed = reply.value != self.app;
-                reply.on = powered(self.power, reply.value);
-                Foreground
+                let app = field("appId");
+                Event::Source {
+                    source: Source::Foreground(app),
+                    on: powered(self.power, app),
+                    changed: app != self.app,
+                }
             }
-            "system" => {
-                reply.value = field("modelName");
-                System
-            }
-            "sound" => {
-                reply.value = field("soundOutput");
-                Sound
-            }
+            "system" => Event::System(field("modelName")),
+            "sound" => Event::Sound(field("soundOutput")),
             "inputs" => {
                 let Some(devices) = data.get("devices").filter(|v| v.array()) else {
-                    return reply;
+                    return Event::Ignore;
                 };
                 for item in devices.items() {
                     let Some(id) = item.string("id").filter(|n| valid_id(n)) else {
@@ -356,30 +381,17 @@ impl Context<'_> {
                         app: item.string("appId").unwrap_or(""),
                     });
                 }
-                Inputs
+                Event::Inputs
             }
-            _ if !self.collecting.is_empty() && id.starts_with(self.collecting) => {
-                reply.key = &id[self.collecting.len()..];
-                let setting = data.get("settings").and_then(|v| v.get(reply.key));
-                if let Some(value) = setting.and_then(|v| v.text()).filter(|s| s.len() <= 48) {
-                    reply.value = value;
-                    Text
-                } else if let Some(value) = setting.and_then(|v| v.boolean()) {
-                    reply.enabled = value;
-                    Boolean
-                } else if let Some(value) = setting
-                    .and_then(|v| v.number())
-                    .filter(|s| s.parse::<i64>().is_ok() || s.parse::<u64>().is_ok())
-                {
-                    reply.value = value;
-                    Integer
-                } else {
-                    Missing
-                }
+            _ if !self.collecting.is_empty() => {
+                let Some(key) = id.strip_prefix(self.collecting) else {
+                    return Event::Ignore;
+                };
+                let value = Setting::read(data.get("settings").and_then(|v| v.get(key)));
+                Event::Setting { key, value }
             }
-            _ => Ignore,
-        };
-        reply
+            _ => Event::Ignore,
+        }
     }
 }
 

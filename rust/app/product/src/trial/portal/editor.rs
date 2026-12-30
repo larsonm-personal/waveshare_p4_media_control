@@ -1,19 +1,20 @@
 use super::*;
-use crate::{
-    config::{self, Config, editor::Devices},
-    device::{
-        handsets,
-        records::{DRAWING, MAP},
-        usb::{Change, Volume},
-        wheel::Review,
-    },
-    display::{Preview, preview_commands},
-    lvgl::Metrics,
-    private::account::{self, Enrollment},
-    room::{self, ButtonState, Feedback},
+use crate::device::usb::Volume;
+use crate::lvgl::Metrics;
+use denon_client::Reading;
+use puck_config::{
+    self as config, Config,
+    editor::{Devices, Paired},
 };
-use media_clients::denon::Reading;
-use puck_policy::model::Face;
+use puck_controller::view::Payload;
+use puck_controller::view::Preview;
+use puck_dial::model::Face;
+use puck_profiles::account::{self, Enrollment};
+use puck_room::{self as room, ButtonState, Feedback};
+use puck_storage::drive::Change;
+use puck_storage::handsets;
+use puck_storage::records::{DRAWING, MAP};
+use puck_storage::wheel::Review;
 
 pub(super) struct Snapshot {
     start: Arc<Face>,
@@ -32,7 +33,7 @@ impl Snapshot {
             linked: dial.run.outlets.is_some(),
         }
     }
-    fn preview(&self, cfg: &Config) -> Result<Json> {
+    fn preview(&self, cfg: &Config) -> Result<Payload> {
         let links = BTreeSet::new();
         let state = ButtonState {
             receiver: Some(&self.receiver),
@@ -53,17 +54,20 @@ impl Snapshot {
             now: self.time,
             live: false,
         };
-        preview_commands(&self.start, &preview, Some(cfg), |measure| {
-            let _lock = DisplayLock::take();
-            measure(&Metrics);
-        })
+        preview
+            .configuration(&self.start, cfg, &Metrics, DisplayLock::take)
+            .map(Payload::Pages)
     }
-    pub fn read(&self, storage: &Settings, name: &str) -> Result<Json> {
+    pub fn read(&self, storage: &Settings, name: &str) -> Result<Payload> {
         let wheel = storage.lock().unwrap();
         let cfg = &wheel.installed.model;
         match name {
-            "dial" => self.preview(cfg),
-            "ha" => Ok(account::describe(&Nvs, &cfg.plan.roles)),
+            "dial" => return self.preview(cfg),
+            "ha" => {
+                let mut info = account::describe(&Nvs, &cfg.plan.roles);
+                info["simulation"] = true.into();
+                Ok(info)
+            }
             "ha-search" => Ok(discovery::search()),
             "ha-check" => Ok(assistant::check(cfg)),
             _ => {
@@ -77,8 +81,10 @@ impl Snapshot {
                 wheel.section(
                     name,
                     Devices {
-                        denon: true,
-                        shield: true,
+                        paired: Paired {
+                            denon: true,
+                            shield: true,
+                        },
                         receiver: Some(&self.receiver),
                         playback: controls.playback,
                         navigation: controls.navigation,
@@ -88,6 +94,7 @@ impl Snapshot {
                 )
             }
         }
+        .map(Payload::Data)
     }
     pub fn edit(
         &self,
@@ -101,7 +108,7 @@ impl Snapshot {
         if section == "ha" {
             if preview {
                 let data = account.check(&Nvs, &mut text).ok_or("Invalid account")?;
-                return Ok(Decision::Preview(data));
+                return Ok(Decision::Preview(Payload::Data(data)));
             }
             let doc = config::local(text.as_bytes(), false)?;
             let proposal = account.stage(&Nvs, &wheel.installed.model.plan.roles, doc)?;
@@ -111,11 +118,11 @@ impl Snapshot {
         if !preview {
             return Ok(match change {
                 Some(record) => Decision::Review(section.into(), Secret::new(record)),
-                None => Decision::Preview(Json::object()),
+                None => Decision::Preview(Payload::Data(Json::object())),
             });
         }
         if section == "room" {
-            return Ok(Decision::Preview(Json::object()));
+            return Ok(Decision::Preview(Payload::Data(Json::object())));
         }
         let Some(record) = change else {
             return self.preview(&wheel.installed.model).map(Decision::Preview);
@@ -128,7 +135,7 @@ impl Snapshot {
 }
 
 pub(super) enum Decision {
-    Preview(Json),
+    Preview(Payload),
     Account(account::Proposal),
     Review(String, Secret<String>),
 }

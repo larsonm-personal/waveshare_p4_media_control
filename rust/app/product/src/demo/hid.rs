@@ -1,6 +1,7 @@
 use super::*;
-use crate::{platform::task, sim::hid::Panel};
-use puck_policy::model::{Face, Key};
+use crate::platform::task;
+use puck_dial::model::{Face, Key};
+use puck_sim::hid::Panel;
 
 pub(super) struct Hid {
     panel: Box<Panel>,

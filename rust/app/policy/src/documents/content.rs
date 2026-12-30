@@ -1,40 +1,49 @@
 //! Public page content shared by USB, Webmin and local settings. The
 //! field list also supplies the typed layout reader and writer.
 use super::{Kind, ResultDoc, Value, Writer};
-use crate::gestures::RADIUS;
 use core::fmt;
+use puck_dial::gestures::RADIUS;
 
 use super::assets::ROLES;
-use crate::model::{At, PageContent};
+use puck_dial::model::{At, ListLayout, PageContent};
 pub enum ContentField<'a> {
     Readout(At),
     Caption(&'a str),
 }
 
-fn readouts(slot: &mut At, value: Value<'_>) {
-    if value.kind() == Kind::False {
-        slot.2 = 0;
-    } else {
-        let mut raw = value.elements();
-        let [x, y, w] =
-            std::array::from_fn(|_| raw.next().and_then(Value::integer).unwrap_or_default() as i32);
-        *slot = At(x, y, w);
+// A validation-only caller supplies no destination. Installation passes a
+// private layout. Only a fully validated layout is published by project_pages.
+type Slot<T> = (&'static str, fn(&mut PageContent) -> &mut T);
+
+struct Group<'a> {
+    page: &'a str,
+    name: &'a str,
+    fields: Value<'a>,
+}
+
+impl Group<'_> {
+    fn unexpected(&self, writer: &mut Writer<'_>) -> super::Failure {
+        writer.invalid(format_args!(
+            "Unexpected field at pages.{}.{}",
+            self.page, self.name
+        ))
     }
-}
 
-fn captions(slot: &mut String, value: Value<'_>) {
-    *slot = value.text().unwrap_or_default().into();
-}
-
-fn replace_fields<T>(
-    fields: Value<'_>,
-    slots: &mut [(&str, &mut T)],
-    update: fn(&mut T, Value<'_>),
-) {
-    for (name, slot) in slots {
-        if let Some(value) = fields.get(name) {
-            update(slot, value);
+    fn read<'a, T>(
+        &self,
+        writer: &mut Writer<'a>,
+        mut layout: Option<&mut PageContent>,
+        slots: &[Slot<T>],
+        decode: fn(&mut Writer<'a>, Value<'_>, fmt::Arguments<'_>, Option<&mut T>) -> ResultDoc,
+    ) -> ResultDoc {
+        for (name, value) in self.fields.members() {
+            let Some(&(_, slot)) = slots.iter().find(|(key, _)| *key == name) else {
+                return Err(self.unexpected(writer));
+            };
+            let path = format_args!("pages.{}.{}.{name}", self.page, self.name);
+            decode(writer, value, path, layout.as_deref_mut().map(slot))?;
         }
+        Ok(())
     }
 }
 
@@ -51,10 +60,6 @@ macro_rules! field {
 // An optional bracketed component keeps nested layout names off the wire.
 macro_rules! schema {
     ($( $page:ident $group:ident { $($( [$part:ident] )? $name:ident),* } )*) => {
-        const CONTENT: &[(&str, &str, &[&str])] = &[
-            $((stringify!($page), stringify!($group), &[$(stringify!($name)),*])),*
-        ];
-
         pub fn visit(
             content: &PageContent,
             mut emit: impl FnMut(&'static str, &'static str, &'static str, ContentField<'_>),
@@ -65,14 +70,21 @@ macro_rules! schema {
             );)*)*
         }
 
-        fn apply_group(content: &mut PageContent, page: &str, group: &str, fields: Value<'_>) {
-            match (page, group) {
-                $((stringify!($page), stringify!($group)) => {
-                    replace_fields(fields, &mut [
-                        $((stringify!($name), &mut content.$page.$($part.)?$name)),*
-                    ], $group);
-                })*
-                _ => {}
+        impl Group<'_> {
+            fn apply(&self, writer: &mut Writer<'_>, layout: Option<&mut PageContent>) -> ResultDoc {
+                if self.fields.kind() != Kind::Object {
+                    return Err(self.unexpected(writer));
+                }
+                match (self.page, self.name) {
+                    $((stringify!($page), stringify!($group)) => self.read(
+                        writer,
+                        layout,
+                        &[$((stringify!($name), |c| &mut c.$page.$($part.)?$name)),*],
+                        Writer::$group,
+                    ),)*
+                    _ if self.fields.count() == 0 => Ok(()),
+                    _ => Err(self.unexpected(writer)),
+                }
             }
         }
     };
@@ -81,14 +93,29 @@ macro_rules! schema {
 schema! {
     home readouts { source, volume, progress, percent, time, audio, video, notice }
     home captions { muted, play, pause }
-    settings captions { screen, sleep, playback, volume, audio, video, pairing, network, shortcuts, switches, ir, browse, save, restore }
-    network readouts { heading, wifi, signal, checking, ssid, ip, top_rule, off, hint, instructions, webmin, login, bottom_rule, build }
-    network captions { title, wireless, waiting, disconnected, no_address, address, disabled, open, sign_in, back }
+    settings captions {
+        screen, sleep, playback, volume, audio, video, pairing, network, shortcuts, switches, ir,
+        browse, save, restore
+    }
+    network readouts {
+        heading, wifi, signal, checking, ssid, ip, top_rule, off, hint, instructions, webmin,
+        login, bottom_rule, build
+    }
+    network captions {
+        title, wireless, waiting, disconnected, no_address, address, disabled, open, sign_in,
+        back
+    }
     favorites readouts { heading, notice }
     favorites captions { title, back }
-    receiver readouts { source, volume, progress, percent, time, audio, detail, notice, video, badge }
+    receiver readouts {
+        source, volume, progress, percent, time, audio, detail, notice, video, badge
+    }
     receiver captions { muted, status }
-    observer readouts { [readout] source, [readout] volume, [readout] progress, [readout] percent, [readout] time, [readout] audio, [readout] detail, [readout] notice, [readout] video, [readout] badge, observer, format, header, mode }
+    observer readouts {
+        [readout] source, [readout] volume, [readout] progress, [readout] percent,
+        [readout] time, [readout] audio, [readout] detail, [readout] notice, [readout] video,
+        [readout] badge, observer, format, header, mode
+    }
     observer captions { [readout] muted, [readout] status }
     playback readouts { observer, source, percent, time, detail, audio, video, badge }
     playback captions { status, unavailable }
@@ -101,42 +128,8 @@ schema! {
     handsets captions { back, missing }
 }
 
-pub(super) fn apply(c: &mut PageContent, page: &str, group: &str, fields: Value<'_>) {
-    match (page, group) {
-        ("handsets", "roles") => {
-            for (i, &role) in ROLES.iter().enumerate() {
-                if let Some(v) = fields.get(role) {
-                    c.handsets.roles[i].label = v
-                        .get("label")
-                        .and_then(Value::text)
-                        .unwrap_or_default()
-                        .into();
-                    c.handsets.roles[i].icon = v
-                        .get("icon")
-                        .and_then(Value::text)
-                        .unwrap_or_default()
-                        .into();
-                }
-            }
-        }
-        ("settings", "screen_seconds" | "sleep_minutes") => {
-            let choices = fields
-                .elements()
-                .filter_map(Value::integer)
-                .map(|n| n as i32)
-                .collect();
-            if group == "screen_seconds" {
-                c.settings.screen_seconds = choices;
-            } else {
-                c.settings.sleep_minutes = choices;
-            }
-        }
-        _ => apply_group(c, page, group, fields),
-    }
-}
-
 impl Writer<'_> {
-    fn caption(&mut self, value: Value<'_>, path: fmt::Arguments<'_>) -> ResultDoc {
+    fn caption<'a>(&mut self, value: Value<'a>, path: fmt::Arguments<'_>) -> ResultDoc<&'a str> {
         let Some(s) = value.text() else {
             return Err(self.invalid(format_args!("Expected text at {path}")));
         };
@@ -146,23 +139,63 @@ impl Writer<'_> {
         {
             return Err(self.invalid(format_args!("Use 1-28 printable characters at {path}")));
         }
+        Ok(s)
+    }
+
+    fn captions(
+        &mut self,
+        value: Value<'_>,
+        path: fmt::Arguments<'_>,
+        slot: Option<&mut String>,
+    ) -> ResultDoc {
+        let text = self.caption(value, path)?;
+        if let Some(slot) = slot {
+            text.clone_into(slot);
+        }
         Ok(())
     }
-    pub(super) fn list_labels(&mut self, list: Value<'_>, page: fmt::Arguments<'_>) -> ResultDoc {
+
+    pub(super) fn list_labels(
+        &mut self,
+        list: Value<'_>,
+        page: fmt::Arguments<'_>,
+        mut layout: Option<&mut ListLayout>,
+    ) -> ResultDoc {
         if list.kind() != Kind::Object {
             return Err(self.invalid(format_args!("Expected an object at {page}.list")));
         }
         for name in ["title", "exit_label"] {
-            if let Some(text) = list.get(name)
-                && text.text() != Some("")
-            {
-                self.caption(text, format_args!("{page}.list.{name}"))?;
+            let Some(value) = list.get(name) else {
+                continue;
+            };
+            // An empty label follows the currently open menu.
+            let text = if value.text() == Some("") {
+                ""
+            } else {
+                self.caption(value, format_args!("{page}.list.{name}"))?
+            };
+            if let Some(out) = &mut layout {
+                let slot = if name == "title" {
+                    &mut out.title
+                } else {
+                    &mut out.exit_label
+                };
+                text.clone_into(slot);
             }
         }
         Ok(())
     }
-    fn readout(&mut self, v: Value<'_>, path: fmt::Arguments<'_>) -> ResultDoc {
+
+    fn readouts(
+        &mut self,
+        v: Value<'_>,
+        path: fmt::Arguments<'_>,
+        slot: Option<&mut At>,
+    ) -> ResultDoc {
         if v.kind() == Kind::False {
+            if let Some(at) = slot {
+                at.2 = 0;
+            }
             return Ok(());
         }
         let mut dims = [0; 3];
@@ -181,51 +214,75 @@ impl Writer<'_> {
         if width < 16 || 2 * x.abs() + width > 2 * RADIUS || x * x + y * y >= RADIUS * RADIUS {
             return Err(self.invalid(format_args!("Readout outside dial at {path}")));
         }
+        if let Some(slot) = slot {
+            *slot = At(x, y, width);
+        }
         Ok(())
     }
-    fn timeouts(&mut self, values: Value<'_>, name: &str, maximum: i64) -> ResultDoc {
+
+    fn timeouts(
+        &mut self,
+        values: Value<'_>,
+        name: &str,
+        maximum: i32,
+        mut target: Option<&mut Vec<i32>>,
+    ) -> ResultDoc {
         if values.kind() != Kind::Array || values.count() == 0 {
             return Err(self.invalid(format_args!(
                 "Expected a nonempty list at pages.settings.{name}"
             )));
         }
+        if let Some(out) = &mut target {
+            out.clear();
+            out.reserve(values.count());
+        }
         let mut previous = 0;
         for (i, value) in values.elements().enumerate() {
-            let Some(n) = value.integer().filter(|&v| v > previous && v <= maximum) else {
+            let Some(n) = value
+                .integer()
+                .and_then(|n| i32::try_from(n).ok())
+                .filter(|&v| v > previous && v <= maximum)
+            else {
                 return Err(self.invalid(format_args!(
                     "Use increasing whole numbers from 1 to {maximum} at pages.settings.{name}[{i}]"
                 )));
             };
+            if let Some(out) = &mut target {
+                out.push(n);
+            }
             previous = n;
         }
         Ok(())
     }
-    fn role_labels(&mut self, roles: Value<'_>) -> ResultDoc {
+
+    fn role_labels(&mut self, roles: Value<'_>, mut layout: Option<&mut PageContent>) -> ResultDoc {
         if roles.kind() != Kind::Object {
             return Err(self.invalid(format_args!("Expected an object at pages.handsets.roles")));
         }
         for (name, role) in roles.members() {
-            let valid = ROLES.contains(&name)
-                && role.kind() == Kind::Object
-                && role.count() == 2
-                && role.get("icon").is_some();
-            let Some(label) = role.get("label").filter(|_| valid) else {
+            let index = ROLES.iter().position(|&role| role == name);
+            let (Some(index), Some(label), Some(icon), 2) =
+                (index, role.get("label"), role.get("icon"), role.count())
+            else {
                 return Err(self.invalid(format_args!(
                     "Expected a handset label and icon at pages.handsets.roles.{name}"
                 )));
             };
-            if !matches!(
-                role.get("icon").and_then(Value::text),
-                Some("volume" | "image" | "video" | "play")
-            ) {
+            let Some(icon @ ("volume" | "image" | "video" | "play")) = icon.text() else {
                 return Err(self.invalid(format_args!(
                     "Unknown icon at pages.handsets.roles.{name}.icon"
                 )));
+            };
+            let text = self.caption(label, format_args!("pages.handsets.roles.{name}.label"))?;
+            if let Some(out) = &mut layout {
+                let target = &mut out.handsets.roles[index];
+                text.clone_into(&mut target.label);
+                icon.clone_into(&mut target.icon);
             }
-            self.caption(label, format_args!("pages.handsets.roles.{name}.label"))?;
         }
         Ok(())
     }
+
     pub(super) fn content(&mut self, doc: Value<'_>) -> ResultDoc {
         if doc.kind() != Kind::Object {
             return Err(self.invalid(format_args!("Expected an object at pages")));
@@ -235,7 +292,7 @@ impl Writer<'_> {
                 return Err(self.invalid(format_args!("Expected an object at pages.{page}")));
             }
             for (group, fields) in values.members() {
-                if !self.content_field(page, group, fields)? {
+                if !self.content_field(page, group, fields, None)? {
                     return Err(
                         self.invalid(format_args!("Unexpected field at pages.{page}.{group}"))
                     );
@@ -244,37 +301,40 @@ impl Writer<'_> {
         }
         Ok(())
     }
+
     pub(super) fn content_field(
         &mut self,
         page: &str,
         group: &str,
         fields: Value<'_>,
+        layout: Option<&mut PageContent>,
     ) -> ResultDoc<bool> {
         match (page, group) {
-            ("handsets", "roles") => self.role_labels(fields)?,
-            ("settings", "screen_seconds") => self.timeouts(fields, group, 3600)?,
-            ("settings", "sleep_minutes") => self.timeouts(fields, group, 1440)?,
-            ("settings", "list") => self.list_labels(fields, format_args!("pages.settings"))?,
+            ("handsets", "roles") => self.role_labels(fields, layout)?,
+            ("settings", "screen_seconds") => self.timeouts(
+                fields,
+                group,
+                3600,
+                layout.map(|c| &mut c.settings.screen_seconds),
+            )?,
+            ("settings", "sleep_minutes") => self.timeouts(
+                fields,
+                group,
+                1440,
+                layout.map(|c| &mut c.settings.sleep_minutes),
+            )?,
+            ("settings", "list") => self.list_labels(
+                fields,
+                format_args!("pages.settings"),
+                layout.map(|c| &mut c.settings.list),
+            )?,
             (_, "captions" | "readouts") => {
-                let names = CONTENT
-                    .iter()
-                    .find(|(p, g, _)| page == *p && group == *g)
-                    .map_or(&[][..], |(_, _, names)| *names);
-                if fields.kind() != Kind::Object
-                    || fields.members().any(|(name, _)| !names.contains(&name))
-                {
-                    return Err(
-                        self.invalid(format_args!("Unexpected field at pages.{page}.{group}"))
-                    );
+                Group {
+                    page,
+                    name: group,
+                    fields,
                 }
-                for (name, value) in fields.members() {
-                    let path = format_args!("pages.{page}.{group}.{name}");
-                    if group == "readouts" {
-                        self.readout(value, path)?
-                    } else {
-                        self.caption(value, path)?
-                    }
-                }
+                .apply(self, layout)?;
             }
             _ => return Ok(false),
         }

@@ -1,6 +1,6 @@
 # Wi-Fi settings
 
-[Try the USB drive](../../desktop/firmware/README.md#usb-wi-fi-setup) on the signed P4 simulator. One FAT volume handles firmware, wheel settings, Wi-Fi and [Home Assistant](../ha_enrollment/README.md#shared-account-settings). Both credential files use the same [blank form reset](../../rust/app/product/src/private/mod.rs). The emulated P4 runs the filesystem, parser, approval screen, encryption and private storage. Use only made-up credentials in the simulator.
+[Try the USB drive](../../desktop/firmware/README.md#usb-wi-fi-setup) on the signed P4 simulator. One FAT volume handles firmware, wheel settings, Wi-Fi and [Home Assistant](../ha_enrollment/README.md#shared-account-settings). Both credential files use the same [blank form reset](../../rust/app/profiles/src/lib.rs). The emulated P4 runs the filesystem, parser, approval screen, encryption and private storage. Use only made-up credentials in the simulator.
 
 ## File format
 
@@ -26,7 +26,7 @@ The first format supports one personal network. Use UTF-8, at most 1 KiB, an SSI
 
 ## Drive ownership
 
-The [drive worker](../../rust/app/product/src/device/usb/mod.rs) gives the PC exclusive access between opening the drive and ejecting it. The [entry reader](../../rust/app/product/src/private/wifi.rs) works on the named file in an already mounted filesystem. It never scans other JSON files.
+The [drive worker](../../rust/app/storage/src/drive/mod.rs) gives the PC exclusive access between opening the drive and ejecting it. The [entry reader](../../rust/app/profiles/src/wifi.rs) works on the named file in an already mounted filesystem. It never scans other JSON files.
 
 - **Before sharing**, restore the blank template if the file is missing or contains an interrupted edit. An unchanged template needs no write.
 - **On clean eject**, read the entry into RAM and put the blank template back before the local decision. An empty pair of fields means no Wi-Fi change. A partial or invalid edit shows an error. If resetting the file fails, stop before changing private settings.
@@ -36,7 +36,7 @@ The password is plaintext on the shared volume between saving and ejecting. If p
 
 ## Saved settings
 
-The station needs to recover its passphrase after reboot. The [settings module](../../rust/app/product/src/private/wifi.rs) builds a fresh JSON document with the same SSID and a protected `password`. The [shared sealing code](../../rust/app/product/src/private/mod.rs) creates a random 256-bit symmetric key on the first approved save. It uses the SDK's PSA Crypto implementation of [authenticated encryption](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html#modes) with AES-256-GCM. Each record contains a fresh 12-byte nonce, ciphertext and 16-byte authentication tag, encoded together after `sealed:v1:`. The visible SSID is authenticated as associated data.
+The station needs to recover its passphrase after reboot. The [settings module](../../rust/app/profiles/src/wifi.rs) builds a fresh JSON document with the same SSID and a protected `password`. The [shared sealing code](../../rust/app/profiles/src/lib.rs) creates a random 256-bit symmetric key on the first approved save. It uses the SDK's PSA Crypto implementation of [authenticated encryption](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html#modes) with AES-256-GCM. Each record contains a fresh 12-byte nonce, ciphertext and 16-byte authentication tag, encoded together after `sealed:v1:`. The visible SSID is authenticated as associated data.
 
 The key and settings are separate NVS entries. Before committing the new JSON value, the module reopens it using the stored key and verifies the result. Loading a saved plaintext value fails. A key loss requires a fresh passphrase. Settings and keys never belong in wheel exports, logs or firmware updates.
 
@@ -47,8 +47,8 @@ The [webmin password](../local_admin/README.md#private-settings) stays a separat
 The simulator uses ordinary virtual NVS. Anyone who can inspect its flash can read the test key. A device build of the key store refuses to operate without `CONFIG_NVS_ENCRYPTION`. The [ESP-IDF NVS encryption options](https://docs.espressif.com/projects/esp-idf/en/latest/esp32p4/api-reference/storage/nvs_encryption.html) include hardware-backed key protection. The project has not provisioned any eFuses or enabled encryption on a physical board.
 
 - Initialize protected NVS and verify the [hardware entropy source](https://docs.espressif.com/projects/esp-idf/en/latest/esp32p4/api-reference/system/random.html) before first use. Keep the key with the puck across firmware updates and recovery.
-- Share the existing [FAT partition](../../hardware/README.md#flash-layout) over USB mass storage on local request. Enable long filenames. Call [resetEntry](../../rust/app/product/src/private/wifi.rs) before sharing and pass a proposal only after clean eject and exclusive local ownership. Discard interrupted edits before the next handover.
-- [Settings::load](../../rust/app/product/src/private/wifi.rs) fills an ESP-IDF `wifi_config_t`. Check its return status, set `WIFI_STORAGE_RAM` before applying the station configuration and clear the temporary buffer after use. Verify joining and reconnecting on the actual radio. Confirm the driver creates no second stored copy of the passphrase.
+- Share the existing [FAT partition](../../hardware/README.md#flash-layout) over USB mass storage on local request. Enable long filenames. Call [resetEntry](../../rust/app/profiles/src/wifi.rs) before sharing and pass a proposal only after clean eject and exclusive local ownership. Discard interrupted edits before the next handover.
+- [Settings::load](../../rust/app/profiles/src/wifi.rs) fills an ESP-IDF `wifi_config_t`. Check its return status, set `WIFI_STORAGE_RAM` before applying the station configuration and clear the temporary buffer after use. Verify joining and reconnecting on the actual radio. Confirm the driver creates no second stored copy of the passphrase.
 - Keep the USB drive reachable if the password is wrong. Saving confirms that the record can be read back. A successful network connection requires separate feedback.
 
 The [setup checks](../../desktop/firmware/tests/updates/check_wifi.mjs) exercise the screen, drive and two emulated pucks. The [update checks](../../desktop/firmware/tests/updates/check_ota.mjs) exercise persistence through slot changes, rollback and serial repair. [Physical tests](../../docs/backlog.md#physical-puck) remain open.

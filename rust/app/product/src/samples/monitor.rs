@@ -1,13 +1,14 @@
 use super::*;
-use media_clients::denon::Power;
+use crate::receiver::fixture;
+use denon_client::Power;
 #[cfg(not(target_os = "espidf"))]
-use media_clients::denon::{Reading, reply, sample};
-use receiver::{Monitor, fixture};
+use denon_client::{Reading, reply, sample};
+use puck_monitor::Monitor;
 
 #[cfg(not(target_os = "espidf"))]
 pub fn receiver() {
     capture(|runtime, frames, commands| {
-        let mut d = Monitor::new(0);
+        let mut d = Monitor::new(0, puck_config::files::factory_face());
         d.power.allow_sleep = false;
         let mut trace = Trace::start(runtime, d, frames);
         trace.input("");
@@ -139,9 +140,18 @@ impl Trace<'_, Monitor> {
         self.report(&state);
     }
 }
+
+#[cfg(not(target_os = "espidf"))]
 impl Trace<'_, Monitor> {
-    #[cfg(not(target_os = "espidf"))]
     fn exercise(&mut self) {
+        self.read_only_while_polling();
+        self.expire_and_recover();
+        self.keep_display_preferences();
+        self.large_status_reply();
+        self.playback_clock();
+    }
+
+    fn read_only_while_polling(&mut self) {
         assert!(
             self.dial.face.source == "BD"
                 && self.dial.face.volume == "-42.5"
@@ -155,7 +165,7 @@ impl Trace<'_, Monitor> {
             self.dial.face.read_only()
                 && !self.dial.face.controls.volume
                 && !self.dial.face.controls.playback
-                && self.dial.face.progress < 0
+                && self.dial.face.progress.is_none()
         );
         self.input("t 233 233");
         self.input("k 3");
@@ -182,8 +192,11 @@ impl Trace<'_, Monitor> {
         assert!(
             self.dial.face.detail.is_empty()
                 && self.dial.face.video.is_empty()
-                && self.dial.face.progress < 0
+                && self.dial.face.progress.is_none()
         );
+    }
+
+    fn expire_and_recover(&mut self) {
         self.input("lost");
         assert!(
             self.dial.face.source == "Main zone"
@@ -213,6 +226,9 @@ impl Trace<'_, Monitor> {
                 && self.dial.face.source == "Main zone"
                 && !self.dial.face.muted
         );
+    }
+
+    fn keep_display_preferences(&mut self) {
         self.input("disc");
         self.input("hold");
         self.input("t 233 411");
@@ -243,8 +259,11 @@ impl Trace<'_, Monitor> {
         );
         self.input("disc");
         assert!(self.dial.face.volume == "-42.5" && !self.dial.face.settings.show_audio);
+    }
+
+    fn large_status_reply(&mut self) {
         // Clear the previous signal first, so a cached value can't mask a failed parse.
-        assert!(fixture::large().len() == 32 * 1024);
+        assert_eq!(fixture::large().len(), 32 * 1024);
         self.input("player");
         assert!(self.dial.face.video.is_empty());
         self.input("large");
@@ -257,27 +276,30 @@ impl Trace<'_, Monitor> {
                 && !self.dial.face.muted
                 && !self.dial.face.video.is_empty()
         );
+    }
+
+    fn playback_clock(&mut self) {
         self.input("movie");
-        assert!(self.dial.face.progress == 40 && self.dial.face.time == "-66:00");
+        assert!(self.dial.face.percentage() == Some(40) && self.dial.face.time() == "-66:00");
         self.input("wait 1000");
-        assert!(self.dial.face.time == "-66:00");
+        assert_eq!(self.dial.face.time(), "-66:00");
         self.input("player");
-        assert!(self.dial.face.time.is_empty() && self.dial.face.muted);
+        assert!(self.dial.face.time().is_empty() && self.dial.face.muted);
         self.input("cast");
         assert!(
-            self.dial.face.progress == 45
-                && self.dial.face.time == "-1:28"
+            self.dial.face.percentage() == Some(45)
+                && self.dial.face.time() == "-1:28"
                 && self.dial.face.media_format == "Cast  avc1, mp4a"
         );
         self.input("wait 1000");
-        assert!(self.dial.face.time == "-1:27");
+        assert_eq!(self.dial.face.time(), "-1:27");
         self.input("paused");
         self.input("wait 1500");
-        assert!(!self.dial.face.playing && self.dial.face.time == "-1:28");
+        assert!(!self.dial.face.playing && self.dial.face.time() == "-1:28");
         self.input("live");
         assert!(
-            self.dial.face.progress < 0
-                && self.dial.face.time.is_empty()
+            self.dial.face.progress.is_none()
+                && self.dial.face.time().is_empty()
                 && self.dial.face.audio == "Playing  /  Live"
         );
         self.input("inactive");
@@ -300,7 +322,7 @@ pub(super) fn run(runtime: &Runtime) -> ! {
     };
     use std::sync::atomic::Ordering;
 
-    let mut dial = Monitor::new(0);
+    let mut dial = Monitor::new(0, puck_config::files::factory_face());
     dial.power.allow_sleep = false;
     let mut trace = Trace::on_device(runtime, dial);
     let worker = Loopback::open(monitor::serve, |client, ()| client.read(), || {}).unwrap();

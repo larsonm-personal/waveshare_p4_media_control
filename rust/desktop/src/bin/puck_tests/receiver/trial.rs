@@ -22,10 +22,10 @@ fn skipped(s: &mut Step, now: u64) {
 }
 fn guards() {
     for level in [-80., -41.1, 0., f64::NAN] {
-        assert!(Step::new(level, false).is_none());
+        assert!(Step::live(level, puck_config::files::factory_pages()).is_none());
     }
     let z = zone(-45.);
-    let mut d = Step::new(-45., false).unwrap();
+    let mut d = Step::live(-45., puck_config::files::factory_pages()).unwrap();
     for (t, sample) in [
         (
             0,
@@ -83,7 +83,7 @@ fn guards() {
     d.turn(-1, 14002);
     assert!(d.dispatch(14003).is_none());
 
-    let mut lost = Step::new(-45., false).unwrap();
+    let mut lost = Step::live(-45., puck_config::files::factory_pages()).unwrap();
     lost.record(z.clone(), 0, 1);
     lost.arm(2);
     lost.turn(-1, 3);
@@ -153,7 +153,7 @@ pub fn check(rig: &mut Rig<'_>) {
     guards();
     let mut trial = Trial::demo();
     // In a real trial, arming is available only in the side panel.
-    let mut live = Step::new(-45., false).unwrap();
+    let mut live = Step::live(-45., puck_config::files::factory_pages()).unwrap();
     assert!(!live.can_arm);
     live.record(zone(-45.), 0, 10);
     live.refresh(10);
@@ -165,7 +165,7 @@ pub fn check(rig: &mut Rig<'_>) {
     rig.render(&frame);
     assert_eq!(rig.key(CX, CY - 177), Key::None);
     assert_eq!(rig.key(CX, CY + 177), Key::None);
-    assert_eq!(rig.tool(710, 425), Tool::ArmStep);
+    assert_eq!(rig.tap(710, 425), Tap::Tool(Tool::ArmStep));
     trial.dial.record(zone(-45.), 0, 10);
     trial.dial.refresh(10);
     rig.capture(&trial.snapshot(10), "denon-step-ready");
@@ -175,7 +175,7 @@ pub fn check(rig: &mut Rig<'_>) {
     frame.face = live.face;
     frame.can_arm = live.can_arm;
     rig.render(&frame);
-    assert_eq!(rig.tool(858, 425), Tool::CancelStep);
+    assert_eq!(rig.tap(858, 425), Tap::Tool(Tool::CancelStep));
     assert_eq!(rig.key(CX, CY + 177), Key::Quieter);
     for (x, y) in [(CX + 177, CY), (CX, CY), (CX, CY - 177)] {
         assert_eq!(rig.key(x, y), Key::None);

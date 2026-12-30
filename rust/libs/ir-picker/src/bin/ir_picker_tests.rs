@@ -59,6 +59,21 @@ fn exercise() -> Result<()> {
         pick(&mut p, row)?;
     }
     assert_eq!(p.title(), "Possible match");
+    assert!(p.back());
+    assert!(
+        p.rows()
+            .iter()
+            .any(|r| r.title == "Aster" && matches!(r.action, Action::ChooseBrand(_)))
+    );
+    assert!(p.back());
+    assert!(
+        p.rows()
+            .iter()
+            .any(|r| r.title == "TV" && matches!(r.action, Action::ChooseGroup(_)))
+    );
+    pick(&mut p, "TV")?;
+    pick(&mut p, "Aster")?;
+    assert_eq!(p.title(), "Possible match");
     pick(&mut p, "Start again")?;
     assert!(!p.back());
     for row in ["Choose by brand", "Aster", "TV"] {
@@ -168,14 +183,11 @@ fn questions(folder: &Path, file: &Path) -> Result<()> {
         {
             return Err("Catalog press did not match".into());
         }
-        let option = if p.title() == "Device type" {
-            &remote.category
-        } else {
-            &remote.brand
-        };
-        let Some(i) = p.rows().iter().position(|row| {
-            matches!(row.action, Action::Capture(_))
-                || matches!(row.action, Action::Option(_)) && row.title == *option
+        let Some(i) = p.rows().iter().position(|row| match row.action {
+            Action::Capture(_) => true,
+            Action::ChooseGroup(group) => group == remote.group,
+            Action::ChooseBrand(brand) => brand == remote.brand_id,
+            _ => false,
         }) else {
             break;
         };
@@ -195,7 +207,7 @@ fn questions(folder: &Path, file: &Path) -> Result<()> {
     if !p
         .rows()
         .iter()
-        .any(|r| matches!(r.action,Action::Inspect(id) if expected.contains(&id)))
+        .any(|r| matches!(r.action, Action::Inspect(id) if expected.contains(&id)))
     {
         return Err("Shortlist lost the source handset or code set".into());
     }

@@ -1,12 +1,10 @@
 //! Exercise saved settings using the same readers and actions as the desktop app.
 use super::pages::press;
 use super::*;
+use puck_config::{self as config, files::factory, wheel};
 use puck_desktop::{App, Launch, Pipe, infrared::Catalog};
-use puck_product::{
-    config::{self, files::factory, wheel},
-    desktop::settings::{self, OutletCatalog},
-    sim::Options,
-};
+use puck_sim::Options;
+use puck_tools::settings::{self, OutletCatalog};
 use std::{cell::Cell, rc::Rc};
 
 fn exercise(rig: &mut Rig<'_>, mut doc: Json) {
@@ -272,7 +270,7 @@ fn reset(rig: &mut Rig<'_>, folder: &Path, mut doc: Json) {
     assert!(
         fresh.view == stock.view && fresh.screen == Screen::Awake && fresh.active == Scene::Disc
     );
-    assert!(fresh.progress == 100 && !fresh.playing && !fresh.scene_tiles[0].selected);
+    assert!(fresh.percentage() == Some(100) && !fresh.playing && !fresh.scene_tiles[0].selected);
     assert!(
         fresh.settings.theme.accent == stock.settings.theme.accent
             && fresh.pages.home.center == stock.pages.home.center
@@ -348,7 +346,7 @@ fn outlet_links(rig: &mut Rig<'_>, folder: &Path) {
     let mut now = 0;
     let send = |app: &mut App<Offline>, now: &mut u64, key| {
         *now += 1;
-        app.tap(Tap::key(key), *now);
+        app.tap(Tap::Key(key), *now);
     };
     let mut tap = |app: &mut App<Offline>, now: &mut u64, y, expected| {
         rig.render(&app.snapshot(*now));
@@ -360,7 +358,7 @@ fn outlet_links(rig: &mut Rig<'_>, folder: &Path) {
     send(&mut app, &mut now, Key::Switches);
     tap(&mut app, &mut now, -90, Key::Row1);
     tap(&mut app, &mut now, -90, Key::Row1);
-    let rows = app.snapshot(now).face.menu.rows;
+    let rows = &app.snapshot(now).face.menu.rows;
     assert!(rows[0].title == "#1  Rack" && rows[1].title == "#2  Rack");
     tap(&mut app, &mut now, -30, Key::Row2);
     assert_eq!(settings::read(&local).unwrap(), doc);
@@ -478,8 +476,8 @@ fn keypad(rig: &mut Rig<'_>) {
     frame.face.controls.navigation = true;
     frame.face.controls.playback = false;
     rig.render(&frame);
-    assert!(rig.tap(CX + 112, CY - 94).key == Key::None);
-    assert!(rig.tap(CX - 112, CY + 94).key == Key::NavBack);
+    assert!(rig.key(CX + 112, CY - 94) == Key::None);
+    assert!(rig.key(CX - 112, CY + 94) == Key::NavBack);
 
     // This layout moved both chapter keys to the top row. Availability
     // follows the assigned action even when the player has no toggle.
@@ -487,12 +485,12 @@ fn keypad(rig: &mut Rig<'_>) {
     frame.face.player_filter.block(Key::Next);
     frame.face.player_filter.block(Key::Play);
     rig.render(&frame);
-    assert!(rig.tap(CX + 112, CY - 94).key == Key::None);
-    assert!(rig.tap(CX - 112, CY - 94).key == Key::Previous);
-    assert!(rig.tap(CX, CY + 178).key == Key::None);
+    assert!(rig.key(CX + 112, CY - 94) == Key::None);
+    assert!(rig.key(CX - 112, CY - 94) == Key::Previous);
+    assert!(rig.key(CX, CY + 178) == Key::None);
     Arc::make_mut(&mut frame.face.pages).keypad.transport = Key::PauseOnly;
     rig.render(&frame);
-    assert!(rig.tap(CX, CY + 178).key == Key::PauseOnly);
+    assert!(rig.key(CX, CY + 178) == Key::PauseOnly);
 }
 
 fn equipment(rig: &mut Rig<'_>, mut doc: Json) {
@@ -505,28 +503,28 @@ fn equipment(rig: &mut Rig<'_>, mut doc: Json) {
     assert!(frame.face.pages.home.labels[1] == "Medium");
     assert!(frame.face.pages.home.labels[3] == "Movie");
     rig.render(&frame);
-    assert!(rig.tap(CX + 178, CY).key == Key::EquipmentRight);
-    assert!(rig.tap(CX - 178, CY).key == Key::EquipmentLeft);
-    assert!(rig.tap(CX, CY + 178).key == Key::Scenes);
+    assert!(rig.key(CX + 178, CY) == Key::EquipmentRight);
+    assert!(rig.key(CX - 178, CY) == Key::EquipmentLeft);
+    assert!(rig.key(CX, CY + 178) == Key::Scenes);
     room.room_event("n", 1);
     room.tick(1);
     rig.render(&room.snapshot(1));
-    assert!(rig.tap(CX + 178, CY).key == Key::None);
-    assert!(rig.tap(CX - 178, CY).key == Key::None);
+    assert!(rig.key(CX + 178, CY) == Key::None);
+    assert!(rig.key(CX - 178, CY) == Key::None);
 }
 fn center(rig: &mut Rig<'_>, mut doc: Json) {
     doc["pages"] = json!({"home":{"center":"pause"},"scenes":{"center":"none"}});
     let mut room = dial(&doc);
     rig.render(&room.snapshot(0));
     for now in [1, 2] {
-        let key = rig.tap(CX, CY).key;
+        let key = rig.key(CX, CY);
         assert!(key == Key::PauseOnly);
         room.press(key, now);
     }
     assert!(!room.snapshot(2).face.playing);
     room.press(Key::Scenes, 3);
     rig.render(&room.snapshot(3));
-    assert!(rig.tap(CX, CY).key == Key::None);
+    assert!(rig.key(CX, CY) == Key::None);
 }
 pub fn check(rig: &mut Rig<'_>, doc: &Json) {
     exercise(rig, doc.clone());
