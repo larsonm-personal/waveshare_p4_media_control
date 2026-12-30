@@ -5,6 +5,7 @@ import { password, openRoom } from "./board.mjs";
 import { television } from "./tv.mjs";
 import { receiver } from "./receiver.mjs";
 import { assistant, token } from "./assistant.mjs";
+import { inspect } from "./outage.mjs";
 import { ownerWindow } from "../migration/probe.mjs";
 
 const [folder, image, cert, key] = process.argv.slice(2);
@@ -235,6 +236,7 @@ try {
     assert.deepEqual((await s.api("scene-history")).events, log.events);
     const saved = s.flash;
     await s.stop();
+    ha.devices["switch.first"] = "off";
     await boot(saved);
     await ready();
     assert.equal(denon.state.writes.length, 2);
@@ -242,6 +244,26 @@ try {
     assert.equal(tv.log.approvals, 1);
     assert.ok(!JSON.stringify(await s.api("scene-history")).includes(token));
     console.log("A restart restored all three credentials without running any scene.");
+    // A prior off reading would normally allow this scene to turn the
+    // outlet on. The targeted guard must supersede it, even on failure.
+    await page();
+    await stable();
+    const failed = { id: "switch.first", status: 503, count: 0 };
+    ha.control.failedRead = failed;
+    // Keep the currently selected MPLAY input. No route change is needed.
+    assert.equal(denon.state.input, "MPLAY");
+    await choose(336, 125);
+    await s.until(() => failed.count > 0, "failed scene guard");
+    const blocked = await inspect(s, "blocked scene", (v) => v.dial.scene?.state === "blocked", 24000);
+    assert.equal(blocked.readings.home_assistant.sub_b.state, "on");
+    assert.equal(ha.writes.length, 1);
+    delete ha.control.failedRead;
+    await s.advance(11000);
+    await ready();
+    assert.equal(ha.devices["switch.first"], "off");
+    assert.equal(ha.writes.length, 1);
+    assert.equal(denon.state.writes.length, 2);
+    console.log("A failed outlet guard blocked the scene. Recovery did not replay it.");
     process.exit(0);
 } catch (e) {
     console.error(e.stack, s?.board.serial.slice(-1330), ha.writes, denon.state.writes);

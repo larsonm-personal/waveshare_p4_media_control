@@ -5,7 +5,7 @@ use super::{Nvs, portal};
 use crate::admin::sdk::Server;
 use crate::platform::task;
 use crate::prelude::*;
-use assistant_client::{Choice, Choices, Outcome, Reading, switch_state};
+use assistant_client::{Choice, Choices, Outcome, Reading, service_outcome, switch_state};
 use media_transport::http;
 use puck_config::Config;
 use puck_profiles::account::{Access, Account};
@@ -125,7 +125,9 @@ impl Linked {
                     client.disconnect();
                 }
                 let reply = match req.operation {
-                    Operation::Write(on) => Completion::Write(client.write(&Nvs, &req.entity, on)),
+                    Operation::Write(on) => {
+                        Completion::Write(service_outcome(client.write(&Nvs, &req.entity, on)))
+                    }
                     Operation::Read { label } => Completion::Read {
                         label,
                         reply: client.read(&Nvs, &req.entity),
@@ -222,7 +224,7 @@ impl sim::SwitchPort for Linked {
         let role = role.to_owned();
         let result = task::start("ha_scene", 24576, 4, move || {
             let outcome = match account.connect(&Nvs) {
-                Ok(mut c) => c.activate_scene(&Nvs, &role),
+                Ok(mut c) => service_outcome(c.activate_scene(&Nvs, &role)),
                 Err(_) => Outcome::StopSession,
             };
             let _ = tx.send(outcome);

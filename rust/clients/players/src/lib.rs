@@ -146,8 +146,46 @@ impl Stream {
     }
 }
 
+enum Frame {
+    Idle,
+    Pong(u32),
+    Chunk { n: usize, size: usize, fin: bool },
+}
+
+/// Only a reply on this socket counts. A probe, an empty read and
+/// activity on the TV's other channel cannot renew the deadline.
+#[derive(Default)]
+struct Heartbeat {
+    serial: u32,
+    pong: Option<u32>,
+    until: u64,
+    next: u64,
+}
+impl Heartbeat {
+    fn begin(&mut self, at: u64) {
+        self.pong = None;
+        self.until = at + 15_000;
+        self.next = at;
+    }
+    fn received(&mut self, at: u64) {
+        self.until = at + 15_000;
+    }
+    fn probe(&mut self, at: u64) -> u32 {
+        self.next = at + 5_000;
+        self.serial = self.serial.wrapping_add(1);
+        self.serial
+    }
+    fn reply(&mut self, at: u64, serial: u32) {
+        if at < self.until && serial == self.serial {
+            self.received(at);
+            self.pong = Some(serial);
+        }
+    }
+}
+
 #[derive(Default)]
 struct WebSocket {
+    health: Heartbeat,
     channel: platform::Socket,
     fragment: Vec<u8>,
     remaining: usize,
@@ -164,7 +202,9 @@ impl WebSocket {
     }
     fn open(&mut self, peer: &mut Peer, path: &str) -> Result<()> {
         self.close();
-        self.channel.connect(peer, 3001, Some(path), None)
+        self.channel.connect(peer, 3001, Some(path), None)?;
+        self.health.begin(now());
+        Ok(())
     }
     fn send(&mut self, data: Vec<u8>) -> Result<()> {
         // The ESP-IDF WebSocket masks this buffer in place.
@@ -172,13 +212,31 @@ impl WebSocket {
         self.channel.frame(false, &mut frame)
     }
     fn ping(&mut self) -> Result<()> {
-        self.channel.frame(true, &mut [])
+        let mut challenge = self.health.probe(now()).to_be_bytes();
+        self.channel.frame(true, &mut challenge)
+    }
+    fn active(&self, at: u64) -> bool {
+        self.connected() && at < self.health.until
+    }
+    fn maintain(&mut self, at: u64) -> Result<()> {
+        if !self.active(at) {
+            return Err(Fault::Timeout);
+        }
+        if at >= self.health.next {
+            self.ping()?;
+        }
+        Ok(())
     }
     fn receive(&mut self, wait_ms: u32) -> Result<Option<Vec<u8>>> {
         const MAX: usize = 256 * 1024;
         let mut chunk = [0; 1024];
-        let Some((n, size, fin)) = self.channel.receive(&mut chunk, wait_ms)? else {
-            return Ok(None);
+        let (n, size, fin) = match self.channel.receive(&mut chunk, wait_ms)? {
+            Frame::Idle => return Ok(None),
+            Frame::Pong(serial) => {
+                self.health.reply(now(), serial);
+                return Ok(None);
+            }
+            Frame::Chunk { n, size, fin } => (n, size, fin),
         };
         if self.remaining == 0 {
             self.remaining = size;

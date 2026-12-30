@@ -44,7 +44,7 @@ pub struct Client {
     pub key: Zeroizing<String>,
     reading: Reading,
     ports: BTreeMap<String, String>,
-    next_ping: u64,
+    have_inputs: bool,
     next_input: u64,
     serial: u32,
     pub revision: u32,
@@ -69,6 +69,7 @@ impl Client {
         self.control.close();
         self.key.zeroize();
         self.reading = Reading::default();
+        self.have_inputs = false;
         self.ports.clear();
         self.collecting.clear();
     }
@@ -126,7 +127,8 @@ impl Client {
                     if self.key.is_empty() || self.key.len() > 512 {
                         return Err(Fault::Invalid);
                     }
-                    self.next_ping = now() + 10_000;
+                    // A user may have taken a minute to approve registration.
+                    self.control.health.begin(now());
                     self.next_input = now() + 5000;
                     return self.send(Query::Listen, "");
                 }
@@ -185,9 +187,11 @@ impl Client {
         });
         match reply {
             Event::Invalid => return Err(Fault::Invalid),
-            Event::Ignore => {}
+            Event::Ignore => return Ok(()),
             Event::Pointer(path) => {
-                let _ = self.input.open(&mut self.peer, path);
+                if self.input.open(&mut self.peer, path).is_ok() {
+                    self.input.ping()?;
+                }
             }
             Event::Source {
                 source,
@@ -207,6 +211,7 @@ impl Client {
             Event::System(model) => model.clone_into(&mut self.reading.model),
             Event::Sound(sound) => sound.clone_into(&mut self.reading.sound),
             Event::Inputs => {
+                self.have_inputs = true;
                 if self.reading.on == Some(true)
                     && self.ports.get(&self.reading.app) != ports.get(&self.reading.app)
                 {
@@ -231,33 +236,71 @@ impl Client {
                 }
             }
         }
+        self.control.health.received(now());
         Ok(())
     }
+
     fn advance(&mut self, wait_ms: u32) -> Result<()> {
         if !self.connected() {
             return Err(Fault::Closed);
         }
+        self.control.maintain(now())?;
         if let Some(data) = self.control.receive(wait_ms)? {
             self.update(&data)?;
         }
-        if self.input.connected() {
-            let _ = self.input.receive(0);
-        }
-        self.reading.buttons = self.on() && self.input.connected();
         let at = now();
+        if self.input.connected() {
+            // Re-register both channels after losing the input socket.
+            // The next owner needs a new app and port table as well.
+            self.input.maintain(at)?;
+            self.input.receive(0)?;
+        }
+        let buttons = self.on()
+            && !self.reading.app.is_empty()
+            && self.have_inputs
+            && self.input.active(at)
+            && self.input.health.pong.is_some();
+        if self.reading.buttons != buttons {
+            self.reading.buttons = buttons;
+            self.revision = self.revision.wrapping_add(1);
+        }
         if self.on() && !self.input.connected() && at >= self.next_input {
             self.next_input = at + 5000;
             self.send(Query::Pointer, "")?;
         }
-        if at >= self.next_ping {
-            self.next_ping = at + 10_000;
-            self.control.ping()?;
-            if self.input.connected() {
-                let _ = self.input.ping();
-            }
-        }
         Ok(())
     }
+
+    // Pongs carry this operation's serial. Probe both channels concurrently
+    // on the device worker, leaving the dial free to respond to touch.
+    fn ready(&mut self, button: bool, cancelled: &impl Fn() -> bool) -> bool {
+        let route = self.revision;
+        let deadline = now() + 450;
+        if cancelled() || !self.on() || (button && !self.reading.buttons) {
+            return false;
+        }
+        if !self.poll(0) || route != self.revision {
+            return false;
+        }
+        if self.control.ping().is_err() || (button && self.input.ping().is_err()) {
+            self.close();
+            return false;
+        }
+        loop {
+            if cancelled() || !self.poll(8) || route != self.revision {
+                return false;
+            }
+            if now() >= deadline {
+                self.close();
+                return false;
+            }
+            let replied = |ws: &WebSocket| ws.health.pong == Some(ws.health.serial);
+            if replied(&self.control) && (!button || replied(&self.input)) {
+                return self.on() && !cancelled();
+            }
+        }
+    }
+
     pub fn poll(&mut self, wait_ms: u32) -> bool {
         if self.advance(wait_ms).is_ok() {
             return true;
@@ -265,15 +308,15 @@ impl Client {
         self.close();
         false
     }
-    pub fn press(&mut self, name: &str) -> Delivery {
-        if !self.on() || !self.input.connected() {
-            return Delivery::Unavailable;
-        }
+    pub fn press(&mut self, name: &str, cancelled: impl Fn() -> bool) -> Delivery {
         let mut packet = String::new();
         if Query::Press
             .write(&mut packet, name, 0, 0, bounded_json::quoted)
             .is_err()
         {
+            return Delivery::Unavailable;
+        }
+        if !self.ready(true, &cancelled) {
             return Delivery::Unavailable;
         }
         if self.input.send(packet.into_bytes()).is_ok() {
@@ -282,8 +325,8 @@ impl Client {
             Delivery::Uncertain
         }
     }
-    pub fn select_input(&mut self, id: &str) -> Delivery {
-        if !self.on() || !self.reading.inputs.contains_key(id) {
+    pub fn select_input(&mut self, id: &str, cancelled: impl Fn() -> bool) -> Delivery {
+        if !self.reading.inputs.contains_key(id) || !self.ready(false, &cancelled) {
             return Delivery::Unavailable;
         }
         if self.current() == id {
@@ -374,5 +417,65 @@ mod tests {
             assert_eq!(tv.reading, Reading::default());
             assert!(tv.reading().is_none());
         }
+    }
+
+    #[test]
+    fn old_pongs_and_local_probes_do_not_extend_the_deadline() {
+        let mut h = Heartbeat::default();
+        h.begin(50);
+        let earlier = h.probe(50);
+        let latest = h.probe(5_050);
+        h.reply(6_000, earlier);
+        assert_eq!(h.until, 15_050);
+        assert_eq!(h.pong, None);
+        h.reply(6_100, latest);
+        assert_eq!(h.until, 21_100);
+        let unanswered = h.probe(11_000);
+        h.reply(21_100, unanswered);
+        assert_eq!(h.pong, Some(latest));
+        assert_eq!(h.until, 21_100);
+    }
+
+    #[cfg(not(target_os = "espidf"))]
+    #[test]
+    fn a_key_needs_the_current_app_table_and_two_matching_replies() {
+        let mut tv = Client {
+            key: Zeroizing::new("test".into()),
+            ..Client::default()
+        };
+        for ws in [&mut tv.control, &mut tv.input] {
+            ws.channel.active = true;
+            ws.channel.echo = true;
+            ws.health.begin(now());
+        }
+        tv.update(br#"{"id":"foreground","payload":{"appId":"movie"}}"#)
+            .unwrap();
+        assert!(tv.poll(0));
+        assert!(!tv.reading.buttons);
+        tv.update(br#"{"id":"inputs","payload":{"devices":[]}}"#)
+            .unwrap();
+        assert!(tv.poll(0));
+        assert!(tv.reading.buttons);
+        for mute_input in [true, false] {
+            tv.input.channel.echo = !mute_input;
+            tv.control.channel.echo = mute_input;
+            let count = std::cell::Cell::new(0);
+            assert_eq!(
+                tv.press("up", || {
+                    count.set(count.get() + 1);
+                    count.get() >= 4
+                }),
+                Delivery::Unavailable
+            );
+            assert!(tv.input.channel.writes.is_empty());
+        }
+        tv.control.channel.echo = true;
+        tv.input.channel.echo = true;
+        assert_eq!(tv.press("up", || false), Delivery::Submitted);
+        assert_eq!(tv.input.channel.writes, [b"type:button\nname:UP\n\n"]);
+        tv.input.health.until = 0;
+        assert_eq!(tv.press("up", || false), Delivery::Unavailable);
+        assert!(tv.reading().is_none());
+        assert_eq!(tv.input.channel.writes.len(), 1);
     }
 }

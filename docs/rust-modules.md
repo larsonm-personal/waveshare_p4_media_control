@@ -255,11 +255,13 @@ The [network policy](../rust/app/policy/src/network.rs) validates the
 station and socket address for both browser and equipment access. A
 non-contiguous mask, an empty network or a mismatched SSID returns no
 approved subnet. The [association scheduler](../rust/app/policy/src/network/association.rs)
-owns the next wake time, retry deadline and attempt count. The board
+owns the next wake time, association and lease deadlines and capped retry delay. The board
 [adapter](../rust/app/product/src/board/wireless.rs) starts the driver,
 latches disconnects and passes observations and join results to policy.
 The [room](../rust/app/product/src/board/network.rs) owns listener and
-worker lifetimes. The [outage tests](network-recovery.md#repeating-the-checks)
+worker lifetimes. The [inbox](../rust/app/webmin/src/inbox.rs) retries a
+listener start independently within the same lease. The [account](../rust/app/profiles/src/account.rs)
+binds plain HTTP credentials to the approved LAN. The [outage tests](network-recovery.md#repeating-the-checks)
 distinguish an unavailable radio, a valid lease and a stalled service.
 
 ## From an HTTPS request to a reply

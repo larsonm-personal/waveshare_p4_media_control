@@ -2,7 +2,12 @@
 #include "media_sdk.h"
 #include <esp_crt_bundle.h>
 #include <esp_http_client.h>
+#include <mbedtls/x509.h>
 #include <netinet/tcp.h>
+
+#if (defined(PUCK_BOARD_RELEASE) || defined(PUCK_EMULATOR)) && !defined(CONFIG_MBEDTLS_HAVE_TIME_DATE)
+#error "Enable PUCK_ROOM_CLOCK in menuconfig before building the room."
+#endif
 
 void* media_http_init(const char* url, bool assistant, bool tls, const char* ca) {
     esp_http_client_config_t cfg = {
@@ -23,6 +28,14 @@ void* media_http_init(const char* url, bool assistant, bool tls, const char* ca)
 #endif
     }
     return esp_http_client_init(&cfg);
+}
+
+bool media_http_certificate_error(void* client) {
+    int code = 0, flags = 0;
+    esp_http_client_get_and_clear_last_tls_error(client, &code, &flags);
+    // ESP-TLS records the magnitude of a failed mbedTLS handshake.
+    // The peer certificate can already be gone, leaving flags empty.
+    return flags != 0 || code == -MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
 }
 
 bool media_http_method(void* client, bool post) {

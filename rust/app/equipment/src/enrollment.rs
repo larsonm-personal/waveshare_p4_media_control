@@ -3,7 +3,7 @@
 use crate::{Job, Op, Reply, Response, prelude::*, setup::Purpose};
 use puck_config::roles::Roles;
 use puck_profiles::{
-    Secret, Store,
+    Secret,
     account::{Access, Account, Assignments, Enrollment, Proposal, Verified},
 };
 use std::sync::{Arc, Mutex};
@@ -127,7 +127,7 @@ pub struct Change {
 }
 
 impl Change {
-    pub fn apply(self, store: &impl Store) -> Result<()> {
+    pub fn apply(self, store: &impl Access) -> Result<()> {
         self.session.0.lock().unwrap().apply(store, self.proposal)
     }
 }
@@ -216,7 +216,7 @@ fn preview(verified: &Verified, selected: &Assignments) -> Json {
     result
 }
 
-fn choices(store: &impl Store, session: &Verified, roles: &Roles) -> Result<Json> {
+fn choices(store: &impl puck_profiles::Store, session: &Verified, roles: &Roles) -> Result<Json> {
     let mut choices = Json::object();
     for item in session.choices() {
         let label = if item.name.is_empty() {

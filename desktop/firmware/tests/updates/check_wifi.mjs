@@ -16,8 +16,8 @@ const drive = () => flash().subarray(flashLayout.drive, flashLayout.remotes);
 const appSlots = () => flash().subarray(0x20000, flashLayout.drive);
 const ssid = "Test room";
 const password = "Trial-only private credential";
-const make = (name = ssid, secret = password) =>
-    JSON.stringify({ version: 1, wifi: { ssid: name, password: secret } });
+const make = (name = ssid, secret = password, time_server = "") =>
+    JSON.stringify({ version: 1, wifi: { ssid: name, password: secret, time_server } });
 const nvs = () => flash().subarray(0x9000, 0x1d000);
 function clean() {
     assert.ok(!nvs().includes(password), "Wi-Fi password written to private settings");
@@ -109,6 +109,7 @@ try {
     reject(make(ssid, ""), "Check Wi-Fi password");
     reject(make("", password), "Invalid network name");
     reject(make() + " ".repeat(1024), "Settings over 1 KiB");
+    reject(make(ssid, password, "192.0.2.8:123"), "Check time server IPv4 address");
     reject(make(ssid, "short"), "Check Wi-Fi password");
     reject(make() + " trailing", "Invalid settings JSON");
     reject(make().replace('"version":1', '"version":2'), "Unknown settings version");
@@ -117,10 +118,11 @@ try {
         "Shared drive, restored template, empty edits, restart before eject, cancel and invalid files passed.",
     );
 
-    review(make(), "readonly");
+    review(make(ssid, password, "192.0.2.8"), "readonly");
     approve();
     const first = saved();
     assert.equal(first.wifi.ssid, ssid);
+    assert.equal(first.wifi.time_server, "192.0.2.8");
     restart();
     see(/OTA state menu/);
     assert.match(board.serial, /OTA WiFi restored/);
@@ -133,9 +135,10 @@ try {
     assert.doesNotMatch(board.serial, /OTA LAN opened/);
     tap(233, 337);
     const sealed = first.wifi.password;
-    reject(make("Different network", sealed), "Cannot unlock password");
+    reject(make("Different network", sealed, "192.0.2.8"), "Cannot unlock password");
+    reject(make(ssid, sealed, "192.0.2.9"), "Cannot unlock password");
     reject(
-        make(ssid, sealed.slice(0, 16) + (sealed[16] === "a" ? "b" : "a") + sealed.slice(17)),
+        make(ssid, sealed.slice(0, 16) + (sealed[16] === "a" ? "b" : "a") + sealed.slice(17), "192.0.2.8"),
         "Cannot unlock password",
     );
     review(JSON.stringify(first));

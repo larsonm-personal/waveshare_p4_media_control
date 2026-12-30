@@ -17,7 +17,7 @@ Webmin and the [USB files](../../rust/app/profiles/src/account.rs) read the same
 | --- | --- |
 | `home_assistant.jsonc` | Current HTTPS origin and one `entity_id` per active room role. Blank IDs are unlinked. Anyone with drive access can see the server and assignments. |
 | `home_assistant.template.jsonc` | Read-only starter with the current role names and blank values. Copy it to the live filename and fill in the [fields](../../docs/examples/home_assistant.example.jsonc). Leaving all fields blank requests **Forget** on eject. |
-| `home_assistant_token_entry.json` | [Blank form](home_assistant_token_entry.template.json) for a new or replacement token. Keep `version` at 1. A blank token reuses the saved one only for the same server. |
+| `home_assistant_token_entry.json` | [Blank form](home_assistant_token_entry.template.json) for a new or replacement token. Keep `version` at 1. A blank token can reuse the saved credential only on its approved origin. HTTP also needs the original Wi-Fi name and subnet. |
 
 Save the account files together and eject. Edit room roles or Wi-Fi in a separate drive session. The [entry helper](../../rust/app/profiles/src/lib.rs) restores both credential forms before validation and clears interrupted edits before sharing the drive again. No readback includes the token or its encrypted value. As with [Wi-Fi](../wifi_settings/README.md), the entered text is visible on the volume until eject. Rewriting a file cannot guarantee erasure of old flash sectors or backups on the PC.
 
@@ -53,6 +53,17 @@ On the emulated P4, a fresh TLS handshake per request took about 1.25 s. This ca
 
 Use a dedicated [local-access-only user](https://www.home-assistant.io/docs/configuration/user-configuration/) without administrator rights. Sign in as that user and create a [long-lived access token](https://contributors.home-assistant.io/core/internals/auth-api/#long-lived-access-tokens) under **Profile > Security**. A normal user's token can control other entities under [HA's standard permissions](https://contributors.home-assistant.io/core/internals/permissions/). The assignment list limits the puck's intended targets. It cannot restrict a stolen token on HA.
 
-The board release still needs Wi-Fi, trusted server time, device-specific HTTPS provisioning and protected NVS. Wire the enrollment lookup to `discover` with the system certificate bundle or a provisioned CA. Never use the simulator CA or keys. The [sealing helper](../../rust/app/profiles/src/lib.rs) shares the Wi-Fi implementation with an independent key namespace and binds the token to its HTTPS origin. Outside the simulator, it refuses to operate without NVS encryption.
+The live board uses the system certificate bundle. Verify DNS, trusted
+network time, the installed certificate chain and protected NVS on the
+actual board. The [sealing helper](../../rust/app/profiles/src/lib.rs)
+uses an independent key namespace for HA. It requires protected NVS on
+hardware. Never install simulator credentials or trust roots on a puck.
+
+HTTPS tokens are bound to their origin. If you explicitly allow plain
+HTTP in the live room, the approved SSID, subnet and mask must also
+match to unlock the token. Enter a new token once for a previous HTTP
+account. This cannot protect the token from a different responder on the
+same network. Prefer a verified HTTPS hostname. See [recovery and
+clock setup](../../docs/network-recovery.md#home-assistant-access).
 
 Keep live switch control a separate opt-in step. Resolve links by role, request explicit on/off through the existing switch adapter and use fresh state reads for confirmation. Never feed enrollment snapshots into a receiver guard. See [HA-02 in the backlog](../../docs/backlog.md).

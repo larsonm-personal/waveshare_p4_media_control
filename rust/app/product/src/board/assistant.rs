@@ -47,7 +47,8 @@ fn selection(form: &mut Json) -> Result<Selection> {
 }
 
 impl Room {
-    pub(super) fn assistant_config(&self) -> Subscription {
+    pub(super) fn assistant_config(&mut self) -> Subscription {
+        self.blocked_http = false;
         let roles = &self.settings.installed.model.plan.roles;
         let Ok(Some(account)) = Account::load(&Nvs, roles) else {
             return Subscription::Offline;
@@ -55,7 +56,8 @@ impl Room {
         let Some(server) = assistant_client::server(&account.origin, true) else {
             return Subscription::Offline;
         };
-        if !server.tls && !local(&server.host) {
+        if !server.tls && account.unlock(&Nvs).is_err() {
+            self.blocked_http = true;
             return Subscription::Offline;
         }
         Subscription::Assistant(Arc::new(account))

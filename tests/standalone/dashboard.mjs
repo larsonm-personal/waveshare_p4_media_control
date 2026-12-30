@@ -57,14 +57,15 @@ export async function dashboardTest(room) {
     let reloads = 0,
         painted = 0,
         inFlight = 0,
-        hold;
+        hold,
+        silent;
     const requests = [];
     const nodes = new Map([
         ["dialPreview", display],
         ["draftPreview", preview()],
     ]);
     const document = {
-        hidden: false,
+        hidden: true,
         documentElement: { dataset: { build }, style: { setProperty() {} } },
         getElementById(id) {
             if (!nodes.has(id))
@@ -73,6 +74,13 @@ export async function dashboardTest(room) {
                     dataset: {},
                     addEventListener(name, callback) {
                         this[name] = callback;
+                    },
+                    showModal() {
+                        assert.ok(!this.open);
+                        this.open = true;
+                    },
+                    close() {
+                        this.open = false;
                     },
                     toggleAttribute(name, on) {
                         this[name] = on;
@@ -87,13 +95,21 @@ export async function dashboardTest(room) {
         createElementNS: element,
         createElement: element,
     };
+    const dashboard = document.getElementById("dashboard");
+    dashboard.hidden = true;
     const inert = () => {};
     const browser = runInNewContext(
         live.join("\n;\n") +
-            "\n;({state:()=>current,sendInput,stopUpdates,pollState,deferState:()=>clearTimeout(stateTimer)})",
+            "\n;({state:()=>current,api,sendInput,stopUpdates,pollState,deferState:()=>clearTimeout(stateTimer)})",
         {
             document,
-            setTimeout,
+            setTimeout(callback, ms) {
+                if (silent && ms === 6000) {
+                    silent.expire = callback;
+                    return 0;
+                }
+                return setTimeout(callback, ms);
+            },
             clearTimeout,
             performance,
             AbortController,
@@ -115,6 +131,10 @@ export async function dashboardTest(room) {
             setupEnrollment: inert,
             setupInputs: inert,
             async fetch(path, options) {
+                if (silent) {
+                    silent.calls.push({ path, signal: options.signal });
+                    return silent.promise;
+                }
                 const input = options.body && JSON.parse(options.body);
                 const entry = { path, input, options, start: performance.now() };
                 requests.push(entry);
@@ -125,17 +145,20 @@ export async function dashboardTest(room) {
                     entry.got = performance.now();
                     entry.status = result.status;
                     if (view || path === "/api/input") entry.version = result.content?.dial?.version;
-                    if (hold && hold.path === path) {
-                        const task = hold;
+                    const task = hold?.path === path ? hold : undefined;
+                    if (task) {
                         hold = undefined;
                         task.captured(entry);
-                        await task.delay;
+                        if (!task.body) await task.delay;
                     }
                     return {
-                        status: result.status,
+                        status: task?.body ? 401 : result.status,
                         ok: result.status === 200,
                         headers: { get: (key) => result.headers[key.toLowerCase()] },
-                        json: async () => result.content,
+                        json: async () => {
+                            if (task?.body) await task.delay;
+                            return result.content;
+                        },
                     };
                 } finally {
                     if (view) --inFlight;
@@ -143,10 +166,10 @@ export async function dashboardTest(room) {
             },
         },
     );
-    function pause(path) {
+    function pause(path, body = false) {
         const { promise, resolve } = Promise.withResolvers();
         const gate = Promise.withResolvers();
-        hold = { path, captured: resolve, delay: gate.promise };
+        hold = { path, body, captured: resolve, delay: gate.promise };
         return { ready: promise, resume: gate.resolve };
     }
     const dial = () => browser.state()?.dial;
@@ -154,7 +177,21 @@ export async function dashboardTest(room) {
     const now = () => performance.now();
     const position = () => dial()?.commands.find((op) => op[0] === "list")?.[5];
     try {
+        // Restoring a tab can finish sign-in before it becomes visible.
+        // The initial frame was never displayed. Require a fresh read.
+        await room.until(() => !dashboard.hidden, "authorized background tab");
+        assert.equal(painted, 0);
+        assert.equal(browser.state(), undefined);
+        assert.deepEqual(
+            requests.map((row) => row.path),
+            ["/api/state"],
+        );
+        document.hidden = false;
+        document.visibilitychange();
+        assert.equal(document.getElementById("interrupted").open, true);
         await room.until(() => painted, "mounted dashboard");
+        assert.equal(requests[1].path, "/api/state");
+        assert.equal(document.getElementById("interrupted").open, false);
         assert.equal(display.hidden, false);
         assert.equal(dial().page, "handset");
         // Hold the first periodic dashboard response independently. A slow
@@ -256,10 +293,82 @@ export async function dashboardTest(room) {
         await room.until(() => dial().page === "settings", "refresh after conflict");
         await room.advance(120);
         assert.equal(posts().length, 4);
+        // The transport deliberately ignores abort. First stall the dial
+        // response, then an old 401 body. Neither may affect a new login.
+        const interrupted = document.getElementById("interrupted");
+        for (const path of ["/api/dial", "/api/state"]) {
+            const frozen = pause(path, path === "/api/state");
+            if (path === "/api/state") void browser.pollState();
+            const hung = await frozen.ready;
+            await room.until(() => interrupted.open, "bounded " + path, 16000);
+            assert.ok(hung.options.signal.aborted);
+            const serial = dial().serial;
+            const count = requests.length;
+            await browser.sendInput({ page: "shortcuts" });
+            assert.equal(requests.length, count);
+            assert.equal(posts().length, 4);
+            const next = pause("/api/state");
+            const recovery = browser.pollState();
+            await next.ready;
+            assert.equal(requests[count].path, "/api/state");
+            assert.equal(interrupted.open, true);
+            await browser.sendInput({ page: "shortcuts" });
+            next.resume();
+            await recovery;
+            assert.equal(interrupted.open, false);
+            assert.ok(dial().serial >= serial);
+            frozen.resume();
+            await room.advance(150);
+            assert.equal(posts().length, 4);
+            assert.equal(dial().page, "settings");
+        }
+        // The server accepted the input. Its reply never reached the
+        // browser. The new state must win over any queued release.
+        const lost = pause("/api/input");
+        const pending = browser.sendInput({ page: "home" });
+        const accepted = await lost.ready;
+        assert.equal(accepted.status, 200);
+        await browser.sendInput({ guide: false });
+        await room.until(() => interrupted.open, "lost input reply", 16000);
+        assert.ok(accepted.options.signal.aborted);
+        await pending;
+        await browser.sendInput({ page: "shortcuts" });
+        await browser.pollState();
+        assert.equal(interrupted.open, false);
+        assert.equal(dial().page, "home");
+        lost.resume();
+        await room.advance(300);
+        assert.equal(posts().length, 5);
+        // Simulate loss before any request reaches the firmware. Drive
+        // the real deadline without waiting for each sign-in timeout.
+        browser.stopUpdates();
+        for (const name of [
+            "login",
+            "logout",
+            "allow-pairing",
+            "remote-view",
+            "operation",
+            "refresh",
+            "discover",
+            "remote-settings",
+            "denon-recording",
+            "volume-limit",
+        ]) {
+            silent = { ...Promise.withResolvers(), calls: [] };
+            const reply = browser.api(name, {});
+            assert.equal(silent.calls[0].path, "/api/" + name);
+            silent.expire();
+            await assert.rejects(reply, /did not reply/);
+            assert.ok(silent.calls[0].signal.aborted);
+            silent.resolve({ status: 401 });
+            await Promise.resolve();
+            assert.equal(silent.calls.length, 1);
+        }
+        silent = undefined;
         assert.equal(reloads, 0);
         assert.ok(requests.every((row) => row.options.headers["X-Puck-Build"] === build));
         console.log(
-            "Packed Webmin start, slow reader, ordered motion, hidden stop, resume and single rejected stale input passed.",
+            "Packed Webmin, hidden startup, ordered motion, expired reads, stalled setup, late login refusal and lost input without replay passed.",
         );
     } finally {
         browser.stopUpdates();

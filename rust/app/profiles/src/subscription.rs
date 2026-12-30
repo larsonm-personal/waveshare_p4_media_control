@@ -53,7 +53,10 @@ pub enum Subscription {
     Shield(Arc<Android>),
     Assistant(Arc<Account>),
     Cast(Arc<str>),
-    Heos(Arc<str>),
+    Heos {
+        host: Arc<str>,
+        until: u64,
+    },
 }
 
 impl Subscription {
@@ -90,7 +93,7 @@ impl Subscription {
             Self::Tv(tv) => &tv.peer.host,
             Self::Shield(android) => &android.pinned.peer.host,
             Self::Assistant(account) => &account.origin,
-            Self::Cast(host) | Self::Heos(host) => host,
+            Self::Cast(host) | Self::Heos { host, .. } => host,
         }
     }
 

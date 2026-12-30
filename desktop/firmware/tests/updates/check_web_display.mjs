@@ -1,6 +1,7 @@
 import { flashLayout } from "../../emulator/recovery.mjs";
 // Same device and NVS for the HTTPS editor, the dial and the USB files.
 import "../../../../modules/local_admin/tests/check_room.mjs";
+import "../../../../modules/local_admin/tests/check_portal.mjs";
 import "../../../../modules/local_admin/tests/check_pages.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

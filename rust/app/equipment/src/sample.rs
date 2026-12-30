@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 #[derive(Clone, Default)]
 pub struct AssistantSample {
+    pub notice: Option<&'static str>,
+    pub paused: bool,
     pub lighting: Option<Arc<[String]>>,
     pub switches: Vec<Observation>,
 }
@@ -22,7 +24,7 @@ pub enum Snapshot {
     Shield(Arc<android::Reading>),
     Assistant(AssistantSample),
     Cast(Arc<cast::Reading>),
-    Heos(heos::Progress),
+    Heos(heos::Report),
     Failed(&'static str),
 }
 

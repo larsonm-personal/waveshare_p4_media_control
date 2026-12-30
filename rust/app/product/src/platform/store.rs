@@ -114,9 +114,13 @@ impl Handle {
 
 pub struct Nvs;
 impl Nvs {
-    fn key(space: &str, create: bool) -> Result<Secret<Vec<u8>>> {
+    pub(crate) fn protected() -> bool {
         // SAFETY: this read-only adapter checks the running storage configuration.
-        if !unsafe { media_storage_protected() } {
+        unsafe { media_storage_protected() }
+    }
+
+    fn key(space: &str, create: bool) -> Result<Secret<Vec<u8>>> {
+        if !Self::protected() {
             return Err("Protected NVS required".into());
         }
         static LOCK: Mutex<()> = Mutex::new(());

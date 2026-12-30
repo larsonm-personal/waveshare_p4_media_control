@@ -1,3 +1,8 @@
+# Home Assistant HTTPS must check the full validity period. The emulator
+# gets the wall clock from its lease. The board can learn an NTP server
+# from DHCP unless a server is selected during Wi-Fi setup.
+CONFIG_PUCK_ROOM_CLOCK=y
+
 CONFIG_COMPILER_CXX_EXCEPTIONS=n
 
 # Dense SVGs left under 1 KiB of internal heap in ESP-EMU even without

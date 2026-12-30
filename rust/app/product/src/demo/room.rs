@@ -56,7 +56,9 @@ impl Room {
             hint: "This firmware has no Webmin server".into(),
             ..NetworkInfo::default()
         };
-        if let Some((s, rssi)) = station::current() {
+        if let Some((s, rssi)) = station::current()
+            && s.lan(&s.ssid).is_some()
+        {
             n.ip = s.host();
             n.ssid = s.ssid;
             n.bars = Some(station::bars(rssi));

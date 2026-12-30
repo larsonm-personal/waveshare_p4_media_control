@@ -11,12 +11,15 @@ from hardware.release.verify import inspect_app
 
 class BoardInputTests(unittest.TestCase):
     def test_board_excludes_test_network(self):
+        build.check_config(build.OUT)
         build.check_board_inputs(build.OUT)
         data = (build.OUT / "media_puck.bin").read_bytes()
         inspect_app(data, signed=False)
         for token in (b"Puck test network", b"TEST2-TRJAL-ABCD3-45678"):
             self.assertFalse(token in data, "Test login found in board app")
         self.assertFalse(b"OTA LAN opened on lo0" in data, "Test loopback listener found in board app")
+        self.assertNotIn(b"Trial listener attempt", data, "Recovery adapter found in board app")
+        self.assertNotIn(b"ha.fixture.test", data, "Recovery trust found in board app")
 
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
@@ -28,23 +31,32 @@ class BoardInputTests(unittest.TestCase):
         build.check_board_inputs(self.folder)
 
     def test_virtual_clients_and_network_cannot_enter_through_another_component(self):
-        trial = Path(self.project["project_path"]).parent / "tests/board"
-        for path in ("peripherals/station.cpp", "clients/browser.cpp", "equipment/ha_fixture.cpp"):
+        trial = Path(self.project["project_path"]).parent / "tests"
+        for path in ("board/browser.c", "board/peripherals.c", "board/mdns.c", "standalone/trial/adapter.c"):
             self.project["build_component_info"]["extra"] = {"sources": [str(trial / path)]}
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, "Test input"):
                 self.check_copy()
 
     def test_embedded_examples_are_rejected_even_without_test_sources(self):
         sources = self.project["build_component_info"]["main"]["sources"]
-        for name in ("cacert.pem", "servercert.pem", "prvtkey.pem"):
+        for name in ("cacert.pem", "servercert.pem", "prvtkey.pem", "trial_ca.pem"):
             sources.append(str(Path(self.project["build_dir"]) / (name + ".S")))
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Test input"):
                 self.check_copy()
             sources.pop()
 
+    def test_board_requires_the_clock_and_date_checks(self):
+        path = Path("config/sdkconfig.json")
+        (self.folder / path.parent).mkdir()
+        config = json.loads((build.OUT / path).read_bytes())
+        for name in ("MBEDTLS_HAVE_TIME_DATE", "LWIP_DHCP_GET_NTP_SRV"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                (self.folder / path).write_text(json.dumps(config | {name: False}), encoding="utf-8")
+                build.check_config(self.folder)
+
     def test_incomplete_description_is_not_evidence_of_a_clean_build(self):
         self.project["build_component_info"].clear()
-        with self.assertRaisesRegex(ValueError, "Missing board entry"):
+        with self.assertRaisesRegex(ValueError, "Missing board SDK adapter"):
             self.check_copy()
         del self.project["build_component_info"]
         with self.assertRaisesRegex(ValueError, "Missing ESP-IDF"):

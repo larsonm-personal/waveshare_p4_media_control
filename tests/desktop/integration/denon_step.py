@@ -268,7 +268,9 @@ def exercise(exe, server, case, *args):
         send(0x008)  # lost focus
         wheel(-1)
         time.sleep(0.15)
-        assert paths.count(MODEL) <= 1 and STEP not in paths, (case, paths)
+        assert STEP not in paths, (case, paths)
+        if mode == "--denon-step":
+            assert paths == [MODEL, ZONE], (case, paths)
         tap(710, 425)
         if case == "success":
             tap(302, 475)
@@ -333,11 +335,10 @@ def exercise(exe, server, case, *args):
         assert writes == ([] if case in ("remote", "disconnect") else [STEP]), (case, paths)
         if writes:
             i = paths.index(STEP)
-            assert paths[i - 2 : i] == [MODEL, ZONE], paths
-            if case in ("lost", "failed"):
-                assert paths[i + 1 : i + 3] == [MODEL, ZONE], paths
-            else:
-                assert paths[i + 1] == ZONE, paths
+            # This HTTP/1.0 receiver closes every response. Check the final
+            # guard, the write and the readback, even with a lost reply.
+            assert paths[i - 3 : i] == [MODEL, ZONE, MODEL], paths
+            assert paths[i + 1 : i + 3] == [MODEL, ZONE], paths
 
 
 with TemporaryDirectory() as folder, HTTPServer(("127.0.0.1", 0), Receiver) as server:
@@ -362,7 +363,7 @@ with TemporaryDirectory() as folder, HTTPServer(("127.0.0.1", 0), Receiver) as s
 
         log = exe.with_name("receiver.local.jsonl")
         exercise(exe, server, "record", "--denon-record", log)
-        assert server.requests[:4] == [MODEL, ZONE, DETAILS, ZONE]
+        assert server.requests[:6] == [MODEL, ZONE, MODEL, DETAILS, MODEL, ZONE]
         data = log.read_bytes()
         assert b"private-" not in data and b"127.0.0.1" not in data
         rows = [json.loads(line) for line in data.splitlines()]

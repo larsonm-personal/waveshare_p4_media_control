@@ -72,6 +72,7 @@ impl Page {
             Changes::Wifi {
                 current,
                 proposed,
+                time_server,
                 encrypted,
             } => {
                 self.line("Wi-Fi setup", 70, 28, t.text);
@@ -97,9 +98,16 @@ impl Page {
                     },
                     267,
                 );
-                if cfg!(feature = "ota") {
-                    self.line("Connection simulated", 294, 16, t.secondary);
-                }
+                let clock = match time_server {
+                    Some(ip) => format!("NTP {ip}"),
+                    None => "Time from DHCP".to_owned(),
+                };
+                let label = if cfg!(feature = "ota") {
+                    format!("{clock} (simulated)")
+                } else {
+                    clock
+                };
+                self.line(label, 294, 16, t.secondary);
                 self.buttons(pages, Id::Wifi);
             }
             Changes::Account { origin, links } => {

@@ -1,6 +1,8 @@
+mod poll;
 use crate::{Check, Driver, Job, Op, Response, Sample, prelude::*};
 use assistant_client::{Choices, Outcome as Status};
 use media_transport::now;
+use poll::Poll;
 use puck_policy::assistant::Observation;
 use puck_policy::scene::Power;
 use puck_profiles::Subscription;
@@ -11,15 +13,7 @@ use std::sync::Arc;
 pub struct Assistant<S> {
     store: S,
     client: Option<SwitchClient>,
-    poll_at: u64,
-}
-
-fn delivery(status: Status) -> Outcome {
-    match status {
-        Status::Ok => Outcome::Sent,
-        Status::Retry => Outcome::Uncertain,
-        _ => Outcome::Blocked,
-    }
+    poll: Poll,
 }
 
 fn catalog(store: &impl Access, client: &mut SwitchClient, entity: Option<&str>) -> Result<Json> {
@@ -87,7 +81,7 @@ impl<S: Access> Assistant<S> {
         Self {
             store,
             client: None,
-            poll_at: 0,
+            poll: Poll::default(),
         }
     }
 
@@ -115,14 +109,26 @@ impl<S: Access> Assistant<S> {
             Ok(i) => switches[i] = item,
             Err(i) => switches.insert(i, item),
         }
-        let Err(error) = reply else { return true };
-        match error.outcome() {
-            Status::StopSession => self.poll_at = 0,
-            Status::Retry => self.poll_at = sample.received + 8000,
-            _ => return true,
-        }
-        false
+        let keep_going = self
+            .poll
+            .observe(slot, sample.received, reply.err().map(|e| e.issue()));
+        self.report_access(sample);
+        keep_going
     }
+
+    fn report_access(&mut self, sample: &mut Sample) {
+        if let Some(message) = self.poll.parked {
+            if let Some(client) = &mut self.client {
+                client.disconnect();
+            }
+            *sample = Sample::failed(message);
+        } else {
+            let observed = sample.assistant_mut();
+            observed.notice = self.poll.notice();
+            observed.paused = self.poll.pause.is_some();
+        }
+    }
+
     fn observe(&mut self, sample: &mut Sample, check: &Check) {
         let Some(client) = &self.client else { return };
         let account = Arc::clone(&client.account);
@@ -131,77 +137,94 @@ impl<S: Access> Assistant<S> {
             .assistant_mut()
             .lighting
             .get_or_insert_with(|| account.lighting.keys().cloned().collect());
-        for (slot, link) in account.switches.iter().enumerate() {
-            let Some(link) = link else { continue };
+        let start = self.poll.cursor;
+        for offset in 0..account.switches.len() {
+            let slot = (start + offset) % account.switches.len();
+            let Some(link) = &account.switches[slot] else {
+                continue;
+            };
+            if !self.poll.due(slot, now()) {
+                continue;
+            }
             if check.cancelled() {
                 return;
             }
             if check.waiting() {
-                self.poll_at = now();
+                self.poll.resume_at(slot, now());
                 return;
             }
             if !self.read(sample, slot, link) {
                 return;
             }
         }
-        self.poll_at = now() + 2500;
+        self.poll.finish(now());
     }
     fn targeted(&mut self, sample: &mut Sample, role: &str) {
         let Some(client) = &self.client else { return };
         let account = Arc::clone(&client.account);
         if let Some((slot, link)) = account.switch(role) {
             sample.sampled = now();
-            if self.read(sample, slot, link) && self.poll_at == 0 {
-                self.poll_at = now() + 2500;
-            }
+            self.read(sample, slot, link);
         }
     }
-    fn press(&mut self, order: &Order) -> Outcome {
+    fn press(&mut self, order: &Order, sample: &mut Sample) -> Outcome {
         let Some(client) = &mut self.client else {
             return Outcome::Blocked;
         };
-        match order {
+        let status = match order {
             Order::Infrared(ir) | Order::DiscPlayer(_, ir) | Order::RokuPlayer(_, ir) => {
-                delivery(client.ir(&self.store, &ir.destination, &ir.group, &ir.command))
+                client.ir(&self.store, &ir.destination, &ir.group, &ir.command)
             }
-            Order::Light(role) => match delivery(client.activate_scene(&self.store, role)) {
-                Outcome::Sent => Outcome::Accepted,
-                Outcome::Blocked => Outcome::Refused,
-                other => other,
-            },
-            Order::Check(role) if client.account.switch(role).is_some() => Outcome::Checked,
+            Order::Light(role) => client.activate_scene(&self.store, role),
+            Order::Check(role) if client.account.switch(role).is_some() => return Outcome::Checked,
             Order::Outlet(role, on) => {
                 let account = Arc::clone(&client.account);
                 let Some((_, link)) = account.switch(role) else {
                     return Outcome::Blocked;
                 };
-                delivery(client.write(&self.store, &link.entity, *on))
+                client.write(&self.store, &link.entity, *on)
             }
-            _ => Outcome::Blocked,
+            _ => return Outcome::Blocked,
+        };
+        let result = match status {
+            Ok(()) => Outcome::Sent,
+            Err(error) if self.poll.suspend_account(now(), error.issue()) => {
+                self.report_access(sample);
+                Outcome::Blocked
+            }
+            Err(error) if error.outcome() == Status::Retry => Outcome::Uncertain,
+            Err(_) => Outcome::Blocked,
+        };
+        match (order, result) {
+            (Order::Light(_), Outcome::Sent) => Outcome::Accepted,
+            (Order::Light(_), Outcome::Blocked) => Outcome::Refused,
+            (_, result) => result,
         }
     }
 }
 impl<S: Access> Driver for Assistant<S> {
     fn reset(&mut self, subscription: &Subscription) {
         self.client = None;
-        self.poll_at = 0;
+        self.poll = Poll::default();
         if let Subscription::Assistant(account) = subscription
             && let Ok(client) = account.connect(&self.store)
         {
+            self.poll.init(client.account.switches.len(), now());
             self.client = Some(client);
-            self.poll_at = now();
         }
     }
     fn period(&self) -> u32 {
-        if self.poll_at == 0 {
-            0
-        } else {
-            self.poll_at.saturating_sub(now()).max(1) as u32
-        }
+        self.poll.delay(now())
     }
     fn run(&mut self, job: &Job, sample: &mut Sample, check: &Check) -> Response {
         if let Op::Enroll(request) = &job.op {
             return request.inspect(&self.store);
+        }
+        if self.client.is_none() || check.cancelled() || job.expired(now()) {
+            return Response::default();
+        }
+        if !self.poll.allowed(now(), check.manual) {
+            return Response::failed("Wait for Home Assistant access and a fresh reading.");
         }
         if let Op::Catalog(entity) = &job.op {
             let Some(client) = &mut self.client else {
@@ -212,9 +235,6 @@ impl<S: Access> Driver for Assistant<S> {
                 Err(e) => Response::failed(e),
             };
         }
-        if self.client.is_none() || check.cancelled() || job.expired(now()) {
-            return Response::default();
-        }
         if matches!(job.op, Op::Send | Op::Guard) {
             let Some(order) = job.order() else {
                 return Response::default();
@@ -222,9 +242,11 @@ impl<S: Access> Driver for Assistant<S> {
             let status = if matches!(job.op, Op::Guard) {
                 Outcome::Checked
             } else {
-                self.press(order)
+                self.press(order, sample)
             };
             if !check.cancelled()
+                && self.poll.parked.is_none()
+                && self.poll.pause.is_none()
                 && let Order::Outlet(role, _) | Order::Check(role) = order
             {
                 self.targeted(sample, role);

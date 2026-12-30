@@ -3,21 +3,21 @@ use super::{
     equipment::{Endpoint, Link, Sample, Snapshot, Subscription},
 };
 use crate::prelude::*;
+use player_clients::heos::{Gap, Report as HeosReport};
 use puck_policy::monitor::{CHANGES, Diagnostics, Event, Phase, Report};
 use puck_room::device::Recorder;
 use puck_webmin::{Answer, Problem};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HeosEvent {
-    Reading(player_clients::heos::Progress),
-    Unavailable,
+    Reading(HeosReport),
     Limit,
 }
 
 impl HeosEvent {
     fn public(self, at: u64) -> Json {
         let mut event = match self {
-            Self::Reading(p) => {
+            Self::Reading(Ok(p)) => {
                 let mut r = json!({ "state": p.state });
                 if p.matched {
                     r.set("media_revision", p.revision);
@@ -34,7 +34,15 @@ impl HeosEvent {
                 r
             }
             Self::Limit => json!({ "state": "LIMIT" }),
-            Self::Unavailable => json!({ "state": "UNAVAILABLE" }),
+            Self::Reading(Err(gap)) => {
+                let state = match gap {
+                    Gap::Unavailable => "UNAVAILABLE",
+                    Gap::NoMatch => "NO_MATCH",
+                    Gap::DiscoveryTimeout => "LIST_TIMEOUT",
+                    Gap::StateTimeout => "STATE_TIMEOUT",
+                };
+                json!({ "state": state })
+            }
         };
         event.set("at_ms", at);
         event
@@ -48,6 +56,7 @@ pub struct Capture {
     window: Report,
     owner: Option<BrowserId>,
     compare: String,
+    route: Option<String>,
     encoder: Recorder,
     samples: Vec<String>,
     changes: Vec<Json>,
@@ -87,6 +96,14 @@ impl Capture {
             return;
         }
         let reading = sample.receiver().map(|r| r.reading.as_ref());
+        if let Some(receiver) = reading
+            && let Some(input) = &self.route
+            && input != &receiver.zone.input
+        {
+            // Keep the Denon timeline independent. A comparison remains
+            // tied to the input on which this recording started.
+            self.stop_comparison();
+        }
         self.window = self.diagnostics.advance(
             t,
             Event::Receiver {
@@ -101,8 +118,11 @@ impl Capture {
                 && !self.compare.is_empty()
                 && let Some(link) = &self.monitor
             {
-                link.worker
-                    .configure(Subscription::Heos(self.compare.as_str().into()));
+                self.route = reading.map(|r| r.zone.input.clone());
+                link.worker.configure(Subscription::Heos {
+                    host: self.compare.as_str().into(),
+                    until: self.window.until,
+                });
             }
             self.flush();
             self.samples.push(self.encoder.line(
@@ -138,7 +158,7 @@ impl Capture {
         if t >= self.window.until {
             return self.finish();
         }
-        if self.compare.is_empty() || self.samples.is_empty() || self.window.changes >= CHANGES {
+        if self.route.is_none() || self.window.changes >= CHANGES {
             return;
         }
         let Some(link) = &self.monitor else { return };
@@ -148,7 +168,6 @@ impl Capture {
         }
         let event = match current.snapshot {
             Snapshot::Heos(progress) => HeosEvent::Reading(progress),
-            Snapshot::Failed(_) => HeosEvent::Unavailable,
             _ => return,
         };
         if self.last == Some(event) {
@@ -181,7 +200,7 @@ impl Capture {
         self.changes.push(event.public(self.last_at));
     }
     fn stop_comparison(&mut self) {
-        if !self.compare.is_empty()
+        if self.route.take().is_some()
             && let Some(link) = &self.monitor
         {
             link.worker.configure(Subscription::Offline);
@@ -230,7 +249,7 @@ impl Capture {
         let mut view = json!({"phase":phase,"count":self.samples.len(),"seconds":self.window.until.saturating_sub(now()).div_ceil(1000)});
         if !self.compare.is_empty() {
             let last = self.last.map(|e| e.public(self.last_at));
-            view["heos"] = json!({ "last": last });
+            view["heos"] = json!({ "last": last, "active": self.route.is_some() });
         }
         view
     }

@@ -18,8 +18,8 @@ pub(super) fn local(host: &str) -> bool {
 }
 
 impl Access for Nvs {
-    fn local(&self, host: &str) -> bool {
-        local(host)
+    fn station(&self) -> Option<Station> {
+        LEASE.lock().unwrap().clone()
     }
 }
 
@@ -33,12 +33,16 @@ impl Room {
         if saved.has_login() {
             media.login_seed = None;
         } else if !sta.ssid.is_empty() {
-            let seed = media.login_seed.take().ok_or("No first login seed")?;
-            saved.generate_login(&Nvs, &sta.ssid, &seed)?;
+            let seed = media.login_seed.as_ref().ok_or("No first login seed")?;
+            saved.generate_login(&Nvs, &sta.ssid, seed)?;
+            media.login_seed = None;
         }
         if sta.lan(saved.network()).is_none() {
             self.network = NetworkInfo {
+                #[cfg(feature = "emulator")]
                 hint: "Connect to the configured Wi-Fi".into(),
+                #[cfg(feature = "board")]
+                hint: wireless::hint(&media.radio).into(),
                 ..NetworkInfo::default()
             };
             return Ok(());
@@ -52,80 +56,146 @@ impl Room {
         self.connect_equipment()
     }
 
-    pub(super) fn serve(&mut self, first: bool) -> Option<inbox::Dashboard> {
+    pub(super) fn listener(&self, first: bool) -> inbox::Listener {
         if self.network.ip.is_empty() {
-            self.record("Webmin unavailable. Connect to the configured Wi-Fi.");
-            return None;
+            inbox::Listener::Offline
+        } else {
+            inbox::Listener::begin(first)
         }
-        let dashboard = match inbox::open(&mut self.settings) {
-            Ok(server) => server,
-            Err(_) => {
-                self.record("Webmin unavailable. Check network settings.");
-                return None;
+    }
+
+    pub(super) fn start_web(&mut self, web: &mut inbox::Listener) {
+        let Some(result) = web.poll(now(), || {
+            #[cfg(feature = "network-trial")]
+            recovery::attempt(self.frame.page)?;
+            inbox::open(&mut self.settings)
+        }) else {
+            return;
+        };
+        self.pending.network_changed = true;
+        let first = match result {
+            Ok(first) => first,
+            Err(reason) => {
+                let hint = match reason.as_str() {
+                    "Cannot start HTTPS" => "Retrying HTTPS listener",
+                    "Invalid identity" => "Check Webmin identity",
+                    "Network not approved" => "Check Wi-Fi approval",
+                    _ => "Retrying Webmin setup",
+                };
+                // Never log a private profile or material from a failed TLS setup.
+                if self.network.hint != hint {
+                    self.record(hint);
+                    hint.clone_into(&mut self.network.hint);
+                }
+                return;
             }
         };
+        self.network.hint.clear();
         self.network.webmin = format!("https://{}:{}", self.network.ip, crate::admin::web::PORT);
-        let mut update = if first {
-            Update::page(Tab::Network)
-        } else {
-            Update::default()
-        };
-        update.network_changed = true;
-        if let Err(e) = self.advance(update, 0, None) {
-            self.record(e.message);
+        if first {
+            self.pending.input = Some(Action::Page(Tab::Network));
         }
         Media::sync();
         println!("Webmin ready");
-        Some(dashboard)
     }
 
     #[cfg(feature = "board")]
-    pub(super) fn poll_board(&mut self, web: &mut Option<inbox::Dashboard>) -> Result<()> {
-        let t = now();
-        let Some((station, bars)) = wireless::poll(&mut self.settings.media.radio, t) else {
-            return Ok(());
-        };
+    pub(super) fn poll_board(&mut self, web: &mut inbox::Listener) -> Result<()> {
+        let radio = &mut self.settings.media.radio;
+        if let Some((station, bars)) = wireless::poll(radio, now()) {
+            let hint = wireless::hint(radio);
+            self.apply_lease(web, station, bars, hint)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(any(feature = "board", feature = "network-trial"))]
+    pub(super) fn apply_lease(
+        &mut self,
+        web: &mut inbox::Listener,
+        station: Station,
+        bars: Option<u8>,
+        hint: &str,
+    ) -> Result<()> {
         if station == self.settings.media.station {
             if bars != self.network.bars {
                 self.settings.media.bars = bars;
                 self.network.bars = bars;
                 self.pending.network_changed = true;
             }
+            if station.ssid.is_empty() && self.network.hint != hint {
+                hint.clone_into(&mut self.network.hint);
+                self.pending.network_changed = true;
+            }
             return Ok(());
         }
-        // Drop the request receiver before joining the TLS task, so a
-        // handler awaiting a controller response is released immediately.
-        *web = None;
+        let t = now();
+        // Revoke the old subscription generations before waiting for the
+        // server task. A direct address or mask change is a full disconnect.
+        self.controls.fetch_add(1, Ordering::AcqRel);
+        controls::takeover();
+        self.control_browser = None;
+        *LEASE.lock().unwrap() = None;
+        self.devices.disconnect();
+        self.capture.discard();
+        self.watch_cast(false).map_err(|p| p.message)?;
         self.end_setup();
         self.cancel_attempt();
         self.pairings.candidates.clear();
-        self.pending.pairing = None;
-        self.capture.discard();
-        self.control_browser = None;
-        controls::takeover();
+        self.pairings.enrollment = None;
+        self.pairings.open_form.clear();
+        self.dial.cancel_level(t);
+        self.dial.direct.configure(&self.dial.model, t);
+        self.dial.observe_switches(&mut [], 0, t);
+        self.level_evidence = Default::default();
+        self.cursor.disconnected();
+        let run = self.cursor.run();
+        self.pending = Update {
+            refresh: true,
+            network_changed: true,
+            scene: (run != 0).then_some(SceneEvent {
+                run,
+                kind: SceneUpdate::Disconnected,
+            }),
+            ..Update::default()
+        };
+        // Drop the request receiver before joining the TLS task, so a
+        // handler awaiting a controller response is released immediately.
+        *web = inbox::Listener::Offline;
         update_lease(&station);
         self.settings.media.station = station;
         self.settings.media.bars = bars;
-        if self.settings.media.station.ssid.is_empty() {
-            self.devices.disconnect();
-            self.pairings.enrollment = None;
-            self.cursor.disconnected();
-            self.network = NetworkInfo {
-                hint: "Waiting for Wi-Fi".into(),
-                ..NetworkInfo::default()
-            };
-        } else {
-            let first = !self.settings.saved.has_login();
-            let ssid = self.settings.media.radio.configured();
-            if !first && self.settings.saved.network() != ssid {
-                self.settings.saved.allow_network(&Nvs, ssid)?;
+        self.network = NetworkInfo {
+            hint: hint.into(),
+            ..NetworkInfo::default()
+        };
+        if !self.settings.media.station.ssid.is_empty() {
+            #[cfg(feature = "board")]
+            if !sdk::media_wifi_clock() {
+                self.record("Check network time settings for HTTPS.");
             }
-            self.setup()?;
-            *web = self.serve(first);
+            let first = !self.settings.saved.has_login();
+            let ssid = &self.settings.media.station.ssid;
+            let allowed = if !first && self.settings.saved.network() != ssid {
+                self.settings.saved.allow_network(&Nvs, ssid)
+            } else {
+                Ok(())
+            };
+            if let Err(error) = allowed.and_then(|_| self.setup()) {
+                // Leave a new lease eligible on the next radio observation.
+                self.settings.media.station = Station::default();
+                update_lease(&self.settings.media.station);
+                self.devices.disconnect();
+                self.network = NetworkInfo {
+                    hint: "Retrying network setup".into(),
+                    ..NetworkInfo::default()
+                };
+                self.observe(t);
+                return Err(error);
+            }
+            *web = self.listener(first);
         }
         self.observe(t);
-        self.pending.network_changed = true;
-        self.pending.refresh = true;
         Ok(())
     }
 }

@@ -36,12 +36,12 @@ export async function player(host, setup = {}) {
                         break;
                     case "player/get_play_state":
                         assert.equal(query, "pid=" + pid);
-                        if (hold === "state") break;
+                        if (hold === "state" || setup.silent) break;
                         send(command, query + "&state=" + state);
                         break;
                     case "player/get_now_playing_media":
                         assert.equal(query, "pid=" + pid);
-                        if (hold === "state") break;
+                        // Progress alone cannot satisfy a missing first state.
                         subscribed = { socket, send, pid };
                         send(command, query, { sid: 17, song: "private-title" });
                         send("event/player_now_playing_progress", `pid=${pid}&cur_pos=${position}&duration=10240`);

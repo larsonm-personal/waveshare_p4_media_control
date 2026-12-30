@@ -104,7 +104,7 @@ Run `.\run.ps1 -Firmware -Ota` or open `build\Media-puck-updates.html`. Use made
 
 1. Tap **USB drive** on the dial. The same 10 MiB volume holds `wifi_password_entry.json` and accepts firmware images.
 2. Click **Edit Wi-Fi** on the virtual PC. Enter a test network and password in the blank JSON, choose **Fill sample** or use **Open .json...** to load a test copy. **Download blank** saves the empty [template](../../modules/wifi_settings/wifi_password_entry.template.json) to your PC.
-3. Choose **Save file**, then **Eject drive**. The P4 reads that named file and replaces its contents with the blank template. Compare the proposed network name on the dial. **Save Wi-Fi** stores the [encrypted password](../../modules/wifi_settings/README.md#saved-settings) in private storage. **Cancel** keeps the previous network.
+3. Choose **Save file**, then **Eject drive**. The P4 reads that named file and replaces its contents with the blank template. Compare the proposed network name and clock source on the dial. Leave the optional `time_server` blank for DHCP. **Save Wi-Fi** stores the [encrypted password](../../modules/wifi_settings/README.md#saved-settings) in private storage. **Cancel** keeps the previous network.
 4. Use **Restart** to check the saved configuration. The Activity log shows `OTA WiFi restored` when the puck can unlock it. Open **USB drive > Edit Wi-Fi** again to check the empty fields. Reloading the browser tab creates a fresh virtual puck.
 
 An untouched template leaves Wi-Fi alone. A Wi-Fi edit takes priority over any `.bin` left on the drive. For a firmware update, use **USB drive** again and copy the app. The simulator reads only `wifi_password_entry.json` for Wi-Fi. It never changes the source file selected on your PC.
@@ -456,8 +456,11 @@ For [service restarts and saved addresses](../../docs/network-recovery.md#repeat
 run the same test module with `--outages`. It uses temporary flash and
 loopback endpoints. The checks interrupt HEOS at startup and during
 playback, replace the server at a saved address, withhold replies and
-restart each service. The emulator receives a lease at boot. It cannot
-qualify the external Wi-Fi radio.
+restart each service. The normal emulator receives a lease at boot.
+The separate [recovery image](../../docs/network-recovery.md#all-six-clients-during-two-lease-interruptions)
+can also change a lease while running, fail listener starts and check
+HTTPS with temporary trust and a simulated time source. Neither image
+qualifies the external Wi-Fi radio.
 
 ### What crosses the link
 

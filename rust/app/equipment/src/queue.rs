@@ -19,6 +19,7 @@ pub struct Check<'a> {
     revoked: &'a AtomicBool,
     version: u32,
     sources: &'a Sources,
+    pub manual: bool,
 }
 impl Check<'_> {
     pub fn cancelled(&self) -> bool {
@@ -38,6 +39,7 @@ pub trait Driver {
 #[derive(Default)]
 struct Queue {
     config: Subscription,
+    manual: bool,
     sample: Option<Sample>,
     busy: Option<Reservation>,
     next: Option<Job>,
@@ -85,7 +87,7 @@ impl<N: Notifications> Worker<N> {
         // Dropping an abandoned setup request can release a full account.
         drop(old);
         self.notify.wake_room();
-        self.refresh();
+        self.notify.wake_worker();
     }
     pub fn revoke(&self, cancellation: Cancellation) {
         let q = self.queue.lock().unwrap();
@@ -114,6 +116,7 @@ impl<N: Notifications> Worker<N> {
         self.serial.load(Acquire)
     }
     pub fn refresh(&self) {
+        self.queue.lock().unwrap().manual = true;
         self.notify.wake_worker();
     }
     pub fn submit(&self, job: Job) -> std::result::Result<(), Box<Job>> {
@@ -124,7 +127,7 @@ impl<N: Notifications> Worker<N> {
         q.busy = Some(job.reservation);
         q.next = Some(job);
         drop(q);
-        self.refresh();
+        self.notify.wake_worker();
         Ok(())
     }
     pub fn read(&self, current: &mut Sample) -> (bool, Option<Completion>) {
@@ -169,12 +172,14 @@ impl Runner {
         driver: &mut dyn Driver,
         clock: impl FnOnce() -> u64,
     ) -> Option<u32> {
-        let (job, profile) = {
+        let (job, profile, manual) = {
             let mut queue = worker.queue.lock().unwrap();
             let version = worker.version.load(Acquire);
             let profile = (self.revision != version).then(|| queue.config.clone());
             self.revision = version;
-            (queue.next.take().unwrap_or_default(), profile)
+            let job = queue.next.take().unwrap_or_default();
+            let manual = matches!(job.op, Op::Poll) && std::mem::take(&mut queue.manual);
+            (job, profile, manual)
         };
         let changed = profile.is_some();
         let sending = matches!(job.op, Op::Send);
@@ -192,6 +197,7 @@ impl Runner {
             revoked: &worker.revoked,
             version: self.revision,
             sources: &job.sources,
+            manual,
         };
         let mut response = if job.expired(clock()) {
             Response::failed("Request expired. Nothing sent.")
@@ -214,11 +220,15 @@ impl Runner {
             Some(self.observed.clone())
         };
         let completed = Completed::finish(job);
+        let manual_pending;
         {
             let mut queue = worker.queue.lock().unwrap();
             if self.revision != worker.version.load(Acquire) {
                 return None;
             }
+            // If a queued control won the wake-up, take the explicit
+            // refresh on the next pass. A later refresh has its own wake.
+            manual_pending = queue.manual;
             if let Some(mut sample) = update {
                 if self.last_source != sample.source {
                     self.last_source = sample.source;
@@ -253,6 +263,9 @@ impl Runner {
         }
         if !confirm {
             worker.notify.wake_room();
+        }
+        if manual_pending {
+            return None;
         }
         Some(driver.period())
     }

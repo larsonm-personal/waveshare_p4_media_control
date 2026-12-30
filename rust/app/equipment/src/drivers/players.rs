@@ -50,10 +50,11 @@ impl<S: Store> Television<S> {
         if !self.tv.connected() || check.cancelled() || job.expired(now()) {
             return Response::default();
         }
+        let cancelled = || check.cancelled() || job.expired(now());
         let result = if let Order::TvInput(id) = order {
-            self.tv.select_input(id)
+            self.tv.select_input(id, cancelled)
         } else {
-            self.tv.press(order.key())
+            self.tv.press(order.key(), cancelled)
         };
         Response::status(match result {
             Delivery::Submitted => Outcome::Sent,
@@ -255,47 +256,6 @@ impl Driver for Cast {
                 *sample = Sample::failed("Cast unavailable. Check the player and try again.");
             }
         }
-        Response::default()
-    }
-}
-
-#[derive(Default)]
-pub struct Heos {
-    client: Option<player_clients::heos::Observer>,
-    until: u64,
-}
-impl Driver for Heos {
-    fn reset(&mut self, subscription: &Subscription) {
-        self.client = None;
-        if let Subscription::Heos(host) = subscription {
-            let mut client = player_clients::heos::Observer::default();
-            if client.open(host).is_ok() {
-                self.client = Some(client);
-                self.until = now() + 5000;
-            }
-        }
-    }
-    fn period(&self) -> u32 {
-        if self.client.is_some() { 100 } else { 0 }
-    }
-    fn run(&mut self, _: &Job, sample: &mut Sample, _: &Check) -> Response {
-        if let Some(client) = &mut self.client
-            && client.poll().is_ok()
-        {
-            if let Some(event) = client.reading() {
-                sample.snapshot = Snapshot::Heos(event);
-                sample.sampled = now();
-                if event.state == "NO_MATCH" {
-                    self.client = None;
-                }
-                return Response::default();
-            }
-            if now() < self.until {
-                return Response::default();
-            }
-        }
-        self.client = None;
-        *sample = Sample::failed("HEOS unavailable.");
         Response::default()
     }
 }

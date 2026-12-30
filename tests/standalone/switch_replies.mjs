@@ -1,58 +1,86 @@
-// Keep the HTTP server up. Only the first switch in each pass gets a
-// failed response. The second switch and other two devices remain healthy.
+// A faulty switch can occupy any slot. Match on the saved roles so the
+// test also works if the installer changes the order of the public plan.
 import assert from "node:assert/strict";
 import { inspect } from "./outage.mjs";
 
+const outlets = { sub_a: "switch.first", sub_b: "switch.second", lamp: "light.lamp" };
+const roles = Object.keys(outlets);
 const state = (v, role) => v.readings.home_assistant?.[role]?.state;
 const toggled = (value) => (value === "on" ? "off" : "on");
 
 export async function checkSwitchReplies(room, ha, denon, tv) {
     const approvals = tv.log.approvals;
-    const secondReads = () => ha.reads.filter((path) => path === "/api/states/switch.second").length;
-    const current = (v) =>
-        state(v, "sub_a") === ha.devices["switch.first"] && state(v, "sub_b") === ha.devices["switch.second"];
-    await inspect(room, "initial states of both switches", current);
+    const current = (v) => roles.every((r) => state(v, r) === ha.devices[outlets[r]]);
+    await inspect(room, "initial states of three switches", current);
 
-    for (const status of [429, 503, 404, 200, 401, 403]) {
+    async function fail(status, failed) {
+        const id = outlets[failed] ?? "*";
         const fault = {
-            id: "switch.first",
+            id,
             status,
             body: status === 200 ? "<html>Maintenance</html>" : "{}",
             count: 0,
         };
         ha.control.failedRead = fault;
-        await room.until(() => fault.count > 0, "first failed read " + status, 7500);
-        const before = secondReads();
-        ha.devices["switch.first"] = toggled(ha.devices["switch.first"]);
-        ha.devices["switch.second"] = toggled(ha.devices["switch.second"]);
-        denon.state.db -= 1;
-        await room.advance(11000);
+        await room.until(() => fault.count > 0, "first failed read " + status, 8000);
+        for (const entity of Object.values(outlets)) ha.devices[entity] = toggled(ha.devices[entity]);
+        denon.state.db -= 0.5;
+        const denied = status === 401 || status === 403;
+        if (status === 429) {
+            const reads = ha.reads.length;
+            await room.advance(1500);
+            await room.api("refresh", {});
+            await room.advance(4200);
+            assert.equal(ha.reads.length, reads, "Refresh bypassed account rate limit");
+            await room.advance(5300);
+        } else await room.advance(denied || !failed ? 11000 : 4400);
 
         const during = await room.api("state");
-        const later = secondReads() - before;
         assert.equal(during.readings.denon.db, denon.state.db);
         assert.equal(during.readings.tv.model, "Test TV");
-        assert.ok([undefined, "unavailable"].includes(state(during, "sub_a")));
-        if (status === 404) {
-            assert.ok(later > 0);
-            assert.equal(state(during, "sub_b"), ha.devices["switch.second"]);
+        assert.equal(during.readings.tv.buttons, true);
+        if (denied) {
+            assert.equal(fault.count, 1);
+            assert.match(during.readings.home_assistant.error, /access.*Refresh/i);
+            assert.ok(!during.readings.ir_ready);
+        } else if (!failed) {
+            assert.ok(fault.count >= 2 && fault.count <= 4, "a failed server received too many reads");
+            assert.match(during.readings.home_assistant_notice, /retrying/i);
+        } else {
+            assert.ok(during.readings.home_assistant_notice);
+            assert.ok(fault.count <= 2);
         }
-        console.log("HA", status, "failed reads", fault.count, "healthy switch reads", later, during.readings.home_assistant);
+        for (const role of roles) {
+            if (!failed || denied || failed === role)
+                assert.ok([undefined, "unavailable"].includes(state(during, role)), role + " stayed fresh");
+            else assert.equal(state(during, role), ha.devices[outlets[role]], role + " was starved");
+        }
         delete ha.control.failedRead;
-
-        if (status === 401 || status === 403) {
-            // Restoring access at the server does not notify the guest.
-            // Observe any automatic recovery before asking for a fresh read.
+        if (denied) {
             const reads = ha.reads.length;
-            await room.advance(10500);
-            console.log("HA after access restored", status, "automatic reads", ha.reads.length - reads);
-            if (!current(await room.api("state"))) await room.api("refresh", {});
+            await room.advance(9000);
+            assert.equal(ha.reads.length, reads, "authorization refusal should stay parked");
+            await room.api("refresh", {});
         }
-        await inspect(room, "fresh switches after " + status, current);
+        const after = await inspect(room, "fresh switches after " + status, current, 18000);
+        assert.ok(!after.readings.home_assistant_notice);
         assert.equal(tv.log.approvals, approvals);
         assert.deepEqual(denon.state.writes, []);
         assert.deepEqual(ha.writes, []);
         assert.deepEqual(tv.log.keys, []);
+        console.log(
+            "Home Assistant",
+            status,
+            failed ?? "all",
+            "failed reads",
+            fault.count,
+            "fresh after recovery",
+        );
     }
-    console.log("Home Assistant replies checked. No device writes or new approvals.");
+
+    for (const role of roles) await fail(503, role);
+    for (const status of [404, 200, 429, 401, 403]) await fail(status, "sub_a");
+    await fail(503);
+    await fail(429);
+    console.log("Home Assistant slot rotation, cooldown, authorization recovery and no writes passed.");
 }

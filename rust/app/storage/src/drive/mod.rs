@@ -29,12 +29,16 @@ pub enum Change {
     Unchanged,
 }
 impl Change {
-    pub fn apply(self, wheel: &mut Wheel<impl Storage>, account: &mut Enrollment) -> Result<()> {
+    pub fn apply(
+        self,
+        wheel: &mut Wheel<impl Storage + Access>,
+        account: &mut Enrollment,
+    ) -> Result<()> {
         match self {
             Self::Wifi(next) => {
                 next.save(&wheel.storage).map_err(|_| "Cannot save Wi-Fi")?;
                 let saved = wifi::Settings::load(&wheel.storage)?.ok_or("Cannot reload Wi-Fi")?;
-                if saved.network != next.network {
+                if saved.network != next.network || saved.time_server != next.time_server {
                     return Err("Cannot reload Wi-Fi".into());
                 }
                 wheel.storage.report(Event::WifiSaved);

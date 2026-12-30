@@ -103,6 +103,11 @@ impl Room {
             "remoteError":self.settings.warning
         });
         result["readings"] = self.reports.public();
+        if self.blocked_http {
+            result["readings"]["home_assistant"] = json!({
+                "error": "Saved HTTP access blocked. Return to the approved Wi-Fi and subnet or review the server and enter a token."
+            });
+        }
         result["connected"] = connected;
         result["checked"] = checked;
         result["dial"] = view;
@@ -111,7 +116,8 @@ impl Room {
         }
         if browser.window.is_some() {
             let origin = addresses["home_assistant"].text();
-            result["profile"]["ha"] = json!({"origin":origin,"enrolled":!origin.is_empty()});
+            result["profile"]["ha"] =
+                json!({"origin":origin,"enrolled":self.blocked_http || !origin.is_empty()});
             result["savedAddresses"] = addresses;
             result["pairingSeconds"] = json!({"tv":120,"shield":90,"home_assistant":300});
             result["volumeLimit"] = self.volume_limit();

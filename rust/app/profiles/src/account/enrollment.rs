@@ -14,6 +14,7 @@ pub struct Enrollment {
 /// result, but may neither replace the origin nor take the token.
 pub struct Verified {
     origin: String,
+    context: String,
     token: Secret<String>,
     choices: Vec<Choice>,
 }
@@ -68,6 +69,9 @@ impl Enrollment {
             .as_mut()
             .filter(|v| v.origin == origin)
             .ok_or(CHECK)?;
+        if current.context != context(access, origin)? {
+            return Err("Network changed. Review Home Assistant again.".into());
+        }
         current.choices = access.lookup(origin, &current.token, Choices::Switches)?;
         Ok(current)
     }
@@ -80,17 +84,15 @@ impl Enrollment {
     ) -> Result<&Verified> {
         self.discard();
         let address = address.strip_suffix('/').unwrap_or(address);
-        let server = ha::server(address, allow_http).ok_or(CHECK)?;
-        if !server.tls && !access.local(&server.host) {
-            return Err("HTTP needs an approved address on this Wi-Fi.".into());
-        }
+        ha::server(address, allow_http).ok_or(CHECK)?;
+        let context = context(access, address)?;
         let token = if supplied.is_empty() {
             let doc = saved(access)?
                 .filter(|v| v["origin"] == address)
                 .ok_or(CHECK)?;
-            unlock(access, address, doc["sealed"].text()).map_err(|_| CHECK)?
+            unlock(access, &context, doc["sealed"].text()).map_err(|_| CHECK)?
         } else if supplied.starts_with("sealed:") {
-            unlock(access, address, supplied).map_err(|_| CHECK)?
+            unlock(access, &context, supplied).map_err(|_| CHECK)?
         } else {
             let plain = supplied.strip_prefix("plain:").unwrap_or(supplied);
             if !http::valid_token(plain) {
@@ -101,6 +103,7 @@ impl Enrollment {
         let choices = access.lookup(address, &token, Choices::Switches)?;
         Ok(self.verified.insert(Verified {
             origin: address.into(),
+            context,
             token,
             choices,
         }))
@@ -187,7 +190,7 @@ impl Enrollment {
         let verified = self.connect(access, address, &token, allow)?;
         Ok(Some(Proposal::Assign(verified.assignments(access, doc)?)))
     }
-    pub fn apply(&mut self, store: &impl Store, proposal: Proposal) -> Result<()> {
+    pub fn apply(&mut self, store: &impl Access, proposal: Proposal) -> Result<()> {
         let Proposal::Assign(selected) = proposal else {
             store.replace(RECORD, None)?;
             self.discard();
@@ -198,9 +201,13 @@ impl Enrollment {
             .as_mut()
             .filter(|session| session.origin == selected.origin())
             .ok_or(CHECK)?;
-        let sealed = store.seal(SPACE, &current.origin, &current.token)?;
+        if current.context != context(store, &current.origin)? {
+            self.discard();
+            return Err("Network changed. Review Home Assistant again.".into());
+        }
+        let sealed = store.seal(SPACE, &current.context, &current.token)?;
         current.token.zeroize();
-        match unlock(store, &current.origin, &sealed) {
+        match unlock(store, &current.context, &sealed) {
             Ok(token) => current.token = token,
             Err(error) => {
                 self.discard();

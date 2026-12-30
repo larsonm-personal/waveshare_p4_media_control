@@ -4,11 +4,12 @@ The [firmware observer](../../rust/clients/players/src/heos.rs) reads HEOS statu
 
 Read one player through a known HEOS host on the LAN. The observer reports the player's state and available timing. It needs no Home Assistant connection, HEOS login, network search or background service. It never requests playback, changes an input or adjusts the receiver.
 
-If the HEOS connection drops during a Webmin comparison, the Denon
-recording can continue. To collect HEOS again, finish and save any
-recording you want to keep, discard it on the dial and start a new
-comparison. See [the restart study](../../docs/network-recovery.md).
-Refreshing the dashboard does not open a new HEOS stream.
+If HEOS stops responding during a Webmin comparison, Denon recording
+continues. The puck marks a gap, reconnects and looks up the player by
+receiver address within the same recording window. A paused player can
+stay idle. A playing position expires without fresh progress. Lease loss,
+logout and route changes end the comparison. See [recovery and stop
+conditions](../../docs/network-recovery.md#heos-startup-stale-progress-and-a-changed-player).
 
 ## Independent ESP-IDF component
 

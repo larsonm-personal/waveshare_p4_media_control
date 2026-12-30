@@ -1,6 +1,6 @@
 # Completed media puck work
 
-**78 open | 238 done | 316 total**
+**72 open | 244 done | 316 total**
 
 [Open backlog](backlog.md) | [Review findings](#review-findings) | [First fixes](#first-fixes)
 
@@ -1344,3 +1344,33 @@ These findings describe the starting point. The Denon work subsequently extracte
   - [x] Carry an outlet target only for a switch step, including a delayed confirmation or a reassignment during a simulation. Check role and slot before writing. Keep the controller, desktop, offline planner and public reports aligned with the policy. Keep source names and saved layouts compatible.
   - [x] Exercise the scene lifecycle, skipped optional switches, stale evidence, held writes, TV linkage and audio branches. Compare all planner replies and exit codes with the application cutover. Run the standalone and combined host checks, P4 links and emulator scene cases.
   - **Verified.** [Typed commands and delayed writes](rust-review.md#scene-commands-and-delayed-writes) passed 202 focused tests, 12,989 recorded decisions, all 239 planner comparisons, separate desktop checks, board links and live scene, assistant and level cases. A standalone check now tests each package with its own default features.
+## Network recovery
+
+- [x] **NET-01** Recover after a long router outage or stalled DHCP (P0)
+  - [x] The [association policy](../rust/app/policy/src/network/association.rs) separates startup, waiting, joining, address acquisition, online and explicitly disabled. It has one outstanding attempt. Join and lease deadlines are 15 and 20 seconds. Retry delays grow to 30 seconds. A usable lease resets them. Missing credentials and shutdown leave the station idle.
+  - [x] The [radio](../rust/app/product/src/board/wireless.rs) latches disconnects, reopens credentials on startup retry and reports progress without logging private settings. The SDK adapter resumes initialization after failed steps. A wrong SSID, invalid mask or unusable address cannot authorize Webmin. Setup stays local.
+  - [x] **Verified** the [station traces](../rust/app/policy/src/network/tests.rs) with immediate errors, missing and repeated callbacks, no address, startup failure, six short outages and 60/600-second outages both at boot and later. On lease loss or direct change the room retires pending work, control authority and observations. See NET-05 for physical verification.
+
+- [x] **NET-02** Recover a failed Webmin listener without dropping a valid station (P1)
+  - [x] The [listener](../rust/app/webmin/src/inbox.rs) owns its own retry schedule within one lease. It preserves first-login intent on failure and cancels on lease loss. The dial shows a safe failure reason. Drop the old request receiver before joining the HTTPS task.
+  - [x] Bound each dashboard exchange through the end of the body, including sign-in and setup. Retire old replies and allow one active read per feed. Ask for fresh state when returning to a background tab even if its first reply was hidden. Block stale inputs until a fresh snapshot and discard pending gestures. No automatic POST replay.
+  - [x] **Verified** initial and repeated rejoin failures with [all six clients](../tests/standalone/trial/leases.mjs). A local touch changed the dial and fresh receiver data arrived while Webmin was still unavailable. Each lease got one successful server. The [browser check](../tests/standalone/dashboard.mjs) exercised stalled headers and bodies, a late 401 and a lost POST. The [queue test](../rust/app/webmin/tests/inbox.rs) releases blocked handlers and leaves no stale edit.
+
+- [x] **NET-03** Detect silent TV channels and preserve fresh control authority (P0)
+  - [x] The [WebSocket adapter](../rust/bridge/identity.c) exposes control replies. The [LG client](../rust/clients/players/src/webos.rs) checks the two channels independently. Five-second probes and 15-second evidence deadlines detect stalled sockets. A key requires two matching challenge responses in a 450 ms worker budget. Canceled and expired work remains ineligible. Reopen with the saved identity and refresh foreground app and inputs.
+  - [x] **Verified** the [previous delayed key](network-recovery-baseline.md#a-silent-connection-and-a-delayed-tv-key) with [independent and combined stalls](../tests/standalone/silence.mjs). No early or late blocked key arrived, including after resumption. Each fresh Up arrived once. Refusal parked registration until explicit refresh. A changed certificate never prompted a new registration. Compare real standby under NET-05.
+
+- [x] **NET-04** Rejoin HEOS during an active comparison (P1)
+  - [x] Bound player discovery, registration, first state and quiet-stream checks. Keep real event timestamps through an idle pause. Remove stale playing positions. Report a single gap with the reason. The [observer](../rust/clients/players/src/heos.rs) discards the old player ID, partial message and progress before matching by receiver address again.
+  - [x] The [worker](../rust/app/equipment/src/drivers/heos.rs) retries within the same 60-second window. Preserve recording limits and privacy filters. Denon sampling continues on its own. Cast remains opt-in and route-bound.
+  - [x] **Verified** [late startup, unanswered list and state requests, a wrong host, paused playback, silent streaming and a split packet](../tests/standalone/check_heos.mjs). Two new player IDs appeared in the original comparison. No writes. Finish, discard, logout, watch-off, lease or route change and expiry ended the old subscription.
+
+- [x] **NET-06** Keep healthy Home Assistant switches observable during a failed read (P2)
+  - [x] [Per-role cooldowns](../rust/app/equipment/src/drivers/assistant/poll.rs) preserve 2.5-second passes for healthy readings. Failed slots wait eight seconds. Transport errors, 429 and consecutive transient failures delay the account. Authentication refusal parks it until access is restored and explicitly checked or replaced. Display a safe reason. Do not refresh timestamps on failure or accept an obsolete account generation.
+  - [x] **Verified** [first, middle and last failures](../tests/standalone/switch_replies.mjs), missing and invalid data, 401/403, single and whole-server 429/503, recovery, manual refresh, control priority and no repeated writes. A [scene guard](../tests/standalone/check_scenes.mjs) with an unknown outlet stopped while another outlet was on. Restoring the failed read launched no new command.
+  - [x] [Command replies](../tests/standalone/check_assistant.mjs) also pause the account after a rate limit or park it after access refusal. Neither caused an immediate follow-up read. Losing a lamp command reply led to a targeted read of its actual state. Each command arrived once.
+
+- [x] **NET-07** Tie receiver readings to verified connections and explain same-model replacement (P0)
+  - [x] The [receiver](../rust/clients/denon/src/lib.rs) scopes model evidence to a transport connection. Retire it on a clean close, error or target change. Check before fresh zone, diagnostics and dispatch. Preserve the original cancellation and command deadline. Check immediately before each operation even if the identification response closes. Keep a failed write uncertain until new evidence.
+  - [x] **Verified** [immediate replacement, a visible outage, mixed persistent and nonpersistent replies and close after every response](../tests/standalone/check_identity.mjs). The wrong model got zero zone requests, diagnostics or commands. A new step on the expected model arrived once. [Volume checks](../tests/standalone/check_receiver.mjs) and the Windows HTTP, one-step and shutdown tests cover stale reads and no replay after an uncertain write.
+  - [x] The supported fixture identifies only a model. The setup screen and [guide](network-recovery.md#a-different-receiver-at-the-saved-address) explain same-model ambiguity and DHCP reservations. NET-05 owns the installed identifier check.

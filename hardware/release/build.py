@@ -68,10 +68,13 @@ def check_config(out):
         "SECURE_BOOT_BUILD_SIGNED_BINARIES": False,
         "SECURE_BOOT": False,
         "SECURE_FLASH_ENC_ENABLED": False,
+        "MBEDTLS_HAVE_TIME_DATE": True,
+        "LWIP_DHCP_GET_NTP_SRV": True,
     }
     for name, value in required.items():
         if config.get(name) != value:
             raise ValueError(f"Unexpected board configuration for {name}")
+    return config
 
 
 def check_board_inputs(out):
@@ -93,10 +96,10 @@ def check_board_inputs(out):
     features = (generated / "puck-features.txt").read_text().strip().split(",")
     if sorted(features) != ["board", "graphics"]:
         raise ValueError("Unexpected Rust features for board release")
-    trial = board.parent / "tests/board"
+    trial = board.parent / "tests"
     # IDF lists EMBED_TXTFILES as generated assembly, including the SDK
-    # example files selected by tests/board/board.cmake.
-    examples = {"cacert.pem.S", "servercert.pem.S", "prvtkey.pem.S"}
+    # simulator's example keys and the isolated recovery trust root.
+    examples = {"cacert.pem.S", "servercert.pem.S", "prvtkey.pem.S", "trial_ca.pem.S"}
     for source in sources:
         if source.is_relative_to(trial) or (source.parent == generated and source.name in examples):
             raise ValueError(f"Test input {source.name} found in board release")
@@ -116,8 +119,10 @@ def check_keys(key, public_key):
 def package(version, note, key, public_key, dest, *, graphics="off"):
     check_keys(key, public_key)
     app, data = build_app(OUT, version, note, graphics=graphics)
-    check_config(OUT)
+    config = check_config(OUT)
     check_board_inputs(OUT)
+    if not config.get("NVS_ENCRYPTION"):
+        print("Protected storage disabled. This image cannot save or use Wi-Fi credentials.", file=sys.stderr)
     parts = serial_parts(OUT)
 
     # Sign exactly the bytes inspected, even if another build starts.

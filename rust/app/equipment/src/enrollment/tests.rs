@@ -2,7 +2,7 @@ use super::*;
 use crate::{Completed, Notifications, Runner, Sample, Worker, drivers::Assistant};
 use assistant_client::{Choice, Choices};
 use puck_config::roles::Switch;
-use puck_profiles::{Record, Subscription, account};
+use puck_profiles::{Record, Store, Subscription, account};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

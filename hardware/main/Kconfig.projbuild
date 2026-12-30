@@ -1,0 +1,13 @@
+# Select both together even if an earlier board configuration saved
+# individual SDK defaults. The live build requires time-checked TLS.
+config PUCK_ROOM_CLOCK
+    bool "Enable room network time and certificate date checks"
+    depends on !ESP_TIME_FUNCS_USE_NONE
+    default n
+    select MBEDTLS_HAVE_TIME
+    select MBEDTLS_HAVE_TIME_DATE
+    select LWIP_DHCP_GET_NTP_SRV
+    help
+        The live room profiles require this setting. Home Assistant HTTPS
+        needs a valid time source. The physical board can request one on
+        DHCP option 42 or use an IPv4 address approved in Wi-Fi settings.

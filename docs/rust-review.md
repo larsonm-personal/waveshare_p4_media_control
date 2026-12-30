@@ -17,10 +17,11 @@ The separate services export ran 78 tests without the controller, panel,
 simulator or board.
 It copies the public factory inputs, never the installed private records.
 
-[Station tests](network-recovery.md#radio-and-lease-acquisition) use
-the board's scheduler with a simulated radio. They preserve the original
-observations for all seven study cases, including the five-attempt limit.
-The network recovery items remain open.
+[Station tests](network-recovery.md#losing-the-wi-fi-lease) use
+the board's scheduler with a simulated radio. They now exercise startup,
+missing events, stalled leases, repeated interruptions and recovery
+after one and ten minutes. The [original traces](network-recovery-baseline.md#radio-and-lease-acquisition)
+show the former retry limit. Physical qualification remains under NET-05.
 
 The driver tests cover reconfiguration after a key lookup fails, stale
 authorizations and private fields in catalog replies. The storage tests
@@ -869,10 +870,9 @@ HTTP task. A [host test](../rust/app/webmin/tests/inbox.rs) uses a
 controller that cannot move between threads. Another closes a listener
 with an edit still in the slot. The handler gets a 503 before the server
 waits for it, and the next listener receives no old edit. A failed start
-does not wake the controller. The access, ownership and editor trials
-passed in ESP-EMU. This leaves [listener retries and dropped browser
-reads](network-recovery.md#browser-connected-to-the-puck) as separate
-recovery work.
+now schedules a retry on the same lease. The access, ownership and
+editor trials passed in ESP-EMU. See [listener retries and dropped browser
+reads](network-recovery.md#browser-connected-to-the-puck).
 
 ## Worker subscriptions
 

@@ -73,6 +73,7 @@ pub struct Request<'a> {
 pub struct Client {
     server: Server,
     session: platform::Session,
+    opened: u64,
 }
 
 impl Client {
@@ -80,13 +81,16 @@ impl Client {
         Self {
             server,
             session: Default::default(),
+            opened: 0,
         }
     }
     pub fn reset(&mut self) {
         self.session = Default::default();
     }
-    pub fn connected(&self) -> bool {
-        self.session.connected()
+    /// A token scoped to this client. None when the transport closed or
+    /// cannot prove that the next request will reuse the same connection.
+    pub fn connection(&self) -> Option<u64> {
+        self.session.connected().then_some(self.opened)
     }
     pub fn request(&mut self, r: Request<'_>, sent: impl FnOnce()) -> Result<Response> {
         if !r.path.starts_with('/')
@@ -97,6 +101,9 @@ impl Client {
             || r.token.is_some_and(|t| !valid_token(t))
         {
             return Err(Error::Invalid);
+        }
+        if !self.session.connected() {
+            self.opened = self.opened.wrapping_add(1);
         }
         let reply = self.session.request(&self.server, r, sent);
         if !matches!(&reply, Ok(response) if response.status == 200) {

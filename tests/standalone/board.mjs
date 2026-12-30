@@ -21,7 +21,7 @@ export async function openRoom(
     { saved, route = () => null, datagram, drive = new Map(), random = entropy, acceptWrite, lease } = {},
 ) {
     const station = { ...defaultStation, ...lease };
-    const host = station.ip + ":18443";
+    let host = station.ip + ":18443";
     let flash = saved;
     const media = storage({
         station,
@@ -45,7 +45,14 @@ export async function openRoom(
         datagram,
         storage: media,
     });
-    const { chip, board } = await openPuck(folder, image, { peer: adapter.attach, prepare: media.prepare });
+    let cable;
+    const { chip, board } = await openPuck(folder, image, {
+        peer(chip) {
+            cable = adapter.attach(chip);
+            return cable;
+        },
+        prepare: media.prepare,
+    });
     const server = adapter.forward(18443, (ip) => ip === "127.0.0.1");
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -125,7 +132,10 @@ export async function openRoom(
                 },
             );
             req.on("socket", (socket) => {
-                if (!req.reusedSocket) socket.once("secureConnect", () => { secureAt = chip.emulated_us(); });
+                if (!req.reusedSocket)
+                    socket.once("secureConnect", () => {
+                        secureAt = chip.emulated_us();
+                    });
             });
             req.on("timeout", () => req.destroy(new Error("HTTPS request timed out: " + path)));
             req.on("error", reject);
@@ -169,6 +179,14 @@ export async function openRoom(
         http,
         api,
         operation,
+        // Only the dedicated recovery build accepts non-IP trial frames.
+        trial(packet) {
+            cable.inject(packet);
+        },
+        address(ip) {
+            host = ip + ":18443";
+            adapter.move(ip);
+        },
         browser() {
             const client = { cookie: "" };
             return (name, body, status) => api(name, body, status, client);

@@ -2,6 +2,8 @@
 #[cfg(feature = "emulator")]
 mod cable;
 mod media;
+#[cfg(feature = "network-trial")]
+mod recovery;
 mod sdk;
 mod settings;
 #[cfg(feature = "board")]
@@ -117,6 +119,7 @@ struct Room {
     message: String,
     pairings: pairing::State,
     watch: bool,
+    blocked_http: bool,
     capture: capture::Capture,
     casting: bool,
     cast_message: String,
@@ -204,6 +207,7 @@ impl Room {
             message: String::new(),
             pairings: pairing::State::default(),
             watch: true,
+            blocked_http: false,
             capture: Default::default(),
             casting: false,
             cast_message: String::new(),
@@ -275,14 +279,17 @@ pub fn run() -> Result<()> {
     room.setup()?;
     room.observe(now());
     room.configure().map_err(|p| p.message)?;
-    let mut web = room.serve(first);
+    let mut web = room.listener(first);
     loop {
         #[cfg(feature = "board")]
         if room.poll_board(&mut web).is_err() {
             room.record("Check network settings.");
         }
+        #[cfg(feature = "network-trial")]
+        recovery::poll(&mut room, &mut web)?;
+        room.start_web(&mut web);
         let delay = room.tick();
-        if let Some(server) = web.as_mut()
+        if let inbox::Listener::Ready(server) = &web
             && server.process(&mut room)
         {
             continue;

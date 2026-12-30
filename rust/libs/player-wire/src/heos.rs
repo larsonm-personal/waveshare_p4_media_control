@@ -9,6 +9,10 @@ pub enum Change {
     Discover,
     Subscribe,
     Refresh,
+    Registered,
+    State,
+    Position,
+    Status,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +120,12 @@ impl HeosPlayer {
         if cmd == "player/get_players" {
             return self.select(host, packet);
         }
+        if cmd == "system/register_for_change_events"
+            && self.size != 0
+            && header.string("result") == Some("success")
+        {
+            return Ok(Change::Registered);
+        }
         let query = header.string("message").unwrap_or("");
         if self.size == 0
             || field(query, "pid").map(str::as_bytes) != self.pid.get(..self.size as usize)
@@ -128,21 +138,24 @@ impl HeosPlayer {
                     Some("play") => State::Playing,
                     Some("pause") => State::Paused,
                     Some("stop") => State::Stopped,
-                    _ => State::Unknown,
+                    _ => return Ok(Change::Ignore),
                 };
+                if self.state == State::Stopped {
+                    self.clear_position();
+                }
+                return Ok(Change::State);
             }
             "event/player_now_playing_progress" => {
-                if let Some(n) = milliseconds(query, "cur_pos") {
-                    self.position = Some(n);
-                }
-                if let Some(n) = milliseconds(query, "duration") {
-                    self.duration = Some(n);
-                }
+                let Some(n) = milliseconds(query, "cur_pos") else {
+                    return Ok(Change::Ignore);
+                };
+                self.position = Some(n);
+                self.duration = milliseconds(query, "duration");
+                return Ok(Change::Position);
             }
             "event/player_now_playing_changed" => {
                 self.revision = self.revision.wrapping_add(1);
-                self.position = None;
-                self.duration = None;
+                self.clear_position();
                 self.source = None;
                 return Ok(Change::Refresh);
             }
@@ -160,6 +173,12 @@ impl HeosPlayer {
         Ok(Change::Report)
     }
 
+    /// A state reply confirms play or pause, never a new position.
+    pub fn clear_position(&mut self) {
+        self.position = None;
+        self.duration = None;
+    }
+
     /// Render complete CRLF-delimited queries for one transport write.
     pub fn requests(&self, change: Change, out: &mut [u8]) -> Result<usize> {
         let mut w = Writer {
@@ -168,20 +187,25 @@ impl HeosPlayer {
         };
         match change {
             Change::Discover => w.write(b"heos://player/get_players\r\n")?,
-            Change::Subscribe | Change::Refresh => {
+            Change::Subscribe | Change::Refresh | Change::Status => {
                 let pid = self
                     .pid
                     .get(..self.size as usize)
                     .filter(|p| !p.is_empty())
                     .ok_or(Error::Invalid)?;
                 if change == Change::Subscribe {
-                    w.write(b"heos://system/register_for_change_events?enable=on\r\nheos://player/get_play_state?pid=")?;
+                    w.write(b"heos://system/register_for_change_events?enable=on\r\n")?;
+                }
+                if change != Change::Refresh {
+                    w.write(b"heos://player/get_play_state?pid=")?;
                     w.write(pid)?;
                     w.write(b"\r\n")?;
                 }
-                w.write(b"heos://player/get_now_playing_media?pid=")?;
-                w.write(pid)?;
-                w.write(b"\r\n")?;
+                if change != Change::Status {
+                    w.write(b"heos://player/get_now_playing_media?pid=")?;
+                    w.write(pid)?;
+                    w.write(b"\r\n")?;
+                }
             }
             _ => {}
         }

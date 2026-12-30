@@ -47,6 +47,7 @@ previewButton.onclick = async () => {
         const response = await fetch("/api/dial", {
             headers: { "X-Puck-Session": session },
             redirect: "error",
+            signal: AbortSignal.timeout(6000),
         });
         if (!response.ok) throw Error();
         const pages = await response.json();
@@ -156,7 +157,12 @@ login.onsubmit = async (event) => {
     password.value = "";
     tick();
     try {
-        const response = await fetch("/api/session", { method: "POST", body, redirect: "error" });
+        const response = await fetch("/api/session", {
+            method: "POST",
+            body,
+            redirect: "error",
+            signal: AbortSignal.timeout(6000),
+        });
         if (response.status === 401 || response.status === 429) {
             retryAt = performance.now() + 1000 * Number(response.headers.get("Retry-After") || 1);
             say(
@@ -171,7 +177,9 @@ login.onsubmit = async (event) => {
             say("Sign-in unavailable. Check LAN admin on the dial.", true);
             return;
         }
-        ({ session, grant } = await response.json());
+        const authorization = await response.json();
+        if (performance.now() >= deadline) return;
+        ({ session, grant } = authorization);
         login.hidden = true;
         transfer.hidden = edit.hidden = false;
         say("Choose one change. Review and approve it on the dial.");
@@ -191,12 +199,16 @@ element("editRoom").onclick = () => readSettings("room");
 element("editScenes").onclick = () => readSettings("scenes");
 
 async function readSection(section) {
+    const owner = session;
     const response = await fetch("/api/" + section, {
-        headers: { "X-Puck-Session": session },
+        headers: { "X-Puck-Session": owner },
         redirect: "error",
+        signal: AbortSignal.timeout(6000),
     });
     if (!response.ok) throw Error();
-    return response.json();
+    const value = await response.json();
+    if (!owner || owner !== session) throw Error();
+    return value;
 }
 
 async function readSettings(section) {
@@ -305,6 +317,7 @@ transfer.onsubmit = async (event) => {
             response = await fetch("/api/firmware", {
                 headers: { "X-Puck-Session": session },
                 redirect: "error",
+                signal: AbortSignal.timeout(6000),
             });
         }
         if (!response.ok) throw Error();

@@ -5,6 +5,7 @@
 /build-ota/
 /build-live/
 /build-net/
+/build-recovery/
 /build-release/
 /build-preview/
 /components/gen_bmgr_codes/
