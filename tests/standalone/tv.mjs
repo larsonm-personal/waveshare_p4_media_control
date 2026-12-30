@@ -12,12 +12,21 @@ export async function television(identity, host = "192.0.2.20") {
     let reject = false,
         hold = false,
         approve,
-        control,
+        paused,
         input;
+    const frozen = new Set();
+    function suspend(socket, channel) {
+        if (paused !== "both" && paused !== channel) return;
+        socket.pause();
+        frozen.add(socket);
+        socket.once("close", () => frozen.delete(socket));
+    }
     let appId = "com.webos.app.hdmi1";
     https.on("tlsClientError", (e) => log.errors.push(e.code));
     server.on("connection", (socket, req) => {
         socket.on("error", () => {});
+        socket.channel = req.url === "/" ? "control" : "input";
+        suspend(socket, socket.channel);
         if (req.url === "/input/fixture") {
             ++log.inputs;
             input = socket;
@@ -28,7 +37,6 @@ export async function television(identity, host = "192.0.2.20") {
             return;
         }
         assert.equal(req.url, "/");
-        control = socket;
         ++log.controls;
         socket.on("message", (frame) => {
             const { type, id, payload, uri } = JSON.parse(frame.toString());
@@ -42,7 +50,10 @@ export async function television(identity, host = "192.0.2.20") {
             if (type === "register") {
                 if (payload["client-key"]) {
                     assert.equal(payload["client-key"], "fixture-key");
-                    if (reject) return send("error", {});
+                    if (reject) {
+                        send("error", {});
+                        return;
+                    }
                     log.resumptions++;
                 } else {
                     log.approvals++;
@@ -99,15 +110,17 @@ export async function television(identity, host = "192.0.2.20") {
                 approve = null;
             }
         },
-        pause() {
-            for (const socket of server.clients) socket.pause();
-            return server.clients.size;
-        },
         pauseChannel(channel) {
-            const socket = channel === "control" ? control : input;
-            socket.pause();
+            assert.equal(paused, undefined);
+            paused = channel;
+            for (const socket of server.clients) suspend(socket, socket.channel);
+            assert.ok(frozen.size >= (channel === "both" ? 2 : 1), "expected a connected channel");
             return () => {
-                if (socket.readyState === socket.OPEN) socket.resume();
+                paused = undefined;
+                for (const socket of frozen) {
+                    if (socket.readyState === socket.OPEN) socket.resume();
+                }
+                frozen.clear();
             };
         },
         dropInput() {

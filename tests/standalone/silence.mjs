@@ -13,7 +13,11 @@ async function unansweredReads(room, { denon, ha, heos }) {
     const fault = { id: "switch.first", count: 0, silent: true };
     denon.state.silent = true;
     ha.control.failedRead = fault;
-    await room.until(() => denon.state.reads > zone && fault.count > 0, "unanswered zone and switch reads", 12000);
+    await room.until(
+        () => denon.state.reads > zone && fault.count > 0,
+        "unanswered zone and switch reads",
+        12000,
+    );
     await room.advance(16000);
     const quiet = await room.api("state");
     console.log("Unanswered reads", {
@@ -36,45 +40,70 @@ async function unansweredReads(room, { denon, ha, heos }) {
         (v) => v.readings.denon?.db === -43 && outlet(v) === ha.devices["switch.first"],
         24000,
     );
-    if (heos.progress(1300)) {
-        await inspect(room, "HEOS after a pause", (v) => progress(v) === 1300);
-        console.log("An idle HEOS feed accepted a new progress event in the same recording.");
-    } else {
-        console.log("HEOS had no subscriber at the end of the HTTP interruption.");
-    }
+    assert.ok(heos.progress(1300));
+    await inspect(room, "HEOS after a pause", (v) => progress(v) === 1300);
+    console.log("An idle HEOS feed accepted a new progress event in the same recording.");
     await record("finish");
     await record("discard");
     console.log("Denon and HA polled fresh values again without Refresh.");
 }
 
-async function pausedChannel(room, tv, name) {
+function up(room, state) {
+    return room.http("/api/input", {
+        version: state.dial.version,
+        handset: "tv",
+        revision: state.dial.handsets.revision,
+        x: 240,
+        y: 518,
+    });
+}
+
+async function pausedChannel(room, tv, name, early = false) {
+    const available = (v) => v.readings.tv?.buttons && v.readings.tv?.app_id && v.readings.tv?.input_id;
+    // The restored report can precede the dial's updated control version.
+    // Wait for two matching frames before sending a single fresh press.
+    async function ready() {
+        let previous;
+        return inspect(
+            room,
+            "stable LG controls after reconnect",
+            (v) => {
+                const same = available(v) && previous === v.dial.version;
+                previous = available(v) ? v.dial.version : undefined;
+                return same;
+            },
+            24000,
+        );
+    }
+    const before = await ready();
+    const keys = tv.log.keys.length;
     const controls = tv.log.controls;
-    const inputs = tv.log.inputs;
     const resume = tv.pauseChannel(name);
+    if (early) {
+        // A queued press must require a round trip even when the previous
+        // good sample is still well inside the idle timeout.
+        const result = await up(room, before);
+        assert.equal(result.status, 200);
+    }
     await room.advance(24000);
     const state = await room.api("state");
-    console.log("Paused LG", name, {
-        model: state.readings.tv?.model,
-        newControls: tv.log.controls - controls,
-        newInputs: tv.log.inputs - inputs,
-    });
-    if (name === "input" && state.readings.tv?.model) {
-        // A single, deliberate synthetic Up. Do not resubmit it. Record
-        // whether it reaches the application only after reading resumes.
-        const { status } = await room.http("/api/input", {
-            version: state.dial.version,
-            handset: "tv",
-            revision: state.dial.handsets.revision,
-            x: 240,
-            y: 518,
-        });
-        assert.ok([200, 400, 409].includes(status));
-        await room.advance(4500);
-        console.log("One Up while input stalled", status, "keys before resume", tv.log.keys.length);
-    }
+    assert.ok(!state.readings.tv?.buttons);
+    assert.ok(tv.log.controls > controls);
+    if (name === "control") assert.ok(!state.readings.tv?.app_id);
+    const { status } = await up(room, state);
+    assert.ok([200, 400, 409].includes(status));
+    await room.advance(4500);
+    assert.equal(tv.log.keys.length, keys);
     resume();
     await room.advance(2000);
-    await inspect(room, "LG after resuming " + name, (v) => v.readings.tv?.model === "Test TV");
+    const restored = await ready();
+    assert.equal(tv.log.keys.length, keys, "a stale press reached the resumed TV");
+    const fresh = await up(room, restored);
+    assert.equal(fresh.status, 200, fresh.content?.error);
+    await room.until(() => tv.log.keys.length > keys, "new LG key", 3500);
+    await room.advance(900);
+    assert.deepEqual(tv.log.keys.slice(keys), ["type:button\nname:UP\n\n"]);
+    console.log("Paused LG", name, "stale key rejected, fresh key delivered once", { early });
 }
 
 export async function checkSilence(room, peers) {
@@ -82,10 +111,9 @@ export async function checkSilence(room, peers) {
     const approvals = tv.log.approvals;
     await unansweredReads(room, peers);
     await pausedChannel(room, tv, "control");
-    assert.deepEqual(tv.log.keys, []);
     await pausedChannel(room, tv, "input");
-    console.log("LG keys after resume", tv.log.keys.length);
-    if (tv.log.keys.length) assert.deepEqual(tv.log.keys, ["type:button\nname:UP\n\n"]);
+    await pausedChannel(room, tv, "input", true);
+    await pausedChannel(room, tv, "control", true);
     assert.deepEqual(denon.state.writes, []);
     assert.deepEqual(ha.writes, []);
     assert.equal(tv.log.approvals, approvals);

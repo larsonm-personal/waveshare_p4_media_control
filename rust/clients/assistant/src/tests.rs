@@ -102,7 +102,7 @@ fn expired_replies_and_per_entity_retries() {
         let start = p.timer.next_poll();
         assert!(p.timer.due(start));
         p.record(
-            Err(ReadError::Transport(http::Error::Offline)),
+            Err(RequestError::Transport(http::Error::Offline)),
             start,
             start + 10,
         );
@@ -176,14 +176,26 @@ fn write_status_never_depends_on_returned_state() {
             body: br#"{"entity_id":"switch.other","state":"on"}"#.to_vec(),
         })
     };
-    assert_eq!(service_result(response(200)), Outcome::Ok);
-    assert_eq!(service_result(response(401)), Outcome::StopSession);
-    assert_eq!(service_result(response(404)), Outcome::StopEntity);
-    assert_eq!(service_result(Err(http::Error::Timeout)), Outcome::Retry);
-    assert_eq!(
-        service_result(Err(http::Error::Certificate)),
-        Outcome::StopSession
-    );
+    assert_eq!(service_result(response(200)), Ok(()));
+    for (response, issue, outcome) in [
+        (response(401), RequestIssue::Access, Outcome::StopSession),
+        (response(404), RequestIssue::Missing, Outcome::StopEntity),
+        (response(429), RequestIssue::RateLimit, Outcome::Retry),
+        (
+            Err(http::Error::Timeout),
+            RequestIssue::Transport,
+            Outcome::Retry,
+        ),
+        (
+            Err(http::Error::Certificate),
+            RequestIssue::Certificate,
+            Outcome::StopSession,
+        ),
+    ] {
+        let reply = service_result(response);
+        assert_eq!(reply.unwrap_err().issue(), issue);
+        assert_eq!(service_outcome(reply), outcome);
+    }
 }
 
 #[test]
@@ -197,11 +209,11 @@ fn a_switch_requires_binary_readback() {
     assert_eq!(state("unavailable"), Err(Outcome::Retry));
     assert_eq!(state("unknown"), Err(Outcome::Retry));
     assert_eq!(
-        switch_state(&Err(ReadError::Response(Failure::Http(401)))),
+        switch_state(&Err(RequestError::Response(Failure::Http(401)))),
         Err(Outcome::StopSession)
     );
     assert_eq!(
-        switch_state(&Err(ReadError::Response(Failure::WrongEntity))),
+        switch_state(&Err(RequestError::Response(Failure::WrongEntity))),
         Err(Outcome::StopEntity)
     );
 }

@@ -59,6 +59,8 @@ fn visible<'a, T>(
 
 #[derive(Default, PartialEq)]
 struct Outlets {
+    notice: Option<&'static str>,
+    paused: bool,
     lighting: Option<Arc<[String]>>,
     switches: Vec<(String, Power)>,
 }
@@ -229,7 +231,10 @@ impl DeviceReports {
         roles: &[Switch],
         changes: &mut Changes,
     ) {
-        let next = visible(sample, quality.assistant, |s| match s {
+        // A parked account has no running timer. Its reason must remain
+        // visible after the last usable switch reading expires.
+        let failed = matches!(sample.map(|s| &s.snapshot), Some(Snapshot::Failed(_)));
+        let next = visible(sample, quality.assistant || failed, |s| match s {
             Snapshot::Assistant(r) => Some(r),
             _ => None,
         });
@@ -250,6 +255,8 @@ impl DeviceReports {
                     })
                 };
                 if let Some(current) = self.assistant.current()
+                    && current.notice == r.notice
+                    && current.paused == r.paused
                     && current.lighting == r.lighting
                     && current
                         .switches
@@ -260,6 +267,8 @@ impl DeviceReports {
                     return;
                 }
                 Status::Ready(Outlets {
+                    notice: r.notice,
+                    paused: r.paused,
                     lighting: r.lighting.clone(),
                     switches: visible().map(|(id, p)| (id.clone(), p)).collect(),
                 })
@@ -306,7 +315,7 @@ impl DeviceReports {
                 position: p.position_ms.map(u64::from),
                 duration: p.duration_ms.map(u64::from),
             });
-        let assistant = self.assistant.current();
+        let assistant = self.assistant.current().filter(|a| !a.paused);
         Readings {
             receiver: self.receiver.reading(),
             receiver_stale: matches!(self.receiver, Displayed::Stale),

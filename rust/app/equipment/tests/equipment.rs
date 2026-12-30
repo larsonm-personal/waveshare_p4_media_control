@@ -37,6 +37,7 @@ struct Peer {
     source: u32,
     now: u64,
     writes: usize,
+    explicit_reads: usize,
     heartbeat: bool,
     resets: Vec<String>,
 }
@@ -60,6 +61,10 @@ impl Driver for Peer {
         if let Some(delay) = self.blocked.take() {
             delay.entered.send(()).unwrap();
             delay.release.recv_timeout(TIMEOUT).unwrap();
+        }
+        if check.manual {
+            assert!(matches!(job.op, Op::Poll));
+            self.explicit_reads += 1;
         }
         sample.sampled = self.now;
         sample.source = self.source;
@@ -360,4 +365,25 @@ fn heartbeats_refresh_the_timestamp_without_replacing_a_receipt() {
     assert_eq!(worker.notify.room.load(SeqCst), notifications + 2);
     assert!(worker.read(&mut sample).0);
     assert_ne!(sample.generation, pin.seen);
+}
+
+#[test]
+fn refresh_during_a_read_survives_a_queued_command_but_not_a_reconfiguration() {
+    let (worker, mut task, mut sample) = ready();
+    let delay = task.stall(&worker, || {
+        worker.refresh();
+        worker.refresh();
+        assert!(worker.submit(write(1)).is_ok());
+    });
+    assert_eq!(delay, None);
+    assert_eq!(task.step(&worker, 101), None);
+    assert_eq!(task.driver.writes, 1);
+    assert_eq!(task.driver.explicit_reads, 0);
+    assert!(worker.read(&mut sample).1.is_some());
+    assert_eq!(task.step(&worker, 104), Some(250));
+    assert_eq!(task.driver.explicit_reads, 1);
+    worker.refresh();
+    worker.configure(Subscription::Offline);
+    task.step(&worker, 106);
+    assert_eq!(task.driver.explicit_reads, 1);
 }

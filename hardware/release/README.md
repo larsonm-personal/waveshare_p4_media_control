@@ -12,7 +12,24 @@ The [USB controller](../../rust/app/product/src/device/usb/) is part of the boar
 2. Rebuild through the release tool. On a configured board with the screen awake, press **PWR** to open setup. The dial must finish its boot checks first. Choose **USB tool** for the [PC client](../../desktop/firmware/usb/README.md#physical-interface) or **USB drive** for the [shared settings and update volume](../../docs/firmware-updates.md#usb-drive-mode).
 3. Keep the cable connected during review. Confirm the identity on the dial. Firmware activation requires a local tap. Return to the dial to leave setup.
 
-The offline board profile can save a Wi-Fi entry but does not join a network. Home Assistant discovery requires a connected station. Allow for hardware testing of PWR, plug orientation, enumeration, ejection and recovery before relying on this flow.
+The live board profile starts the station from approved Wi-Fi settings.
+The default release rehearsal leaves `CONFIG_NVS_ENCRYPTION` disabled.
+In that configuration the [key store](../../rust/app/product/src/platform/store.rs)
+refuses to create or open credentials. Provision protected storage under
+[BOARD-03f](../../docs/backlog.md) before testing a household account.
+The rehearsal does not provision a board. Plan provisioning separately.
+[ESP-IDF NVS encryption](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32p4/api-reference/storage/nvs_encryption.html)
+can permanently program an empty eFuse block at initialization when the
+HMAC scheme is selected. Do not use that setting for a casual trial.
+Test USB power, orientation,
+enumeration, ejection and recovery on the physical device.
+
+The live settings select `PUCK_ROOM_CLOCK`, including when an older
+`sdkconfig.board` has both underlying options off. Reconfigure with the
+release tool to pick it up. The build and signing checks require mbedTLS
+certificate date verification and DHCP time server requests. See
+[Wi-Fi setup](../../modules/wifi_settings/README.md#file-format) for a
+manual time server and [network qualification](../../docs/network-recovery.md#on-the-board).
 
 ## Rehearse without a signing key
 
@@ -32,7 +49,13 @@ The temporary keys and test packages are discarded. The unsigned intermediate in
 
 From the repository root in the IDF environment, run `python -B -m unittest discover -s hardware/release/tests`. These tests use the existing `hardware/build-release` artifacts without rebuilding, flashing or running a simulator. They check the [serial package](tests/test_bundle.py) with disposable keys and the [USB drive budget](../../docs/firmware-updates.md#usb-drive-mode) with a full 6 MiB file.
 
-For FW-04, the [packager](build.py) checks ESP-IDF's component inputs before signing. It rejects sources from `tests/board` and the four embedded test files in [board.cmake](../../tests/board/board.cmake), including the SDK example certificates and key. The [regression tests](tests/test_board_inputs.py) also check the unsigned app for the public test network name, test password and loopback message. These checks cover known fixtures. Listener behavior still needs verification on a physical board.
+For FW-04 the [packager](build.py) rejects project test sources,
+the simulator's embedded example certificates and key and the [recovery
+trial](../../docs/network-recovery.md#all-six-clients-during-two-lease-interruptions)
+CA. It checks the Rust features and required board configuration before
+signing. The [regression tests](tests/test_board_inputs.py) exercise those
+checks on copied manifests and check the unsigned app for known test
+credentials, listeners and trial markers.
 
 ## Build with your own key
 

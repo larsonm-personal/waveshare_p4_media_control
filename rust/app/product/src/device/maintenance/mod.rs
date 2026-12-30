@@ -99,6 +99,7 @@ pub enum Changes {
     Wifi {
         current: String,
         proposed: String,
+        time_server: Option<std::net::Ipv4Addr>,
         encrypted: bool,
     },
     Account {
@@ -114,6 +115,7 @@ impl Changes {
             Change::Wifi(next) => Some(Self::Wifi {
                 current: current.into(),
                 proposed: next.network.clone(),
+                time_server: next.time_server,
                 encrypted: next.encrypted,
             }),
             Change::Account(Proposal::Forget) => Some(Self::Forget),

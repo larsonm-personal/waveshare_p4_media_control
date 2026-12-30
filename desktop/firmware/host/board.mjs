@@ -7,6 +7,7 @@ import { link, advanceNetwork } from "../emulator/network.mjs";
 import { storage } from "../emulator/storage.mjs";
 import { flashFile } from "./disk.mjs";
 import { virtualDisk } from "./usb.mjs";
+import { resolver } from "../emulator/resolver.mjs";
 import { multicast } from "../emulator/datagram.mjs";
 import { subnet } from "./lan.mjs";
 
@@ -17,14 +18,19 @@ const media = storage({
     station: { ...station, gateway, epoch: Math.floor(Date.now() / 1000) },
     ...disk,
 });
+const discover = multicast(station.ip, allowed);
+const reachable = (host) => allowed(host) && host !== station.ip;
+const resolve = resolver(gateway, reachable);
 const adapter = await link({
     guest: station.ip,
     gateway,
     prefix: station.prefix,
     storage: media,
-    datagram: multicast(station.ip, allowed),
-    route: (host, port) =>
-        allowed(host) && host !== station.ip ? { host, port, localAddress: station.ip } : null,
+    datagram(request, reply) {
+        if (request.port === 53) void resolve(request, reply);
+        else discover(request, reply);
+    },
+    route: (host, port) => (reachable(host) ? { host, port, localAddress: station.ip } : null),
 });
 const { board } = await openPuck(folder, image, { peer: adapter.attach, prepare: media.prepare });
 const server = adapter.forward(18443, (ip) => ip === "127.0.0.1");

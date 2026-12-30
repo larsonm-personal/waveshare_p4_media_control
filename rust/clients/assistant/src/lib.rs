@@ -7,7 +7,7 @@ use media_transport::http::{self, Client, Request, Response, Server};
 mod discovery;
 mod reading;
 pub use discovery::*;
-pub use reading::{Entity, Media, ReadError, Reading, State, decode};
+pub use reading::{Entity, Media, Reading, RequestError, RequestIssue, State, decode};
 #[cfg(test)]
 mod tests;
 
@@ -59,11 +59,19 @@ pub fn server(origin: &str, allow_http: bool) -> Option<Server> {
     Some(Server::new(host, port, tls))
 }
 
-fn service_result(response: http::Result<Response>) -> Outcome {
-    match response {
-        Ok(r) if r.status == 200 => Outcome::Ok,
-        Ok(r) => Failure::Http(r.status).outcome(),
-        Err(error) => ReadError::Transport(error).outcome(),
+/// A service acknowledgement never supplies a state sample. Keep the
+/// failure cause until the caller has applied any account-wide cooldown.
+pub type ServiceResult = Result<(), RequestError>;
+
+pub fn service_outcome(reply: ServiceResult) -> Outcome {
+    reply.map_or_else(RequestError::outcome, |()| Outcome::Ok)
+}
+
+fn service_result(response: http::Result<Response>) -> ServiceResult {
+    let reply = response.map_err(RequestError::Transport)?;
+    match reply.status {
+        200 => Ok(()),
+        status => Err(RequestError::Response(Failure::Http(status))),
     }
 }
 
@@ -78,7 +86,7 @@ impl Session {
 
     pub fn read(&mut self, token: &str, id: &str) -> Reading {
         if !accessory(id) && !valid_id(id, "media_player.") {
-            return Err(ReadError::Entity("Invalid entity"));
+            return Err(RequestError::Entity("Invalid entity"));
         }
         let limit = if cfg!(target_os = "espidf") {
             32 * 1024
@@ -96,12 +104,12 @@ impl Session {
                 },
                 || {},
             )
-            .map_err(ReadError::Transport)?;
+            .map_err(RequestError::Transport)?;
         decode(id, response.status, response.body)
     }
 
     /// Acknowledgement only. Issue a separate read before trusting the state.
-    pub fn write(&mut self, token: &str, id: &str, on: bool, sent: impl FnOnce()) -> Outcome {
+    pub fn write(&mut self, token: &str, id: &str, on: bool, sent: impl FnOnce()) -> ServiceResult {
         let domain = if switch(id) {
             "switch"
         } else if valid_id(id, "light.") {
@@ -109,7 +117,7 @@ impl Session {
         } else if on && scene(id) {
             "scene"
         } else {
-            return Outcome::StopEntity;
+            return Err(RequestError::Entity("Invalid service target"));
         };
         let action = if on { "turn_on" } else { "turn_off" };
         let body = json!({ "entity_id": id }).to_string();
@@ -123,9 +131,9 @@ impl Session {
             sent,
         ))
     }
-    pub fn ir(&mut self, token: &str, id: &str, group: &str, key: &str) -> Outcome {
+    pub fn ir(&mut self, token: &str, id: &str, group: &str, key: &str) -> ServiceResult {
         if !remote(id) || !(1..=64).contains(&group.len()) || !(1..=64).contains(&key.len()) {
-            return Outcome::StopEntity;
+            return Err(RequestError::Entity("Invalid IR command"));
         }
         let method = if id.starts_with("remote.") {
             "remote"
@@ -134,7 +142,7 @@ impl Session {
         };
         let path = format!("/api/services/{method}/send_command");
         let body = json!({ "entity_id": id, "device": group, "command": key }).to_string();
-        match self.0.request(
+        let response = self.0.request(
             Request {
                 path: &path,
                 token: Some(token),
@@ -142,10 +150,12 @@ impl Session {
                 limit: 32768,
             },
             || {},
-        ) {
-            Ok(r) if r.status == 200 => Outcome::Ok,
-            Ok(_) => Outcome::StopEntity,
-            Err(_) => Outcome::Retry,
+        );
+        match response {
+            Ok(r) if !matches!(r.status, 200 | 401 | 403 | 429) => {
+                Err(RequestError::Entity("IR command refused"))
+            }
+            reply => service_result(reply),
         }
     }
     pub fn commands(&mut self, token: &str, id: &str) -> http::Result<Response> {
@@ -166,10 +176,10 @@ impl Session {
 }
 
 #[cfg(windows)]
-fn desktop_token() -> Result<zeroize::Zeroizing<String>, ReadError> {
+fn desktop_token() -> Result<zeroize::Zeroizing<String>, RequestError> {
     let token = zeroize::Zeroizing::new(std::env::var("PUCK_HA_TOKEN").unwrap_or_default());
     if !http::valid_token(&token) {
-        return Err(ReadError::Session("Check PUCK_HA_TOKEN"));
+        return Err(RequestError::Session("Check PUCK_HA_TOKEN"));
     }
     Ok(token)
 }
@@ -188,5 +198,5 @@ pub fn desktop_write(server: &Server, id: &str, on: bool, sent: impl FnOnce()) -
     if !accessory(id) {
         return Outcome::StopEntity;
     }
-    Session::new(server.clone()).write(&token, id, on, sent)
+    service_outcome(Session::new(server.clone()).write(&token, id, on, sent))
 }

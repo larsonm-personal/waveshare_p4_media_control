@@ -1,6 +1,6 @@
 use super::*;
 use crate::observation::Endpoint;
-use assistant_client::{self as assistant, ReadError, Reading};
+use assistant_client::{self as assistant, Reading, RequestError};
 use std::time::SystemTime;
 
 pub struct Observer {
@@ -21,7 +21,7 @@ impl Observer {
                 #[cfg(not(windows))]
                 {
                     let _ = (&server, id);
-                    Err(ReadError::Session("Desktop connection unavailable"))
+                    Err(RequestError::Session("Desktop connection unavailable"))
                 }
             }
         })?;
@@ -38,7 +38,7 @@ impl Observer {
     }
     pub fn tick(&mut self, now: u64, settings: Settings) -> Dashboard {
         if let Some((started, reply)) = self.worker.take() {
-            let result = reply.unwrap_or(Err(ReadError::Session("Reader stopped")));
+            let result = reply.unwrap_or(Err(RequestError::Session("Reader stopped")));
             self.endpoint.sources[self.index]
                 .entity
                 .record(result, started, now);

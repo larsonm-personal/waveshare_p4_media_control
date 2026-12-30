@@ -1,8 +1,21 @@
+#[cfg(feature = "network-trial")]
+unsafe extern "C" {
+    pub safe fn media_trial_lease(host: u8, mask: u8) -> bool;
+    pub safe fn media_trial_time() -> bool;
+}
 #[cfg(feature = "board")]
 unsafe extern "C" {
     pub fn bootloader_random_enable();
     pub safe fn esp_wifi_connect() -> i32;
-    pub fn media_wifi_start(ssid: *const u8, sn: usize, pass: *const u8, pn: usize) -> bool;
+    pub safe fn esp_wifi_disconnect() -> i32;
+    pub safe fn media_wifi_clock() -> bool;
+    pub fn media_wifi_start(
+        ssid: *const u8,
+        sn: usize,
+        pass: *const u8,
+        pn: usize,
+        clock: u32,
+    ) -> bool;
 }
 #[cfg(feature = "board")]
 #[unsafe(no_mangle)]

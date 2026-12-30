@@ -5,17 +5,17 @@ It owns the dial, Webmin, JSON settings, device clients and credentials. On a ph
 puck the phone talks directly to the puck. There is no room service to install.
 
 For outages, see [what recovers by itself](network-recovery.md).
-A restarted receiver, TV or Home Assistant normally reconnects at the
-same address. A long router outage can exhaust Wi-Fi retries. If the
-router is back and the physical dial stays offline, check its network
-settings and restart the puck. Find the new Webmin address on the dial.
+The puck keeps retrying Wi-Fi after a long outage. Check **Network** on
+the dial for progress and the current Webmin address. A new lease ends
+the old session. Sign in again and reopen setup only when needed.
 
-Reserve the receiver's address in DHCP if you can. If equipment moves,
-check which unit is answering before turning the dial. The puck can
+Reserve the receiver's address in DHCP if you can. The puck checks the
+model on a new connection. It can still
 [confuse two receivers of the same model](network-recovery.md#a-different-receiver-at-the-saved-address).
-An old TV key can also arrive late when an input socket resumes. Check
-the TV before pressing again. A disconnected HEOS comparison needs a
-new recording. For Cast, choose **Start** again once the app is back.
+If a press loses its reply, check the equipment before trying again.
+The puck will not replay the press. HEOS can rejoin a running comparison
+after a server restart. Lease loss ends the recording. Start a new
+comparison and choose **Start** again for Cast.
 
 ## Start the emulator
 
@@ -105,6 +105,17 @@ Sending a token to an HTTP server requires explicit consent. Create a long-lived
 access token in your HA profile and enter it in the form. Choose the switch,
 light and scene assignments and review the reported states before saving.
 
+Verified HTTPS needs a valid clock. The physical puck requests an NTP
+server from DHCP. If the router does not supply one, set `wifi.time_server`
+in [Wi-Fi setup](../modules/wifi_settings/README.md#file-format).
+A refused token stops automatic polling. Restore access and select
+**Refresh** or save a replacement token.
+
+A plain HTTP token is bound to the approved server, SSID, subnet and mask.
+Enter it once more for an older HTTP account. A new puck IP on that same
+network is fine. A different server at the same address could still read
+the token. Prefer [verified HTTPS](network-recovery.md#home-assistant-access).
+
 On USB, edit `home_assistant.jsonc` and supply the token separately in
 `home_assistant_token_entry.json`. The public settings contain entity IDs.
 The private credential is wrapped and the entry template is restored after
@@ -155,7 +166,7 @@ it for offline analysis. No audio, URLs or track titles are captured.
 
 ## Edit settings
 
-On hardware, use **Setup & updates** to offer the USB drive. Edit the live
+On hardware, [protected storage](../hardware/release/README.md) must be provisioned before saving credentials. Use **Setup & updates** to offer the USB drive. Edit the live
 JSONC files, eject and review the changes on the puck. Wi-Fi provisioning
 uses `wifi_password_entry.json`. The local setup screen stays available
 even when the station cannot connect. See the [Wi-Fi format](../modules/wifi_settings/README.md).

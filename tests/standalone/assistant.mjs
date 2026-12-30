@@ -1,8 +1,9 @@
 import { createServer } from "node:http";
+import { createServer as createSecureServer } from "node:https";
 import { once } from "node:events";
 
 export const token = "fixture-HA-token";
-export async function assistant() {
+export async function assistant(tls) {
     const devices = {
         "switch.first": "off",
         "switch.second": "on",
@@ -13,12 +14,14 @@ export async function assistant() {
         "infrared.sensor": "on",
         "remote.hall": "unavailable",
     };
-    const control = {};
+    const control = { attempts: 0, expected: token };
     const traffic = [];
     const writes = [],
         reads = [];
-    const server = createServer(async (req, res) => {
-        if (req.headers.authorization !== "Bearer " + token) {
+    async function respond(req, res) {
+        // Count rejected and unauthorized attempts too, without logging headers.
+        ++control.attempts;
+        if (req.headers.authorization !== "Bearer " + control.expected) {
             res.writeHead(401);
             return res.end();
         }
@@ -58,9 +61,9 @@ export async function assistant() {
                 if (id === "light.lamp") control.trace?.("read");
                 traffic.push("read " + id);
                 const failure = control.failedRead;
-                if (id === failure?.id) {
+                if (id === failure?.id || failure?.id === "*") {
                     ++failure.count;
-                    if (failure.silent) return;
+                    if (failure.silent) return undefined;
                     res.writeHead(failure.status);
                     return res.end(failure.body);
                 }
@@ -87,6 +90,12 @@ export async function assistant() {
                 });
             traffic.push("write " + data.entity_id);
             writes.push({ path, data });
+            if (control.refuseWrite) {
+                const { status } = control.refuseWrite;
+                control.refuseWrite.attempts = control.attempts;
+                res.writeHead(status);
+                return res.end();
+            }
             if (control.hold)
                 await new Promise((resolve) => {
                     control.release = resolve;
@@ -103,7 +112,8 @@ export async function assistant() {
         }
         res.writeHead(404);
         return res.end();
-    });
+    }
+    const server = tls ? createSecureServer(tls, respond) : createServer(respond);
     server.keepAliveTimeout = 60000;
     server.listen(0, "127.0.0.1");
     await once(server, "listening");

@@ -5,25 +5,42 @@ import { setImmediate, setTimeout } from "node:timers/promises";
 import { createStack } from "../../../third_party/web/network.mjs";
 
 // No protocol parsing, equipment commands, credentials or replay here.
-async function relay(connection, socket) {
+async function relay(connection, socket, streams, key) {
     socket.setNoDelay(true);
     const writer = connection.writable.getWriter();
+    const reader = connection.readable.getReader();
+    let reset = false;
+    // tcpip's raw handle has already been freed once lwIP consumes a
+    // reset. Retire both JS pumps before that packet enters the stack.
+    function abort() {
+        reset = true;
+        socket.destroy();
+        void reader.cancel().catch(() => {});
+        void writer.abort().catch(() => {});
+    }
+    streams.set(key, abort);
     async function outbound() {
-        for await (const bytes of connection.readable) {
-            if (!socket.write(bytes)) await once(socket, "drain");
+        for (;;) {
+            const { value, done } = await reader.read();
+            if (done || reset) return;
+            if (!socket.write(value)) await once(socket, "drain");
         }
     }
     async function inbound() {
-        for await (const bytes of socket) await writer.write(bytes);
+        for await (const bytes of socket) {
+            if (reset) return;
+            await writer.write(bytes);
+        }
     }
     try {
         await Promise.race([outbound(), inbound()]);
     } catch (error) {
         // Refusal, reset or timeout on the real side closes this guest stream.
-        if (!error.code && error.name !== "AbortError") throw error;
+        if (!reset && !error.code && error.name !== "AbortError") throw error;
     } finally {
+        if (streams.get(key) === abort) streams.delete(key);
         socket.destroy();
-        await connection.close();
+        if (!reset) await connection.close();
     }
 }
 
@@ -93,6 +110,9 @@ export async function link({
     const stack = await createStack({ initializeLoopback: false });
     const addresses = new Map();
     const listening = new Set();
+    const targets = new Map();
+    const streams = new Map();
+    let opening;
     let cableEnd;
 
     async function address(host, bits) {
@@ -102,8 +122,16 @@ export async function link({
     }
     await address(gateway, prefix);
 
-    async function accept(listener, target) {
-        for await (const connection of listener) void relay(connection, createConnection(target));
+    async function accept(listener, port) {
+        // tcpip 0.4.1 dispatches connections by port even when listen()
+        // specifies a host. Two receivers can legitimately use the same
+        // port. Use the guest's actual destination for every connection.
+        for await (const connection of listener) {
+            const attempt = opening;
+            if (attempt?.port === port && attempt.target)
+                void relay(connection, createConnection(attempt.target), streams, attempt.flow);
+            else await connection.close();
+        }
     }
     async function packet(data) {
         if (data.length < 28 || data[0] !== 0x45) return;
@@ -129,21 +157,47 @@ export async function link({
         const key = `${host}:${port}`;
         // Only a guest-initiated SYN creates an outbound route. Responses
         // to a forwarded connection already have a route via the gateway.
-        if ((data[33] & 0x12) === 2 && !listening.has(key)) {
+        if ((data[33] & 0x12) === 2) {
             const target = route(host, port);
-            if (!target) return;
+            if (!target) {
+                targets.delete(key);
+                return;
+            }
+            targets.set(key, target);
             if (!addresses.has(host)) await address(host, 32);
-            const listener = await stack.tcp.listen({ host, port });
-            listening.add(key);
-            void accept(listener, target);
+            if (!listening.has(port)) {
+                const listener = await stack.tcp.listen({ port });
+                listening.add(port);
+                void accept(listener, port);
+            }
         }
-        await addresses.get(host)?.write(data);
+        const tun = addresses.get(host);
+        if (!tun) return;
+        const flow = key + "/" + data.subarray(12, 16).join(".") + ":" + data.readUInt16BE(20);
+        const active = streams.get(flow);
+        if (data[33] & 4) active?.();
+        // The cable serializes packet delivery. The virtual listener and
+        // connect() expose no addresses, so associate a new stream with the
+        // ACK that completed its handshake. Drain their queued callbacks
+        // before processing a second opening packet, even to the same port.
+        if (!active && (data[33] & 0x14) === 0x10) {
+            opening = { flow, port, target: targets.get(key) };
+            try {
+                await tun.write(data);
+                await setImmediate();
+            } finally {
+                opening = undefined;
+            }
+        } else await tun.write(data);
     }
 
     return {
         attach(chip) {
             cableEnd = cable(chip, packet, storage);
             return cableEnd;
+        },
+        move(ip) {
+            guest = ip;
         },
         forward(port, allowed) {
             return createServer(async (socket) => {
@@ -155,8 +209,8 @@ export async function link({
                 socket.on("error", fail);
                 try {
                     const connection = await stack.tcp.connect({ host: guest, port });
-                    if (socket.destroyed) await connection.close();
-                    else await relay(connection, socket);
+                    if (socket.destroyed || !opening) await connection.close();
+                    else await relay(connection, socket, streams, opening.flow);
                 } catch {
                     fail();
                 }

@@ -24,10 +24,10 @@ pub struct State {
     pub media: Option<Media>,
 }
 
-pub type Reading = Result<State, ReadError>;
+pub type Reading = Result<State, RequestError>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReadError {
+pub enum RequestError {
     Response(Failure),
     Transport(http::Error),
     Entity(&'static str),
@@ -35,7 +35,39 @@ pub enum ReadError {
     Expired,
 }
 
-impl ReadError {
+/// Recovery scope shared by state reads and explicit service calls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestIssue {
+    Access,
+    Setup,
+    Certificate,
+    RateLimit,
+    Transport,
+    Missing,
+    Transient,
+}
+
+impl RequestError {
+    pub fn issue(self) -> RequestIssue {
+        use http::Error;
+        match self {
+            Self::Response(Failure::Http(401 | 403)) => RequestIssue::Access,
+            Self::Response(Failure::Http(429)) => RequestIssue::RateLimit,
+            Self::Response(Failure::Http(408))
+            | Self::Expired
+            | Self::Transport(Error::Timeout | Error::Offline | Error::Truncated) => {
+                RequestIssue::Transport
+            }
+            Self::Transport(Error::Certificate) => RequestIssue::Certificate,
+            Self::Entity(_)
+            | Self::Transport(Error::Large)
+            | Self::Response(Failure::Http(404) | Failure::WrongEntity) => RequestIssue::Missing,
+            Self::Response(Failure::Invalid | Failure::Http(500..)) => RequestIssue::Transient,
+            Self::Response(Failure::Http(_))
+            | Self::Session(_)
+            | Self::Transport(Error::Invalid) => RequestIssue::Setup,
+        }
+    }
     pub fn outcome(self) -> Outcome {
         use http::Error;
         match self {
@@ -51,7 +83,7 @@ impl ReadError {
     }
 }
 
-impl fmt::Display for ReadError {
+impl fmt::Display for RequestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use http::Error;
         f.write_str(match self {
@@ -69,7 +101,7 @@ impl fmt::Display for ReadError {
     }
 }
 
-impl std::error::Error for ReadError {}
+impl std::error::Error for RequestError {}
 
 fn display(text: &str) -> String {
     let mut bytes = text.as_bytes().to_vec();
@@ -109,7 +141,7 @@ pub fn decode(id: &str, status: u32, body: impl AsRef<[u8]>) -> Reading {
             .filter(|d| d.kind() == Kind::Object)
             .map(Fields)
     })
-    .map_err(ReadError::Response)?;
+    .map_err(RequestError::Response)?;
     Ok(State {
         state: display(s.state),
         source: display(s.source),
@@ -148,7 +180,7 @@ impl Entity {
         };
         let update = self.timer.record(outcome, started, now);
         self.last = Some(if update.expired {
-            Err(ReadError::Expired)
+            Err(RequestError::Expired)
         } else {
             reply
         });
@@ -161,7 +193,7 @@ impl Entity {
         self.last.as_ref()?.as_ref().ok()
     }
 
-    pub fn error(&self) -> Option<ReadError> {
+    pub fn error(&self) -> Option<RequestError> {
         match self.last {
             Some(Err(error)) => Some(error),
             _ => None,

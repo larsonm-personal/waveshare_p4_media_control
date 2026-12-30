@@ -28,7 +28,10 @@ const receiverLink = outage(denon.server);
 const automation = outage(ha.server);
 const screen = outage(tv.server);
 const route = (ip, port) => endpoints[ip + ":" + port];
-let s = await openRoom(folder, image, { route });
+const config = JSON.parse(readFileSync(new URL("../../src/defaults/room.json", import.meta.url)));
+config.switches.lamp = { label: "Lamp", via: "home_assistant", feedback: "state" };
+const files = new Map([["room.jsonc", Buffer.from(JSON.stringify(config))]]);
+let s = await openRoom(folder, image, { route, drive: files });
 
 async function recording() {
     const record = (action) => s.api("denon-recording", { action });
@@ -46,12 +49,9 @@ async function recording() {
     assert.ok(after.denonRecording.count > first.denonRecording.count);
     assert.equal(after.readings.denon.db, -45);
     console.log("HEOS after restart", event(after)?.state, "new connections", music.connections - before);
-    // A recovery improvement should not have to preserve the old failure.
-    if (!playing(after)) {
-        await s.api("refresh", {});
-        await s.advance(1500);
-        console.log("HEOS after refresh", event(await s.api("state"))?.state);
-    }
+    assert.ok(playing(after));
+    assert.ok(music.connections > before);
+    assert.ok(event(after).at_ms > event(first).at_ms);
     await record("finish");
     await record("discard");
     await record("start-heos");
@@ -65,22 +65,28 @@ async function recording() {
 async function equipment() {
     const account = { origin: "http://192.0.2.12:8123", attempt: "test" };
     await s.operation("switches", { ...account, allow_http: true, token });
-    await s.operation("assign", { ...account, switches: { sub_a: "switch.first", sub_b: "switch.second" } });
+    await s.operation("assign", {
+        ...account,
+        switches: { sub_a: "switch.first", sub_b: "switch.second", lamp: "light.lamp" },
+    });
     await s.operation("tv", { host: "192.0.2.20" });
     const outlet = (v) => v.readings.home_assistant?.sub_a?.state;
     const ready = (v) => v.readings.tv?.model === "Test TV";
     await inspect(s, "all clients", (v) => ready(v) && outlet(v) === "off");
     await s.until(() => tv.log.inputs > 0, "initial input stream");
     const controls = tv.log.controls;
-    const paused = tv.pause();
-    assert.ok(paused >= 2);
+    const resume = tv.pauseChannel("both");
     await s.advance(24000);
     const silent = await s.api("state");
-    console.log("Paused TV streams", paused, "still shown with model", ready(silent), "new sessions", tv.log.controls - controls);
+    assert.ok(!ready(silent));
+    assert.ok(!silent.readings.tv?.buttons);
+    assert.ok(tv.log.controls > controls);
+    console.log("Silence on both TV channels revoked stale readings and keys.");
     const approvals = tv.log.approvals;
     const resumes = tv.log.resumptions;
     const inputs = tv.log.inputs;
     await Promise.all([receiverLink.stop(), automation.stop(), screen.stop()]);
+    resume();
     // No loss of the puck's own IP. The existing Webmin session must work.
     await s.advance(9000);
     const failed = await s.api("state");
@@ -119,10 +125,43 @@ async function leases() {
     }
     // The emulator supplies a lease at boot. This is an address-change
     // check with persisted settings, not a simulation of the radio driver.
+    const substitute = await assistant();
+    endpoints["192.0.2.12:8123"] = substitute.target;
+    await s.stop();
+    s = await openRoom(folder, image, { route, saved, drive, lease: { ssid: "Other fixture" } });
+    await s.advance(10500);
+    assert.ok(!s.board.serial.includes("Webmin ready"));
+    assert.equal(substitute.control.attempts, 0);
+
+    // Both servers are still reachable on this prefix, but a different
+    // subnet cannot inherit the old unencrypted HTTP credential.
+    await reboot({ ip: "192.0.2.42", prefix: 25 });
+    await inspect(s, "healthy independent receiver", (v) => v.readings.denon?.db === -49);
+    await s.advance(1100);
+    await s.api("allow-pairing", { allow: true, password });
+    await s.operation(
+        "switches",
+        {
+            origin: "http://192.0.2.12:8123",
+            attempt: "other",
+            allow_http: true,
+        },
+        400,
+    );
+    await s.advance(8800);
+    const blocked = await s.api("state");
+    assert.equal(blocked.connected.home_assistant, false);
+    assert.match(blocked.readings.home_assistant.error, /HTTP access blocked/);
+    assert.equal(substitute.control.attempts, 0);
+    console.log("A different SSID and a changed mask sent zero requests to the substitute HA.");
+
     await reboot({ ip: "198.51.100.8", gateway: "198.51.100.1" });
     const onOtherLan = await s.api("state");
     for (const id of ["tv", "home_assistant", "denon"]) assert.equal(onOtherLan.connected[id], false, id);
     console.log("The new subnet excluded all three saved local addresses.");
+    assert.equal(substitute.control.attempts, 0);
+    substitute.server.close();
+    endpoints["192.0.2.12:8123"] = ha.target;
     await reboot({ ip: "192.0.2.42" });
     await inspect(
         s,

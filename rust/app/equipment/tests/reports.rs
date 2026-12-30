@@ -107,6 +107,7 @@ fn hidden_signals_and_outlets_recover_from_the_original_sample() {
         2,
         4,
         false,
+        Some(1),
     );
     let mut assistant = Sample {
         sampled: 4,

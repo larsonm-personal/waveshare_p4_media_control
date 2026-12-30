@@ -91,7 +91,7 @@ try {
     assert.equal(preview.states.sub_b, "on");
     ha.control.holdDiscovery = true;
     const pending = await s.api("assign", links);
-    await s.until(() => !!ha.control.resumeDiscovery, "HA assignment check");
+    await s.until(() => Boolean(ha.control.resumeDiscovery), "HA assignment check");
     await s.api("allow-pairing", { allow: false });
     ha.control.resumeDiscovery();
     await s.advance(1100);
@@ -193,6 +193,41 @@ try {
             await lampTrial("ha-warm");
             assert.deepEqual(ha.writes.at(-1), ha.writes[0]);
         }
+    }
+    if (!process.argv.includes("--timing")) {
+        await sample("lamp", "off");
+        for (const status of [429, 403]) {
+            const before = ha.writes.length;
+            const failure = { status };
+            ha.control.refuseWrite = failure;
+            await press(401, 233);
+            await s.until(() => failure.attempts, "HA command " + status, 4000);
+            delete ha.control.refuseWrite;
+            await s.advance(1000);
+            const rejected = (await s.api("state")).readings;
+            if (status === 429) {
+                assert.match(rejected.home_assistant_notice, /rate limit/i);
+                await s.api("refresh", {});
+                await s.advance(4600);
+            } else {
+                assert.match(rejected.home_assistant.error, /access.*Refresh/i);
+                await s.advance(10000);
+            }
+            assert.equal(
+                ha.control.attempts,
+                failure.attempts,
+                "A refused command triggered another request",
+            );
+            assert.equal(ha.devices["light.lamp"], "off");
+            if (status === 403) await s.api("refresh", {});
+            await s.until(() => ha.control.attempts > failure.attempts, "HA polling again", 8000);
+            await sample("lamp", "off");
+            await s.advance(1500);
+            assert.equal(ha.writes.length, before + 1, "Rejected switch command was repeated");
+        }
+        console.log(
+            "Service rate limit and credential refusal respected. No immediate read or repeated write.",
+        );
     }
     assert.ok(!s.board.serial.includes(token));
     console.log("Targeted reads, lost replies, retired accounts and fresh assignments passed.");

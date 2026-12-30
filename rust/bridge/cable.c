@@ -106,6 +106,13 @@ bool media_emu_start(const uint8_t* address, const uint8_t* mask, const uint8_t*
     if (!station)
         return false;
     esp_netif_action_start(station, NULL, 0, NULL);
+    // The virtual gateway is also the resolver. The host adapter only
+    // returns addresses that the emulator is allowed to reach.
+    esp_netif_dns_info_t dns = {0};
+    dns.ip.type = ESP_IPADDR_TYPE_V4;
+    dns.ip.u_addr.ip4 = lease.gw;
+    if (esp_netif_set_dns_info(station, ESP_NETIF_DNS_MAIN, &dns))
+        return false;
     return !uart_driver_install(PORT, 512, 0, 0, NULL, 0) && !uart_set_rx_full_threshold(PORT, 1) &&
            esp_netif_is_netif_up(station);
 }

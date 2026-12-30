@@ -26,7 +26,7 @@ function bindHomeAssistant(request, cancel) {
             "warningText",
             "Allow unencrypted access to " +
                 origin +
-                ". Every Home Assistant request sends the token in plain text.",
+                ". This sends the token in plain text. A device using the same address on this Wi-Fi and subnet could receive it. Prefer HTTPS.",
         );
         const saved = current?.savedAddresses?.home_assistant;
         const reuse = saved && origin.replace(/\/$/, "") === saved;

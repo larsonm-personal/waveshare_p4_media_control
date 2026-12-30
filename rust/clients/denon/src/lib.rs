@@ -25,7 +25,7 @@ pub struct Receiver {
     client: Client,
     host: String,
     expected: String,
-    identified: bool,
+    verified: Option<u64>,
 }
 impl Receiver {
     pub fn new(host: &str, model: &str, port: u16) -> Self {
@@ -33,12 +33,17 @@ impl Receiver {
             host: host.into(),
             expected: model.into(),
             client: Client::new(Server::new(host, port, false)),
-            identified: false,
+            verified: None,
         }
     }
     pub fn reset(&mut self) {
-        self.identified = false;
         self.client.reset();
+    }
+    /// A model check is reusable only while this transport still owns the
+    /// checked connection. A new socket cannot inherit its diagnostics.
+    pub fn session(&self) -> Option<u64> {
+        self.verified
+            .filter(|&id| self.client.connection() == Some(id))
     }
     fn fetch(&mut self, q: Query) -> http::Result<http::Response> {
         self.client.request(
@@ -59,7 +64,6 @@ impl Receiver {
         model(&Self::new(host, "", 8080).query(IDENTITY)?)
     }
     fn identify(&mut self) -> Option<Vec<u8>> {
-        self.identified = false;
         if self.expected.is_empty() {
             return None;
         }
@@ -68,8 +72,16 @@ impl Receiver {
             self.reset();
             return None;
         }
-        self.identified = true;
+        self.verified = self.client.connection();
         Some(device)
+    }
+    /// A receiver may close even the identity response. Allow exactly
+    /// one follow-up on the same endpoint, then check again next time.
+    fn verify(&mut self) -> Option<()> {
+        if self.session().is_none() {
+            self.identify()?;
+        }
+        Some(())
     }
     pub fn inputs(&mut self, menu_port: u16) -> Option<Vec<InputInfo>> {
         let device = self.identify()?;
@@ -114,10 +126,8 @@ impl Receiver {
     }
 
     pub fn read_zone(&mut self) -> Option<Zone> {
-        let reused = self.identified && self.client.connected();
-        if !self.identified {
-            self.identify()?;
-        }
+        let reused = self.session().is_some();
+        self.verify()?;
         // Only a dropped idle connection warrants one fresh read. An
         // explicit HTTP error is a real unavailable sample for the recorder.
         let reply = match self.fetch(MAIN_ZONE) {
@@ -138,23 +148,33 @@ impl Receiver {
         reading
     }
     pub fn details(&mut self, before: &Zone) -> Option<Reading> {
-        if !self.identified {
-            self.identify()?;
-        }
         if !before.view().can_read_signal() {
             return Some(Reading {
-                zone: before.clone(),
+                zone: if self.session().is_some() {
+                    before.clone()
+                } else {
+                    self.read_zone()?
+                },
                 signal: None,
             });
         }
+        self.verify()?;
+        let verified = self.session();
         let signal = self.query(DIAGNOSTICS).as_deref().and_then(signal);
         let zone = self.read_zone()?;
-        let signal = signal.filter(|_| before.same_source(&zone));
+        // A broken persistent session must not join an old codec to a
+        // new zone. A close-only receiver verifies each operation anew.
+        let signal = signal.filter(|_| self.session() == verified && before.same_source(&zone));
         Some(Reading { zone, signal })
     }
     pub fn read(&mut self) -> Option<Reading> {
-        let z = self.read_zone()?;
-        self.details(&z)
+        let zone = self.read_zone()?;
+        if zone.view().can_read_signal() {
+            self.details(&zone)
+        } else {
+            // This zone is already fresh, including on a close-only server.
+            Some(Reading { zone, signal: None })
+        }
     }
     pub fn read_for(&mut self, command: Command) -> Option<Reading> {
         if command.needs_signal() {
@@ -194,8 +214,8 @@ impl Receiver {
             return SendResult::Skipped;
         };
         self.reset();
-        if self.identify().is_none()
-            || source.is_some_and(|z| !self.read_zone().is_some_and(|v| v.same_source(z)))
+        if source.is_some_and(|z| !self.read_zone().is_some_and(|v| v.same_source(z)))
+            || self.verify().is_none()
         {
             return SendResult::Skipped;
         }
@@ -243,6 +263,10 @@ impl Receiver {
                 return Skipped;
             }
         }
+        if now() >= deadline || cancelled() || self.verify().is_none() {
+            return Skipped;
+        }
+        // The identity read can itself take the rest of the original budget.
         if now() >= deadline || cancelled() {
             return Skipped;
         }

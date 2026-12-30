@@ -138,9 +138,10 @@ function presentReadings(data) {
         "ha",
         "home_assistant",
         outlets.length ? "Linked" : "-",
-        outlets.length
-            ? outlets.map(([role, item]) => (item.label || role) + " | " + item.state)
-            : ["Home Assistant"],
+        [
+            ...outlets.map(([role, item]) => (item.label || role) + " | " + item.state),
+            data.readings.home_assistant_notice || (!outlets.length && "Home Assistant"),
+        ],
         outlets.length,
     );
 

@@ -10,6 +10,7 @@ type Handle = *mut c_void;
 unsafe extern "C" {
     fn media_http_init(url: *const c_char, assistant: bool, tls: bool, ca: *const c_char)
     -> Handle;
+    fn media_http_certificate_error(client: Handle) -> bool;
     fn media_http_method(client: Handle, post: bool) -> bool;
     fn media_http_nodelay(client: Handle);
     fn esp_http_client_set_url(client: Handle, url: *const c_char) -> i32;
@@ -94,6 +95,10 @@ impl Connection {
         // SAFETY: the exclusive client owns its configuration and size fits IDF's
         // signed length.
         if unsafe { esp_http_client_open(self.0.as_ptr(), size) } != 0 {
+            // SAFETY: the failed open still owns its transport error handle.
+            if unsafe { media_http_certificate_error(self.0.as_ptr()) } {
+                return Err(Error::Certificate);
+            }
             return Err(Error::Offline);
         }
         Ok(())

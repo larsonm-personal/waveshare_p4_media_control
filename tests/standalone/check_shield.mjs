@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:tls";
 import { password, openRoom } from "./board.mjs";
 import { receiver } from "./receiver.mjs";
+import { player } from "./heos.mjs";
 import { television } from "./tv.mjs";
 import { checkpoint, exercise } from "../migration/combined.mjs";
 import { begin } from "../migration/device.mjs";
@@ -83,6 +84,7 @@ const pairing = await server((peer, write) => {
     };
 });
 let changeApp, trial;
+let original = true;
 const remote = await server((peer, write) => {
     changeApp = (original = false) =>
         write(hex(original ? "a2010b0a0962076f72672e617070" : "a2010b0a0962076f72672e6e6577"));
@@ -92,7 +94,7 @@ const remote = await server((peer, write) => {
         if (frame[0] === 10) write(hex("12020827"));
         else if (frame[0] === 18) {
             write(hex("c202020801"));
-            write(hex("a2010b0a0962076f72672e617070"));
+            changeApp(original);
             write(hex("42020823"));
         } else if (frame[0] === 74) {
             assert.equal(frame.toString("hex"), "4a020823");
@@ -115,17 +117,22 @@ const ha = await assistant();
 const denon = await receiver();
 denon.state.input = "MPLAY";
 const cast = await castReceiver({ cert, key });
-const interruptions = process.argv.includes("--outages")
-    ? { remote: outage(remote.server), cast: outage(cast.server) }
-    : undefined;
-const route = (ip, port) =>
-    tv && ip === "192.0.2.20" && port === 3001
+const leases = process.argv.includes("--leases");
+const heos = leases ? await player("192.0.2.10") : undefined;
+const interruptions =
+    leases || process.argv.includes("--outages")
+        ? { remote: outage(remote.server), cast: outage(cast.server) }
+        : undefined;
+const route = (ip, port) => {
+    if (heos && ip === "192.0.2.10" && port === 1255) return heos.target;
+    return tv && ip === "192.0.2.20" && port === 3001
         ? tv.target
         : ip === "192.0.2.12" && port === 8123
           ? ha.target
           : ip === "192.0.2.10" && port === 8080
             ? denon.target
             : ip === host && { 6466: remote.target, 6467: pairing.target, 8009: cast.target }[port];
+};
 async function boot(saved) {
     s = await openRoom(folder, image, { route, saved });
     await s.until(() => s.board.ready && s.board.serial.includes("Webmin ready"), "startup");
@@ -211,8 +218,6 @@ async function recover(links) {
     if (replacement >= 0) await changedCertificate(links.remote, replacement);
 }
 
-// Finish with the refused handshake. The host relay can assert while
-// reusing its virtual TCP stack after a TLS rejection.
 async function changedCertificate(link, index) {
     await link.stop();
     await inspect(s, "Shield no longer current", (v) => !v.readings.shield?.app_id);
@@ -232,12 +237,18 @@ async function changedCertificate(link, index) {
     await s.until(() => rejected, "TLS refusal at the replacement Shield", 5000);
     assert.equal(pings, before);
     assert.equal(commands.length, keys);
-    console.log("Changed Shield certificate rejected. No new heartbeat or keys.");
+    remote.server.setSecureContext({ cert, key });
+    await s.until(() => pings > before, "original Shield in the same boot", 20000);
+    await inspect(s, "original Shield app", (v) => v.readings.shield?.app_id === "org.app");
+    assert.equal(commands.length, keys);
+    console.log(
+        "Changed Shield certificate rejected. Original Shield recovered in the same boot. No extra keys.",
+    );
 }
 
 try {
     await boot();
-    if (tv) await checkpoint(s, "ready", { at: s.chip.emulated_us() });
+    if (tv && !leases) await checkpoint(s, "ready", { at: s.chip.emulated_us() });
     await s.advance(1100);
     await s.api("allow-pairing", { allow: true, password });
     const form = { host, attempt: "test-prompt" };
@@ -259,6 +270,23 @@ try {
     await s.operation("shield", { ...form, attempt: "stale", code: passcode }, 400);
     assert.equal(approved, undefined);
     await s.operation("shield", { ...form, code: passcode });
+    if (leases) {
+        const { interrupt } = await import("./trial/leases.mjs");
+        await interrupt(s, {
+            tv,
+            ha,
+            denon,
+            commands,
+            press,
+            remote: interruptions.remote,
+            cast: interruptions.cast,
+            music: outage(heos.server),
+            nextApp(same) {
+                original = same;
+            },
+        });
+        process.exit(0);
+    }
     if (tv) {
         await exercise(s, tv, ha, denon, press, commands);
         process.exit(0);

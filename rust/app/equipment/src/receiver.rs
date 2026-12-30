@@ -16,11 +16,13 @@ pub struct ReceiverSample {
 pub struct ReceiverPoll {
     model: Arc<str>,
     revision: u32,
+    session: Option<u64>,
 }
 
 impl ReceiverPoll {
     pub fn reset(&mut self, model: &str) {
         self.model = model.into();
+        self.session = None;
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -32,7 +34,10 @@ impl ReceiverPoll {
         started: u64,
         received: u64,
         zone_only: bool,
+        session: Option<u64>,
     ) -> u32 {
+        let continuous = session.is_some() && self.session == session;
+        self.session = session;
         let previous = match std::mem::take(&mut sample.snapshot) {
             Snapshot::Receiver(old) => Some(old),
             _ => None,
@@ -54,7 +59,7 @@ impl ReceiverPoll {
         let Some(mut current) = reading else {
             return 4000;
         };
-        let carry = zone_only && same;
+        let carry = zone_only && same && continuous;
         let reading = match previous {
             Some(old) if carry && old.reading.zone == current.zone => old.reading,
             Some(old) if carry => {
@@ -200,18 +205,21 @@ mod tests {
                 Some(sample("BD", -40., true)),
                 100,
                 150,
-                false
+                false,
+                Some(1)
             ),
             2000
         );
         let source = current.source;
         let pending = current.receiver().unwrap().clone();
+
         poll.publish(
             &mut current,
             Some(sample("BD", -40., false)),
             1100,
             1150,
             true,
+            Some(1),
         );
         assert!(Arc::ptr_eq(
             &pending.reading,
@@ -223,7 +231,8 @@ mod tests {
                 Some(sample("BD", -41., false)),
                 3000,
                 3100,
-                true
+                true,
+                Some(1)
             ),
             250
         );
@@ -241,6 +250,7 @@ mod tests {
             3250,
             3280,
             false,
+            Some(1),
         );
         assert_eq!(current.signal_at, 3250);
         assert_eq!(
@@ -249,7 +259,8 @@ mod tests {
                 Some(sample("GAME", -41., false)),
                 3600,
                 3650,
-                true
+                true,
+                Some(1)
             ),
             250
         );
@@ -259,11 +270,49 @@ mod tests {
     }
 
     #[test]
+    fn a_fresh_connection_drops_diagnostics_even_on_the_same_input() {
+        for next in [Some(2), None] {
+            let mut poll = ReceiverPoll::default();
+            let mut current = Sample::default();
+
+            poll.publish(
+                &mut current,
+                Some(sample("BD", -40., true)),
+                100,
+                150,
+                false,
+                Some(1),
+            );
+
+            assert_eq!(
+                poll.publish(
+                    &mut current,
+                    Some(sample("BD", -40., false)),
+                    500,
+                    600,
+                    true,
+                    next
+                ),
+                250
+            );
+            assert!(current.receiver().unwrap().reading.signal.is_none());
+            assert_eq!(current.signal_at, 0);
+        }
+    }
+
+    #[test]
     fn expired_diagnostics_cannot_authorize_a_command_or_replace_the_worker_sample() {
         let mut poll = ReceiverPoll::default();
         poll.reset("AVR");
         let mut current = Sample::default();
-        poll.publish(&mut current, Some(sample("BD", -40., true)), 50, 80, false);
+        poll.publish(
+            &mut current,
+            Some(sample("BD", -40., true)),
+            50,
+            80,
+            false,
+            Some(1),
+        );
         let live = Displayed::Missing.next(Some(&current), true, true);
         let expired = live.next(Some(&current), true, false);
         let shown = expired.reading().unwrap();
@@ -282,7 +331,10 @@ mod tests {
         assert!(live.reading().unwrap().signal.is_some());
         let stale = refreshed.next(Some(&current), false, true);
         assert!(stale.reading().is_none());
-        assert_eq!(poll.publish(&mut current, None, 4000, 4050, false), 4000);
+        assert_eq!(
+            poll.publish(&mut current, None, 4000, 4050, false, Some(1)),
+            4000
+        );
         let down = stale.next(Some(&current), true, false);
         assert!(down.public().unwrap().contains("error"));
         assert!(down.reading().is_none());
@@ -293,6 +345,7 @@ mod tests {
             8060,
             8100,
             true,
+            Some(1),
         );
         assert!(current.receiver().unwrap().reading.signal.is_none());
     }

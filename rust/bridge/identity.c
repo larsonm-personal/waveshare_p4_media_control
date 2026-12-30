@@ -1,5 +1,6 @@
 // C access to opaque SDK structures, macros and synchronous mbedTLS callbacks.
 #include <esp_transport_ssl.h>
+#include <esp_transport_ws.h>
 #include <lwip/sockets.h>
 #include <mbedtls/asn1.h>
 #include <mbedtls/pk.h>
@@ -35,6 +36,15 @@ int32_t media_tls_connect(void* stream, void* socket, void* context, const char*
     int result = esp_transport_connect(socket, host, port, timeout);
     opening = previous;
     return result;
+}
+
+// Deliver protocol control frames to the owner of this specific socket.
+bool media_ws_config(void* socket, const char* path) {
+    const esp_transport_ws_config_t config = {
+        .ws_path = path,
+        .propagate_control_frames = true,
+    };
+    return esp_transport_ws_set_config(socket, &config) == ESP_OK;
 }
 
 void media_nodelay(void* tls) {

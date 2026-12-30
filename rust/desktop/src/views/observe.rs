@@ -2,7 +2,7 @@
 //! time, while retries and expiry use the monotonic polling clock.
 use super::*;
 use crate::observation::{Endpoint, Role, Source};
-use assistant_client::{MAX_ATTEMPTS, Outcome, ReadError, State};
+use assistant_client::{MAX_ATTEMPTS, Outcome, RequestError, State};
 use puck_dial::model::{Face, Playback};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -87,7 +87,7 @@ fn fault(d: &mut Dashboard, item: &Source) {
     };
     let entity = &item.entity;
     let outcome = entity.timer.outcome();
-    let why = entity.error().unwrap_or(ReadError::Expired).to_string();
+    let why = entity.error().unwrap_or(RequestError::Expired).to_string();
     d.fault = true;
     if outcome == Outcome::StopSession {
         d.connected = false;

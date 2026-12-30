@@ -125,6 +125,38 @@ fn replacing_a_device_cancels_held_and_queued_touches() {
 }
 
 #[test]
+fn a_new_scenes_tap_works_after_a_rejoin_discards_a_queued_contact() {
+    let mut dial = Dial::new(None, None);
+    let mut face = Face::default();
+    face.controls.navigation = true;
+    dial.surface.controls(&face).unwrap();
+    let scenes = Point { x: 233, y: 411 };
+    assert_eq!(dial.surface.at(scenes.x, scenes.y), Key::Scenes);
+
+    // A reconnect can replace the targets after the display task has
+    // queued a contact and before the room consumes it.
+    dial.contact(Edge::Down, scenes.x, scenes.y);
+    dial.contact(Edge::Up, scenes.x, scenes.y);
+    dial.touch_sources(Pins {
+        receiver: 1,
+        ..Default::default()
+    });
+    let interrupted = dial.surface.take().unwrap();
+    assert!(matches!(interrupted.edge, Edge::Lost));
+    assert_eq!(dial.surface.handle(interrupted).key, Key::None);
+    let release = dial.surface.take().unwrap();
+    assert_eq!(dial.surface.handle(release).key, Key::None);
+
+    dial.contact(Edge::Down, scenes.x, scenes.y);
+    dial.contact(Edge::Up, scenes.x, scenes.y);
+    let down = dial.surface.take().unwrap();
+    assert_eq!(dial.surface.handle(down).key, Key::None);
+    let up = dial.surface.take().unwrap();
+    assert_eq!(dial.surface.handle(up).key, Key::Scenes);
+    assert!(!dial.surface.waiting());
+}
+
+#[test]
 fn a_held_handset_key_cannot_cross_a_tv_replacement() {
     let mut dial = Dial::new(None, None);
     let (panel, face) = setup();

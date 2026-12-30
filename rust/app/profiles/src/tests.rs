@@ -12,6 +12,7 @@ struct Memory {
     values: RefCell<Vec<(String, String, String)>>,
     queries: Cell<usize>,
     unavailable: Cell<bool>,
+    network: RefCell<Option<puck_policy::network::Station>>,
 }
 impl Store for Memory {
     fn read(&self, key: Record) -> Result<Option<Vec<u8>>> {
@@ -51,8 +52,14 @@ impl Store for Memory {
     }
 }
 impl Access for Memory {
-    fn local(&self, host: &str) -> bool {
-        host == "192.0.2.8"
+    fn station(&self) -> Option<puck_policy::network::Station> {
+        use puck_policy::network::Station;
+        Some(self.network.borrow().clone().unwrap_or_else(|| Station {
+            interface: "sta".into(),
+            ssid: "home".into(),
+            address: [192, 0, 2, 6],
+            mask: [255, 255, 255, 0],
+        }))
     }
     fn lookup(&self, _origin: &str, token: &str, _: Choices) -> Result<Vec<Choice>> {
         self.queries.set(self.queries.get() + 1);
@@ -77,6 +84,36 @@ impl Access for Memory {
             },
         ])
     }
+}
+
+#[test]
+fn network_time_is_optional_reviewed_and_bound_to_the_saved_network() {
+    let db = Memory::default();
+    let inspect = |host: &str| {
+        let input = json!({"version":1,"wifi":{
+            "ssid":"test","password":"sample-only","time_server":host
+        }})
+        .to_string();
+        wifi::Settings::inspect(&db, input.as_bytes())
+    };
+    for bad in [
+        "0.0.0.0",
+        "127.0.0.1",
+        "224.0.0.2",
+        "255.255.255.255",
+        "name",
+        "192.0.2.3:123",
+    ] {
+        assert!(inspect(bad).is_err());
+    }
+    assert!(inspect("").unwrap().unwrap().time_server.is_none());
+    let input = inspect("192.0.2.8").unwrap().unwrap();
+    input.save(&db).unwrap();
+    let saved = wifi::Settings::load(&db).unwrap().unwrap();
+    assert_eq!(saved.time_server.unwrap().octets(), [192, 0, 2, 8]);
+    let record = String::from_utf8(db.read(wifi::KEY).unwrap().unwrap()).unwrap();
+    let changed = record.replace("192.0.2.8", "192.0.2.9");
+    assert!(wifi::Settings::inspect(&db, changed.as_bytes()).is_err());
 }
 
 #[test]
@@ -399,4 +436,50 @@ fn incomplete_records_cannot_start_a_peer() {
     for target in [Endpoint::Assistant, Endpoint::Cast, Endpoint::Discovery] {
         assert!(Subscription::saved(target, &record, |_| true).is_none());
     }
+}
+
+#[test]
+fn plain_tokens_require_the_original_ssid_and_subnet_on_every_use() {
+    let db = Memory::default();
+    let mut e = Enrollment::default();
+    let roles = roles();
+    let origin = "http://192.0.2.8";
+    let links = json!({"switches":{"out":{"entity_id":"switch.room"}}});
+    e.connect(&db, origin, "fake.token", true).unwrap();
+    let first = e.stage(&db, &roles, links.clone()).unwrap();
+    e.apply(&db, first).unwrap();
+    let account = account::Account::load(&db, &roles).unwrap().unwrap();
+    let mut station = db.station().unwrap();
+    station.address[3] = 42;
+    *db.network.borrow_mut() = Some(station.clone());
+    assert!(account.unlock(&db).is_ok());
+    e.refresh(&db, origin).unwrap();
+    let approval = e.stage(&db, &roles, links).unwrap();
+    let saved = db.read(account::RECORD).unwrap();
+    let count = db.queries.get();
+    station.ssid = "elsewhere".into();
+    *db.network.borrow_mut() = Some(station.clone());
+    assert!(account.unlock(&db).is_err());
+    assert!(e.refresh(&db, origin).is_err());
+    assert!(e.apply(&db, approval).is_err());
+    assert!(e.connect(&db, origin, "", true).is_err());
+    assert!(e.connect(&db, origin, "sealed:0", true).is_err());
+    assert_eq!(saved, db.read(account::RECORD).unwrap());
+    station.ssid = "home".into();
+    // Both hosts remain local, but the prefix changed.
+    station.mask[3] = 128;
+    *db.network.borrow_mut() = Some(station.clone());
+    assert!(e.connect(&db, origin, "", true).is_err());
+    assert!(account.unlock(&db).is_err());
+    station.mask[3] = 0;
+    station.address[2] = 4;
+    *db.network.borrow_mut() = Some(station);
+    assert!(e.connect(&db, origin, "fake.token", true).is_err());
+    assert_eq!(count, db.queries.get());
+    *db.network.borrow_mut() = None;
+    e.connect(&db, origin, "", true).unwrap();
+    assert_eq!(count + 1, db.queries.get());
+    assert!(account.unlock(&db).is_ok());
+    let exported = account::render(&db, &roles, false).unwrap();
+    assert!(!exported.contains("fake.token") && !exported.contains("elsewhere"));
 }

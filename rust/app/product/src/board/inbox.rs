@@ -7,6 +7,7 @@ use puck_webmin::inbox;
 use puck_webmin::{Command, Work};
 
 pub(super) type Dashboard = inbox::Inbox<Room, Server>;
+pub(super) type Listener = inbox::Listener<Dashboard>;
 pub(super) struct Client(inbox::Client<Room>);
 
 pub(super) fn open(settings: &mut Settings) -> Result<Dashboard> {

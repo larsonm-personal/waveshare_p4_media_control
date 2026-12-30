@@ -17,7 +17,7 @@ unsafe extern "C" {
     safe fn esp_transport_tcp_init() -> Handle;
     safe fn esp_transport_ssl_init() -> Handle;
     fn esp_transport_ws_init(t: Handle) -> Handle;
-    fn esp_transport_ws_set_path(t: Handle, path: *const c_char);
+    fn media_ws_config(t: Handle, path: *const c_char) -> bool;
     fn esp_transport_connect(t: Handle, host: *const c_char, port: i32, timeout: i32) -> i32;
     fn esp_transport_destroy(t: Handle) -> i32;
     fn esp_transport_close(t: Handle) -> i32;
@@ -105,7 +105,9 @@ impl Connection {
             // WebSocket wrapper has been destroyed, including on errors.
             let ws = unsafe { Transport::from_raw(esp_transport_ws_init(stream.raw()))? };
             // SAFETY: the new WebSocket copies the terminated path.
-            unsafe { esp_transport_ws_set_path(ws.raw(), path.as_ptr()) };
+            if !unsafe { media_ws_config(ws.raw(), path.as_ptr()) } {
+                return Err(Fault::Unavailable);
+            }
             Some(ws)
         } else {
             None
@@ -218,9 +220,12 @@ impl Socket {
     }
 
     pub fn frame(&mut self, ping: bool, data: &mut [u8]) -> Result<()> {
+        self.raw_frame(if ping { 0x89 } else { 0x81 }, data)
+    }
+
+    fn raw_frame(&mut self, opcode: i32, data: &mut [u8]) -> Result<()> {
         let socket = self.websocket()?;
         let size = i32::try_from(data.len()).map_err(|_| Fault::Invalid)?;
-        let opcode = if ping { 0x89 } else { 0x81 };
         // SAFETY: the WebSocket may mask these exclusive bytes in place.
         if unsafe { esp_transport_ws_send_raw(socket, opcode, data.as_mut_ptr(), size, 2000) }
             != size
@@ -231,15 +236,24 @@ impl Socket {
         Ok(())
     }
 
-    pub fn receive(&mut self, b: &mut [u8], wait: u32) -> Result<Option<(usize, usize, bool)>> {
+    pub fn receive(&mut self, b: &mut [u8], wait: u32) -> Result<Frame> {
         let socket = self.websocket()?;
         let Some(n) = self.chunk(b, wait, 2000)? else {
-            return Ok(None);
+            return Ok(Frame::Idle);
         };
         // SAFETY: a successful chunk keeps this WebSocket open.
         let opcode = unsafe { esp_transport_ws_get_read_opcode(socket) };
         match opcode {
-            0x100 | 9 | 10 => Ok(None),
+            0x100 => Ok(Frame::Idle),
+            9 if n <= 125 => {
+                // With propagation enabled we owe the peer the exact payload.
+                self.raw_frame(0x8a, &mut b[..n])?;
+                Ok(Frame::Idle)
+            }
+            10 => match b[..n].try_into() {
+                Ok(bytes) => Ok(Frame::Pong(u32::from_be_bytes(bytes))),
+                Err(_) => Ok(Frame::Idle),
+            },
             0 | 1 => {
                 // SAFETY: read the two fields of the same frame before
                 // another transport operation can change its metadata.
@@ -253,7 +267,11 @@ impl Socket {
                     self.close();
                     return Err(Fault::Invalid);
                 }
-                Ok(Some((n, size as usize, fin)))
+                Ok(Frame::Chunk {
+                    n,
+                    size: size as usize,
+                    fin,
+                })
             }
             _ => {
                 self.close();

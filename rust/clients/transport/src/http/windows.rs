@@ -166,7 +166,9 @@ pub(super) struct Session(Option<Connection>);
 
 impl Session {
     pub fn connected(&self) -> bool {
-        self.0.is_some()
+        // WinHTTP retains an origin handle even when it silently selects
+        // another TCP connection. Do not reuse a receiver model check.
+        false
     }
 
     pub fn request(

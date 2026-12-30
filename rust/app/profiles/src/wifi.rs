@@ -1,5 +1,6 @@
 use super::*;
 use serde::Deserialize;
+use std::net::Ipv4Addr;
 pub const MAX: usize = 1024;
 pub const FORM: &str =
     include_str!("../../../../modules/wifi_settings/wifi_password_entry.template.json");
@@ -13,6 +14,8 @@ const SPACE: &str = "wifi_key";
 
 pub struct Settings {
     pub network: String,
+    /// The router supplies the clock source when this is absent.
+    pub time_server: Option<Ipv4Addr>,
     pub password: Secret<String>,
     pub encrypted: bool,
 }
@@ -26,6 +29,8 @@ struct Entry {
 #[serde(deny_unknown_fields)]
 struct Fields {
     ssid: String,
+    #[serde(default)]
+    time_server: String,
     password: String,
 }
 impl Drop for Fields {
@@ -36,6 +41,13 @@ impl Drop for Fields {
 
 fn printable(s: &str) -> bool {
     s.bytes().all(|c| c >= 32 && c != 127)
+}
+
+fn context(ssid: &str, clock: Option<Ipv4Addr>) -> String {
+    match clock {
+        Some(ip) => format!("{ssid}\n{ip}"),
+        None => ssid.to_owned(),
+    }
 }
 
 impl Settings {
@@ -64,16 +76,27 @@ impl Settings {
             return Err("Unknown settings version".into());
         }
         let network = mem::take(&mut wifi.ssid);
-        if network.is_empty() && wifi.password.is_empty() {
+        if network.is_empty() && wifi.password.is_empty() && wifi.time_server.is_empty() {
             return Ok(None);
         }
         if network.is_empty() || network.len() > 32 || !printable(&network) {
             return Err("Invalid network name".into());
         }
+        let time_server = if wifi.time_server.is_empty() {
+            None
+        } else {
+            let ip = wifi
+                .time_server
+                .parse::<Ipv4Addr>()
+                .ok()
+                .filter(|ip| !matches!(ip.octets()[0], 0 | 127 | 224..=255))
+                .ok_or("Check time server IPv4 address")?;
+            Some(ip)
+        };
         let encrypted = wifi.password.starts_with("sealed:");
         let password = if encrypted {
             store
-                .open(SPACE, &network, &wifi.password, 63)
+                .open(SPACE, &context(&network, time_server), &wifi.password, 63)
                 .map_err(|_| "Cannot unlock password")?
         } else {
             Secret::new(
@@ -93,6 +116,7 @@ impl Settings {
         }
         Ok(Some(Self {
             network,
+            time_server,
             password,
             encrypted,
         }))
@@ -106,10 +130,24 @@ impl Settings {
         }
     }
     pub fn save(&self, store: &impl Store) -> Result<()> {
-        let value = store.seal(SPACE, &self.network, &self.password)?;
-        let text = json!({"version":1,"wifi":{"ssid":self.network,"password":value}}).to_string();
+        let value = store.seal(
+            SPACE,
+            &context(&self.network, self.time_server),
+            &self.password,
+        )?;
+        let server = self
+            .time_server
+            .map(|ip| ip.to_string())
+            .unwrap_or_default();
+        let text = json!({"version": 1, "wifi": {
+            "ssid": self.network, "password": value, "time_server": server,
+        }})
+        .to_string();
         let ok = Self::inspect(store, text.as_bytes())?.is_some_and(|s| {
-            s.encrypted && s.network == self.network && s.password == self.password
+            s.encrypted
+                && s.network == self.network
+                && s.time_server == self.time_server
+                && s.password == self.password
         });
         if !ok {
             return Err("Cannot check password".into());

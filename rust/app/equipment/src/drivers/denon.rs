@@ -104,6 +104,7 @@ impl Driver for Avr {
                 start,
                 now(),
                 true,
+                client.session(),
             );
             if let Reservation::Level(ticket) = job.reservation {
                 reply.evidence = volume::Evidence {
@@ -117,7 +118,9 @@ impl Driver for Avr {
             }
         } else {
             let reading = client.read();
-            self.delay = self.poll.publish(sample, reading, start, now(), false);
+            self.delay = self
+                .poll
+                .publish(sample, reading, start, now(), false, client.session());
         }
         reply
     }

@@ -1,6 +1,6 @@
 //! Exercise the scheduler with the real sequencer at exact timestamps.
 //! With a port argument, replay against the loopback HTTP peer as well.
-use assistant_client::{self as assistant, Outcome, ReadError, switch_state};
+use assistant_client::{self as assistant, Outcome, RequestError, switch_state};
 use media_transport::http::Server;
 use puck_config::{
     Config, SceneTarget,
@@ -190,7 +190,7 @@ fn confirmation() {
     for now in [50, 4050, 8050] {
         t.expect(now, FIRST);
         t.switches.record_read(
-            switch_state(&Err(ReadError::Transport(
+            switch_state(&Err(RequestError::Transport(
                 media_transport::http::Error::Timeout,
             ))),
             now + 25,
@@ -235,7 +235,7 @@ fn idle() {
     assert!(next(&mut s, 21).is_none());
     assert_eq!(next(&mut s, 2510).unwrap(), id);
     s.record_read(
-        switch_state(&Err(ReadError::Transport(
+        switch_state(&Err(RequestError::Transport(
             media_transport::http::Error::Timeout,
         ))),
         2530,

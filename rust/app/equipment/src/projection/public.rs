@@ -29,8 +29,13 @@ impl DeviceReports {
         self.shield.write(&mut out, Shield, |r| shield(r));
         self.cast.write(&mut out, Cast, |r| cast_report(r));
         if let Some(a) = self.assistant.current() {
-            out.set("ir_ready", true);
-            out.set("lighting_scenes", json!(a.lighting.as_deref()));
+            if let Some(message) = a.notice {
+                out.set("home_assistant_notice", message);
+            }
+            if !a.paused {
+                out.set("ir_ready", true);
+                out.set("lighting_scenes", json!(a.lighting.as_deref()));
+            }
         }
         self.assistant.write(&mut out, Assistant, |a| {
             let mut switches = Json::Null;
@@ -49,7 +54,7 @@ impl DeviceReports {
 }
 
 fn television(r: &webos::Reading) -> Json {
-    let mut view = json!({ "model": r.model, "power": r.power });
+    let mut view = json!({ "model": r.model, "power": r.power, "buttons": r.buttons });
     if let Some(on) = r.on {
         view.set("on", on);
     }

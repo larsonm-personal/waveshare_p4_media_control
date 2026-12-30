@@ -25,9 +25,12 @@ try {
         '--check-level=exhaustive','--enable=warning,style,performance,portability','--inconclusive',
         '--error-exitcode=1','--template=gcc','-j','6'
     )
-    # Probe sources reject builds without their board-specific options.
+    # Exercise the same build guards as the board, radio and recovery targets.
     $profiles = @{
         'hardware/main/physical/graphics.c' = @('-DPUCK_BOARD_RELEASE=1')
+        'rust/bridge/station.c' = @('-DPUCK_BOARD_RELEASE=1', '-DCONFIG_LWIP_DHCP_GET_NTP_SRV=1')
+        'rust/bridge/http.c' = @('-DPUCK_BOARD_RELEASE=1', '-DCONFIG_MBEDTLS_HAVE_TIME_DATE=1')
+        'tests/standalone/trial/adapter.c' = @('-DPUCK_EMULATOR=1', '-DPUCK_NETWORK_TRIAL=1')
         'modules/hid_remote/tests/extconn/main/check.c' = @(
             '-DCONFIG_ESP_EXT_CONN_BT_ENABLE=1', '-DCONFIG_ESP_EXT_CONN_WIFI_ENABLE=1'
         )

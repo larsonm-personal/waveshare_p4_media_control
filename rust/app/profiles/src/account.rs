@@ -10,7 +10,7 @@ use std::sync::Arc;
 mod enrollment;
 mod files;
 mod proposal;
-use assistant_client::{self as ha, Choice, Choices, Outcome, ReadError, Reading};
+use assistant_client::{self as ha, Choice, Choices, Reading, RequestError, ServiceResult};
 pub use enrollment::{Enrollment, Verified};
 pub use files::{configuration, describe, render, render_document};
 use media_transport::http::{self, Server};
@@ -26,8 +26,9 @@ pub const RECORD: Record = Record::blob("ha_cfg", "account_v1", 12288);
 const SPACE: &str = "ha_key";
 
 pub trait Access: Store {
-    fn local(&self, _host: &str) -> bool {
-        false
+    /// Only a live station can authorize a local, unencrypted origin.
+    fn station(&self) -> Option<puck_policy::network::Station> {
+        None
     }
     fn endpoint(&self, origin: &str) -> Result<Server> {
         ha::server(origin, true).ok_or_else(|| "Invalid HA address".into())
@@ -53,8 +54,28 @@ fn checked_origin(doc: &Json) -> Result<&str> {
     ha::server(origin, doc["allow_http"].enabled()).ok_or("Invalid HA address")?;
     Ok(origin)
 }
-fn unlock(store: &impl Store, origin: &str, sealed: &str) -> Result<Secret<String>> {
-    let token = store.open(SPACE, origin, sealed, 1024)?;
+// A plain HTTP origin has no certificate. Bind its sealed token to the
+// approved SSID and subnet, including the mask but excluding the puck's
+// own host bits. Nothing from this context is added to USB files or reports.
+fn context(access: &impl Access, origin: &str) -> Result<String> {
+    let server = ha::server(origin, true).ok_or("Invalid HA address")?;
+    if server.tls {
+        return Ok(origin.to_owned());
+    }
+    let station = access
+        .station()
+        .filter(|s| s.local(&server.host))
+        .ok_or("HTTP needs an approved address on this Wi-Fi.")?;
+    let mask = u32::from_be_bytes(station.mask);
+    let network = u32::from_be_bytes(station.address) & mask;
+    Ok(format!(
+        "{origin}\n{network:08x}/{mask:08x}\n{}",
+        station.ssid
+    ))
+}
+
+fn unlock(store: &impl Store, context: &str, sealed: &str) -> Result<Secret<String>> {
+    let token = store.open(SPACE, context, sealed, 1024)?;
     if !http::valid_token(&token) {
         return Err("Invalid token".into());
     }
@@ -104,8 +125,8 @@ impl Account {
             lighting: roles::lighting_links(roles, &doc)?,
         }))
     }
-    pub fn unlock(&self, store: &impl Store) -> Result<Secret<String>> {
-        unlock(store, &self.origin, &self.sealed)
+    pub fn unlock(&self, store: &impl Access) -> Result<Secret<String>> {
+        unlock(store, &context(store, &self.origin)?, &self.sealed)
     }
     pub fn linked(&self, id: &str) -> bool {
         ha::accessory(id) && self.switches.iter().flatten().any(|s| s.entity == id)
@@ -157,41 +178,37 @@ impl SwitchClient {
     pub fn disconnect(&mut self) {
         self.session.reset();
     }
-    pub fn read(&mut self, store: &impl Store, id: &str) -> Reading {
-        if !self.account.linked(id) {
-            return Err(ReadError::Entity("Unlinked switch"));
-        }
-        let token = self
-            .account
+    fn token(&self, store: &impl Access) -> std::result::Result<Secret<String>, RequestError> {
+        self.account
             .unlock(store)
-            .map_err(|_| ReadError::Session("Check saved authorization"))?;
+            .map_err(|_| RequestError::Session("Check saved authorization"))
+    }
+    pub fn read(&mut self, store: &impl Access, id: &str) -> Reading {
+        if !self.account.linked(id) {
+            return Err(RequestError::Entity("Unlinked switch"));
+        }
+        let token = self.token(store)?;
         self.session.read(&token, id)
     }
-    pub fn write(&mut self, store: &impl Store, id: &str, on: bool) -> Outcome {
+    pub fn write(&mut self, store: &impl Access, id: &str, on: bool) -> ServiceResult {
         if !self.account.linked(id) {
-            return Outcome::StopEntity;
+            return Err(RequestError::Entity("Unlinked switch"));
         }
-        let Ok(token) = self.account.unlock(store) else {
-            return Outcome::StopSession;
-        };
+        let token = self.token(store)?;
         self.session.write(&token, id, on, || {})
     }
-    pub fn activate_scene(&mut self, store: &impl Store, role: &str) -> Outcome {
+    pub fn activate_scene(&mut self, store: &impl Access, role: &str) -> ServiceResult {
         let Some(id) = self.account.lighting.get(role).filter(|v| ha::scene(v)) else {
-            return Outcome::StopEntity;
+            return Err(RequestError::Entity("Unlinked scene"));
         };
-        let Ok(token) = self.account.unlock(store) else {
-            return Outcome::StopSession;
-        };
+        let token = self.token(store)?;
         self.session.write(&token, id, true, || {})
     }
-    pub fn ir(&mut self, store: &impl Store, id: &str, group: &str, key: &str) -> Outcome {
-        let Ok(token) = self.account.unlock(store) else {
-            return Outcome::StopEntity;
-        };
+    pub fn ir(&mut self, store: &impl Access, id: &str, group: &str, key: &str) -> ServiceResult {
+        let token = self.token(store)?;
         self.session.ir(&token, id, group, key)
     }
-    pub fn commands(&mut self, store: &impl Store, id: &str) -> Option<http::Response> {
+    pub fn commands(&mut self, store: &impl Access, id: &str) -> Option<http::Response> {
         let token = self.account.unlock(store).ok()?;
         self.session.commands(&token, id).ok()
     }

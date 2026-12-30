@@ -6,6 +6,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from xml.etree import ElementTree as ET
 
+MODEL = "/goform/Deviceinfo.xml"
+ZONE = "/goform/AppCommand.xml"
+DETAILS = "/goform/AppCommand0300.xml"
+
 
 class AVR(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -30,9 +34,10 @@ class AVR(BaseHTTPRequestHandler):
             if self.server.case == "mode_after":
                 self.server.mode = "Direct"
             return self.reply("<ok/>")
-        if self.path != "/goform/Deviceinfo.xml":
+        if self.path != MODEL:
             return self.send_error(404)
-        if self.server.case == "switch_before" and self.server.requests.count(self.path) == 2:
+        # Change the source after the diagnostic readback but before the write guard.
+        if self.server.case == "switch_before" and self.server.requests.count(ZONE) == 2:
             self.server.source = "MPLAY"
         self.reply("<Device_Info><ModelName>AVR-X3900H</ModelName></Device_Info>")
         return None
@@ -107,8 +112,6 @@ with ThreadingHTTPServer(("127.0.0.1", 0), AVR) as server:
     server.loudness, server.dynamiceq = "1", "0"
     Thread(target=server.serve_forever, daemon=True).start()
     try:
-        zone = "/goform/AppCommand.xml"
-        diagnostics = "/goform/AppCommand0300.xml"
         for case in (
             "on",
             "off",
@@ -131,11 +134,11 @@ with ThreadingHTTPServer(("127.0.0.1", 0), AVR) as server:
                 capture_output=True,
                 text=True,
             )
-            expected = ["/goform/Deviceinfo.xml"]
+            expected = [MODEL]
             if case != "wrong_model":
-                expected.append(zone)
+                expected.append(ZONE)
             if case in ("on", "no_diagnostics", "switch_input"):
-                expected.extend([diagnostics, zone])
+                expected.extend([MODEL, DETAILS, MODEL, ZONE])
             if expected != server.requests:
                 raise AssertionError((case, server.requests))
             success = case in ("on", "off", "zone_only", "switch_input", "no_diagnostics")
@@ -183,7 +186,14 @@ with ThreadingHTTPServer(("127.0.0.1", 0), AVR) as server:
             writes = [p.split("?")[1] for p in server.requests if "?" in p]
             if writes != ([expected] if expected else []) or (run.returncode == 0) != (case == "on"):
                 raise AssertionError((key, value, writes, run.stderr))
-            if key in ("input", "mode") and diagnostics in server.requests:
+            # WinHTTP gives us no connection identity. Every operation, including
+            # a write or its readback, must have its own model check.
+            if (
+                server.requests[::2] != [MODEL] * (len(server.requests) // 2)
+                or MODEL in server.requests[1::2]
+            ):
+                raise AssertionError((key, server.requests))
+            if key in ("input", "mode") and DETAILS in server.requests:
                 raise AssertionError((key, server.requests))
             if expected and ("Confirmed" in run.stdout) != (case == "on"):
                 raise AssertionError(run.stdout)

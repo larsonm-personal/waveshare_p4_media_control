@@ -19,6 +19,7 @@ class Room:
         self.now = -125  # The fixture reads the main zone at the start of every 125 ms tick.
         self.events = []
         self.power = "ON"
+        self.final_guard = False
         self.plugs = dict.fromkeys(OUTLETS.values(), "on")
 
     def record(self, event):
@@ -47,6 +48,10 @@ class Denon(Handler):
         if self.path != "/goform/AppCommand.xml":
             return self.send_error(404)
         self.room.now += 125
+        # The first zone poll after both final HA reads is the last tick
+        # before dispatch. Swap the receiver only at the final model guard.
+        if self.room.power == "ON" and sum(name == "Plug B=off" for _, name in self.room.events) == 2:
+            self.room.final_guard = True
         if self.room.power == "OFF":
             self.room.record("Standby confirmed")
         self.reply(
@@ -58,8 +63,9 @@ class Denon(Handler):
 
     def do_GET(self):
         if self.path == "/goform/Deviceinfo.xml":
-            changed = self.room.case == "wrong model" and self.room.now >= 0
-            self.room.record("Identify")
+            changed = self.room.case == "wrong model" and self.room.final_guard
+            self.room.record("Guard" if self.room.final_guard else "Identify")
+            self.room.final_guard = False
             model = "OTHER" if changed else "AVR-X3900H"
             return self.reply(f"<Device_Info><ModelName>{model}</ModelName></Device_Info>")
         if self.path == "/goform/formiPhoneAppPower.xml?1+PowerStandby":
@@ -115,12 +121,14 @@ def check(case, denon, ha):
     )
     print(case, run.stdout, sep="\n")
     trace = run.stdout
-    observed = [event for _, event in room.events]
+    observed = [event for _, event in room.events if event != "Identify"]
 
     def times(event):
         return [t for t, name in room.events if name == event]
 
-    expected = ["Identify", "Plug A=on", "Plug A off", "Plug A=off", "Plug B=on", "Plug B off"]
+    # The HTTP/1.0 fixture closes each response. Every zone read must be verified.
+    assert times("Identify") == list(range(-125, room.now, 125)), room.events
+    expected = ["Plug A=on", "Plug A off", "Plug A=off", "Plug B=on", "Plug B off"]
     if case == "unreachable":
         expected += ["Plug B unavailable"] * 3
         assert run.returncode == 2 and "Denon standby blocked" in trace
@@ -132,7 +140,7 @@ def check(case, denon, ha):
         assert retries == [(str(sent + 4000), "1/2"), (str(sent + 8000), "2/2")]
         assert times("Plug B unavailable")[1:] == [sent + 4000, sent + 8000]
     else:
-        expected += ["Plug B=off", "Plug A=off", "Plug B=off", "Identify"]
+        expected += ["Plug B=off", "Plug A=off", "Plug B=off", "Guard"]
         if case == "wrong model":
             assert run.returncode == 1 and "Check Denon model" in run.stderr
         else:

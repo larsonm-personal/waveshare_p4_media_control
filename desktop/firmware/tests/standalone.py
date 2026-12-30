@@ -39,21 +39,32 @@ def fixture(folder, name, key):
     return public, private
 
 
-def check(emulator, firmware, *, timing=False, combined=False, dial=False, outages=False):
+def check(emulator, firmware, *, timing=False, combined=False, dial=False, outages=False, recovery=None):
     def run(name, *args):
         print(f"Checking {name}...", flush=True)
-        script = ROOT / "tests" / "standalone" / f"check_{name}.mjs"
+        script = ROOT / "tests" / "standalone" / (name + ".mjs" if "/" in name else f"check_{name}.mjs")
         command = ["node", script, emulator, firmware, *args]
         if dial:
             command.append("--dial")
         if timing:
             command.append("--timing")
-        subprocess.run(command, check=True, timeout=480 if timing or combined or outages else 240, cwd=ROOT)
+        subprocess.run(
+            command,
+            check=True,
+            timeout=720 if outages or recovery else 480 if timing or combined else 240,
+            cwd=ROOT,
+        )
 
     with TemporaryDirectory() as scratch:
         folder = Path(scratch)
         tv = fixture(folder, "tv", ec.generate_private_key(ec.SECP256R1()))
         shield = fixture(folder, "android-tv", rsa.generate_private_key(65537, 2048))
+        if outages or recovery:
+            run("transport")
+        if recovery:
+            run("trial/https", recovery, *tv)
+            run("shield", *shield, "--combined", *tv, "--leases")
+            return
         if outages:
             other_tv = fixture(folder, "other-tv", ec.generate_private_key(ec.SECP256R1()))
             other_shield = fixture(folder, "other-android-tv", rsa.generate_private_key(65537, 2048))
@@ -103,7 +114,12 @@ if __name__ == "__main__":
     parser.add_argument(
         "--outages", action="store_true", help="Study server restarts, changed devices and missing replies"
     )
+    parser.add_argument(
+        "--recovery", type=Path, help="Trial-only build-recovery/fixtures with temporary certificates"
+    )
     options = parser.parse_args()
+    if options.recovery and (options.timing or options.combined or options.dial or options.outages):
+        parser.error("--recovery requires the separate emulator trial image")
     if options.outages and (options.combined or options.timing or options.dial):
         parser.error("--outages is a separate equipment check")
     if options.dial and not options.combined:

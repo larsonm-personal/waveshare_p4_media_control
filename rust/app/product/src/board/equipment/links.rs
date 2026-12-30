@@ -26,7 +26,7 @@ impl Links {
     pub fn values(&self) -> impl Iterator<Item = &Link> {
         self.0.iter().filter_map(Option::as_deref)
     }
-    #[cfg(feature = "board")]
+    #[cfg(any(feature = "board", feature = "network-trial"))]
     pub fn disconnect(&mut self) {
         for link in self.0.iter_mut().flatten() {
             link.configure(Subscription::Offline, false);

@@ -11,20 +11,72 @@ const write = (id, value) => {
     if (node.textContent !== value) node.textContent = value;
 };
 const value = (id) => el(id).value.trim();
-let current;
+let current,
+    reconnecting = false,
+    connection = 0;
+const interrupted = el("interrupted");
+interrupted.addEventListener("cancel", (event) => event.preventDefault());
 
 async function api(action, body, signal) {
+    const started = connection;
     let response = await request(action, body, signal);
     while (response.operation) {
         await new Promise((resolve) => {
             setTimeout(resolve, 300);
         });
+        if (connection !== started) throw Error("The connection changed. Check the result.");
         response = await request("operation", { ticket: response.operation }, signal);
     }
     return response;
 }
 
+// Bound both response headers and the body. Even a late implementation
+// of abort cannot resume work, process an old 401 or repaint the panel.
+async function bounded(signal, run) {
+    const job = new AbortController();
+    const stop = () => job.abort();
+    if (signal?.aborted) throw Error("Read cancelled.");
+    signal?.addEventListener("abort", stop, { once: true });
+    const timer = setTimeout(stop, 6000);
+    try {
+        const expired = new Promise((_, reject) => {
+            job.signal.addEventListener(
+                "abort",
+                () => reject(Error("Puck did not reply. Check the result before trying again.")),
+                { once: true },
+            );
+        });
+        return await Promise.race([run(job.signal), expired]);
+    } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", stop);
+    }
+}
+
+class RejectedRequest extends Error {}
 async function request(action, body, signal, validator) {
+    if (reconnecting && action !== "state") throw Error("Waiting for a fresh reading.");
+    // Setup also submits reads as POSTs. Bound each exchange separately.
+    // A long pairing operation can keep returning its ticket while it waits.
+    const started = connection;
+    try {
+        return await bounded(signal, (guard) => exchange(action, body, guard, validator));
+    } catch (error) {
+        // A missing reply is ambiguous. Retire queued gestures and release
+        // events until a fresh dashboard has replaced the old controls.
+        if (
+            action === "input" &&
+            !(error instanceof RejectedRequest) &&
+            started === connection &&
+            !document.hidden
+        )
+            waitForState(1500);
+        throw error;
+    }
+}
+
+async function exchange(action, body, signal, validator) {
+    const started = connection;
     const headers = { "X-Puck": "1", "X-Puck-Build": document.documentElement.dataset.build };
     // A final remote position may be sent as the tab is hidden or reloaded.
     const options = { headers, signal, keepalive: action === "remote-position", cache: "no-store" };
@@ -34,19 +86,21 @@ async function request(action, body, signal, validator) {
         Object.assign(options, { method: "POST", body: JSON.stringify(body) });
     }
     const response = await fetch("/api/" + action, options);
+    if (signal.aborted || started !== connection) throw Error("The connection changed. Check the result.");
     if (response.status === 304 && action === "dial") return null;
     const data = await response.json();
+    if (signal.aborted || started !== connection) throw Error("The connection changed. Check the result.");
     // A reboot ends the session. A wrong setup password also returns 401,
     // but should leave the dashboard and confirmation prompt in place.
     if (
         (response.status === 409 && data.reload) ||
-        (response.status === 401 && (action === "state" || action === "dial") && current)
+        (response.status === 401 && (action === "state" || action === "dial") && !el("dashboard").hidden)
     ) {
         stopUpdates();
         location.reload();
         throw Error("Reconnecting to the puck...");
     }
-    if (!response.ok) throw Error(data.error || "Please try again.");
+    if (!response.ok) throw new RejectedRequest(data.error || "Please try again.");
     if (data.dial) data.viewTag = response.headers.get(action === "dial" ? "ETag" : "X-Puck-Dial-Tag");
     return data;
 }
@@ -114,7 +168,7 @@ const dialUpdates = dialFeed(
         showHandsets(frame, handset);
         if (reload) void pollState();
     },
-    () => report("status", "Waiting for the puck to reconnect...", true),
+    () => waitForState(1500),
 );
 function stopUpdates() {
     clearTimeout(stateTimer);
@@ -123,31 +177,40 @@ function stopUpdates() {
     dialUpdates.stop();
     suspendDial();
 }
+function waitForState(delay) {
+    stopUpdates();
+    if (!reconnecting) {
+        ++connection;
+        reconnecting = true;
+        interrupted.showModal();
+    }
+    if (!document.hidden) stateTimer = setTimeout(pollState, delay);
+}
 document.addEventListener("visibilitychange", () => {
     stopUpdates();
-    if (!document.hidden && current) void pollState();
+    // The first authenticated reply can arrive in a background tab,
+    // before display() has ever published a current frame.
+    if (!document.hidden && !el("dashboard").hidden) waitForState(0);
 });
 async function pollState() {
-    if (document.hidden || el("dashboard").hidden) return;
+    if (document.hidden || el("dashboard").hidden || stateJob) return;
+    clearTimeout(stateTimer);
     const previous = current;
-    stateJob?.abort();
     const job = new AbortController();
     stateJob = job;
     try {
         const data = await api("state", undefined, job.signal);
-        if (stateJob === job && current === previous) display(data);
+        if (stateJob === job && current === previous) display(data, true);
     } catch {
         if (stateJob !== job) return;
-        report("status", "Waiting for the puck to reconnect...", true);
-        clearTimeout(stateTimer);
-        stateTimer = setTimeout(pollState, 4000);
+        waitForState(4000);
     } finally {
         if (stateJob === job) stateJob = undefined;
     }
 }
 
-function display(data) {
-    if (document.hidden) return;
+function display(data, fresh = false) {
+    if (document.hidden || (reconnecting && !fresh)) return;
     if (data.dial && !dialUpdates.full(data)) {
         // A delayed full dashboard cannot restore an earlier control,
         // login scope or picture after input has been acknowledged.
@@ -173,7 +236,16 @@ function display(data) {
             ["Shield", "shield"],
             ["Ha", "home_assistant"],
         ])
-            show("forget" + button, Boolean(data.connected[device]));
+            show(
+                "forget" + button,
+                Boolean(
+                    data.connected[device] || (device === "home_assistant" && data.profile?.ha?.enrolled),
+                ),
+            );
+    }
+    if (reconnecting) {
+        reconnecting = false;
+        interrupted.close();
     }
 }
 

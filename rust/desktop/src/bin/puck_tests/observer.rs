@@ -1,5 +1,5 @@
 use super::*;
-use assistant_client::{self as assistant, Outcome, ReadError};
+use assistant_client::{self as assistant, Outcome, RequestError};
 use puck_desktop::observation::Endpoint;
 
 fn endpoint() -> Endpoint {
@@ -141,7 +141,11 @@ fn retries(rig: &mut Rig<'_>) {
         100,
     );
     record(&mut ep, 1, "on", &json!({"source":"HDMI 2"}), 100, 200);
-    let failure = || Err(ReadError::Transport(media_transport::http::Error::Timeout));
+    let failure = || {
+        Err(RequestError::Transport(
+            media_transport::http::Error::Timeout,
+        ))
+    };
     ep.sources[2].entity.record(failure(), 200, 3700);
     let d = frame(&ep, 3700);
     assert!(d.connected && d.face.volume == "48" && d.rows[2].1 == "Unknown");

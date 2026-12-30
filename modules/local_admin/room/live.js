@@ -291,6 +291,7 @@ function remote(device) {
 }
 
 async function sendInput(input) {
+    if (el("interrupted").open) return "Waiting for a fresh reading.";
     if (!current?.dial || sending) {
         if (input.gesture) dial.inputResult(409);
         if (sending && input.guide === false) releaseGuide = true;
@@ -322,6 +323,7 @@ async function sendInput(input) {
     } catch (error) {
         if (active !== generation) return "";
         sending = false;
+        releaseGuide = false;
         if (input.gesture) dial.inputResult(409);
         report(out, error.message, true);
         await pollState();

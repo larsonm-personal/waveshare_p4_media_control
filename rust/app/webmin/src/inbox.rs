@@ -54,3 +54,90 @@ impl<C> Client<C> {
         rx.recv().map_err(|_| Problem::new("Webmin closed.", 503))?
     }
 }
+
+/// Owns one listener or one pending start for the current lease. Dropping
+/// it cancels a retry and releases any outstanding request before shutdown.
+#[derive(Default)]
+pub enum Listener<T> {
+    #[default]
+    Offline,
+    Starting {
+        at: u64,
+        first: bool,
+        retry: puck_policy::network::Backoff,
+    },
+    Ready(T),
+}
+
+impl<T> Listener<T> {
+    pub fn begin(first: bool) -> Self {
+        Self::Starting {
+            at: 0,
+            first,
+            retry: Default::default(),
+        }
+    }
+
+    /// An attempt is made once when due. Preserve the first-login flag
+    /// across failures so a delayed start can still show the password page.
+    pub fn poll<E>(
+        &mut self,
+        now: u64,
+        open: impl FnOnce() -> Result<T, E>,
+    ) -> Option<Result<bool, E>> {
+        let Self::Starting { at, first, retry } = self else {
+            return None;
+        };
+        if now < *at {
+            return None;
+        }
+        match open() {
+            Ok(server) => {
+                let show_login = *first;
+                *self = Self::Ready(server);
+                Some(Ok(show_login))
+            }
+            Err(error) => {
+                *at = retry.schedule(now);
+                Some(Err(error))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_start_preserves_login_and_creates_only_one_server() {
+        let mut listener = Listener::begin(true);
+        assert_eq!(listener.poll(50, || Err("bind")), Some(Err("bind")));
+        for now in [51, 400, 1049] {
+            assert_eq!(listener.poll::<()>(now, || panic!("too early")), None);
+        }
+        assert_eq!(listener.poll(1050, || Ok::<_, ()>(7)), Some(Ok(true)));
+        assert!(matches!(listener, Listener::Ready(7)));
+        assert_eq!(listener.poll::<()>(60000, || panic!("duplicate")), None);
+    }
+
+    #[test]
+    fn a_lease_change_discards_an_outstanding_retry() {
+        let mut listener = Listener::begin(false);
+        let mut times = Vec::new();
+        for now in 0..100_000 {
+            listener.poll::<()>(now, || {
+                times.push(now);
+                Err(())
+            });
+        }
+        assert_eq!(
+            times,
+            [0, 1000, 2000, 3000, 5000, 9000, 17000, 33000, 63000, 93000]
+        );
+        listener = Listener::Offline;
+        assert_eq!(listener.poll::<()>(130_000, || panic!("offline")), None);
+        listener = Listener::begin(false);
+        assert_eq!(listener.poll(130_001, || Ok::<_, ()>(9)), Some(Ok(false)));
+    }
+}

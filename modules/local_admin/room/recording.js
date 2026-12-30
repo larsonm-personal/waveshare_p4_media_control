@@ -5,7 +5,11 @@ function heosStatus(phase, heos) {
     if (!phase) return "This adds a separate status check on the receiver. Track titles stay private.";
     if (!heos || phase === "waiting") return "";
     const last = heos.last;
+    if (phase === "recording" && heos.active === false && last?.state !== "LIMIT")
+        return "HEOS stopped after the receiver input changed.";
     if (!last) return phase === "recording" ? "Connecting to HEOS..." : "No HEOS reading received.";
+    if (last.state === "LIST_TIMEOUT") return "HEOS did not return the player list.";
+    if (last.state === "STATE_TIMEOUT") return "HEOS did not confirm the subscription and playback state.";
     if (last.state === "NO_MATCH") return "No unique HEOS player reported the receiver address.";
     if (last.state === "UNAVAILABLE") return "HEOS unavailable. Receiver readings are independent.";
     if (last.state === "LIMIT") return "HEOS recording limit reached.";

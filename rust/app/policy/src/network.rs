@@ -2,8 +2,26 @@
 //! lease. The socket peer is authoritative. Forwarding headers have no
 //! effect. The association scheduler is independent of HTTP and the SDK.
 mod association;
-pub use association::{Association, Connection};
+pub use association::{Association, Connection, Phase, Radio};
 use std::net::{Ipv4Addr, Ipv6Addr};
+
+/// Independent schedules for the station and the Webmin listener.
+/// Back off to 30 seconds, then keep trying for as long as necessary.
+#[derive(Default)]
+pub struct Backoff {
+    failures: usize,
+}
+
+impl Backoff {
+    pub fn schedule(&mut self, now: u64) -> u64 {
+        // Allow a quick recovery from a short interruption. Persistent
+        // failures eventually cause only two attempts per minute.
+        const DELAYS: [u64; 8] = [1, 1, 1, 2, 4, 8, 16, 30];
+        let delay = DELAYS[self.failures];
+        self.failures = (self.failures + 1).min(DELAYS.len() - 1);
+        now.saturating_add(delay * 1000)
+    }
+}
 
 /// A validated IPv4 network with a nonzero prefix.
 #[derive(Clone, Copy, Debug)]
@@ -53,7 +71,11 @@ impl Station {
         }
         let mask = u32::from_be_bytes(self.mask);
         let prefix = mask.leading_ones();
-        if prefix == 0 || prefix + mask.trailing_zeros() != 32 {
+        let host = u32::from_be_bytes(self.address) & !mask;
+        if prefix == 0
+            || prefix + mask.trailing_zeros() != 32
+            || (prefix < 31 && (host == 0 || host == !mask))
+        {
             return None;
         }
         Some(Subnet {

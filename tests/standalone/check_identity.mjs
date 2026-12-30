@@ -10,6 +10,8 @@ import { television } from "./tv.mjs";
 const [folder, image, cert, key, otherCert, otherKey] = process.argv.slice(2);
 const tv = await television({ cert: readFileSync(cert), key: readFileSync(key) });
 const otherTv = await television({ cert: readFileSync(otherCert), key: readFileSync(otherKey) });
+const newAddress = "192.0.2.21";
+const moved = await television({ cert: readFileSync(cert), key: readFileSync(key) }, newAddress);
 const original = await receiver();
 const different = await receiver();
 different.state.model = "AVR-X2800H";
@@ -31,10 +33,11 @@ const screen = { ...tv.target };
 function route(host, port) {
     if (host === avr && port === 8080) return zone;
     if (host === lg && port === 3001) return screen;
+    if (host === newAddress && port === 3001) return moved.target;
     return null;
 }
 
-let room = await openRoom(folder, image, { route });
+const room = await openRoom(folder, image, { route });
 const active = (v) => v.readings.tv?.model === "Test TV";
 const volume = (v) => v.readings.denon?.db;
 const unavailable = (v) => v.readings.denon?.error || v.readings.denon?.stale;
@@ -43,7 +46,11 @@ async function fastReplacement() {
     // The replacement is reachable before the old connection closes.
     zone.port = different.target.port;
     await avrLink.stop();
-    await room.until(() => different.state.identifications > 0 || different.state.reads > 0, "new receiver", 14000);
+    await room.until(
+        () => different.state.identifications > 0 || different.state.reads > 0,
+        "new receiver",
+        14000,
+    );
     await room.advance(5500);
     const view = await room.api("state");
     assert.ok(different.state.identifications > 0);
@@ -70,10 +77,19 @@ async function afterGap() {
     assert.ok(unavailable(view));
     assert.equal(different.state.reads, reads);
     console.log("After a gap Denon refused the other model before reading its zone.");
+    // A persistent zone response following a nonpersistent model reply
+    // cannot turn the second socket into an identified one.
+    function closeIdentity(req, res) {
+        if (req.url === "/goform/Deviceinfo.xml") res.setHeader("Connection", "close");
+    }
+    matching.server.prependListener("request", closeIdentity);
     zone.port = matching.target.port;
     await wrongLink.stop();
     await inspect(room, "another receiver with matching model", (v) => volume(v) === matching.state.db);
-    assert.ok(matching.state.identifications > 0 && matching.state.reads > 0);
+    await room.until(() => matching.state.reads >= 3, "mixed connection policy", 14000);
+    matching.server.removeListener("request", closeIdentity);
+    assert.ok(matching.state.identifications >= matching.state.reads + (matching.state.diagnostics ?? 0));
+    console.log("An identity-only close did not authorize a subsequent persistent connection.");
     console.log("A different peer advertising the saved Denon model supplied the new volume.");
 }
 
@@ -81,8 +97,11 @@ async function cleanClose() {
     // A successful HTTP response can ask the client to close. The next
     // request needs another connection without seeing an I/O error first.
     matching.server.prependListener("request", (_req, res) => res.setHeader("Connection", "close"));
+    const attempts = matching.state.identifications;
     matching.state.db = -53;
     await inspect(room, "successful nonpersistent read", (v) => volume(v) === matching.state.db);
+    const count = matching.state.identifications - attempts;
+    assert.ok(count >= 2 && count <= 6, "bounded verification on a close after every response");
     const prior = different.state.identifications;
     const reads = different.state.reads;
     await wrongLink.start();
@@ -94,17 +113,14 @@ async function cleanClose() {
         reads: different.state.reads - reads,
         volume: volume(view),
     });
-    assert.ok(different.state.identifications > prior || different.state.reads > reads);
-    if (volume(view) === different.state.db) {
-        // A visible reading can enable input. The actual volume operation
-        // must still validate the model against a fresh connection.
-        const checks = different.state.identifications;
-        room.board.turn(-1);
-        await room.until(() => different.state.identifications > checks, "volume preflight", 5000);
-        await room.advance(1500);
-        assert.deepEqual(different.state.writes, []);
-        console.log("The fresh turn checked the model and sent no write to the different receiver.");
-    }
+    assert.ok(different.state.identifications > prior);
+    assert.equal(different.state.reads, reads);
+    assert.equal(different.state.diagnostics ?? 0, 0);
+    assert.ok(unavailable(view));
+    room.board.turn(-1);
+    await room.advance(1500);
+    assert.deepEqual(different.state.writes, []);
+    console.log("The replacement supplied no zone or diagnostic and received no command.");
     zone.port = matching.target.port;
     await wrongLink.stop();
     await inspect(room, "return of matching model", (v) => volume(v) === matching.state.db);
@@ -124,6 +140,7 @@ async function rejectedKey() {
     const connections = tvLink.connections;
     tv.rejectKey(false);
     await room.advance(12000);
+    assert.equal(tvLink.connections, connections);
     console.log("TV after registration rejection", tvLink.connections - connections, "new connections");
     await room.api("refresh", {});
     await inspect(room, "TV after user refresh", active);
@@ -141,20 +158,34 @@ async function changedTv() {
     assert.equal(otherTv.log.resumptions, 0);
     console.log("The replacement LG got a failed TLS handshake and no registration.");
 
-    // A new boot gives the relay a fresh TCP stack after the rejected
-    // handshake. Check saved trust separately from ordinary live reconnects.
-    const { flash: saved, drive } = room;
-    await room.stop();
+    await inspect(room, "no stale keys accepted", (v) => !v.readings.tv?.buttons);
     const resumed = tv.log.resumptions;
     await tvLink.start();
     screen.port = tv.target.port;
-    room = await openRoom(folder, image, { route, saved, drive });
-    await room.until(() => room.board.serial.includes("Webmin ready"), "boot with original TV");
-    await room.api("login", { password });
-    await inspect(room, "return of original TV", active, 22000);
+    await inspect(room, "return of original TV", (v) => active(v) && v.readings.tv.buttons, 22000);
     assert.ok(tv.log.resumptions > resumed);
     assert.equal(tv.log.approvals, 1);
-    console.log("After a reboot the original TV recovered without another approval.");
+    console.log("The original TV recovered in the same boot without another approval.");
+}
+
+async function changedAddress() {
+    // Use the same identity at a new IP and a different one at the old IP.
+    // Neither discovery nor a successful TLS handshake authorizes replacement.
+    const failures = otherTv.log.errors.length;
+    screen.port = otherTv.target.port;
+    await tvLink.stop();
+    await room.until(() => otherTv.log.errors.length > failures, "other responder at old address", 20000);
+    await room.api("allow-pairing", { allow: true, password });
+    await room.api("tv", { host: newAddress }, 409);
+    await room.api("tv", { host: newAddress, replace: "192.0.2.22" }, 409);
+    assert.equal(moved.log.controls, 0);
+    await room.operation("tv", { host: newAddress, replace: lg });
+    await inspect(room, "explicit replacement TV", (v) => active(v) && v.readings.tv.buttons);
+    assert.equal(otherTv.log.controls, 0);
+    assert.equal(moved.log.approvals, 1);
+    assert.ok(moved.log.resumptions > 0);
+    assert.deepEqual(moved.log.keys, []);
+    console.log("A moved TV required explicit replacement before approval at the new IP.");
 }
 
 try {
@@ -171,6 +202,7 @@ try {
     await cleanClose();
     await rejectedKey();
     await changedTv();
+    await changedAddress();
     for (const peer of [original, different]) assert.deepEqual(peer.state.writes, []);
     assert.equal(matching.state.writes.length, 1);
     assert.match(matching.state.writes[0], /AppVolume\.xml/);

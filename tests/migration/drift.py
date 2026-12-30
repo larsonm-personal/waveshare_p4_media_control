@@ -7,10 +7,11 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-ROOT = Path(__file__).resolve().parents[2]
-BRIDGE = ROOT / "rust/bridge"
-sys.path.insert(0, str(BRIDGE))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "rust/bridge"))
 import generate
+
+BRIDGE = generate.HERE
+ROOT = BRIDGE.parents[1]
 
 
 class SdkHeaders(unittest.TestCase):
@@ -88,7 +89,9 @@ class SdkHeaders(unittest.TestCase):
                 self.assertEqual(stream in names, scope in {"players", "product"})
             self.assertEqual((folder / "media_fonts.inc").exists(), scope in {"panel", "product"})
             tags = set(re.findall(r"#define (MEDIA_LV_[A-Z]+_\w+)", header))
-            used = set(re.findall(r"\bMEDIA_LV_[A-Z]+_\w+", (BRIDGE / "graphics.c").read_text(encoding="ascii")))
+            used = set(
+                re.findall(r"\bMEDIA_LV_[A-Z]+_\w+", (BRIDGE / "graphics.c").read_text(encoding="ascii"))
+            )
             if scope == "panel":
                 used = {tag for tag in used if tag.startswith("MEDIA_LV_EVENT_")}
             self.assertEqual(tags, used if scope in {"panel", "product"} else set())
@@ -102,12 +105,19 @@ class SdkHeaders(unittest.TestCase):
 
     def test_every_adapter_includes_the_generated_header(self):
         scopes = {
-            "product": [BRIDGE, ROOT / "hardware/main/physical", ROOT / "tests/board"],
+            "product": [
+                BRIDGE,
+                ROOT / "hardware/main/physical",
+                ROOT / "tests/board",
+                ROOT / "tests/standalone/trial",
+            ],
             "hid": [ROOT / "modules/hid_remote/tests/esp_idf/main"],
         }
         for scope, paths in scopes.items():
             folder = self.out / scope
-            subprocess.run([sys.executable, "-B", BRIDGE / "generate.py", folder, "--scope", scope], check=True)
+            subprocess.run(
+                [sys.executable, "-B", BRIDGE / "generate.py", folder, "--scope", scope], check=True
+            )
             header = (folder / "media_sdk.h").read_text(encoding="ascii")
             declarations = set(re.findall(r"\b(media_\w+)\(", header))
             used = set()
@@ -118,7 +128,10 @@ class SdkHeaders(unittest.TestCase):
                     if not functions:
                         continue
                     self.assertIn('#include "media_sdk.h"', text, source.name)
-                    self.assertFalse(functions - declarations, f"Missing declarations in {source.name}: {functions - declarations}")
+                    self.assertFalse(
+                        functions - declarations,
+                        f"Missing declarations in {source.name}: {functions - declarations}",
+                    )
                     used.update(functions)
             self.assertFalse(declarations - used, f"Unused {scope} declarations: {declarations - used}")
 

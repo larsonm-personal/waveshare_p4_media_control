@@ -57,6 +57,10 @@
                 </form>
                 <p id="loginResult" role="status"></p>
             </section>
+            <dialog id="interrupted" aria-labelledby="waitingForPuck">
+                <h3 id="waitingForPuck">Reconnecting to the puck...</h3>
+                <p>Controls will return after a fresh reading. Check the result of your last action.</p>
+            </dialog>
             <div id="dashboard" hidden>
                 <div class="intro row">
                     <div>
@@ -492,6 +496,10 @@
                                 </button>
                                 <div class="discovered" id="receiverChoices" role="status"></div>
                                 <form id="receiver">
+                                    <p>
+                                        The model check cannot tell two receivers of the same model apart.
+                                        Reserve this address for the receiver in your router's DHCP settings.
+                                    </p>
                                     <div class="fields">
                                         <label>
                                             IP address
