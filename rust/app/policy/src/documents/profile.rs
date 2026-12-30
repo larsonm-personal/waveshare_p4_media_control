@@ -1,25 +1,17 @@
-//! Public choices contain only a presence bit for learned IR. The native
-//! owner validates the private destination, device and command names.
+//! Public choices contain only a presence bit for learned IR. The product
+//! layer validates the private destination, device and command names.
 use super::{Failure, Kind, ResultDoc, Value, Writer};
 use crate::bindings::{self, Action, Device, TAGS};
 
-/// A validated source map. Keys stay in source order, before filtering.
-pub trait Catalog {
-    fn role(&self) -> &str;
-    fn family(&self) -> &str;
-    fn id(&self) -> &str;
-    fn revision(&self) -> u32;
-    fn count(&self) -> usize;
-    fn button(&self, slot: usize) -> Option<(&str, u32)>;
-}
+mod author;
+pub mod packed;
+pub use packed::Profile;
 
-pub const HIDDEN: u8 = 1;
-pub const OVERRIDDEN: u8 = 2;
-
-fn device(name: &str) -> Option<Device> {
-    [Device::Receiver, Device::Tv, Device::Disc, Device::Shield]
-        .into_iter()
-        .find(|d| d.role() == name)
+/// One decision per original button, including buttons hidden by tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ButtonEdit {
+    pub hidden: bool,
+    pub overridden: bool,
 }
 
 impl Writer<'_> {
@@ -69,14 +61,21 @@ impl Writer<'_> {
     fn override_key(&mut self, b: Value<'_>, family: Device, id: &str) -> ResultDoc {
         self.remote_fields(b, &["action", "unavailable"])?;
         self.remote_id(id)?;
-        if b.count() != 1 {
+        self.assignment(b, family, id).map(|_| ())
+    }
+    fn assignment<'b>(
+        &mut self,
+        b: Value<'b>,
+        family: Device,
+        id: &str,
+    ) -> ResultDoc<(Action, &'b str)> {
+        if b.get("action").is_some() == b.get("unavailable").is_some() {
             return Err(self.invalid(format_args!(
                 "Choose one action or unavailable reason for {id}"
             )));
         }
         let Some(action) = b.get("action") else {
-            self.remote_text(b, "unavailable")?;
-            return Ok(());
+            return Ok((Action::Unavailable, self.remote_text(b, "unavailable")?));
         };
         let (kind, field, why) = match self.remote_text(action, "action")? {
             "remote.key" => (Action::Key, "key", "Unknown remote key"),
@@ -88,7 +87,10 @@ impl Writer<'_> {
             ),
             "receiver.input" => (Action::ReceiverInput, "value", "Unknown receiver input"),
             "tv.input" => (Action::TvInput, "value", "Expected a TV input ID"),
-            "remote.ir" => return self.remote_fields(action, &["action"]),
+            "remote.ir" => {
+                self.remote_fields(action, &["action"])?;
+                return Ok((Action::Infrared, ""));
+            }
             _ => return Err(self.invalid(format_args!("Unknown remote action for {id}"))),
         };
         self.remote_fields(action, &["action", field])?;
@@ -96,62 +98,44 @@ impl Writer<'_> {
         if !bindings::valid_action(family, kind, value) {
             return Err(self.invalid(format_args!("{why} for {id}")));
         }
-        Ok(())
+        Ok((kind, value))
     }
     fn apply_catalog(
         &mut self,
-        map: &dyn Catalog,
+        map: &Profile,
         hidden: u32,
         overrides: Option<Value<'_>>,
-    ) -> ResultDoc {
-        let count = map.count();
-        if !(1..=128).contains(&count) {
-            return Err(self.invalid(format_args!("Expected 1 to 128 remote buttons")));
-        }
-        if count > self.buf.len() {
-            return Err(Failure::Capacity);
-        }
-        let mut visible = 0;
-        for i in 0..count {
-            let Some((id, tags)) = map
-                .button(i)
-                .filter(|(id, tags)| bindings::identifier(id) && tags >> TAGS.len() == 0)
-            else {
-                return Err(self.invalid(format_args!("Invalid source key")));
-            };
-            if (0..i).any(|j| map.button(j).is_some_and(|row| row.0 == id)) {
-                return Err(self.invalid(format_args!("Duplicate button: {id}")));
-            }
-            let mut flags = 0;
-            if tags & hidden != 0 {
-                flags |= HIDDEN
-            } else {
-                visible += 1
-            }
-            if overrides.and_then(|o| o.get(id)).is_some() {
-                flags |= OVERRIDDEN
-            }
-            self.buf[i] = flags;
+    ) -> ResultDoc<Vec<ButtonEdit>> {
+        let mut edits = Vec::with_capacity(map.buttons.len());
+        for button in &map.buttons {
+            edits.push(ButtonEdit {
+                hidden: button.tags & hidden != 0,
+                overridden: overrides.is_some_and(|changes| changes.get(&button.id).is_some()),
+            });
         }
         if let Some(changes) = overrides {
             for (id, _) in changes.members() {
-                if !(0..count).any(|i| map.button(i).is_some_and(|row| row.0 == id)) {
-                    return Err(self.invalid(format_args!("Unknown button {id} on {}", map.id())));
+                if !map.buttons.iter().any(|button| button.id == id) {
+                    return Err(self.invalid(format_args!("Unknown button {id} on {}", map.id)));
                 }
             }
         }
-        if visible == 0 {
+        if edits.iter().all(|e| e.hidden) {
             return Err(self.invalid(format_args!("Keep at least one button visible")));
         }
-        self.used = count;
-        Ok(())
+        Ok(edits)
     }
-    pub fn profile(&mut self, choices: Value<'_>, catalog: Option<&dyn Catalog>) -> ResultDoc {
+
+    /// A room document can validate several choices without a map.
+    /// When binding a single profile we also resolve every button edit.
+    pub fn profile(
+        &mut self,
+        choices: Value<'_>,
+        catalog: Option<&Profile>,
+    ) -> ResultDoc<Vec<ButtonEdit>> {
         self.used = 0;
-        self.remote_fields(choices, super::content::ROLES)?;
-        if let Some(map) = catalog
-            && (choices.count() != 1 || choices.get(map.role()).is_none())
-        {
+        self.remote_fields(choices, &super::assets::ROLES)?;
+        if catalog.is_some() && choices.count() != 1 {
             return Err(self.invalid(format_args!("Expected one selected handset")));
         }
         for (role, choice) in choices.members() {
@@ -187,8 +171,8 @@ impl Writer<'_> {
                 Some(Kind::True) => {}
                 _ => return Err(self.invalid(format_args!("Select an IR destination"))),
             }
-            let family =
-                device(role).ok_or_else(|| self.invalid(format_args!("Unknown device: {role}")))?;
+            let family = Device::from_role(role)
+                .ok_or_else(|| self.invalid(format_args!("Unknown device: {role}")))?;
             let changes = choice.get("overrides");
             if let Some(values) = changes {
                 if values.kind() != Kind::Object || values.count() > 128 {
@@ -201,17 +185,17 @@ impl Writer<'_> {
             if let Some(map) = catalog {
                 if !bindings::selected(
                     family,
-                    map.family(),
-                    map.id(),
-                    map.revision(),
+                    map.device.role(),
+                    &map.id,
+                    map.revision,
                     id,
                     revision as u32,
                 ) {
                     return Err(self.invalid(format_args!("Wrong handset or revision for {role}")));
                 }
-                self.apply_catalog(map, hidden, changes)?;
+                return self.apply_catalog(map, hidden, changes);
             }
         }
-        Ok(())
+        Ok(Vec::new())
     }
 }

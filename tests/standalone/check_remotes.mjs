@@ -128,9 +128,40 @@ try {
     const loaded = await boot(flash);
     assert.deepEqual(loaded.selected, selected);
     assert.deepEqual((await room.api("remote-view", {})).profiles.disc, compact);
+    const fromDisk = await read();
+    assert.deepEqual(fromDisk.handsets.views.disc, position.view);
+    assert.deepEqual(Object.keys(compact.buttons[0]).sort(), ["label", "polygon"]);
+    assert.equal(compact.image.source, original.profile.image.source);
+    assert.equal(compact.image.reference, original.profile.image.reference);
     assert.equal(loaded.originals[disc], undefined);
     assert.ok(loaded.originals["lg-mr23gn-us"]);
     console.log("Webmin handset menu, per-pair repair, stale edit, zoom and button choices survived reboot.");
+    // Repack the same ID and public revision under a different visibility
+    // filter. Old coordinates and saved positions belong to the old drawing.
+    const previous = fromDisk.handsets.revision;
+    const resume = { ...position, revision: previous };
+    await room.api("remote-position", { ...resume, view: { x: true, y: 0.5, scale: 1 } }, 400);
+    const expanded = structuredClone(loaded.selected);
+    expanded.remotes.disc.hide_tags = ["numeric_keypad"];
+    const updated = await room.api("remote-settings", { previous: loaded.selected, selected: expanded });
+    const next = updated.dial.handsets;
+    assert.notEqual(next.revision, previous);
+    assert.equal(next.views.disc, undefined);
+    assert.ok(next.roles.includes("disc"));
+    await room.api("remote-position", resume, 409);
+    const stale = {
+        version: updated.dial.version,
+        handset: "disc",
+        revision: previous,
+        x: center[0],
+        y: center[1],
+    };
+    await room.api("input", stale, 409);
+    const latest = (await room.api("remote-view", {})).profiles.disc;
+    assert.ok(latest.buttons.length > compact.buttons.length);
+    assert.notEqual(latest.image.sha256, compact.image.sha256);
+    assert.equal(selectedKeys(await read()).length, 0);
+    console.log("A new drawing under the same public revision refused the old view and tap.");
     process.exit(0);
 } catch (error) {
     console.error(error, room?.board.serial.slice(-1300));

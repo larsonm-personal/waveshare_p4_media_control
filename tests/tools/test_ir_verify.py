@@ -18,7 +18,7 @@ class ExportTests(unittest.TestCase):
     def setUp(self):
         self.folder = Path(self.enterContext(TemporaryDirectory()))
         self.library, self.journal = pack_sample.populate(self.folder)
-        self.header = self.folder / "manual.local.h"
+        self.module = self.folder / "manual.local.rs"
         self.emitter = self.folder / "emitter.local.json"
         self.args = ["1", "2", "--library", str(self.library), "--journal", str(self.journal)]
         ir_pack.main([*self.args, "--home-assistant", str(self.emitter)])
@@ -26,26 +26,26 @@ class ExportTests(unittest.TestCase):
     def verify(self, *extra):
         return ir_verify.main([*self.args, "--home-assistant", str(self.emitter), *extra])
 
-    def test_exact_header_with_bindings_and_no_private_evidence_in_report(self):
+    def test_exact_module_with_bindings_and_no_private_evidence_in_report(self):
         layout = self.folder / "wheel.local.json"
         back = {"label": "Back", "ir": ir_library.lookup("disc.back", self.library)}
         layout.write_text(json.dumps({"pages": {"home": {"top": back}}}), encoding="ascii")
         args = [*self.args, "--layout", str(layout)]
-        ir_pack.main([*args, "--write", str(self.header)])
-        files = (self.library, self.journal, self.header, layout, self.emitter)
+        ir_pack.main([*args, "--write", str(self.module)])
+        files = (self.library, self.journal, self.module, layout, self.emitter)
         before = [p.read_bytes() for p in files]
-        result = ir_verify.main([*args, "--header", str(self.header)])
+        result = ir_verify.main([*args, "--module", str(self.module)])
         self.assertEqual(result["bindings"]["top"]["trial"], 2)
         for report in (result, self.verify()):
             self.assertEqual(report["buttons"][0]["source"]["status"], "Check aliases")
             for private in ("timings_us", "private-node", "Private test note", "Test player"):
                 self.assertNotIn(private, json.dumps(report))
-        with self.assertRaisesRegex(ValueError, "Header differs"):
-            ir_verify.main([*self.args, "--header", str(self.header)])
+        with self.assertRaisesRegex(ValueError, "Module differs"):
+            ir_verify.main([*self.args, "--module", str(self.module)])
         self.assertEqual(before, [p.read_bytes() for p in files])
-        self.header.write_bytes(before[2][:-1])
-        with self.assertRaisesRegex(ValueError, "Header differs"):
-            ir_verify.main([*args, "--header", str(self.header)])
+        self.module.write_bytes(before[2][:-1])
+        with self.assertRaisesRegex(ValueError, "Module differs"):
+            ir_verify.main([*args, "--module", str(self.module)])
 
     def test_later_failed_trial_or_changed_signal_blocks_an_old_export(self):
         before = self.emitter.read_bytes()

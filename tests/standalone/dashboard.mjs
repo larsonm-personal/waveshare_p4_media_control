@@ -89,7 +89,8 @@ export async function dashboardTest(room) {
     };
     const inert = () => {};
     const browser = runInNewContext(
-        live.join("\n;\n") + "\n;({state:()=>current,sendInput,stopUpdates,pollState})",
+        live.join("\n;\n") +
+            "\n;({state:()=>current,sendInput,stopUpdates,pollState,deferState:()=>clearTimeout(stateTimer)})",
         {
             document,
             setTimeout,
@@ -156,10 +157,18 @@ export async function dashboardTest(room) {
         await room.until(() => painted, "mounted dashboard");
         assert.equal(display.hidden, false);
         assert.equal(dial().page, "handset");
+        // Hold the first periodic dashboard response independently. A slow
+        // host can otherwise legitimately repaint from /api/state before
+        // the delayed dial response arrives.
+        browser.deferState();
         const delayed = pause("/api/dial");
         const old = await delayed.ready;
         assert.equal(old.status, 304);
         assert.ok(old.options.headers["If-None-Match"]);
+        const full = pause("/api/state");
+        const fullJob = browser.pollState();
+        const staleState = await full.ready;
+        assert.equal(staleState.status, 200);
         const before = painted;
         const first = now();
         await browser.sendInput({ page: "settings" });
@@ -172,6 +181,10 @@ export async function dashboardTest(room) {
         await room.until(() => dial().page === "settings", "picture after receipt");
         assert.equal(painted, before);
         const loaded = now();
+        full.resume();
+        await fullJob;
+        assert.equal(painted, before);
+        assert.equal(dial().page, "settings");
         const rows = display.querySelector("svg").children.find((n) => n.attrs["clip-path"]).children[0];
         const waiting = pause("/api/input");
         display.swipe(300, 235);

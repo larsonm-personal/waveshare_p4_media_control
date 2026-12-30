@@ -1,51 +1,40 @@
 # Receiver, TV and switch sequencer
 
-This C++17 library decides when to change the power or input of a receiver, a TV and any configured switches. It takes time and device readings from its caller. It has no protocol, platform, JSON or display dependencies.
-
-The puck uses the [Rust planner](../../rust/app/policy/src/scene.rs) for scenes. This standalone library still serves independent C++ consumers and the simulated accessory buttons. The live and release builds use the shared target types without compiling this sequencer.
+The [Rust AV planner](../../rust/app/policy/src/scene.rs) owns all decisions
+for the room, rehearsals and the simulator's manual outlet. The reusable
+[guard and retry library](../../rust/libs/guarded-sequence/) has no device,
+JSON or display dependency. The native `av_switch_targets` target exposes
+only [readings and results](../../rust/libs/guarded-sequence/src/lib.rs) and [switch facts](../../rust/libs/guarded-sequence/src/lib.rs).
+Use [ScenePlanner](../../rust/app/policy/src/scene.rs) to make a rehearsal
+with a private session, or pass the product's session for live decisions.
 
 ## Build and test
 
-From this directory, run the following with CMake 3.24 or later.
+Run from the repository root with the pinned [Rust toolchain](../../rust/README.md).
 
-```sh
-cmake -S . -B build
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
+```powershell
+cmake -S . -B build/core -DPUCK_CORE_ONLY=ON
+cmake --build build/core --config Release
+ctest --test-dir build/core -C Release --output-on-failure
 ```
 
-Use `add_subdirectory(modules/sequencer)` and link `av_sequence`. This directory is self-contained. For a manual build use `sequence.cpp`, `sequence.h` and [switch_targets.h](switch_targets.h). The header-only `av_switch_targets` target exposes just the resolved switch values to plan producers. The caller assigns slots, group IDs and their meanings. See [the small remote](../../tests/module_reuse/remote.cpp) and [complete fake timelines](tests/sequence_test.cpp).
+The [hand-written cases](../../rust/app/product/tests/sequence/main.rs) and
+[seeded trials](../../rust/app/product/tests/sequence/trajectories.rs) also run
+through the live event path in a full build. The [trace](../../tests/migration/sequence-trace.txt)
+records 12,989 decisions from the C++ worker at `b48cb1a1`. Its first
+line gives the number of distinct rows. Each row has phase, attempt,
+device, power, input, setting, slot, required and group. The remaining
+pairs are the zero-based row number and milliseconds remaining for
+each poll in the fixed-seed trial. Check the original trajectory before
+accepting any intentional change.
 
 ## One shutdown decision
 
 ```cpp
-#include "sequence.h"
-#include <cassert>
-
-int main() {
-    av::State seen;
-    seen.switches.resize(2);
-    seen.receiver.record(av::Power::on,  1000, 1000);
-    seen.tv.record(av::Power::on,        1000, 1000);
-    seen.switches[0].record(av::Power::off,     1000, 1000);
-    seen.switches[1].record(av::Power::off,     1500, 2000);
-
-    // Both slots must be off. Three seconds after the last confirmation,
-    // the caller must provide fresh readings for each.
-    switch_plan::Targets guard{{0,false,true,0,0}, {1,false,true,0,0}};
-    av::Sequence sequence({guard,3000});
-    sequence.start({av::Goal::off,av::Goal::off,"",{guard,{}}},2000);
-    auto wait = sequence.poll(seen, 2000);
-    assert(wait.phase == av::Phase::lead && wait.remaining == 3000);
-
-    seen.receiver.record(av::Power::on, 5000, 5000);
-    seen.switches[0].record(av::Power::off,    5000, 5000);
-    seen.switches[1].record(av::Power::off,    5000, 5000);
-    auto next = sequence.poll(seen, 5000);
-    assert(next.phase == av::Phase::send);
-    assert(next.command.device == av::Device::receiver);
-    assert(next.command.power == av::Power::off);
-}
+sim::ScenePlanner sequence;
+sequence.reset(policy);
+sequence.start(shutdown, now);
+const auto next = sequence.poll(seen, now);
 ```
 
 ## Running the worker
@@ -63,7 +52,10 @@ Each switch has an independent attempt counter. A required timeout stops the sce
 
 A separate scene deadline counts the requested power changes, route, audio settings and switch targets. The guard adds only slots without a required off request in the entry list. Receiver-on delays overlap, so only the longest contributes to the deadline. A skipped warning allows one extra timeout for the next poll. A final matching observation at the deadline succeeds. A whole-scene timeout reports `Phase::failed` with `Device::none`.
 
-For a setting that depends on the confirmed route, use `pollWithAudio(seen, now, inFlight, check)`. The worker calls `check` only after power, routing and switch checks pass and no write is outstanding. Return `AudioStep{}` when satisfied or a setting name for a mismatch. `Status::missing` uses the normal read budget. `Status::waiting` reports the remaining time in a caller-managed observation window and `Status::failed` stops the scene. Reserve room for the observation and any resulting adjustment in the settings count passed to `start`.
+For a setting that depends on the confirmed route, the host supplies a
+[ScenePoll](../../rust/app/product/src/room/run.rs) with signal facts. Rust
+evaluates the audio rule after the power, route and switch checks pass.
+Reserve time for observation and the resulting adjustment in the plan.
 
 ## Waiting for a write
 

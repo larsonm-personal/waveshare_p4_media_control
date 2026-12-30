@@ -1,0 +1,21 @@
+[package]
+name = "media-clients"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+fixtures = []
+
+[dependencies]
+bounded-json = { path = "../libs/bounded-json" }
+player-wire = { path = "../libs/player-wire" }
+home-observer = { path = "../libs/home-observer" }
+avr-control = { path = "../libs/avr-control" }
+roxmltree = { version = "0.21", default-features = false, features = ["std"] }
+zeroize = "1.8"
+serde = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Networking_WinHttp"] }

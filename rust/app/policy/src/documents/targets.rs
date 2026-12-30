@@ -1,73 +1,52 @@
 //! Resolve the public initial scene, equipment goals and page references.
 //! Protocol-specific input aliases and value conversions stay in Denon.
-use super::{AUDIO, Failure, Kind, PLAYERS, POWER, ResultDoc, Value, Writer};
-use crate::bindings;
+use super::{Kind, ResultDoc, Value, Writer};
+use crate::{
+    bindings,
+    model::Scene,
+    scene::{AudioSetting, Power},
+};
 
-fn token(list: &[&str], field: Option<Value<'_>>) -> Option<u32> {
-    let s = field?.text()?;
-    list.iter().position(|&v| v == s).map(|n| n as u32)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Goal {
+    pub receiver: Power,
+    pub tv: Power,
+    pub playback: Scene,
+    pub initial: bool,
+}
+
+fn power(value: Value<'_>) -> Option<Power> {
+    match value.text()? {
+        "leave" => Some(Power::Unknown),
+        "off" => Some(Power::Off),
+        "on" => Some(Power::On),
+        _ => None,
+    }
 }
 
 impl Writer<'_> {
-    fn linked_buttons(&mut self, doc: Value<'_>) -> ResultDoc {
-        let rows = doc.get("buttons");
-        let Some(rows) = rows else { return Ok(()) };
-        if rows.kind() != Kind::Array {
-            return Err(self.invalid(format_args!("Expected button references")));
+    fn audio_fields(&mut self, values: Value<'_>, i: usize) -> ResultDoc {
+        if values.kind() != Kind::Object {
+            return Err(self.invalid(format_args!("Expected an object at scenes[{i}].audio")));
         }
-        for entry in rows.elements() {
-            let mut fields = entry.elements().map(Value::text);
-            let (Some(Some(path)), Some(Some(kind)), Some(Some(target)), None) =
-                (fields.next(), fields.next(), fields.next(), fields.next())
-            else {
-                return Err(self.invalid(format_args!("Invalid button reference")));
-            };
-            let (set, why) = match kind {
-                "light" => ("lighting", "Unknown lighting scene"),
-                "switch" => ("outlets", "Unknown or protected switch"),
-                _ => return Err(self.invalid(format_args!("Invalid button reference"))),
-            };
-            if !doc.get(set).is_some_and(|v| {
-                v.kind() == Kind::Array
-                    && v.elements().any(|id| {
-                        if kind == "light" {
-                            id.text() == Some(target)
-                        } else {
-                            let mut role = id.elements();
-                            id.kind() == Kind::Array
-                                && id.count() == 2
-                                && role.next().and_then(Value::text) == Some(target)
-                                && role.next().is_some_and(|v| v.kind() == Kind::False)
-                        }
-                    })
-            }) {
-                return Err(self.invalid(format_args!("{why} at {path}.target")));
+        for (key, value) in values.members() {
+            if !AudioSetting::ALL.iter().any(|setting| setting.key() == key) {
+                return Err(self.invalid(format_args!("Unknown setting in scenes[{i}].audio")));
+            }
+            if value.text().is_none() {
+                return Err(self.invalid(format_args!("Invalid scenes[{i}].audio.{key}")));
             }
         }
         Ok(())
     }
-    fn audio_mask(&mut self, values: Value<'_>, i: usize) -> ResultDoc<u32> {
-        if values.kind() != Kind::Object {
-            return Err(self.invalid(format_args!("Expected an object at scenes[{i}].audio")));
-        }
-        let mut mask = 0;
-        for (k, option) in AUDIO.iter().enumerate() {
-            if let Some(v) = values.get(option) {
-                if v.text().is_none() {
-                    return Err(self.invalid(format_args!("Invalid scenes[{i}].audio.{option}")));
-                }
-                mask |= 1u32 << k;
-            }
-        }
-        if values.count() != mask.count_ones() as usize {
-            return Err(self.invalid(format_args!("Unknown setting in scenes[{i}].audio")));
-        }
-        Ok(mask)
-    }
-    fn goal_row(&mut self, item: Value<'_>, i: usize) -> ResultDoc<[u32; 4]> {
-        let receiver = token(POWER, item.get("receiver"))
+    fn goal_row(&mut self, item: Value<'_>, i: usize, initial: bool) -> ResultDoc<Goal> {
+        let receiver = item
+            .get("receiver")
+            .and_then(power)
             .ok_or_else(|| self.invalid(format_args!("Invalid scenes[{i}].receiver")))?;
-        let tv = token(POWER, item.get("tv"))
+        let tv = item
+            .get("tv")
+            .and_then(power)
             .ok_or_else(|| self.invalid(format_args!("Invalid scenes[{i}].tv")))?;
         if let Some(input) = item.get("input")
             && !input
@@ -76,25 +55,32 @@ impl Writer<'_> {
         {
             return Err(self.invalid(format_args!("Invalid scenes[{i}].input")));
         }
-        let player = token(PLAYERS, item.get("playback"))
+        let playback = item
+            .get("playback")
+            .and_then(Value::text)
+            .and_then(Scene::from_playback)
             .ok_or_else(|| self.invalid(format_args!("Invalid scenes[{i}].playback")))?;
-        let audio = match item.get("audio") {
-            None => 0,
-            Some(obj) => self.audio_mask(obj, i)?,
-        };
-        if POWER[receiver as usize] != "on" && (item.get("input").is_some() || audio != 0) {
+        let audio = item.get("audio");
+        if let Some(values) = audio {
+            self.audio_fields(values, i)?;
+        }
+        if receiver != Power::On
+            && (item.get("input").is_some() || audio.is_some_and(|obj| obj.count() > 0))
+        {
             return Err(self.invalid(format_args!(
                 "scenes[{i}].receiver must be on for input or audio settings"
             )));
         }
-        Ok([receiver, tv, player, audio])
+        Ok(Goal {
+            receiver,
+            tv,
+            playback,
+            initial,
+        })
     }
-    pub(super) fn scene_targets(&mut self, doc: Value<'_>) -> ResultDoc {
-        self.fields(
-            doc,
-            &["scenes", "initial", "buttons", "outlets", "lighting"],
-        )?;
-        self.linked_buttons(doc)?;
+    pub fn scene_targets(&mut self, doc: Value<'_>) -> ResultDoc<Vec<Goal>> {
+        self.used = 0;
+        self.fields(doc, &["scenes", "initial"])?;
         let Some(list) = doc
             .get("scenes")
             .filter(|s| s.kind() == Kind::Array && (1..=4).contains(&s.count()))
@@ -117,17 +103,10 @@ impl Writer<'_> {
                     ))
                 })?,
         };
-        let bytes = list.count() * 20;
-        if self.buf.len() < bytes {
-            return Err(Failure::Capacity);
-        }
+        let mut goals = Vec::with_capacity(list.count());
         for (i, item) in list.elements().enumerate() {
-            let [receiver, tv, playback, options] = self.goal_row(item, i)?;
-            for n in [receiver, tv, playback, options, u32::from(current == i + 1)] {
-                self.buf[self.used..self.used + 4].copy_from_slice(&n.to_ne_bytes());
-                self.used += 4;
-            }
+            goals.push(self.goal_row(item, i, current == i + 1)?);
         }
-        Ok(())
+        Ok(goals)
     }
 }

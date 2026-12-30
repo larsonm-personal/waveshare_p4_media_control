@@ -1,16 +1,16 @@
 # Webmin on the puck
 
-Use the [live room](../../docs/live-room.md) on the board or in ESP-EMU. The [room server](../../hardware/main/room/web.cpp) serves the [dashboard](room/) and handles [sign-in](#private-settings) on the configured Wi-Fi. The password is generated when the device first connects. No desktop server interprets requests.
+Use the [live room](../../docs/live-room.md) on the board or in ESP-EMU. The [room server](../../rust/app/product/src/admin/web.rs) serves the [dashboard](room/) and handles [sign-in](#private-settings) on the configured Wi-Fi. The password is generated when the device first connects. No desktop server interprets requests.
 
 The [offline update rehearsal](../../desktop/firmware/README.md#temporary-lan-administration) has a separate temporary listener, simulated Wi-Fi and a public test login. Its setup editors and single-change approvals are described below. The public test login is excluded from room builds.
 
-The C++ files here handle access, HTTPS and requests. [web](web/) contains the browser code and icon builder. Both [ESP-IDF](../../hardware/main/CMakeLists.txt) and the [offline simulator](../../desktop/firmware/pack.mjs) read assets from that directory. [tests](tests/) covers access policy, the room editor and dial input.
+The [Rust admin service](../../rust/app/product/src/admin/) owns login and request handling. The [setup listener](../../rust/app/product/src/trial/portal/) is specific to the rehearsal. [web](web/) contains the browser code and icon builder. Both [ESP-IDF](../../hardware/main/CMakeLists.txt) and the [offline simulator](../../desktop/firmware/pack.mjs) read assets from that directory. [tests](tests/) covers access policy, the room editor and dial input.
 
 ## Display theme
 
 The [sign-in page](web/webmin.html), upload and firmware comparison use the puck's [display theme](../page_config/README.md#dial-themes). To change the running simulator, [edit the display in webmin](../../desktop/firmware/README.md#edit-the-display-in-webmin) or change `theme` in [`display.jsonc` on the USB drive](../../desktop/firmware/README.md#usb-wheel-settings). To change the factory template, edit [src/defaults/display.json](../../src/defaults/display.json) and [rebuild the image](../../desktop/firmware/README.md#signed-firmware-updates). For example, copy just the `display.theme` object from the [amber example](../../display.example.json).
 
-The [adapter](../../adapters/display/admin_theme.cpp) accepts a validated `puck::Theme`. It resolves the optional fills once for both LVGL and CSS. Only numeric RGB and pixel values enter the stylesheet. The P4 serves the [same CSS](web/webmin.css) the virtual PC uses, plus Montserrat Medium and the dial symbols from LVGL. Both fonts and their licenses are embedded at build time. The firmware stores the full Montserrat file and [public scripts](web/pack_scripts.py) with gzip compression. Webmin sends them directly from flash with `Content-Encoding: gzip` so the browser does the decompression. The browser needs no internet connection.
+The [adapter](../../rust/app/product/src/admin/theme.rs) accepts a validated `puck::Theme`. It resolves the optional fills once for both LVGL and CSS. Only numeric RGB and pixel values enter the stylesheet. The P4 serves the [same CSS](web/webmin.css) the virtual PC uses, plus Montserrat Medium and the dial symbols from LVGL. Both fonts and their licenses are embedded at build time. The firmware stores the full Montserrat file and [public scripts](web/pack_scripts.py) with gzip compression. Webmin sends them directly from flash with `Content-Encoding: gzip` so the browser does the decompression. The browser needs no internet connection.
 
 The [icon builder](web/dial_icons.py) reads the private-use characters from LVGL's symbol header and extracts them from its Font Awesome 5 source font. It names the subset Puck Symbols. The SVG renderer keeps the firmware's text intact, including labels that mix symbols and words. CSS selects the symbol font only for private-use characters. The signed simulator embeds the same generated WOFF file as a data URL. Changing the page or refreshing the live view sends no artwork.
 
@@ -22,7 +22,7 @@ The [icon builder](web/dial_icons.py) reads the private-use characters from LVGL
 | `fonts.label`, `fonts.scene`, `fonts.readout` | Controls, headings and versions, remaining session time |
 | `button_radius`, `progress_height` | Control corners and thickness of progress indicators |
 
-An allowed client can request `/`, `/webmin.css`, `/dial.js`, `/knob.js`, `/display.js`, `/ring.js`, `/pages.js`, `/scenes.js`, `/room.js`, `/device_choice.js`, `/ha.js`, `/settings.js`, `/webmin.js`, `/Montserrat-Medium.ttf`, `/dial-icons.woff`, `/OFL.txt` and `/FontAwesome-LICENSE.txt` before signing in. The [page handler](web_page.cpp) supplies only the public interface, time remaining and appearance. All asset requests pass the station, peer, host and origin checks. The [browser client](web/webmin.js) keeps the grant in memory for one change. A lost upload reply triggers one read-only status request. The dial owns the final decision.
+An allowed client can request `/`, `/webmin.css`, `/dial.js`, `/knob.js`, `/display.js`, `/ring.js`, `/pages.js`, `/scenes.js`, `/room.js`, `/device_choice.js`, `/ha.js`, `/settings.js`, `/webmin.js`, `/Montserrat-Medium.ttf`, `/dial-icons.woff`, `/OFL.txt` and `/FontAwesome-LICENSE.txt` before signing in. The [page handler](../../rust/app/product/src/admin/web.rs) supplies only the public interface, time remaining and appearance. All asset requests pass the station, peer, host and origin checks. The [browser client](web/webmin.js) keeps the grant in memory for one change. A lost upload reply triggers one read-only status request. The dial owns the final decision.
 
 In the offline update rehearsal the listener runs on the emulated chip's loopback interface. The virtual PC shows the same styling and adds test controls. Opening the simulator file on Windows does not expose a web server on the PC or LAN.
 
@@ -37,17 +37,17 @@ The [private enrollment editor](web/ha_editor.js) uses the same session, single 
 ## Private settings
 
 On a fresh connected puck, open **Settings > Network info**. A local
-[password card](../../hardware/main/room/password_card.h) reveals the password
+[password card](../../rust/app/product/src/lvgl/admin.rs) reveals the password
 for 30 seconds. Browser gestures and the exported drawing commands cannot
 open or read it. [First-run steps](../../docs/live-room.md) apply to the board
 and ESP-EMU.
 
-The [P4 generator](credentials.cpp) selects 20 independent characters from
+The [P4 generator](../../rust/app/product/src/private/account.rs) selects 20 independent characters from
 a 32-symbol alphabet. Hyphens are for readability. The verifier compares
 one SHA-256 digest of the normalized input using Mbed TLS. This is a random
 100-bit credential. Do not use this verifier for human-chosen passwords.
 
-The [private store](../../hardware/main/room/private_store.cpp) keeps one
+The [private store](../../rust/app/product/src/platform/store.rs) keeps one
 device-wrapped copy for local recovery. It is absent from the public wheel,
 drive templates and browser assets. Wrapping protects against accidental
 exposure. Full physical flash access is outside this protection. ESP-EMU also uses Windows DPAPI
@@ -55,7 +55,7 @@ for its flash snapshot.
 
 ## Live room sessions
 
-The [live server](../../hardware/main/room/web.cpp) listens on HTTPS port
+The [live server](../../rust/app/product/src/admin/web.rs) listens on HTTPS port
 18443 for the configured station. Login and setup share a rate limit. A
 wrong entry delays the next check by 1, 2, 4, 8 and then 10 seconds. An
 early request receives HTTP 429. Cookies are Secure, HttpOnly and
@@ -68,27 +68,27 @@ maintenance portal and its shared display components.
 
 ## Network boundary
 
-[Portal](portal.cpp) opens only HTTPS on port 8443. Supply a device-specific certificate and matching private key. A self-signed certificate is fine once the owner can verify its fingerprint on the dial and establish trust on the PC. The SDK example keys are public and are confined to the loopback trial.
+[Portal](../../rust/app/product/src/admin/mod.rs) opens only HTTPS on port 8443. Supply a device-specific certificate and matching private key. A self-signed certificate is fine once the owner can verify its fingerprint on the dial and establish trust on the PC. The SDK example keys are public and are confined to the loopback trial.
 
-- [Read the station](station.cpp) from `WIFI_STA_DEF`. Capture its interface, associated SSID, IPv4 address and netmask at opening. Missing association, wrong SSID, missing address, empty mask or a non-contiguous mask prevents opening.
+- [Read the station](../../rust/app/product/src/platform/station.rs) from `WIFI_STA_DEF`. Capture its interface, associated SSID, IPv4 address and netmask at opening. Missing association, wrong SSID, missing address, empty mask or a non-contiguous mask prevents opening.
 - Bind [the server interface](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/protocols/esp_http_server.html) and check `getpeername` against the derived subnet on every request. Ignore forwarding headers. Apply the IPv4 rule to mapped IPv6 addresses and deny native IPv6. Restrict Host to the bound IP and port. Require the exact HTTPS Origin on all writes. A status GET can omit Origin but still requires the session.
 - Check the current station against the opening snapshot. Stop the listener on disconnect, an address or network change, manual closure, expiry or reboot. Reopening requires a local action. Clients on the same subnet, including wired clients, still need the password. Keep WAN forwarding and guest routing disabled. An SSID by itself does not authenticate a computer.
 
 ## Certificate comparison
 
-The [portal](portal.cpp) parses the exact certificate buffer it passes to the HTTPS server. The [fingerprint helper](certificate.cpp) uses Mbed TLS to select the leaf and PSA Crypto to hash its DER bytes. The portal requires a readable certificate before starting. Supply DER or a null-terminated PEM chain with the leaf first. The dial uses the bound endpoint and all 64 hex digits while the window is open.
+The [portal](../../rust/app/product/src/admin/mod.rs) parses the exact certificate buffer it passes to the HTTPS server. The [fingerprint helper](../../rust/runtime/src/lan/mod.rs) uses Mbed TLS to select the leaf and PSA Crypto to hash its DER bytes. The portal requires a readable certificate before starting. Supply DER or a null-terminated PEM chain with the leaf first. The dial uses the bound endpoint and all 64 hex digits while the window is open.
 
-In the [simulator comparison](../../desktop/firmware/README.md#compare-the-server-certificate), the [virtual PC](../../tests/board/clients/browser.cpp) makes a separate ESP-TLS connection with the test CA and hostname check. It reads the peer leaf from that handshake before sending any password. Only the simulator enables `CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE` for this purpose. No Webmin route supplies a fingerprint. For the physical build, use the browser's certificate viewer and the dial.
+In the [simulator comparison](../../desktop/firmware/README.md#compare-the-server-certificate), the [virtual PC](../../rust/app/product/src/trial/portal/browser.rs) makes a separate ESP-TLS connection with the test CA and hostname check. It reads the peer leaf from that handshake before sending any password. Only the simulator enables `CONFIG_MBEDTLS_SSL_KEEP_PEER_CERTIFICATE` for this purpose. No Webmin route supplies a fingerprint. For the physical build, use the browser's certificate viewer and the dial.
 
 ## Login and lifetime
 
-[The policy](access.h) uses a monotonic clock. Keep one `Portal` instance across local openings. Only one sign-in can own the hour-long window. Login cannot extend it.
+[The policy](../../rust/app/product/src/admin/access.rs) uses a monotonic clock. Keep one `Portal` instance across local openings. Only one sign-in can own the hour-long window. Login cannot extend it.
 
 1. `POST /api/session` checks a password only when the global cooldown has ended. Each wrong answer returns HTTP 401 and a `Retry-After` value of 1, 2, 4, 8, then 10 seconds for each further failure. The wait begins after verification finishes.
 2. Before that deadline, even a correct answer receives HTTP 429 and the remaining whole seconds rounded up. No hash runs and the wait cannot be extended by repeated clicks. Switching computers or reopening the listener cannot clear it. Success resets the delay to one second. A reboot clears the in-memory counter and leaves administration closed.
 3. A successful sign-in returns a random session and a one-use grant. An accepted [display edit](#display-editor), [button edit](#page-buttons), [scene edit](#scenes), [room edit](#room) or `POST /api/firmware` consumes it. The session still permits `GET /api/firmware` after a lost reply. Only the dial can approve installation.
 
-The HTTP server serializes login and grant checks. The owner opens the [listener](portal.h) from a worker and stops it outside the HTTP task. Wait for stop to return before releasing the upload context. The [test network](../../tests/board/peripherals/network.cpp) demonstrates the lifetime and supplies simulated addresses only after a real loopback peer check.
+The HTTP server serializes login and grant checks. The owner opens the [listener](../../rust/app/product/src/admin/mod.rs) from a worker and stops it outside the HTTP task. Wait for stop to return before releasing the upload context. The [test network](../../rust/app/product/src/board/cable.rs) demonstrates the lifetime and supplies simulated addresses only after a real loopback peer check.
 
 ## Live view
 
@@ -108,7 +108,7 @@ The room host mounts the remote artwork and its button polygons together. The br
 
 A live `turn N` sends one to six signed steps at once. Turns and mouse-wheel swipes share one queue. Only one request can be in flight. Switching between the two discards pending steps from the old target. The HTTPS reply supplies the resulting `X-Puck-Input` version, captured under the display lock. Further steps wait for the matching frame. A local change or lost reply discards leftover turns. Outside the handset viewer, queued turns also expire after 1.2 seconds without fresh movement. The virtual PC uses the emulated P4 clock for this timeout so a slow host or paused simulator does not count as network delay. Never retry an input after a lost reply.
 
-The [board handler](../../hardware/main/webmin/server.cpp) checks the session mode, version, local contact and coordinates under the display lock. An input or screen power transition invalidates older gestures. Clock updates alone leave the controls valid. HTTP 204 means handled, 409 means the dial changed or a finger is down, 403 means refused and 400 means malformed. The shared [face widget](../../src/face.cpp) resolves coordinates through the same tap map as local touch. Approval and sharing controls are separate local widgets. The indicator on the puck shows the mode and stops sharing.
+The [board handler](../../rust/app/product/src/admin/web.rs) checks the session mode, version, local contact and coordinates under the display lock. An input or screen power transition invalidates older gestures. Clock updates alone leave the controls valid. HTTP 204 means handled, 409 means the dial changed or a finger is down, 403 means refused and 400 means malformed. The shared [face widget](../../rust/app/policy/src/model/mod.rs) resolves coordinates through the same tap map as local touch. Approval and sharing controls are separate local widgets. The indicator on the puck shows the mode and stops sharing.
 
 ## Dial preview
 
@@ -116,17 +116,17 @@ After sign-in, `GET /api/dial` returns the saved drawing commands. [Preview draf
 
 ## Display editor
 
-The [form and JSON editor](web/settings_editor.js) runs on both the HTTPS page and the simulator's virtual PC. Both call the same [portal](portal.cpp). The application provides the [settings callbacks](../../hardware/main/webmin/server.cpp). The portal treats their proposal as opaque data.
+The [form and JSON editor](web/settings_editor.js) runs on both the HTTPS page and the simulator's virtual PC. Both call the same [portal](../../rust/app/product/src/admin/mod.rs). The application provides the [settings callbacks](../../rust/app/product/src/admin/web.rs). The portal treats their proposal as opaque data.
 
 - `GET /api/display` requires `X-Puck-Session`. The response contains just the current display object. Private connection settings and the rest of the wheel stay on the puck.
-- `POST /api/display` requires the session, the same `X-Puck-Upload` grant as firmware, and an `application/json` body of up to 8 KiB. The [wheel store](../../hardware/main/storage/wheel_store.cpp) replaces only the display input to the USB validator. Invalid settings return HTTP 422. An unchanged display returns HTTP 200. Both leave the grant available.
+- `POST /api/display` requires the session, the same `X-Puck-Upload` grant as firmware, and an `application/json` body of up to 8 KiB. The [wheel store](../../rust/app/product/src/device/wheel.rs) replaces only the display input to the USB validator. Invalid settings return HTTP 422. An unchanged display returns HTTP 200. Both leave the grant available.
 - A valid change returns HTTP 202 and consumes the grant for all operations. The handler stages the proposed wheel in memory. Stop the server before taking that proposal. Only **Apply** on the dial writes it to NVS and restarts the puck. On a missing reply, check the dial before starting over.
 
 ## Page buttons
 
 [Edit buttons](../../desktop/firmware/README.md#edit-buttons-in-webmin) uses the same session, grant, return codes and approval path as the display editor. The combined pages request allows up to 16 KiB, including whitespace. The form removes indentation if necessary. **Edit JSON** sends the text as entered. Each individual USB file still has an 8 KiB limit.
 
-- `GET /api/pages` returns `pages`, `defaults`, `choices`, `labels` and `devices`. The [ring picker](web/ring_picker.js) shares Home action choices with Favorites. Favorites drops the self-link and reserves the center for Back. The [Network page](../page_config/README.md#network-info) contains the layout. Its live readings appear in the dial preview. The [button editor](web/pages_editor.js) uses the [parser's allowed actions](../page_config/page_config.cpp) and the scene labels in order. This response contains no scene targets, connection details or switch links.
+- `GET /api/pages` returns `pages`, `defaults`, `choices`, `labels` and `devices`. The [ring picker](web/ring_picker.js) shares Home action choices with Favorites. Favorites drops the self-link and reserves the center for Back. The [Network page](../page_config/README.md#network-info) contains the layout. Its live readings appear in the dial preview. The [button editor](web/pages_editor.js) uses the [parser's allowed actions](../../rust/app/product/src/config/pages.rs) and the scene labels in order. This response contains no scene targets, connection details or switch links.
 - `POST /api/pages` takes just the `pages` object shown in JSON view. The P4 combines it with the active wheel and applies the USB file checks, including the restriction on embedded IR timings. Catalog references keep their revision and command. Display, scene and room settings stay in place.
 - The browser swaps occupied scene tiles, keypad corners, Settings sections and display options. [Menus](../page_config/README.md#settings-and-generated-menus) edits selection and exit behavior independently for each source. The firmware still checks required navigation, repeated actions and unsupported positions before accepting the proposal.
 
@@ -138,14 +138,14 @@ The [form](web/scenes_editor.js) updates the chosen fields and ordered Before se
 
 ## Room
 
-[Edit room](../../desktop/firmware/README.md#edit-room-in-webmin) uses the [same split](../wheel_files/wheel_files.cpp) as the USB files. After sign-in, `GET /api/room` returns the public `room` object plus `scenes` containing only IDs and labels for the startup picker. The [form](web/room_editor.js) edits the existing plan. Its JSON view contains only `room`, with no picker data, private links or credentials.
+[Edit room](../../desktop/firmware/README.md#edit-room-in-webmin) uses the [same split](../../rust/app/product/src/config/files.rs) as the USB files. After sign-in, `GET /api/room` returns the public `room` object plus `scenes` containing only IDs and labels for the startup picker. The [form](web/room_editor.js) edits the existing plan. Its JSON view contains only `room`, with no picker data, private links or credentials.
 
 Both POST routes accept that room object. `/api/preview/room` checks it against the other saved settings and returns `{}` on success or HTTP 422 on validation failure. This check leaves the grant available and never runs a scene. `/api/room` validates again. A changed proposal needs local approval and a restart to take effect.
 
 ## Verification
 
-- [Theme tests](../../tests/config/admin_theme.cpp) compare CSS variables to JSON settings, including sparse overrides.
-- [Core tests](tests/test.cpp) exercise subnet boundaries, exact retry deadlines and session reuse.
+- [Theme tests](../../rust/app/product/src/admin/theme.rs) compare CSS variables to JSON settings, including sparse overrides.
+- [Core tests](../../rust/app/product/src/admin/access.rs) exercise subnet boundaries, exact retry deadlines and session reuse.
 - [Login tests](../../tests/standalone/check_access.mjs) exercise local reveal, sign-in, rate limiting, persistence and separate device identities.
 - [Page restore tests](tests/check_pages.mjs) cover individual pages, shortcuts, reordered menus and cancellation.
 - [Room form tests](tests/check_room.mjs) cover custom groups, absent delays and switching to a minimal document.

@@ -1,134 +1,106 @@
-"""Build a headless consumer in a fresh directory with only the declared source inputs."""
+"""Build a headless or LVGL consumer from its declared Rust dependencies alone."""
 
 import argparse
+import json
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
-MODULES = {
-    "denon": ["src/*.cpp", "include/denon/*.h", "tests/sample.h", "tests/test.cpp"],
-    "ha_observer": ["ha_observer.cpp", "ha_observer.h", "tests/observer_test.cpp"],
-    "ui_volume": ["volume.cpp", "volume.h", "tests/volume_test.cpp"],
-    "sequencer": ["sequence.cpp", "sequence.h", "switch_targets.h", "tests/sequence_test.cpp"],
-    "hid_remote": ["*.cpp", "*.h", "tests/*.cpp", "tests/*.h", "hid_input/*", "examples/*.h"],
-}
+RUST = ROOT / "rust"
+PANEL = [
+    "desktop/lv_conf.h",
+    "third_party/cmake/archive.cmake",
+    "third_party/cmake/lvgl.cmake",
+    "third_party/versions.json",
+    "rust/bridge/CMakeLists.txt",
+    "rust/bridge/generate.py",
+    "rust/bridge/graphics.c",
+]
 
 
-def stage(project):
-    shutil.copyfile(Path(__file__).with_name("remote.cpp"), project / "remote.cpp")
-    shutil.copyfile(Path(__file__).with_name("export.cmake"), project / "CMakeLists.txt")
-    for name, names in MODULES.items():
-        module = ROOT / "modules" / name
-        for pattern in ["CMakeLists.txt", "README.md", *names]:
-            for path in module.glob(pattern):
-                if not path.is_file():
-                    continue
-                relative = path.relative_to(module)
-                if (
-                    path.is_symlink()
-                    or ".local." in path.name
-                    or path.suffix not in {".cpp", ".h", ".txt", ".md"}
-                ):
-                    raise ValueError(f"Unlisted module file {relative}")
-                dest = project / name / relative
-                dest.parent.mkdir(exist_ok=True, parents=True)
-                shutil.copyfile(path, dest)
+def copy(source, target):
+    if source.is_symlink() or not source.is_file() or ".local." in source.name:
+        raise ValueError(f"Expected a public file, got {source.name}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.exists() or source.read_bytes() != target.read_bytes():
+        shutil.copyfile(source, target)
 
 
-def face_stage(project):
-    shutil.copyfile(Path(__file__).with_name("face.cmake"), project / "CMakeLists.txt")
-    shutil.copyfile(ROOT / "desktop/lv_conf.h", project / "lv_conf.h")
-    inputs = [
-        "src/*.h",
-        "src/*.cpp",
-        "src/*.cmake",
-        "src/CMakeLists.txt",
-        "src/ui/*.h",
-        "src/ui/*.cpp",
-        "src/ui/*.in",
-        "src/tests/press_release.cpp",
-        "src/defaults/pages/settings.json",
-        "rust/*.toml",
-        "rust/Cargo.lock",
-        "rust/*.cmake",
-        "rust/compile.py",
-        "rust/bindings/*.in",
-        "rust/bindings/*.py",
-        "rust/bindings/documents.json",
-    ]
-    for folder in ("rust/app", "rust/libs"):
-        inputs.extend([folder + "/**/*.rs", folder + "/**/Cargo.toml"])
-    for pattern in inputs:
-        for path in ROOT.glob(pattern):
-            relative = path.relative_to(ROOT)
-            if "target" in relative.parts or "build" in relative.parts or not path.is_file():
-                continue
-            if path.is_symlink() or ".local." in path.name:
-                raise ValueError(f"Unexpected file {relative}")
-            dest = project / relative
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(path, dest)
+def copy_inputs(project, files):
+    for name in files:
+        copy(ROOT / name, project / name)
 
 
-def run(project, native, parser, face=False):
-    def command(*args):
-        subprocess.run(args, check=True, cwd=project)
+def dependencies(packages):
+    """Follow only local package edges. Leave third-party crates to Cargo."""
+    members = set()
+    pending = [RUST / name for name in packages]
+    while pending:
+        package = pending.pop().resolve()
+        name = package.relative_to(RUST).as_posix()
+        if name in members:
+            continue
+        if not name.startswith("libs/") and name not in packages:
+            raise ValueError(f"The exported library now depends on {name}")
+        members.add(name)
+        doc = tomllib.loads((package / "Cargo.toml").read_text(encoding="utf-8"))
+        for dep in doc.get("dependencies", {}).values():
+            if isinstance(dep, dict) and "path" in dep:
+                pending.append(package / dep["path"])
+    return sorted(members)
 
-    entries = {}
-    for line in (native / "CMakeCache.txt").read_text(encoding="utf-8").splitlines():
-        if "=" in line and not line.startswith(("/", "#")):
-            key, value = line.split("=", 1)
-            entries[key.split(":")[0]] = value
 
-    def dependency(key, directory):
-        override = entries.get(f"FETCHCONTENT_SOURCE_DIR_{key}")
-        return Path(override) if override else native / "_deps" / (directory + "-src")
+def stage(project, packages, extra=()):
+    """Create a small Cargo workspace. It has no link to the original checkout."""
+    if project.resolve().is_relative_to(ROOT):
+        raise ValueError("Use a separate directory outside the checkout")
+    members = dependencies(packages)
+    for member in members:
+        base = RUST / member
+        for pattern in ("Cargo.toml", "build.rs", "src/**/*.rs", "examples/*.rs", "fixtures/**/*.xml"):
+            for path in base.glob(pattern):
+                name = path.relative_to(ROOT)
+                copy(path, project / name)
+    copy_inputs(project, ["rust/rust-toolchain.toml", "rust/Cargo.lock"])
+    manifest = RUST / "Cargo.toml"
+    profile = manifest.read_text(encoding="ascii").partition("[profile.dev]")[2]
+    text = f'[workspace]\nmembers = {json.dumps(members + list(extra))}\nresolver = "3"\n'
+    (project / "rust/Cargo.toml").write_text(text + "\n[profile.dev]" + profile, encoding="ascii")
+    # Cargo prunes unrelated packages from the copied lock. Preserve the pinned
+    # versions and forbid any registry traffic during this check.
+    cargo(project, "metadata", "--format-version", "1", quiet=True)
 
-    cmake = Path(entries["CMAKE_COMMAND"])
-    ctest = cmake.with_name("ctest" + cmake.suffix)
-    generator = ["-G", entries["CMAKE_GENERATOR"]]
-    if platform := entries.get("CMAKE_GENERATOR_PLATFORM"):
-        generator.extend(["-A", platform])
-    dependencies = {
-        "JSON": dependency("JSON", "json"),
-        "TINYXML2": dependency("TINYXML2", "tinyxml2"),
-        "PARSER": parser or dependency("HID_REPORT_PARSER", "hid_report_parser"),
-    }
+
+def cargo(project, *args, quiet=False):
+    subprocess.run(
+        ["cargo", *args, "--offline"],
+        cwd=project / "rust",
+        stdout=subprocess.DEVNULL if quiet else None,
+        check=True,
+    )
+
+
+def check(project, face):
     if face:
-        generated = native / "_deps/lvgl-build"
-        libs = [
-            p
-            for p in generated.rglob("*")
-            if p.name in ("liblvgl.a", "lvgl.lib") and ("Release" in p.parts or not platform)
-        ]
-        if len(libs) != 1:
-            raise ValueError("Build the native Release target for LVGL first")
-        dependencies = {"LVGL": dependency("LVGL", "lvgl"), "GENERATED": generated, "LIBRARY": libs[0]}
-    paths = [f"-DEXTERNAL_{key}={path.resolve(strict=True).as_posix()}" for key, path in dependencies.items()]
-    # A caller that only emits validated commands needs neither an XML parser
-    # nor the Windows transport. Build before providing any dependency paths.
-    if not face:
-        command(cmake, "-S", "denon", "-B", "controls", *generator, "-DDENON_CONTROLS_ONLY=ON")
-        command(cmake, "--build", "controls", "--config", "Release", "--target", "denon")
-    command(cmake, "-S", ".", "-B", "out", *generator, *paths, "-DCMAKE_BUILD_TYPE=Release")
-    command(cmake, "--build", "out", "--config", "Release", "--parallel", "3")
-    command(ctest, "--test-dir", "out", "-C", "Release", "--no-tests=error", "--output-on-failure")
+        copy_inputs(project, PANEL)
+        stage(project, ["app/policy", "app/panel"])
+        cargo(project, "run", "--locked", "-p", "puck-panel", "--features", "graphics", "--example", "press_release")
+    else:
+        stage(project, ["runtime", "hid"])
+        cargo(project, "test", "--locked", "-p", "avr-control", "--lib")
+        cargo(project, "test", "--locked", "-p", "media-clients", "-p", "hid-input", "--lib")
+        cargo(project, "run", "--locked", "-p", "media-clients", "--example", "remote")
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--build", type=Path, default=ROOT / "build")
-    ap.add_argument("--parser", type=Path)
-    ap.add_argument("--face", action="store_true", help="Export the Rust and LVGL face alone")
-    args = ap.parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--face", action="store_true", help="Export the dial with its LVGL adapter")
+    args = parser.parse_args()
     with TemporaryDirectory() as directory:
-        project = Path(directory)
-        if project.resolve().is_relative_to(ROOT):
-            raise ValueError("Use a temporary directory outside the source tree")
-        (face_stage if args.face else stage)(project)
-        run(project, args.build.resolve(), args.parser, args.face)
+        check(Path(directory), args.face)
 
 
 if __name__ == "__main__":

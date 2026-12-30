@@ -11,6 +11,17 @@ async function boot(saved) {
     return room;
 }
 
+// The file and the active dial can diverge even when flash is intact.
+function checkTimers(dial) {
+    assert.equal(dial.page, "settings");
+    for (const label of ["2 min", "8 h"]) {
+        assert.ok(
+            dial.commands.some((row) => row[0] === "text" && row[4] === label),
+            "Missing timer on dial: " + label,
+        );
+    }
+}
+
 let room = await boot();
 try {
     // Save the factory timeout by touching the dial. A pending editor
@@ -18,6 +29,7 @@ try {
     const earlier = await room.api("buttons");
     const display = () => drive.get("display.jsonc").toString();
     assert.match(display(), /"dark_after_seconds": 60\b/);
+    assert.match(display(), /"deep_sleep_after_minutes": 240\b/);
     const tap = async (x, y) => {
         room.board.pointer({ x, y });
         room.board.pointer(null);
@@ -27,6 +39,8 @@ try {
     await room.api("input", { page: "settings", version: start.dial.version });
     await room.advance(260);
     await tap(233, 143);
+    await tap(233, 203);
+    checkTimers((await room.api("dial")).dial);
     room.board.turn(-24);
     await room.advance(840);
     await tap(233, 263);
@@ -85,18 +99,46 @@ try {
     await submit("apply", pages, 409);
     assert.notDeepEqual(drive.get(home), original);
     assert.deepEqual(drive.get(template), factory);
+    // Follow belongs to the dial publication. Changing it must commit
+    // just the keypad preference even when no display option changed.
+    const keypad = "pages/keypad.jsonc";
+    const beforeFollow = await room.api("buttons");
+    assert.equal(beforeFollow.pages.keypad.keyboard, "follow player");
+    const setFollow = async (follow) => {
+        const { dial } = await room.api("dial");
+        const saved = await room.api("input", { version: dial.version, follow });
+        assert.equal(saved.message, "Settings saved.");
+        assert.equal(saved.dial.follow, follow);
+        const expected = follow ? "follow player" : "off";
+        assert.equal((await room.api("buttons")).pages.keypad.keyboard, expected);
+        assert.ok(drive.get(keypad).toString().includes(`"keyboard": "${expected}"`));
+    };
+    await setFollow(false);
+    await room.api(
+        "buttons",
+        { action: "apply", revision: beforeFollow.revision, draft: JSON.stringify(beforeFollow.pages) },
+        409,
+    );
     const saved = room.flash;
     await room.stop();
     // Ensure the public files cannot mask a lost selection in protected flash.
-    for (const path of [home, source, "display.jsonc"]) drive.delete(path);
+    for (const path of [home, source, keypad, "display.jsonc"]) drive.delete(path);
     room = await boot(saved);
     assert.match(display(), /"dark_after_seconds": 120\b/);
+    assert.match(display(), /"deep_sleep_after_minutes": 480\b/);
+    const { dial } = await room.api("dial");
+    await room.api("input", { page: "settings", version: dial.version });
+    await room.advance(260);
+    checkTimers((await room.api("dial")).dial);
     const current = await room.api("buttons");
+    assert.equal(current.pages.keypad.keyboard, "off");
+    assert.equal((await room.api("dial")).dial.follow, false);
+    await setFollow(true);
     assert.deepEqual(current.pages.shortcuts, draft.shortcuts);
     assert.equal(current.pages.home.right, pages.home.left);
     assert.equal(current.pages.home.left, pages.home.right);
     console.log(
-        "Local 60 to 120 s timeout and shortcut recovered from flash. Page preview left the live dial untouched. Invalid and stale edits were rejected. Approved buttons and the changed first shortcut survived reboot.",
+        "Both timers appeared on the dial after reboot. Shortcut and keypad preference recovered from flash. Page preview left the live dial untouched. Invalid and stale edits were rejected. Approved buttons and the changed first shortcut survived reboot.",
     );
 } finally {
     await room.stop();

@@ -1,8 +1,17 @@
 //! Product ordering on top of the reusable guard and retry primitives.
 //! Resolved targets are borrowed by revision. No labels or transport handles
 //! live in the runner, and a poll can produce at most one write.
-use guarded_sequence::{Budget, Gate, Next, Wait, Window, hold};
+mod audio;
+pub use audio::*;
+mod evidence;
+pub use evidence::*;
+mod lifecycle;
+pub use lifecycle::*;
+
+mod retry;
+use guarded_sequence::{Budget, Gate, Window, hold};
 pub use guarded_sequence::{Limits, Sample};
+use retry::Outlets;
 
 // Each distinct role occupies > 32 bytes in a single 8192-byte switch
 // document, before any groups or references. Do not size from discovery.
@@ -52,7 +61,7 @@ pub struct Command {
     pub optional: bool,
     pub named_input: bool,
     pub group: u16,
-    pub setting: u16,
+    pub setting: Option<AudioSetting>,
 }
 impl Command {
     fn device(device: Device) -> Self {
@@ -67,18 +76,18 @@ impl Command {
             ..Self::device(device)
         }
     }
-    fn audio(setting: u16) -> Self {
+    fn audio(setting: AudioSetting) -> Self {
         Self {
-            setting,
+            setting: Some(setting),
             ..Self::device(Device::Audio)
         }
     }
-    fn unresolved(self, seen: &Readings<'_>, audio: u16) -> bool {
+    fn unresolved(self, seen: &Readings<'_>, audio: Option<AudioSetting>) -> bool {
         match self.device {
             Device::Input => {
                 self.named_input && (seen.receiver.value != Power::On || !seen.input_matches())
             }
-            Device::Audio => audio == 0 || self.setting == audio,
+            Device::Audio => audio.is_none() || self.setting == audio,
             Device::Receiver => self.power != Power::Unknown && seen.receiver.value != self.power,
             Device::Tv => self.power != Power::Unknown && seen.tv.value != self.power,
             _ => false,
@@ -134,7 +143,7 @@ impl Task {
             optional: self.optional,
             named_input: false,
             group: self.group,
-            setting: 0,
+            setting: None,
         }
     }
 }
@@ -143,7 +152,7 @@ pub struct Observed {
     pub value: Power,
     pub time: Sample,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Readings<'a> {
     pub receiver: Observed,
     pub tv: Observed,
@@ -176,179 +185,6 @@ pub trait World {
     fn tasks(&self, stage: Stage) -> impl Iterator<Item = Task> + Clone;
     fn outlet(&self, slot: u8) -> Observed;
     fn seen(&self) -> Readings<'_>;
-}
-
-// A codec alternative is selected once the route is confirmed. The native
-// adapter describes the chosen branch only after this poll commits it.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-#[repr(u8)]
-pub enum Branch {
-    #[default]
-    None,
-    Then,
-    Else,
-    Skip,
-    Fail,
-}
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum Audio {
-    #[default]
-    Ready,
-    Missing,
-    Set(u16),
-    Observe(u64),
-    Failed,
-}
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Choice {
-    pub setting: u16,
-    pub matched: Option<bool>,
-    pub branch: Branch,
-}
-
-#[derive(Debug, Default)]
-pub struct AudioFacts<'a> {
-    pub source_current: bool,
-    pub rule: Option<Rule<'a>>,
-    pub choices: &'a [Choice],
-    // An optional pre-resolved setting is also useful to offline consumers.
-    pub selected: u16,
-}
-#[derive(Debug, Clone, Copy)]
-pub struct Rule<'a> {
-    pub expected: &'a str,
-    pub observed: &'a str,
-    pub stamp: Sample,
-    pub skip_unknown: bool,
-}
-
-fn codec(bytes: &str) -> impl Iterator<Item = u8> + '_ {
-    // ASCII case and runs of spaces only. Preserve the '+' in DD+.
-    let mut previous_space = false;
-    bytes.trim_matches(' ').bytes().filter_map(move |x| {
-        let duplicate = x == b' ' && previous_space;
-        previous_space = x == b' ';
-        (!duplicate).then_some(x.to_ascii_uppercase())
-    })
-}
-
-impl Rule<'_> {
-    // Both execution and preview reject a codec from a previous route.
-    // Execution alone owns the observation window and its expiry policy.
-    fn choice(self, now: u64, selected: u64, seen: &Readings<'_>, current: bool) -> Option<Branch> {
-        let since = selected
-            .max(seen.receiver.time.stable)
-            .max(seen.input_time.stable);
-        if !current
-            || !seen.input_time.at_least(selected)
-            || !self.stamp.at_least(since)
-            || !self.stamp.fresh(now, MAX_AGE)
-            || self.observed.trim_matches(' ').is_empty()
-        {
-            return None;
-        }
-        Some(if codec(self.observed).eq(codec(self.expected)) {
-            Branch::Then
-        } else {
-            Branch::Else
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Comparison {
-    pub guard: bool,
-    pub input_current: bool,
-    pub input_matches: bool,
-    pub port_matches: bool,
-    pub audio_current: bool,
-    pub branch: Branch,
-}
-
-/// Evaluate a single observation. This cannot select a target, advance an
-/// active deadline, consume a pending acknowledgement or generate a request.
-pub fn compare(plan: Plan, seen: &Readings<'_>, facts: &AudioFacts<'_>, now: u64) -> Comparison {
-    let changes = |goal, actual| goal != Power::Unknown && goal != actual;
-    let guard = changes(plan.receiver, seen.receiver.value)
-        || (plan.linked && changes(plan.tv, seen.tv.value));
-    let input_current = seen.receiver.value == Power::On
-        && seen.input_time.at_least(seen.receiver.time.stable)
-        && seen.input_time.fresh(now, MAX_AGE)
-        && !seen.input.is_empty();
-    let input_matches = input_current && seen.input_matches();
-    let port_matches = seen.tv.value == Power::On
-        && seen.tv_time.stable >= seen.tv.time.stable
-        && seen.tv_time.fresh(now, MAX_AGE)
-        && seen.tv_port == seen.target_port;
-    let audio_current = facts.source_current
-        && input_current
-        && (!plan.check_input || input_matches)
-        && (!plan.check_port || port_matches);
-    let branch = facts
-        .rule
-        .and_then(|r| r.choice(now, 0, seen, audio_current))
-        .unwrap_or(Branch::None);
-    Comparison {
-        guard,
-        input_current,
-        input_matches,
-        port_matches,
-        audio_current,
-        branch,
-    }
-}
-
-#[derive(Default)]
-struct Sound {
-    window: Option<u64>,
-    chosen: Branch,
-}
-impl Sound {
-    fn evaluate(
-        &mut self,
-        now: u64,
-        selected: u64,
-        timeout: u64,
-        seen: &Readings<'_>,
-        facts: &AudioFacts<'_>,
-    ) -> (Audio, Branch) {
-        if facts.selected != 0 {
-            return (Audio::Set(facts.selected), Branch::None);
-        }
-        let mut action = Branch::None;
-        if let Some(rule) = facts.rule.filter(|_| self.chosen == Branch::None) {
-            let deadline = *self
-                .window
-                .get_or_insert_with(|| now.saturating_add(timeout));
-            let choice = rule.choice(now, selected, seen, now <= deadline && facts.source_current);
-            if choice.is_none() && now < deadline {
-                return (Audio::Observe(deadline - now), Branch::None);
-            }
-            self.chosen = if let Some(branch) = choice {
-                branch
-            } else if rule.skip_unknown {
-                Branch::Skip
-            } else {
-                Branch::Fail
-            };
-            action = self.chosen;
-            if action == Branch::Fail {
-                return (Audio::Failed, action);
-            }
-        }
-        for option in facts.choices {
-            if option.branch != Branch::None && option.branch != self.chosen {
-                continue;
-            }
-            if !facts.source_current {
-                return (Audio::Missing, action);
-            }
-            if option.matched == Some(false) {
-                return (Audio::Set(option.setting), action);
-            }
-        }
-        (Audio::Ready, action)
-    }
 }
 
 fn duration(p: Plan, w: &impl World) -> u64 {
@@ -385,38 +221,40 @@ pub struct Sequence {
     selected: u64,
     entry: bool,
     primary: Budget<Command>,
-    outlets: [Budget<Power>; PORTS],
-    skipped: [bool; PORTS],
-    active_ports: usize,
+    outlets: Outlets,
     sound: Sound,
     pub current: Decision,
 }
 impl Default for Sequence {
+    // Standalone users may supply any u8 slot through World.
     fn default() -> Self {
+        Self::for_outlets(PORTS)
+    }
+}
+
+impl Sequence {
+    /// For an installed layout, reserve only the slots it can address.
+    /// A command outside this layout fails before authorizing any write.
+    pub fn for_outlets(count: usize) -> Self {
         Self {
             plan: None,
             window: Window::default(),
             selected: 0,
             entry: false,
             primary: Budget::default(),
-            outlets: [Budget::default(); PORTS],
-            skipped: [false; PORTS],
-            active_ports: 0,
+            outlets: Outlets::new(count),
             sound: Sound::default(),
             current: Decision::default(),
         }
     }
-}
-impl Sequence {
+
     pub fn start(&mut self, p: Plan, w: &impl World, now: u64) {
         self.window.start(now, duration(p, w), p.limits);
         self.plan = Some(p);
         self.selected = now;
         self.entry = true;
         self.primary = Budget::default();
-        self.outlets[..self.active_ports].fill(Budget::default());
-        self.skipped.fill(false);
-        self.active_ports = 0;
+        self.outlets.reset();
         self.sound = Sound::default();
         self.current = Decision::default();
     }
@@ -454,8 +292,10 @@ impl Sequence {
         check_input: bool,
     ) -> Decision {
         for task in w.tasks(stage) {
-            let port = usize::from(task.slot);
-            if stage != Stage::Guard && self.skipped[port] {
+            let Some(skipped) = self.outlets.skipped(task.slot) else {
+                return Decision::new(Phase::Failed, task.command());
+            };
+            if stage != Stage::Guard && skipped {
                 continue;
             }
             let value = w.outlet(task.slot).value;
@@ -578,122 +418,9 @@ impl Sequence {
                 return entry;
             }
             self.entry = false;
-            self.skipped.fill(false);
+            self.outlets.new_stage();
         }
         self.route(p, w, now)
-    }
-
-    fn wait(&mut self, p: Plan, now: u64, cmd: Command) -> Decision {
-        let wait = if cmd.device == Device::Outlet {
-            let index = usize::from(cmd.slot);
-            self.active_ports = self.active_ports.max(index + 1);
-            self.window.wait(&mut self.outlets[index], now, p.limits)
-        } else {
-            self.window.wait(&mut self.primary, now, p.limits)
-        };
-        match wait {
-            Wait::Until {
-                remaining,
-                attempt,
-                inherited,
-            } => Decision {
-                phase: if inherited {
-                    Phase::Finishing
-                } else {
-                    Phase::Confirming
-                },
-                command: cmd,
-                remaining,
-                attempt,
-            },
-            Wait::Failed(attempt) => Decision {
-                phase: Phase::Failed,
-                command: cmd,
-                remaining: 0,
-                attempt,
-            },
-            Wait::Done => Decision::default(),
-        }
-    }
-
-    fn reconcile(
-        &mut self,
-        p: Plan,
-        w: &impl World,
-        now: u64,
-        audio: u16,
-        mut next: Decision,
-    ) -> Decision {
-        let cmd = next.command;
-        let seen = w.seen();
-        for (i, lane) in self.outlets[..self.active_ports].iter_mut().enumerate() {
-            if cmd.device == Device::Outlet
-                && i == usize::from(cmd.slot)
-                && next.phase == Phase::Missing
-            {
-                continue;
-            }
-            if lane
-                .key()
-                .is_some_and(|power| w.outlet(i as u8).value == power)
-            {
-                *lane = Budget::default();
-            }
-        }
-        if self.primary.sent()
-            && self
-                .primary
-                .key()
-                .is_some_and(|prev| !prev.unresolved(&seen, audio))
-        {
-            self.primary = Budget::default();
-        }
-        if !matches!(next.phase, Phase::Send | Phase::Missing) {
-            return next;
-        }
-        let write = next.phase == Phase::Send;
-        let result = if cmd.device == Device::Outlet {
-            let index = usize::from(cmd.slot);
-            self.active_ports = self.active_ports.max(index + 1);
-            let lane = &mut self.outlets[index];
-            let status = lane.advance(
-                cmd.power,
-                lane.key() == Some(cmd.power),
-                write,
-                Some(w.outlet(cmd.slot).time),
-                now,
-                p.limits,
-            );
-            next.attempt = lane.attempt();
-            if status == Next::Exhausted && cmd.optional {
-                self.skipped[index] = true;
-                *lane = Budget::default();
-                self.window.extend(p.limits.interval());
-                next.phase = Phase::Skipped;
-                return next;
-            }
-            status
-        } else {
-            let same = self.primary.key().is_some_and(|old| {
-                (cmd.device == old.device && cmd.setting == old.setting)
-                    || (!write && old.unresolved(&seen, audio))
-            });
-            let retry =
-                matches!(cmd.device, Device::Input | Device::Audio).then_some(seen.input_time);
-            let status = self.primary.advance(cmd, same, write, retry, now, p.limits);
-            next.attempt = self.primary.attempt();
-            if status == Next::Exhausted {
-                next.command = self.primary.key().unwrap_or(cmd);
-            }
-            status
-        };
-        next.phase = match result {
-            Next::Write => Phase::Send,
-            Next::Read => Phase::Missing,
-            Next::Confirm => Phase::Confirming,
-            Next::Exhausted => Phase::Failed,
-        };
-        next
     }
 
     fn advance(
@@ -705,7 +432,7 @@ impl Sequence {
     ) -> (Decision, Branch) {
         self.window.begin_poll();
         let mut next = self.equipment(p, w, now);
-        let mut setting = 0;
+        let mut setting = None;
         let mut branch = Branch::None;
         if next.phase == Phase::Ready && p.receiver == Power::On {
             let (audio, picked) =
@@ -715,19 +442,19 @@ impl Sequence {
             match audio {
                 Audio::Ready => {}
                 Audio::Set(id) => {
-                    setting = id;
+                    setting = Some(id);
                     next = Decision::new(Phase::Send, Command::audio(id));
                 }
                 Audio::Missing => next = Decision::missing(Device::Audio),
                 Audio::Observe(remaining) => {
                     return (
-                        Decision::wait(Phase::Missing, Command::audio(u16::MAX), remaining),
+                        Decision::wait(Phase::Missing, Command::device(Device::Audio), remaining),
                         branch,
                     );
                 }
                 Audio::Failed => {
                     return (
-                        Decision::new(Phase::Failed, Command::audio(u16::MAX)),
+                        Decision::new(Phase::Failed, Command::device(Device::Audio)),
                         branch,
                     );
                 }
@@ -766,77 +493,5 @@ impl Sequence {
         }
         self.current = next;
         (next, branch)
-    }
-}
-
-#[cfg(test)]
-mod comparison_tests {
-    use super::*;
-    #[test]
-    fn comparison_does_not_infer_an_audio_match_from_a_previous_input() {
-        let plan = Plan {
-            receiver: Power::On,
-            tv: Power::Off,
-            check_input: true,
-            check_port: false,
-            linked: true,
-            lead: 2000,
-            limits: Limits::new(500, 2).unwrap(),
-            settings: 1,
-        };
-        let stamp = Sample {
-            started: Some(45),
-            stable: 40,
-        };
-        let on = Observed {
-            value: Power::On,
-            time: stamp,
-        };
-        let mut seen = Readings {
-            receiver: on,
-            tv: on,
-            input: "GAME",
-            input_time: stamp,
-            tv_port: "",
-            tv_time: stamp,
-            target_input: "GAME",
-            target_port: "HDMI2",
-        };
-        let mut facts = AudioFacts {
-            source_current: true,
-            rule: Some(Rule {
-                expected: "DD+ Surround",
-                observed: " dd+   SURROUND ",
-                stamp,
-                skip_unknown: false,
-            }),
-            ..Default::default()
-        };
-        let initial = compare(plan, &seen, &facts, 60);
-        assert!(initial.guard && initial.input_matches && initial.audio_current);
-        assert_eq!(initial.branch, Branch::Then);
-        facts.rule.as_mut().unwrap().observed = "DD Surround";
-        assert_eq!(compare(plan, &seen, &facts, 60).branch, Branch::Else);
-        facts.rule.as_mut().unwrap().stamp.started = Some(39);
-        assert_eq!(compare(plan, &seen, &facts, 60).branch, Branch::None);
-        facts.rule.as_mut().unwrap().stamp = stamp;
-        assert!(
-            !compare(
-                Plan {
-                    check_port: true,
-                    ..plan
-                },
-                &seen,
-                &facts,
-                60
-            )
-            .audio_current
-        );
-        seen.input = "CD";
-        assert!(!compare(plan, &seen, &facts, 60).audio_current);
-        seen.input = "GAME";
-        let expired = compare(plan, &seen, &facts, 45 + MAX_AGE);
-        assert!(!expired.input_current && !expired.audio_current);
-        assert_eq!(expired.branch, Branch::None);
     }
 }

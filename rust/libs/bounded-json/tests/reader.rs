@@ -14,6 +14,23 @@ fn check(s: &[u8]) -> Result<Kind, Error> {
 }
 
 #[test]
+fn consecutive_values_share_only_unused_storage() {
+    let mut data = [0; 5];
+    let mut slots = [Slot::default(); 6];
+    let scratch = bounded_json::Scratch {
+        data: &mut data,
+        slots: &mut slots,
+    };
+    let (first, tail) = scratch.parse(br#"{"a":123}"#, Options::default()).unwrap();
+    assert_eq!((tail.data.len(), tail.slots.len()), (1, 3));
+    let (next, tail) = tail.parse(br#"[true,"b"]"#, Options::default()).unwrap();
+    assert_eq!((tail.data.len(), tail.slots.len()), (0, 0));
+    assert!(tail.parse(b"false", Options::default()).is_err());
+    assert_eq!(first.get("a").unwrap().integer(), Some(123));
+    assert_eq!(next.at(1).unwrap().text(), Some("b"));
+}
+
+#[test]
 fn exact_types_order_and_nested_siblings() {
     let mut bytes = [0; 64];
     let mut slots = [Slot::default(); 24];
@@ -155,5 +172,25 @@ fn depth_and_capacity_are_explicit() {
                 ));
             }
         }
+    }
+}
+
+#[test]
+fn allocation_bound_covers_dense_trees_and_extra_punctuation() {
+    for input in [
+        "0",
+        "[[[[[[0]]]]]]",
+        "[0,1,2,3,4,5,6,7]",
+        r#"{"":[{},[],0],"a":3,"b":{}}"#,
+        r#"/* ] */ {"head":"[][],:{","items":[null,true,false]}"#,
+    ] {
+        let mut data = vec![0; input.len()];
+        let mut slots = vec![Slot::default(); bounded_json::slot_capacity(input.as_bytes())];
+        let options = Options {
+            comments: true,
+            ..Options::default()
+        };
+        parse(input.as_bytes(), &mut data, &mut slots, options).unwrap();
+        assert!(slots.len() <= input.len() / 2 + 1);
     }
 }

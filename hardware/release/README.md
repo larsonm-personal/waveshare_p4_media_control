@@ -6,7 +6,7 @@ The board profile starts the display, touch and knob with no equipment linked. I
 
 ## Physical USB configuration
 
-The [USB driver](../main/usb/device.cpp) is part of the board build. ESP-IDF resolves [espp/usb_device and TinyUSB](../main/usb/puck_usb/idf_component.yml) for this profile only. The driver uses the P4 high-speed controller. Its vendor and mass storage functions never enumerate together.
+The [USB controller](../../rust/app/product/src/device/usb/) is part of the board build. ESP-IDF resolves [TinyUSB](../main/usb/puck_usb/idf_component.yml) for this profile only. The driver uses the P4 high-speed controller. Its vendor and mass storage functions never enumerate together.
 
 1. Run the release rehearsal once to configure `hardware/build-release`. From `hardware`, run `idf.py -B build-release menuconfig`. Under **Media puck USB**, enter your assigned vendor ID and a distinct product ID for each enabled mode. A zero vendor ID disables both modes. A zero product ID disables that mode. Keep test IDs out of distributed images. These settings live in `build-release/sdkconfig.board`.
 2. Rebuild through the release tool. On a configured board with the screen awake, press **PWR** to open setup. The dial must finish its boot checks first. Choose **USB tool** for the [PC client](../../desktop/firmware/usb/README.md#physical-interface) or **USB drive** for the [shared settings and update volume](../../docs/firmware-updates.md#usb-drive-mode).
@@ -98,6 +98,6 @@ The extracted `flash_args` uses paths relative to that folder. It deliberately o
 
 For BOARD-01 and FW-03, use `python -B -m unittest hardware.release.tests.test_bundle` after building the board profile. These [tests](tests/test_bundle.py) reuse the unsigned files in `hardware/build-release`, sign a temporary copy with a disposable key and check the package and its four ranges. They need no emulator, board or personal signing key. The temporary merged binary is for checking offsets only.
 
-The offline rehearsal used ESP-IDF 6.1, Waveshare boards 0.3.9, ESP Board Manager 0.7.5, esp-extconn 0.3.3, LVGL 9.5.0, esp_lvgl_adapter 0.7.3, espp/usb_device 1.6.0 and esp_tinyusb 3.0.1. Both image headers targeted ESP32-P4 v3.1 through v3.99 with 32 MB flash. The bootloader occupied 22,416 of 24,576 bytes. The combined board app filled 4 MiB before signing. Both slots provide 6 MiB on layout 3. No physical boot or USB behavior is established by these checks.
+An earlier C++ rehearsal used ESP-IDF 6.1, Waveshare boards 0.3.9, ESP Board Manager 0.7.5, esp-extconn 0.3.3, LVGL 9.5.0, esp_lvgl_adapter 0.7.3, espp/usb_device 1.6.0 and esp_tinyusb 3.0.1. Both image headers targeted ESP32-P4 v3.1 through v3.99 with 32 MB flash. The bootloader occupied 22,416 of 24,576 bytes. The combined board app filled 4 MiB before signing. Both slots provide 6 MiB on layout 3. See [the Rust release measurements](../../docs/rust-cutover.md) for the current image. Physical boot and cable checks are still needed.
 
 Before flashing anything, verify the actual board revision, 32 MB flash, backup and serial download path in [BOARD-01](../../docs/backlog.md#physical-puck). Physical recovery, the USB orientations and a real upload still need board checks in [FW-03 to FW-05](../../docs/backlog.md#firmware-updates).

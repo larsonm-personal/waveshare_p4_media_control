@@ -1,0 +1,10 @@
+<rx>
+<cmd><functionrename>
+    <list><name>Media Player</name><rename>Player &amp; TV   </rename></list>
+    <list><name>Blu-ray</name><rename>Player &amp; TV</rename></list>
+</functionrename></cmd>
+<cmd><functiondelete>
+    <list><name>SOURCE</name><use>1</use></list>
+    <list><name>Media Player</name><use>1</use></list>
+    <list><name>Blu-ray</name><use>0</use></list>
+</functiondelete></cmd></rx>

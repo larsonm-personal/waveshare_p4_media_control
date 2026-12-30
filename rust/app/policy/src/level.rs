@@ -1,4 +1,5 @@
 //! Live completed gestures. Transport, presentation and source identity are host concerns.
+pub mod session;
 use confirmed_volume::{Batch, Dial, Limits, TIMEOUT_MS};
 pub use confirmed_volume::{Command, Level};
 

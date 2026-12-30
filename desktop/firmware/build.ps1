@@ -133,6 +133,7 @@ try {
         return
     }
     if ($Check -and $Ota) {
+        Invoke-PuckFirmwareModule third_party.python.espp_ota
         node "$checks\updates\check_drive.mjs" $Emulator board-merged.bin
         if ($LASTEXITCODE) { throw 'USB partition and mount checks failed.' }
         node "$checks\updates\check_settings.mjs" $Emulator board-merged.bin

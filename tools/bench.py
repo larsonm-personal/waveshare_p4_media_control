@@ -8,6 +8,7 @@ import platform
 import struct
 import subprocess
 import sys
+import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import median
@@ -88,12 +89,18 @@ def measure(build):
     exe = "puck_bench.exe" if sys.platform == "win32" else "puck_bench"
     program = (build / "Release" if multi else build) / exe
     samples = json.loads(subprocess.check_output([program.resolve()]))
+    workspace = ROOT / "rust"
+    release = tomllib.loads((workspace / "Cargo.toml").read_text(encoding="ascii"))["profile"]["release"]
+    rustc = subprocess.check_output(["rustc", "--version"], cwd=workspace, text=True).strip()
     host = [
         platform.system(),
         platform.machine(),
         platform.processor(),
         config["CMAKE_GENERATOR"],
+        config["CMAKE_C_FLAGS_RELEASE"],
         config["CMAKE_CXX_FLAGS_RELEASE"],
+        rustc,
+        release,
     ]
     images = {}
     for name in ("live", "release"):
@@ -102,7 +109,7 @@ def measure(build):
             images[name] = firmware(folder, name)
         else:
             print(f"{name} image absent, skipping size")
-    return {"version": 1, "host": host, "samples_us": samples, "firmware": images}
+    return {"version": 2, "host": host, "samples_us": samples, "firmware": images}
 
 
 def metrics(snapshot):

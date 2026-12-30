@@ -23,15 +23,18 @@ export async function openBoard(args, options = [], remotes) {
     }
     function compareNative() {
         if (!native) return;
-        const { frames } = nativeTrace(native, [...options, ...commands]);
+        const { frames, trace } = nativeTrace(native, [...options, ...commands]);
         const size = board.pixels.length;
         assert.equal(frames.length, (commands.length + 1) * size, "Rebuild the native display trace");
         for (const { index, pixels } of samples) {
             const frame = frames.subarray(index * size, (index + 1) * size);
-            assert.ok(
-                frame.equals(pixels),
-                "Panel differs at " + (commands.slice(0, index).join(", ") || "boot"),
-            );
+            if (!frame.equals(pixels)) {
+                const first = pixels.findIndex((value, i) => value !== frame[i]) >> 1;
+                const x = first % 466;
+                const y = Math.floor(first / 466);
+                const recent = trace.slice(Math.max(0, index - 5), index + 1).join("\n");
+                assert.fail(`Panel differs at step ${index}, pixel (${x}, ${y})\n${recent}`);
+            }
         }
         console.log("Matched %d native frames pixel for pixel.", samples.length);
     }

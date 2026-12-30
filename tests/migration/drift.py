@@ -1,174 +1,112 @@
-"""Compile deliberately mismatched generated headers outside the product tree."""
+"""Check that every SDK scope is generated, complete and fails closed."""
 
-import argparse
 import re
-import shutil
 import subprocess
 import sys
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
-BINDINGS = ROOT / "rust/bindings"
-DENON = ROOT / "modules/denon/include/denon"
-CHECK = """#include "puck_avr.inc"
-#include <sequence.h>
-#include "puck_scene.inc"
-struct lv_font_t {};
-lv_font_t lv_font_montserrat_14,lv_font_montserrat_16,lv_font_montserrat_18,
-    lv_font_montserrat_20,lv_font_montserrat_22,lv_font_montserrat_24,lv_font_montserrat_28,
-    lv_font_montserrat_32,lv_font_montserrat_36,lv_font_montserrat_48;
-#include "puck_paint.inc"
-#include "puck_menu.inc"
-#include "puck_shortcut.inc"
-namespace puck::ui {
-const char* buildLabel();
-struct OverlayFacts {
-    PkView view;
-    uint32_t slot;
-    std::array<bool,4> installed;
-    std::string_view title, feedback, scale;
-};
-}
-#include "puck_pages.inc"
-static_assert(sizeof(PkOp)==32 && sizeof(PkInfo)==32);
-struct XY { int x, y; };
-struct Shape { std::vector<XY> polygon; };
-struct Profile {
-    struct { int width, height; } image;
-    std::vector<Shape> buttons;
-};
-void use_profile(puck::abi::Session& session, const Profile& p) {
-    puck::abi::PreparedRegions example(session,p);
-}
-"""
-CMAKE = """cmake_minimum_required(VERSION 3.25)
-project(binding_probes LANGUAGES C CXX)
-set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
-function(probe name file expected)
-    set(folder "${CMAKE_CURRENT_SOURCE_DIR}/${name}")
-    try_compile(ok SOURCES "${folder}/${file}" NO_CACHE
-        CMAKE_FLAGS "-DINCLUDE_DIRECTORIES=${folder};${sequence}"
-        C_STANDARD 11 CXX_STANDARD 17 OUTPUT_VARIABLE log)
-    if(expected AND NOT ok)
-        message(FATAL_ERROR "${name} failed unexpectedly. ${log}")
-    elseif(NOT expected AND ok)
-        message(FATAL_ERROR "${name} passed with a broken contract")
-    endif()
-    message(STATUS "Checked ${name}")
-endfunction()
-"""
+BRIDGE = ROOT / "rust/bridge"
+sys.path.insert(0, str(BRIDGE))
+import generate
 
 
-def change(path, old, new):
-    source = path.read_text(encoding="ascii")
-    if old not in source:
-        raise ValueError(f"Update probe for {path}")
-    path.write_text(source.replace(old, new, 1), encoding="ascii")
+class SdkHeaders(unittest.TestCase):
+    def setUp(self):
+        self.out = Path(self.enterContext(TemporaryDirectory()))
 
+    def prototypes(self, *declarations):
+        files = []
+        for index, text in enumerate(declarations):
+            source = self.out / f"test{index}.rs"
+            source.write_text(text, encoding="ascii")
+            files.append(source)
+        return generate.declarations(files)
 
-def run(folder, cross, cmake):
-    sequence = ROOT / "modules/sequencer"
-    project = CMAKE
-    generated = folder / "generated"
-    subprocess.run([sys.executable, "-B", BINDINGS / "generate.py", generated], check=True)
-    for name in (
-        "clean",
-        "layout",
-        "packed",
-        "field",
-        "overload",
-        "variant",
-        "semantic",
-        "geometry",
-        "paint",
-        "key_number",
-        "menu_setting",
-        "shortcut_trigger",
-        "layout_field",
-    ):
-        base = folder / name
-        shutil.copytree(generated, base)
-        shutil.copytree(DENON, base / "denon")
-        header = base / "denon/avr.h"
-        file = base / "probe.cpp"
-        for item in ("media.h", "puck.h"):
-            shutil.copyfile(ROOT / "src" / item, base / item)
-        for item in ("shortcuts.h", "home_bindings.h", "ir_binding.h", "equipment_button.h"):
-            shutil.copyfile(ROOT / "modules/page_config" / item, base / item)
-        (base / "ui").mkdir()
-        for item in (ROOT / "src/ui").glob("*.h"):
-            shutil.copyfile(item, base / "ui" / item.name)
-        # LVGL supplies these macros. The probe uses no display headers or fonts.
-        page_writer = (base / "puck_pages.inc").read_text("ascii")
-        symbols = sorted(set(re.findall(r"LV_SYMBOL_[A-Z0-9_]+", page_writer)))
-        stub = "".join(f'#define {s} "x"\n' for s in symbols)
-        file.write_text(stub + CHECK, encoding="ascii")
-        if name in {"layout", "packed"}:
-            file = base / "probe.c"
-            prefix = "#pragma pack(push, 1)\n" if name == "packed" else ""
-            file.write_text(
-                prefix + (ROOT / "tests/migration/layout.c").read_text(encoding="ascii"), encoding="ascii"
-            )
-        elif name == "field":
-            change(header, "optional<double> volumeDb", "optional<float> volumeDb")
-        elif name == "overload":
-            change(header, "bool canReadSignal(", "bool canReadSignal(const Reading&);\nbool canReadSignal(")
-        elif name == "variant":
-            change(base / "denon/controls.h", "SetDynamicEq, MenuKey>", "SetDynamicEq, MenuKey, int>")
-        elif name == "key_number":
-            change(base / "ui/actions.h", "    settings,", "    inserted, settings,")
-        elif name == "menu_setting":
-            change(base / "ui/content.h", "screenSeconds", "changedChoices")
-        elif name == "shortcut_trigger":
-            change(base / "shortcuts.h", "bool ctrl =", "bool unavailable =")
-        elif name == "layout_field":
-            change(base / "ui/actions.h", "remoteButton", "otherButton")
-        elif name == "paint":
-            change(file, "lv_font_montserrat_18", "unavailable_font")
-        elif name == "geometry":
-            change(file, "int x, y;", "int left, top;")
-        elif name == "semantic":
-            abi = base / "puck_abi.h"
-            match = re.search(r"#define PK_FINGERPRINT UINT64_C\((0x[0-9a-f]+)\)", abi.read_text("ascii"))
-            change(abi, match[1], "0x0")
-        expected = name in {"clean", "layout"}
-        if cross:
-            compiler = "gcc" if file.suffix == ".c" else "g++"
-            standard = "c11" if compiler == "gcc" else "c++17"
-            status = subprocess.run(
-                [
-                    f"riscv32-esp-elf-{compiler}",
-                    "-march=rv32imafc",
-                    "-mabi=ilp32f",
-                    "-fsyntax-only",
-                    f"-std={standard}",
-                    "-I",
-                    base,
-                    "-I",
-                    sequence,
-                    file,
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-            if (status.returncode == 0) != expected:
-                raise RuntimeError(f"Unexpected result for {name}\n{status.stderr}")
-            print(f"Checked RV32 {name}")
-        else:
-            project += f"probe({name} {file.name} {'TRUE' if expected else 'FALSE'})\n"
-    if not cross:
-        (folder / "CMakeLists.txt").write_text(project, encoding="ascii")
-        subprocess.run(
-            [cmake, "-S", folder, "-B", folder / "out", f"-Dsequence={sequence.as_posix()}"], check=True
-        )
+    def test_pointer_results_and_shared_functions(self):
+        read = "fn media_word(buf: *const u8) -> *mut u32;"
+        header = self.prototypes(read, read.replace("buf", "data"))
+        self.assertEqual(header.count("media_word"), 1)
+        self.assertIn("uint32_t* media_word(const uint8_t* buf);", header)
+        for replacement in ["fn media_word(buf: *mut u8) -> *mut u32;", "fn media_word(buf: *const u8);"]:
+            with self.assertRaisesRegex(ValueError, "Conflicting SDK signatures"):
+                self.prototypes(read, replacement)
+
+    def test_unsupported_signatures_fail_the_build(self):
+        for signature in ["() -> Option<u32>", "(x: &str)", "(f: fn(u32))", "(x: [u32; 2])"]:
+            with self.assertRaises(ValueError):
+                self.prototypes(f"fn media_changed{signature};")
+
+    def test_widget_events_share_one_numeric_assignment(self):
+        down = "const MEDIA_LV_EVENT_DOWN: u32 = 1;"
+        header = self.prototypes(down)
+        self.assertIn("#define MEDIA_LV_EVENT_DOWN 1u", header)
+        self.prototypes(down, down.replace("EVENT_DOWN", "SVG_ROOT"))
+        for invalid in [down, down.replace("DOWN", "UP"), down.replace("1", "OTHER")]:
+            with self.assertRaisesRegex(ValueError, "LVGL tag"):
+                self.prototypes(down, invalid)
+
+    def test_supported_fonts_are_data(self):
+        def table(sizes):
+            return f"pub const FONT_SIZES: &[u8] = &[{sizes}];\nfn unrelated() -> u32 {{ 999 }}"
+
+        self.assertEqual(generate.font_sizes(table("14,\n16, 32,")), [14, 16, 32])
+        for invalid in ["", "0", "256", "14, 14", "32, 16", "14 + 2", "14, OTHER"]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                generate.font_sizes(table(invalid))
+
+    def test_scopes(self):
+        for scope, representative in [
+            ("product", "media_test_frame"),
+            ("panel", "media_lv_widget"),
+            ("clients", "media_http_method"),
+            ("hid", "media_hid_parse"),
+        ]:
+            folder = self.out / scope
+            command = [sys.executable, "-B", BRIDGE / "generate.py", folder, "--scope", scope]
+            subprocess.run(command, check=True)
+            path = folder / "media_sdk.h"
+            header = path.read_text(encoding="ascii")
+            names = re.findall(r"\b(media_\w+)\(", header)
+            self.assertIn(representative, names)
+            self.assertEqual("media_gfx_frame" in names, scope == "product")
+            self.assertEqual(len(names), len(set(names)))
+            self.assertEqual("media_hid_parse" in names, scope == "hid")
+            self.assertEqual("media_http_method" in names, scope in {"clients", "product"})
+            self.assertEqual((folder / "media_fonts.inc").exists(), scope in {"panel", "product"})
+            tags = set(re.findall(r"#define (MEDIA_LV_[A-Z]+_\w+)", header))
+            used = set(re.findall(r"\bMEDIA_LV_[A-Z]+_\w+", (BRIDGE / "graphics.c").read_text(encoding="ascii")))
+            if scope == "panel":
+                used = {tag for tag in used if tag.startswith("MEDIA_LV_EVENT_")}
+            self.assertEqual(tags, used if scope in {"panel", "product"} else set())
+            before = path.stat().st_mtime_ns
+            subprocess.run(command, check=True)
+            self.assertEqual(before, path.stat().st_mtime_ns)
+
+    def test_every_adapter_includes_the_generated_header(self):
+        scopes = {
+            "product": [BRIDGE, ROOT / "hardware/main/physical", ROOT / "tests/board"],
+            "hid": [ROOT / "modules/hid_remote/tests/esp_idf/main"],
+        }
+        for scope, paths in scopes.items():
+            folder = self.out / scope
+            subprocess.run([sys.executable, "-B", BRIDGE / "generate.py", folder, "--scope", scope], check=True)
+            header = (folder / "media_sdk.h").read_text(encoding="ascii")
+            declarations = set(re.findall(r"\b(media_\w+)\(", header))
+            used = set()
+            for path in paths:
+                for source in path.glob("*.c"):
+                    text = source.read_text(encoding="ascii")
+                    functions = set(re.findall(r"\b(media_\w+)\s*\(", text))
+                    if not functions:
+                        continue
+                    self.assertIn('#include "media_sdk.h"', text, source.name)
+                    self.assertFalse(functions - declarations, f"Missing declarations in {source.name}: {functions - declarations}")
+                    used.update(functions)
+            self.assertFalse(declarations - used, f"Unused {scope} declarations: {declarations - used}")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--p4", action="store_true", help="use the ESP-IDF SDK shell")
-    parser.add_argument("--cmake", default="cmake")
-    args = parser.parse_args()
-    with TemporaryDirectory() as temp:
-        run(Path(temp), args.p4, args.cmake)
+    unittest.main()

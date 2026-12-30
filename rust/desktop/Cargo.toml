@@ -1,0 +1,36 @@
+[package]
+name = "puck-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+graphics = ["puck-product/graphics"]
+beamhound = ["dep:ir-picker","ir-picker/beamhound"]
+
+[dependencies]
+puck-product = { path = "../app/product", features = ["fixtures"] }
+puck-policy = { path = "../app/policy" }
+media-clients = { path = "../runtime", features = ["fixtures"] }
+hid-input = { path = "../hid", features = ["fixtures"] }
+ir-picker = { path = "../libs/ir-picker", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+time = { version = "0.3", default-features = false, features = ["parsing"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Console",
+    "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_Storage_FileSystem",
+    "Win32_System_IO", "Win32_System_SystemServices", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls",
+] }
+
+[[bin]]
+name = "puck"
+required-features = ["graphics"]
+
+[[bin]]
+name = "puck_tests"
+path = "src/bin/puck_tests/main.rs"
+required-features = ["graphics"]

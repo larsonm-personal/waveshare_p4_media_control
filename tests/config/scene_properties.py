@@ -50,10 +50,9 @@ with TemporaryDirectory() as tmp:
     doc["scenes"] = [movie, night, doc["scenes"][0]]
     path.write_text(json.dumps(doc), encoding="utf-8")
     assert json.loads(run(tool, "export", path)) == doc
-    compiled = run(tool, "compile-dial", path)
-    assert compiled.count('t.equipment.input = "Media Player"') == 2
-    assert 'denon::parseSetting("compression", "high")' in compiled
-    assert "ensure" in compiled  # The on-dial draft must retain its references.
+    compiled = json.loads(run(tool, "compile-dial", path))["wheel"]
+    assert compiled == doc
+    assert compiled["scenes"][1]["ensure"] == {"source": "MPLAY", "drc": "high"}
     run(tool, "switches", path)
     typo = deepcopy(doc)
     typo["receiver_gaurd"] = typo.pop("receiver_guard")
@@ -93,7 +92,7 @@ with TemporaryDirectory() as tmp:
     ports["scenes"][1]["ensure"]["tv.input"] = "HDMI3"
     path.write_text(json.dumps(ports), encoding="utf-8")
     assert json.loads(run(tool, "export", path)) == ports
-    assert 't.equipment.tvInput = "HDMI3"' in run(tool, "compile-dial", path)
+    assert json.loads(run(tool, "compile-dial", path))["wheel"]["scenes"][1]["ensure"]["tv.input"] == "HDMI3"
     preview = run(planner, "--config", path, "--goals", "shield", "shield", "night")
     assert "tv.input  expected HDMI2  observed HDMI2  [match]" in preview
     assert "tv.input  expected HDMI3  observed HDMI2  [different]" in preview

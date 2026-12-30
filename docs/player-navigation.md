@@ -26,17 +26,17 @@ Tap **Done** at the top to leave the keypad. Its Back and Home buttons address t
 
 ## Decide once per press
 
-The [input map](../modules/room_sim/home/home_source.h) matches Denon aliases against [scene playback destinations](../src/defaults/scenes.json). Two Shield presets on Media Player identify one player without selecting a preset. Conflicting destinations, an old or missing receiver reading, standby or a known powered-off TV block navigation. A scene can also [check the LG port](json-controls.md#check-the-lg-input).
+The [input map](../rust/app/product/src/room/observed.rs) matches Denon aliases against [scene playback destinations](../src/defaults/scenes.json). Two Shield presets on Media Player identify one player without selecting a preset. Conflicting destinations, an old or missing receiver reading, standby or a known powered-off TV block navigation. A scene can also [check the LG port](json-controls.md#check-the-lg-input).
 
 With `tv.input` set, the Denon and LG readings must both be fresh. A built-in TV app, another port or missing feedback disables player navigation and playback. If several presets use one Denon input, selecting a preset uses its own check. When following that input without an explicit selection, any of its configured LG ports can match. Inputs with no configured ports keep the receiver-only check.
 
-[Shared firmware](../src/ui/navigation.h) resolves a single destination. The [live dial](../modules/live_room/dial.cpp) produces the same command for a keyboard, a panel touch and a Webmin gesture. The [room adapter](../hardware/main/room/room.cpp) checks the exact Denon input that the firmware used for the key. Each routed press gets one second for a fresh model and main-zone read, including time waiting for a poll. The [firmware receiver](../hardware/main/room/commands.cpp) can request the main zone alone to skip optional audio and video diagnostics.
+[Shared firmware](../rust/app/policy/src/routing.rs) resolves a single destination. The [live dial](../rust/app/product/src/live/dial/input.rs) produces the same command for a keyboard, a panel touch and a Webmin gesture. The [room adapter](../rust/app/product/src/board/controller.rs) checks the exact Denon input that the firmware used for the key. Each routed press gets one second for a fresh model and main-zone read, including time waiting for a poll. The [firmware receiver](../rust/app/product/src/board/dispatch.rs) can request the main zone alone to skip optional audio and video diagnostics.
 
 While a [live scene](live-room.md#run-a-scene) is pending, the P4 disables player keys on Home, the keypad and the keyboard. The old input may still be visible on the Denon. An early match on the new input also leaves keys disabled until the last scene step finishes. On completion, cancellation or a blocked scene, the dial checks the latest observations again.
 
 Webmin checks each press against the controls you saw. If the dial shows Roku and then returns to Shield, a delayed Play/Pause tap from the first Shield view expires. The same rule covers a scene cancellation, a page change and a volume change followed by a return to the old level. Press again to send a new command. Cast progress alone leaves the controls usable.
 
-The room adapter checks the [LG subscription](../hardware/main/room/television.cpp) again after the receiver replies. The webOS client can report a new app or input before the next monitor tick. Reading the subscription adds no network request and keeps the original expiry time. For scenes that require an LG port, replacing the TV connection during the check also cancels the key. [Compare the live readings in Webmin](live-room.md#compare-the-tv-and-receiver) when setting up a route.
+The room adapter checks the [LG subscription](../rust/app/product/src/board/equipment/players.rs) again after the receiver replies. The webOS client can report a new app or input before the next monitor tick. Reading the subscription adds no network request and keeps the original expiry time. For scenes that require an LG port, replacing the TV connection during the check also cancels the key. [Compare the live readings in Webmin](live-room.md#compare-the-tv-and-receiver) when setting up a route.
 
 If the receiver changed inputs between polls, the dial updates to the new source and discards the key. Standby, a failed read or an app change also cancels the press. Returning to the previous source requires a new press. **Equipment log** shows which keys were submitted or skipped. A successful send confirms submission to the Android TV client or acceptance by Home Assistant. Check the screen to see the effect.
 
@@ -44,7 +44,7 @@ The Shield reports its foreground app without a playback state. The Home toggle 
 
 ## Choose one transport per player
 
-**Shield.** The [room adapter](../hardware/main/room/shield.cpp) passes the displayed app revision to the [Android TV client](../modules/android_tv/remote_keys.py). A pending key expires on power changes, reconnection or an app switch, even if the previous app comes back. The [emulator test](../tests/standalone/check_shield.mjs) changes the input on a loopback Denon between polls and decodes the Android TV messages with an in-memory peer.
+**Shield.** The [room adapter](../rust/app/product/src/board/equipment/players.rs) passes the displayed app revision to the [Android TV client](../modules/android_tv/remote_keys.py). A pending key expires on power changes, reconnection or an app switch, even if the previous app comes back. The [emulator test](../tests/standalone/check_shield.mjs) changes the input on a loopback Denon between polls and decodes the Android TV messages with an in-memory peer.
 
 ### Direct Bluetooth in the P4 demo
 
@@ -105,4 +105,4 @@ If IR is unavailable, test one arrow from the LG remote through the actual HDMI 
 
 ### Other players
 
-Use the [LG remote](../hardware/main/room/room.cpp) for an explicitly selected TV or a confirmed built-in app. Merely displaying HDMI does not make LG the destination. In Phone and All off, leave directional keys idle.
+Use the [LG remote](../rust/app/product/src/board/controller.rs) for an explicitly selected TV or a confirmed built-in app. Merely displaying HDMI does not make LG the destination. In Phone and All off, leave directional keys idle.

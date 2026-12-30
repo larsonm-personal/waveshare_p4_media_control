@@ -1,6 +1,7 @@
 //! Encoder and fake receiver used by the display-only rigs. The same
 //! confirmed-volume library owns the batch, target and readback. There is no
 //! device ticket. A poll can only produce a change to the simulated zone.
+pub mod hid;
 use confirmed_volume::{Batch, Dial, Limits};
 pub use confirmed_volume::{Command, Level, STALE_MS, TIMEOUT_MS};
 

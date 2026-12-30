@@ -164,7 +164,7 @@ class CatalogTests(unittest.TestCase):
         self.run_cli("save", PROFILE, "Menu", "disc.menu", "--library", str(self.library))
         folder = self.library.parent
         journal, layout = folder / "trials.local.sqlite3", folder / "config.local.json"
-        output = folder / "buttons.local.h"
+        output = folder / "buttons.local.rs"
         args = [
             "--library",
             str(self.library),

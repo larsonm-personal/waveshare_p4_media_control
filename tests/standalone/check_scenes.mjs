@@ -36,6 +36,7 @@ async function ready() {
         if (
             view.readings.denon?.on &&
             view.readings.tv?.on &&
+            view.readings.home_assistant?.sub_a?.state === ha.devices["switch.first"] &&
             view.readings.home_assistant?.sub_b?.state === "on"
         )
             return;
@@ -43,8 +44,16 @@ async function ready() {
     }
     throw Error("Devices unavailable");
 }
+async function recordingAfter(count) {
+    for (let i = 0; i < 20; ++i) {
+        const { denonRecording } = await s.api("state");
+        if (denonRecording.count > count) return denonRecording.count;
+        await s.advance(100);
+    }
+    throw Error("Receiver recording stopped advancing");
+}
 async function page() {
-    const view = await s.api("state");
+    const view = await s.api("dial");
     if (view.dial.page === "scenes") return view;
     return s.api("input", { page: "scenes", version: view.dial.version });
 }
@@ -80,7 +89,23 @@ try {
     await ready();
     const capture = (action) => s.api("denon-recording", { action });
     await capture("start");
+    // Starting capture requests a fresh reading. Let the first sample commit
+    // before choosing a page. Never replay a rejected browser gesture.
+    const initialSamples = await recordingAfter(0);
     const history = await ownerWindow(s, "scene-pending");
+    // Wait for the refreshed equipment controls to settle. Require two
+    // unchanged observations before issuing the first navigation request.
+    const stable = async () => {
+        let last = (await s.api("dial")).dial.version;
+        for (let i = 0; i < 12; ++i) {
+            await s.advance(120);
+            const { dial } = await s.api("dial");
+            if (last === dial.version) return;
+            last = dial.version;
+        }
+        throw Error("Scene controls did not stabilize");
+    };
+    await stable();
     ha.control.hold = true;
     await choose(127, 127);
     await s.until(() => ha.control.release, "first outlet request", 12000);
@@ -93,6 +118,9 @@ try {
         assert.ok(!JSON.stringify(snapshot).includes(token));
         await history("history", "historyRead");
     }
+    const first = await page();
+    const repeated = await choose(127, 127);
+    assert.equal(repeated.dial.scene.run, first.dial.scene.run, "Repeated touch restarted the scene");
     const cancel = await page();
     assert.equal(cancel.dial.scene.state, "pending");
     const { pages, revision } = await s.api("buttons");
@@ -140,7 +168,7 @@ try {
     assert.ok(!beforeScroll.equals(s.board.pixels), "Settings stopped scrolling while HA was waiting");
     await s.api("refresh", {});
     await s.until(() => denon.state.reads > reads, "receiver poll while HA was waiting", 3500);
-    assert.ok((await s.api("state")).denonRecording.count > 0);
+    await recordingAfter(initialSamples);
     assert.equal((await capture("finish")).phase, "ready");
     assert.ok((await capture("download")).text.length);
     await capture("discard");
@@ -162,6 +190,49 @@ try {
     assert.equal(ha.writes.length, 1);
     assert.equal(denon.state.writes.length, 2);
     console.log("Disc and Shield shared active outlets without a power cycle.");
+    const readsBeforeOverride = denon.state.reads;
+    denon.state.input = "MPLAY";
+    await s.api("refresh", {});
+    await s.until(() => denon.state.reads > readsBeforeOverride, "manual source change", 3500);
+    await s.advance(840);
+    assert.ok(!(await s.api("state")).dial.scene, "A completed scene hid a manual input change");
+    assert.equal(denon.state.writes.length, 2);
+    assert.equal(ha.writes.length, 1);
+    console.log(
+        "Scene operations",
+        JSON.stringify({
+            cancelled: 1,
+            outletWrites: ha.writes.length,
+            outletReads: ha.traffic.filter((line) => line.startsWith("read ")).length,
+            receiverWrites: denon.state.writes.length,
+            receiverReads: denon.state.reads,
+        }),
+    );
+    // The history is rendered here, well after the original readings and
+    // route names changed. Keep the order and public fields of each event.
+    const log = await s.api("scene-history");
+    assert.equal(log.dropped, 0);
+    assert.ok(!JSON.stringify(log).includes(token));
+    const records = (type) => log.events.filter((row) => row.event === type).map((row) => row.data);
+    const decisions = records("scene_sample");
+    assert.deepEqual(
+        decisions.filter((row) => row.phase === "request").map((row) => row.subject),
+        ["switch", "denon_input", "denon_input"],
+    );
+    const guards = decisions.find((row) => row.subject === "switch" && row.phase === "request");
+    assert.equal(guards.switch, 1);
+    assert.equal(guards.goal, "on");
+    assert.deepEqual(guards.switches, ["off", "on"]);
+    assert.ok(decisions.every((row) => ["match", "different", "unknown"].includes(row.denon_input)));
+    assert.ok(decisions.every((row) => !("tv_input" in row)));
+    assert.ok(decisions.some((row) => row.denon_input === "different"));
+    assert.equal(decisions.at(-1).denon_input, "match");
+    assert.deepEqual(
+        records("scene_action").map((row) => row.device),
+        ["home_assistant", "denon", "denon"],
+    );
+    assert.deepEqual(records("scene_change"), [{ subject: "denon_input", observed: "different" }]);
+    assert.deepEqual((await s.api("scene-history")).events, log.events);
     const saved = s.flash;
     await s.stop();
     await boot(saved);

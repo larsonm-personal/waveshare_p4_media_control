@@ -27,9 +27,16 @@ To extract, copy this directory, then run `cargo test --offline`,
 `cargo run --offline --example read` and `cargo build --offline --release
 --target riscv32imafc-unknown-none-elf` with that target installed.
 
+To compare two complete inputs, create `Scratch { data, slots }`. Its
+`parse` method returns the value and the unused suffix of both buffers.
+Pass that suffix to the next parse. Earlier values stay readable even
+if a later input fails. No capacity split must be guessed in advance.
+
 Use `value.write_json(&mut writer, pretty)` to serialize a complete value
 or a subtree to any `core::fmt::Write` sink. This preserves numeric spellings
 and member order, with standard escaping and optional two-space indentation.
+Use `value.write_object(&mut writer, pretty, keep)` to select the immediate
+members of an object by name. Nested values keep all their members.
 Comments and the BOM are discarded. `quoted` writes a single escaped string.
 On a sink error discard the partial document. The writer also uses bounded
 stack space, including at the nesting limit.

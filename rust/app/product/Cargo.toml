@@ -1,0 +1,78 @@
+[package]
+name = "puck-product"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+doctest = false
+
+[features]
+default = []
+live = []
+emulator = []
+timing = ["emulator"]
+board = []
+panel-stats = ["board", "graphics"]
+ota = []
+graphics = ["puck-panel/graphics"]
+ram-room = ["graphics","fixtures","puck-panel/framebuffer"]
+ram-receiver = ["graphics","fixtures","puck-panel/framebuffer"]
+fixtures = ["media-clients/fixtures", "hid-input/fixtures"]
+hid-demo = ["hid-input/fixtures"]
+demo = []
+loopback = ["media-clients/fixtures"]
+step = ["media-clients/fixtures"]
+
+[dependencies]
+puck-panel = { path = "../panel" }
+puck-policy = { path = "../policy" }
+media-clients = { path = "../../runtime" }
+avr-control = { path = "../../libs/avr-control" }
+media-keys = { path = "../../libs/media-keys" }
+guarded-sequence = { path = "../../libs/guarded-sequence" }
+confirmed-volume = { path = "../../libs/confirmed-volume" }
+touch-regions = { path = "../../libs/touch-regions" }
+bounded-json = { path = "../../libs/bounded-json" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+zeroize = "1.8"
+base64 = "0.22"
+hid-input = { path = "../../hid" }
+roxmltree = { version = "0.21", default-features = false, features = ["std"] }
+
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+crc32fast = "1"
+subtle = { version = "2", default-features = false }
+
+[target.'cfg(not(target_os = "espidf"))'.dependencies]
+sha2 = "0.10"
+# Only the host switch-plan inspection command exports the policy as JSON.
+puck-policy = { path = "../policy", features = ["serde"] }
+
+[build-dependencies]
+puck-policy = { path = "../policy" }
+serde = { version = "1", features = ["derive"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+sha2 = "0.10"
+serde_json = "1"
+
+[[bin]]
+name = "puck_trace"
+required-features = ["graphics"]
+[[bin]]
+name = "dial_trace"
+required-features = ["graphics","fixtures"]
+
+[[bin]]
+name = "denon_display_trace"
+required-features = ["graphics","fixtures"]
+
+[[bin]]
+name = "denon_step_trace"
+required-features = ["graphics","fixtures"]
+
+[[bin]]
+name = "hid_display_trace"
+required-features = ["graphics","fixtures"]

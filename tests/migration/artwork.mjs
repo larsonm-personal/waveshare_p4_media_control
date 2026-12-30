@@ -15,7 +15,7 @@ const picture = (frame) => frame.commands.find((row) => row[0] === "handset");
 async function tap(x, y) {
     board.pointer({ x, y });
     board.pointer(null);
-    await room.advance(320);
+    await room.advance(560);
 }
 const pixelDiff = (left, right) => {
     let changed = 0,
@@ -57,6 +57,12 @@ async function compare(profile, filter, revision) {
     // fitted image, labels, zoom, clip and initial saved position.
     for (const mode of modes) {
         const rows = {};
+        const fallback = mode === "pressure" || mode === "partial";
+        // The web receipt precedes LVGL, and the last DSI scan can itself
+        // trail the last flush. Include the slow uncached redraw. Measure
+        // durations from the guest events, never from this settling budget.
+        const positionDelay = fallback ? 560 : 365;
+        let previous;
         const intake = async (name) => {
             const { state, events } = await sample(room);
             const row = (rows[name] ??= { count: 0 });
@@ -71,6 +77,15 @@ async function compare(profile, filter, revision) {
             }
             const begin = events.find((e) => e.tag === "decision");
             const last = events.findLast((e) => e.tag === "last");
+            const visible = picture(state.dial);
+            const moved = visible && (!previous || visible.slice(1, 5).some((v, i) => v !== previous[i + 1]));
+            const painting = events.findLast((e) => ["band", "strip", "uncached"].includes(e.tag));
+            if (moved || painting) {
+                assert.ok(last && (!painting || last.at >= painting.at), mode + " " + name + " unfinished");
+                // At least two full 60 Hz scans after the completed flush.
+                await room.advance(36);
+            }
+            previous = visible;
             if (begin && last && last.at > begin.at) row.worst = max(row.worst, last.at - begin.at);
             const down = events.find((e) => e.tag === "down");
             if (down && last && last.at > down.at) row.feedback = last.at - down.at;
@@ -83,7 +98,6 @@ async function compare(profile, filter, revision) {
         const first = await intake("open");
         assert.equal(first.panel_role, role, JSON.stringify(first.commands.slice(-2)));
         assert.equal(rows.open.makeart, 1);
-        const fallback = mode === "pressure" || mode === "partial";
         assert.equal(
             rows.open.cache ?? 0,
             fallback ? 0 : (mode === "extra" ? 6 : 5) * 128 * 2 * (mode === "wide" ? 560 : 466),
@@ -93,7 +107,7 @@ async function compare(profile, filter, revision) {
         for (let i = 0; i < total; i++) {
             const [name, view] = moves[i];
             await position(view);
-            await room.advance(110);
+            await room.advance(positionDelay);
             const frame = await intake(name);
             const visible = picture(frame);
             assert.equal(visible[5], role);
@@ -114,7 +128,7 @@ async function compare(profile, filter, revision) {
         );
         const [cx, cy] = [0, 1].map((i) => key.polygon.reduce((n, p) => n + p[i], 0) / key.polygon.length);
         await position({ x: cx / width, y: cy / height, scale: 1 });
-        await room.advance(110);
+        await room.advance(positionDelay);
         const [, left, top, w] = picture(await intake("return"));
         const project = ([x, y]) => [left + Math.round(x * (w / width)), top + Math.round(y * (w / width))];
         const [x, y] = project([cx, cy]);
@@ -149,8 +163,10 @@ try {
     assert.equal(chosen.length, only ? 1 : 6);
     let previous = menu.selected;
     for (const profile of chosen) {
-        if (profile !== chosen[0]) await room.api("allow-pairing", { allow: true, password });
         for (const filter of quick ? ["default"] : ["default", "custom"]) {
+            // Each long comparison gets its own production setup window.
+            if (profile !== chosen[0] || filter === "custom")
+                await room.api("allow-pairing", { allow: true, password });
             const selected = structuredClone(menu.defaults);
             const choice = { profile: profile.id, revision: profile.revision, mode: "ip_only" };
             if (filter === "custom")

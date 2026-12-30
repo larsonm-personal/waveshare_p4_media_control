@@ -10,9 +10,13 @@ python tools/bench.py --compare build/before.json --save build/after.json
 
 Use `--build PATH` for a separate configured CMake tree. Run without arguments for a quick reading. Save to a new filename each time. The [comparison tool](../tools/bench.py) prints absolute numbers and percentage changes. **CHECK** means a median grew by more than 15% or code or image bytes grew by more than 2%. A flag returns status 1. A failed build, bad snapshot or mismatched cases also exits nonzero with an error. The normal build and tests have no timing gate.
 
+The [handset lookup comparison](rust-review.md#handset-touch-lookup)
+is a separate release-mode test of the original and indexed algorithms
+on all six stock profiles. It checks agreement before timing.
+
 ## What runs
 
-[The native runner](../tests/desktop/bench.cpp) uses the production dial, factory settings, synthetic receiver data and a 466 x 466 RGB565 LVGL display in RAM. Each result is the median of nine batch averages after one warmup batch. Desktop wall time is in microseconds per operation. Keep the machine, power mode, compiler, dependencies and workload the same. Close heavy builds and repeat a flagged result twice before investigating it as a regression.
+[The native runner](../rust/checks/src/bin/puck_bench.rs) uses the production dial, factory settings, synthetic receiver data and a 466 x 466 RGB565 LVGL display in RAM. Each result is the median of nine batch averages after one warmup batch. Desktop wall time is in microseconds per operation. Keep the machine, power mode, compiler, dependencies and workload the same. Close heavy builds and repeat a flagged result twice before investigating it as a regression.
 
 | Case | Timed work | Guard against timing less work |
 | --- | --- | --- |
@@ -28,19 +32,236 @@ Use `--build PATH` for a separate configured CMake tree. Run without arguments f
 - Code bytes sum allocated executable program-data sections in the linked RV32 ELF, including code in RAM. Debug symbols, web assets and read-only tables are excluded.
 - Image bytes are the length of `media_puck.bin`, including embedded resources and padding. Use the packaging checks for actual slot fit.
 
+## Original C++ through Rust cleanup
+
+The [32-run record](benchmarks/cleanup-comparison.json) puts four retained
+Windows x64 Release builds on the same machine. Start with C++, the
+[second Rust pass](#second-rust-pass), the [application cutover](#complete-application-port)
+and the [control review](rust-review.md). Run forward and backward, rotate
+the starting point by one, and repeat until each build has gone first.
+Each cell is the median of eight run medians in microseconds per operation.
+[ESP-EMU motion and Webmin measurements](rust-review.md#firmware-motion-and-webmin)
+cover the same devices with zero, one and two readers.
+The [single-run snapshot](benchmarks/after-controls.json) uses version 2
+and the same review executable.
+
+| Work | C++ | Partial port | Rust cutover | Review | Review vs C++ | Review vs cutover |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Volume decision and receipt | 2.064 | 0.677 | 0.584 | 0.535 | -74.1% | -8.5% |
+| Idle exchange | 84.72 | 19.28 | 7.20 | 6.92 | -91.8% | -3.9% |
+| Home exchange | 113.44 | 40.91 | 23.91 | 23.89 | -78.9% | -0.1% |
+| Settings exchange | 72.09 | 25.54 | 15.73 | 16.45 | -77.2% | +4.6% |
+| Home render | 2,973.44 | 3,039.75 | 3,064.27 | 2,989.42 | +0.5% | -2.4% |
+| Settings render | 293.87 | 282.55 | 292.38 | 287.40 | -2.2% | -1.7% |
+
+Most of the reduction in application time was already present at the
+cutover. The full Home draw still takes about 3 ms on this PC. All four
+Home render ranges overlap, as do the four Settings render ranges.
+The separate quick run flagged the idle exchange at 7.63 us against
+6.48 us in the saved cutover run. Across eight runs on each build the
+direction reversed. Keep the warning threshold, and compare on the same
+machine before attributing a small difference to a change.
+
+The older runners use version 1. The fixture inputs, expected actions,
+pixel and flush checks, LVGL configuration, batch sizes and timing
+boundaries agree. The implementations changed, including command
+representation, serialization and the handling of volume receipts.
+The original and partial builds have the simulator IR matcher off. The Rust runners
+come from the full desktop configuration with the option on. No case
+uses the matcher. Treat these as measurements of the builds as shipped
+to the test runner. They cannot isolate a language or compiler effect.
+The normal comparison tool still rejects mixing the two versions.
+
+In a separate [partial refresh replay](#optional-frame-trace) all 19
+steps matched the cutover on actions, pixels, invalidated and submitted
+areas and band counts, with and without Webmin. Full results also matched
+the saved C++ fixture. The review requested 111 fewer allocations and
+11,656 fewer bytes with the viewer, 108 fewer allocations and 11,543
+fewer bytes without it, relative to the cutover. These are totals over
+the replay, excluding LVGL.
+
+### Why the images end up almost the same size
+
+These are the exact [original](../tests/migration/before.json) and
+[review](benchmarks/after-controls.json) application binaries. Each
+column adds up independently. The [record](benchmarks/cleanup-comparison.json)
+contains the image, ELF, linker map and SDK configuration hashes along
+with the stored segment lengths. The live application excludes the
+bootloader and partition table. The board application includes signing
+alignment and excludes the 4,096 byte signature sector.
+
+| Bytes | C++ live | Rust live | Live change | C++ board | Rust board | Board change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Executable ELF sections | 2,192,746 | 2,548,286 | +355,540 | 2,524,962 | 2,918,942 | +393,980 |
+| Unwind records, `.eh_frame` | 207,000 | 0 | -207,000 | 223,656 | 0 | -223,656 |
+| Exception tables with fill | 66,293 | 103 | -66,190 | 68,412 | 103 | -68,309 |
+| Remaining `.flash.rodata` | 1,397,827 | 1,316,049 | -81,778 | 1,442,864 | 1,377,013 | -65,851 |
+| Other read-only flash | 588 | 612 | +24 | 776 | 740 | -36 |
+| Initialized DRAM, stored | 16,284 | 15,852 | -432 | 24,548 | 23,076 | -1,472 |
+| Signing alignment payload | 0 | 0 | 0 | 39,944 | 5,292 | -34,652 |
+| Headers, trailer and remaining bytes | 190 | 202 | +12 | 214 | 210 | -4 |
+| **Application** | **3,880,928** | **3,881,104** | **+176** | **4,325,376** | **4,325,376** | **0** |
+
+The live result is a coincidence. The original firmware enabled C++
+exceptions. Both [live](../hardware/sdkconfig.live) and
+[signed](../hardware/sdkconfig.signed) configurations now disable them.
+[Rust](../rust/bridge/cargo.cmake) uses abort on panic. The unwind and
+exception records together fell by 273,190 bytes live and 291,965 bytes
+on the board. Other data also changed. The board payload before signing
+alignment grew 34,652 bytes, using exactly that much more of the same
+64 KiB block. A further 5,292 bytes of padding remain at this checkpoint.
+Future growth can move the file up by a full block. Track both executable
+size and slot use even when the file length holds steady.
+
+To audit the split, use `riscv32-esp-elf-size -A media_puck.elf` and
+the benchmark's `code_bytes`. Inside `.flash.rodata` take the linked
+`.gcc_except_table` input span including its alignment fill up to
+`.gnu.linkonce.e.*` in the map. Count it only once. Subtract
+`.flash.rodata` and `.eh_frame` from the first flash segment for
+the other read-only bytes. Read stored lengths after the 24-byte ESP
+header from the 8-byte address and length pairs preceding each segment.
+The zero-address segment on the release contains padding. Verify the
+trailing digest and use the remaining file bytes for the last row.
+The [std study](std-footprint.md) varies library features on a more
+tightly controlled build.
+
+## Complete application port
+
+Use the [version 2 snapshot](benchmarks/after-cutover.json) on the
+recorded host with both ordinary P4 profiles built. Version 2 records
+the Rust compiler, workspace release profile and both native graphics
+compiler flag sets. Earlier snapshots document measurements with the
+previous implementations. Save a new baseline on any other machine.
+
+~~~powershell
+python tools/bench.py --compare docs/benchmarks/after-cutover.json --save build/check.json
+~~~
+
+The [architecture and size table](rust-cutover.md#measurements) uses
+the same release settings. For each comparison below the previous and
+new executables ran four A-B-B-A cycles. Each cell is the median of
+eight runs, in host microseconds per operation, each with nine batches.
+The two pairs were measured separately. Compare values within a pair.
+
+| Work | Before second pass | Rust port | Change | After second pass | Rust port | Change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Level round trip | 2.554 | 0.566 | -77.8% | 0.718 | 0.646 | -10.1% |
+| Idle exchange | 25.944 | 6.561 | -74.7% | 20.565 | 7.076 | -65.6% |
+| Home exchange | 51.818 | 21.816 | -57.9% | 45.680 | 25.828 | -43.5% |
+| Settings exchange | 49.090 | 16.298 | -66.8% | 27.178 | 17.158 | -36.9% |
+| Home render | 3729.156 | 3797.597 | +1.8% | 3745.801 | 3764.661 | +0.5% |
+| Settings render | 345.716 | 337.216 | -2.5% | 318.380 | 349.072 | +9.6% |
+
+Settings rendering ranged from 299 to 370 us previously and 279 to
+409 us on the new executable in the second comparison. Both render
+cases had overlapping run ranges. Keep checking them alongside
+the shorter exchanges. None of these host times establish a hardware
+frame rate. Use the partial refresh trace and the combined emulator
+workload separately.
+
+## Second Rust pass
+
+The [before snapshot](benchmarks/before-consolidation.json) starts at
+`b48cb1a1`. The [second snapshot](benchmarks/after-consolidation.json)
+includes RUST-30 through RUST-34. Both use version 1 of the six quick
+cases. Keep these historical references with the first measurements.
+
+See the [build fingerprints and measurements](benchmarks/consolidation.json),
+[ownership](rust-ownership.md), [replay and allocation results](rust-consolidation.md#calls-and-allocations)
+and [controller work under load](rust-consolidation.md#final-checks).
+The [firmware timing workloads](#optional-firmware-timing) stay separate
+from the normal six cases.
+
+### Native timing
+
+
+Use x64 Visual Studio 2022 Release with the pinned libraries and
+`PUCK_BEAMHOUND=OFF`. Alternate the two executables in A-B-B-A order
+four times with the other runs stopped. The saved files contain the
+first run for each executable with all nine samples. The paired columns
+use the median of the eight run medians for each executable. The last
+column compares those paired values. All times are microseconds.
+
+| Work | Saved before | Saved after | Paired before | Paired after | Paired change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Unchanged Home | 49.50 | 31.85 | 42.02 | 32.46 | -22.7% |
+| Home exchange | 74.34 | 61.57 | 81.95 | 64.31 | -21.5% |
+| Home render | 4,890.70 | 5,233.60 | 5,715.90 | 5,415.56 | -5.3% |
+| Settings exchange | 66.07 | 39.91 | 67.16 | 41.83 | -37.7% |
+| Settings render | 457.84 | 486.05 | 490.66 | 510.89 | +4.1% |
+| Volume decision and receipt | 3.780 | 1.042 | 3.764 | 1.158 | -69.2% |
+
+The saved comparison raised no flags. In the paired runs, Settings render
+took 20.23 us longer. Both render ranges overlapped. Home render even
+changed direction between the first run and the paired comparison.
+Treat both as noisy. The larger, repeated savings came from the volume
+operation and controller exchanges. Neither native timer measures a
+finished scan on the panel.
+
+### P4 sizes
+
+Both builds use the same SDK configuration, dependency locks, version,
+graphics setting, factory inputs and 6 MiB slots. Use the [input digest
+method](rust-results.md#reference-and-first-switch), omitting `docs/` and
+`*.md`. For the release builds the test stamp is fixed to 2026-12-28
+00:00 UTC and the note is `Migration test`. The ordinary live builds
+have timing and adapter checks disabled. Compare unsigned application
+images. The separate signing checks use disposable keys.
+
+| Bytes | Live before | Live after | Release before | Release after |
+| --- | ---: | ---: | ---: | ---: |
+| All executable sections | 2,614,026 | 2,631,522 | 2,930,810 | 2,947,164 |
+| Image | 4,371,504 | 4,383,968 | 4,784,128 | 4,784,128 |
+| IRAM text | 69,148 | 69,148 | 72,374 | 72,374 |
+| Flash text | 2,544,316 | 2,561,812 | 2,857,874 | 2,874,228 |
+| Flash read-only data | 1,521,028 | 1,517,600 | 1,564,500 | 1,560,920 |
+| DRAM data | 16,138 | 16,130 | 24,482 | 24,418 |
+| DRAM BSS | 35,432 | 36,024 | 50,728 | 51,312 |
+
+Executable bytes grew 0.67% in live and 0.56% in release. Release
+padding absorbed the increase. Allowing for 4,096 signature bytes
+leaves 1,503,232 bytes in each board app slot. The table includes
+selected data sections for context. Code totals include another 562
+executable bytes in smaller sections on both builds. Static data
+excludes heap buffers and task stacks.
+
+| Executable bytes by link input | Live before | Live after | Release before | Release after |
+| --- | ---: | ---: | ---: | ---: |
+| Rust archive including helpers | 242,156 | 294,454 | 242,156 | 294,454 |
+| Project native objects | 796,238 | 762,078 | 856,440 | 821,336 |
+| Other archives | 1,575,566 | 1,574,924 | 1,832,148 | 1,831,308 |
+| Outside the archive entries | 66 | 66 | 66 | 66 |
+
+Sum nonempty, non-overlapping archive contributions within executable
+ELF ranges in the linker map. Identify native projects by the components
+and members in the [source inventory](rust-ownership.md#what-the-firmware-still-links).
+Ignore discarded inputs. This counts included and inlined work where
+it ends up after link optimization. A member is not a source-level
+attribution of every instruction. For instance a template specialization
+may move between objects.
+
+In the Rust archive, objects bearing the policy crate name grew by
+32,930 bytes and the FFI crate by 19,414. Other members changed by a
+net -46 bytes. The larger ABI includes validation, conversion and generated
+dispatch. These figures are useful alongside the
+[handwritten line counts](rust-consolidation.md#how-much-moved).
+
+One trial unexpectedly selected Rust compiler helpers for LVGL's math
+and SDK memory functions. On identical live objects the archive included
+18,240 bytes from the compiler support library, compared with 288 after
+passing the SDK runtime libraries directly to the linker before the Rust
+archive. Some code moved back to native libraries. The net saving was
+10,814 live executable bytes and 10,716 release bytes. Both earlier
+maps fail the new [cross-reference check](../tests/migration/firmware.py).
+Rust can still use its own helpers internally. Keep that check when
+changing the [link rule](../rust/bridge/cargo.cmake) or compiler.
+
 ## Matched migration comparison
 
-For a future comparison use [the current snapshot](benchmarks/after-rust.json)
-on the same host with both P4 builds present. If the machine, workload
-or set of profiles changes, take a fresh local baseline with the commands
-above. The [original snapshot](../tests/migration/before.json) and
-[original input manifest](../tests/migration/reference.json) identify the
-actual C++ control for this migration. The older study below used other
-builds.
-
-```powershell
-python tools/bench.py --compare docs/benchmarks/after-rust.json --save build/check.json
-```
+The [first migration snapshot](benchmarks/after-rust.json) records the
+earlier switch to Rust. The [original snapshot](../tests/migration/before.json)
+and [input manifest](../tests/migration/reference.json) identify the C++
+control. Use [version 2](#complete-application-port) for future comparisons.
 
 ### Windows
 
@@ -126,7 +347,7 @@ cmake --build build --config Release --target puck_trace
 python -B tests/migration/trace.py --build build --save build/trace.json --compare tests/migration/pre-frame.json
 ```
 
-The [fixture](../tests/migration/trace.cpp) replays 19 ordered cases in
+The [fixture](../rust/app/product/src/bin/puck_trace.rs) replays 19 ordered cases in
 11 pairs, alternating between an instrumented run and a plain run. It
 checks the page, tick, effect, full reply and final pixel checksums, and
 counts pixels that actually changed. The saved comparison permits changes
@@ -136,8 +357,9 @@ partial refresh. Owner time includes the public exchange. First and last
 band times start at the same input. Zero means there was no flush. End to
 end includes synchronous LVGL refresh. The file reports median and p95 in
 host microseconds and both sequence medians to show counter overhead.
-Ordinary C++ new/new[] requests exclude C allocation, aligned allocation
-and LVGL's own heap. Byte sums measure requests, not peak memory.
+The Rust trace counts allocation and reallocation requests on the replay
+thread. C and LVGL allocations are excluded. The historical trace counted
+ordinary C++ allocations. Neither byte sum measures peak memory.
 The synthetic handset uses a fixed map and solid fill. Use the firmware
 tests for SVG loads, physical equipment for target timing, and the
 browser for actual presentation. Re-record the reference explicitly if

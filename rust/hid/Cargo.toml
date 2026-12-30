@@ -1,0 +1,16 @@
+[package]
+name = "hid-input"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+fixtures = []
+
+[dependencies]
+media-keys = { path = "../libs/media-keys" }
+hidparser = "2"
+
+[[bin]]
+name = "hid_maps"
+required-features = ["fixtures"]

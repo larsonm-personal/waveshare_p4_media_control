@@ -1,4 +1,8 @@
-idf_component_register(SRCS "main.cpp" "links.cpp" "offline.c" PRIV_REQUIRES hid_input hid_player esp_hid bt WHOLE_ARCHIVE)
+set(bridge "${CMAKE_CURRENT_LIST_DIR}/../../../../../rust/bridge")
+idf_component_register(SRCS "offline.c" "adapter.c" PRIV_REQUIRES esp_hid bt WHOLE_ARCHIVE)
+include("${bridge}/cargo.cmake")
+puck_link_rust(puck-probes hid)
+puck_sdk_headers(hid)
 
 # Test image only. Exercise the real device listener with two synthetic links.
 target_link_options(${COMPONENT_LIB} INTERFACE

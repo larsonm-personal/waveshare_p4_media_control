@@ -35,6 +35,41 @@ fn compact_and_indented_subtree() {
 }
 
 #[test]
+fn selected_members_keep_nesting_and_numeric_spelling() {
+    let text = br#"{"skip":0,"a\"b":{"skip":[1e-4,{}]},"omit":true,"c":-0}"#;
+    let mut bytes = [0; 128];
+    let mut slots = [[0; 4]; 64];
+    let tree = parse(text, &mut bytes, &mut slots, Options::default()).unwrap();
+    let pick = |name: &str| !matches!(name, "omit" | "skip");
+    let mut out = String::new();
+    tree.write_object(&mut out, false, pick).unwrap();
+    assert_eq!(out, r#"{"a\"b":{"skip":[1e-4,{}]},"c":-0}"#);
+    out.clear();
+    tree.write_object(&mut out, true, pick).unwrap();
+    assert_eq!(
+        out,
+        r#"{
+  "a\"b": {
+    "skip": [
+      1e-4,
+      {}
+    ]
+  },
+  "c": -0
+}"#
+    );
+    out.clear();
+    tree.write_object(&mut out, true, |_| false).unwrap();
+    assert!(
+        tree.get("c")
+            .unwrap()
+            .write_object(&mut out, true, pick)
+            .is_err()
+    );
+    assert_eq!(out, "{}");
+}
+
+#[test]
 fn depth_boundary_and_short_sink() {
     let text = format!("{}0{}", "[".repeat(MAX_DEPTH), "]".repeat(MAX_DEPTH));
     let mut bytes = [0; 1];

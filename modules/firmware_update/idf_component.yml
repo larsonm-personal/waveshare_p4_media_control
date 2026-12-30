@@ -1,5 +1,0 @@
-# Generated from third_party/versions.json by third_party/deps.py
-dependencies:
-  espressif/cjson: "==1.7.19~2"
-  espp/ota: "==1.6.0"
-  idf: ">=6.1"

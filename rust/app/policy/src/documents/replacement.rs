@@ -1,16 +1,13 @@
-//! Four units of review. The caller supplies a public base with no setup
-//! records or bank keys. Only the host can choose to retain a proposal.
+//! Public review groups and the individual files to update on the device.
 use super::*;
 use bounded_json::quoted;
 
-fn bit(key: &str) -> u32 {
-    match key {
-        "display" => CHANGE_DISPLAY,
-        "pages" => CHANGE_PAGES,
-        "scenes" => CHANGE_SCENES,
-        _ => CHANGE_ROOM,
-    }
-}
+pub const EDITABLE: [(&str, Section); 4] = [
+    ("display", Section::Display),
+    ("pages", Section::Pages),
+    ("scenes", Section::Scenes),
+    ("room", Section::Room),
+];
 
 fn equal_number(a: &str, b: &str) -> bool {
     use Numeric::*;
@@ -61,25 +58,13 @@ fn same(a: Value<'_>, b: Value<'_>) -> bool {
     }
 }
 
-fn changes(old: Value<'_>, next: Value<'_>, mask: u32) -> u32 {
-    let mut changed = 0;
-    for (key, v) in old.members() {
-        let group = bit(key);
-        if mask & group != 0 && changed & group == 0 && !next.get(key).is_some_and(|n| same(v, n)) {
-            changed |= group;
-        }
-    }
-    for (key, _) in next.members() {
-        let group = bit(key);
-        if mask & group != 0 && changed & group == 0 && old.get(key).is_none() {
-            changed |= group;
-        }
-    }
-    changed
+fn room_changed(base: Value<'_>, edit: Value<'_>) -> bool {
+    ROOM.iter()
+        .any(|key| !unchanged(base.get(key), edit.get(key)))
 }
 
 impl Writer<'_> {
-    fn whole(&mut self, wheel: Value<'_>) -> ResultDoc {
+    pub(super) fn whole(&mut self, wheel: Value<'_>) -> ResultDoc {
         self.room(wheel, true)?;
         if wheel.get("pages").is_none_or(|x| x.kind() != Kind::Object)
             || wheel.get("scenes").is_none_or(|x| x.kind() != Kind::Array)
@@ -88,94 +73,107 @@ impl Writer<'_> {
         }
         Ok(())
     }
-    fn merge(&mut self, base: Value<'_>, edit: Value<'_>, section: u32) -> fmt::Result {
+
+    /// Report the four user-facing groups in display order. The room
+    /// contains several top-level keys. Only the other groups are nested.
+    pub fn changed_sections(
+        &mut self,
+        base: Value<'_>,
+        edit: Value<'_>,
+    ) -> ResultDoc<Vec<&'static str>> {
+        self.used = 0;
+        self.whole(base)?;
+        self.whole(edit)?;
+        let mut names = Vec::new();
+        for (key, section) in EDITABLE {
+            let changed = if section == Section::Room {
+                room_changed(base, edit)
+            } else {
+                !unchanged(base.get(key), edit.get(key))
+            };
+            if changed {
+                names.push(key);
+            }
+        }
+        Ok(names)
+    }
+
+    fn merge(
+        &mut self,
+        base: Value<'_>,
+        edit: Value<'_>,
+        part: Section,
+        name: &str,
+    ) -> fmt::Result {
         self.write_char('{')?;
         let mut comma = false;
-        for (key, old) in base
-            .members()
-            .filter(|(k, _)| section != CHANGE_ROOM || bit(k) != CHANGE_ROOM)
-            .chain(edit.members().filter(|_| section == CHANGE_ROOM))
-        {
+        let mut member = |key: &str, value: Value<'_>| {
             if comma {
                 self.write_char(',')?;
             }
             comma = true;
             quoted(self, key)?;
             self.write_char(':')?;
-            let value = if section != CHANGE_ROOM && bit(key) == section {
-                edit
-            } else {
-                old
-            };
-            value.write_json(self, false)?;
+            value.write_json(self, false)
+        };
+        for (key, old) in base.members() {
+            if part == Section::Room && ROOM.contains(&key) {
+                continue;
+            }
+            member(key, if key == name { edit } else { old })?;
+        }
+        if part == Section::Room {
+            for (key, value) in edit.members() {
+                member(key, value)?;
+            }
         }
         self.write_char('}')
     }
 
-    /// Emit a complete replacement for one edited section. Once default
-    /// expansion and linked checks finish, compare the exact normalized
-    /// wheel with the same base. A whole-wheel review needs only the mask.
-    pub fn replace(&mut self, part: Section, base: Value<'_>, edit: Value<'_>) -> ResultDoc<u32> {
+    /// Merge one section into the public wheel. The installer normalizes
+    /// and checks the resulting wheel before comparing it to its base.
+    pub fn replace(&mut self, part: Section, base: Value<'_>, edit: Value<'_>) -> ResultDoc {
         self.used = 0;
         self.whole(base)?;
-        let (group, key) = match part {
-            Section::Wheel => {
-                self.whole(edit)?;
-                return Ok(changes(base, edit, u32::MAX));
-            }
+        let name = match part {
             Section::Room => {
                 self.room(edit, false)?;
-                (CHANGE_ROOM, "")
+                "room"
             }
             Section::Display => {
                 self.display(edit, true)?;
-                (CHANGE_DISPLAY, "display")
+                "display"
             }
-            Section::Pages => (CHANGE_PAGES, "pages"),
-            Section::Scenes => (CHANGE_SCENES, "scenes"),
+            Section::Pages => "pages",
+            Section::Scenes => "scenes",
             _ => return Err(self.invalid(format_args!("Unknown settings section"))),
         };
-        if self.merge(base, edit, group).is_err() || self.used > MAX_RECORD {
+        if self.merge(base, edit, part, name).is_err() || self.used > MAX_RECORD {
             self.used = 0;
             if self.buf.len() < MAX_RECORD {
                 return Err(Failure::Capacity);
             }
             return Err(self.fail(Failure::Length, format_args!("Wheel too large.")));
         }
-        if group == CHANGE_ROOM {
-            Ok(changes(base, edit, group))
-        } else if base.get(key).is_some_and(|v| same(v, edit)) {
-            Ok(0)
-        } else {
-            Ok(group)
-        }
+        Ok(())
     }
 }
 
-// A live edit starts with two complete, normalized public wheels. The
-// lower bits name exactly the independent files to export. Only fields
-// unrelated to installed assets, roles and setup can reuse an active bank.
-const _: () = assert!(FILE_COUNT < u32::BITS as usize && RELOAD == 1 << 31);
-
-fn file_slot(key: &str, pages: bool, menu: bool) -> ResultDoc<usize> {
+fn file_slot(key: &str, location: Location) -> ResultDoc<usize> {
     FILES
         .iter()
-        .position(|f| {
-            f.key == key
-                && f.name.starts_with("pages/") == pages
-                && f.name.starts_with("pages/menu_") == menu
-        })
+        .position(|f| f.key == key && f.location == location)
         .ok_or(Failure::Unknown)
 }
 
-fn slots(wheel: Value<'_>) -> ResultDoc<[Option<Value<'_>>; FILE_COUNT]> {
+pub(super) fn slots(wheel: Value<'_>) -> ResultDoc<[Option<Value<'_>>; FILE_COUNT]> {
     let mut files = [None; FILE_COUNT];
     for (key, value) in wheel.members() {
         match key {
             "pages" => {
                 for (page, child) in value.members() {
                     if page != "menus" {
-                        files[file_slot(page, true, false)?] = Some(child);
+                        files[file_slot(page, Location::Page)?] = Some(child);
                         continue;
                     }
                     if child.kind() != Kind::Array {
@@ -186,14 +184,14 @@ fn slots(wheel: Value<'_>) -> ResultDoc<[Option<Value<'_>>; FILE_COUNT]> {
                             .get("source")
                             .and_then(Value::text)
                             .ok_or(Failure::Shape)?;
-                        let slot = file_slot(name, true, true)?;
+                        let slot = file_slot(name, Location::Menu)?;
                         if files[slot].replace(item).is_some() {
                             return Err(Failure::Shape);
                         }
                     }
                 }
             }
-            "scenes" | "display" => files[file_slot(key, false, false)?] = Some(value),
+            "scenes" | "display" => files[file_slot(key, Location::Root)?] = Some(value),
             _ => (),
         }
     }
@@ -208,31 +206,49 @@ fn unchanged(old: Option<Value<'_>>, new: Option<Value<'_>>) -> bool {
     }
 }
 
+/// Only a scene change or a room change beyond the volume ceiling
+/// invalidates the active bank. Page and display changes can be applied live.
+pub struct Publication<'a> {
+    pub reload: bool,
+    pub(super) changed: [bool; FILE_COUNT],
+    pub(super) parts: [Option<Value<'a>>; FILE_COUNT],
+    pub(super) wheel: Value<'a>,
+}
+
 impl Writer<'_> {
-    pub fn publication(&mut self, base: Value<'_>, edit: Value<'_>) -> ResultDoc<u32> {
+    pub fn publication<'a>(
+        &mut self,
+        base: Value<'_>,
+        edit: Value<'a>,
+    ) -> ResultDoc<Publication<'a>> {
         self.used = 0;
         self.whole(base)?;
         self.whole(edit)?;
-        let mut mask = 0;
-        let (old, next) = (slots(base)?, slots(edit)?);
-        for (idx, (a, b)) in old.into_iter().zip(next).enumerate() {
-            if !unchanged(a, b) {
-                mask |= 1 << idx;
-                if FILES[idx].name == "scenes.jsonc" {
-                    mask |= RELOAD;
-                }
+        let old = slots(base)?;
+        let parts = slots(edit)?;
+        let mut changed = [false; FILE_COUNT];
+        let mut reload = false;
+        for (i, (before, after)) in old.into_iter().zip(parts.iter().copied()).enumerate() {
+            if !unchanged(before, after) {
+                changed[i] = true;
+                reload |= FILES[i].location == Location::Root && FILES[i].key == "scenes";
             }
         }
         for key in ROOM {
             if !unchanged(base.get(key), edit.get(key)) {
-                mask |= 1 << file_slot("room", false, false)?;
+                changed[file_slot("room", Location::Root)?] = true;
                 if *key != "volume_ceiling_db" {
-                    mask |= RELOAD;
+                    reload = true;
                     break;
                 }
             }
         }
-        Ok(mask)
+        Ok(Publication {
+            reload,
+            changed,
+            parts,
+            wheel: edit,
+        })
     }
 }
 
@@ -241,14 +257,14 @@ mod tests {
     use super::*;
     const BASE: &[u8] =
         br#"{"version":4,"display":{},"pages":{"a":1,"b":2},"scenes":[0,1],"demo":{}}"#;
-    fn attempt(part: Section, edit: &[u8], out: &mut [u8]) -> ResultDoc<(u32, usize)> {
+    fn attempt(part: Section, edit: &[u8], out: &mut [u8]) -> ResultDoc<usize> {
         let (mut a, mut b) = ([0u8; 512], [0u8; 512]);
         let (mut sa, mut sb) = ([[0; 4]; 128], [[0; 4]; 128]);
         let base = read(BASE, false, &mut a, &mut sa).unwrap();
         let next = read(edit, true, &mut b, &mut sb).unwrap();
         let mut writer = Writer::new(out);
         match writer.replace(part, base, next) {
-            Ok(mask) => Ok((mask, writer.written().len())),
+            Ok(()) => Ok(writer.written().len()),
             Err(e) => {
                 if e == Failure::Capacity {
                     assert!(writer.written().is_empty());
@@ -257,27 +273,113 @@ mod tests {
             }
         }
     }
-    fn plan(edit: &[u8]) -> ResultDoc<u32> {
+    fn plan(edit: &[u8]) -> ResultDoc<(Vec<&'static str>, bool)> {
         let (mut a, mut b) = ([0u8; 512], [0u8; 512]);
         let (mut sa, mut sb) = ([[0; 4]; 128], [[0; 4]; 128]);
-        let old = read(br#"{"version":4,"display":{},"pages":{"scenes":{},"menus":[{"source":"shortcuts"}],"shortcuts":[]},"scenes":[]}"#,false,&mut a,&mut sa).unwrap();
+        let old = read(
+            br#"{
+            "version": 4,
+            "display": {},
+            "pages": {"scenes":{},"menus":[{"source":"shortcuts"}],"shortcuts":[]},
+            "scenes": []
+        }"#,
+            false,
+            &mut a,
+            &mut sa,
+        )
+        .unwrap();
         let new = read(edit, false, &mut b, &mut sb).unwrap();
-        Writer::new(&mut [0; 512]).publication(old, new)
+        let publication = Writer::new(&mut [0; 512]).publication(old, new)?;
+        let mut names = Vec::new();
+        for (changed, file) in publication.changed.into_iter().zip(FILES.iter()) {
+            if changed {
+                names.push(file.name);
+            }
+        }
+        Ok((names, publication.reload))
     }
     #[test]
     fn public_file_identity_and_reload_scope() {
-        let slot = |name: &str| 1u32 << FILES.iter().position(|f| f.name == name).unwrap();
-        let room = slot("room.jsonc");
-        assert_eq!(plan(br#"{"pages":{"menus":[{"source":"shortcuts"}],"scenes":{},"shortcuts":[]},"scenes":[],"display":{},"version":4}"#),Ok(0));
-        assert_eq!(plan(br#"{"version":4,"display":{},"pages":{"scenes":{},"menus":[{"source":"shortcuts"}],"shortcuts":[]},"scenes":[],"volume_ceiling_db":-39.5}"#),Ok(room));
-        assert_eq!(plan(br#"{"version":4,"display":{},"pages":{"scenes":{},"menus":[{"source":"shortcuts"}],"shortcuts":[]},"scenes":[],"remotes":{}}"#),Ok(room | RELOAD));
-        assert_eq!(plan(br#"{"version":4,"display":{},"pages":{"scenes":{"x":1},"menus":[{"source":"shortcuts","a":1}],"shortcuts":[]},"scenes":[]}"#),
-          Ok(slot("pages/scenes.jsonc")|slot("pages/menu_shortcuts.jsonc")));
-        assert_eq!(plan(br#"{"version":4,"display":{},"pages":{"scenes":{},"menus":[{"source":"shortcuts"}],"shortcuts":[0]},"scenes":[0]}"#),
-          Ok(slot("pages/shortcuts.jsonc")|slot("scenes.jsonc")|RELOAD));
-        assert_eq!(plan(br#"{"version":4,"display":{},"pages":{"menus":[{"source":"shortcuts"},{"source":"shortcuts"}]},"scenes":[]}"#),Err(Failure::Shape));
         assert_eq!(
-            plan(br#"{"version":4,"display":{},"pages":{"other":{}},"scenes":[]}"#),
+            plan(
+                br#"{
+            "pages": {"menus":[{"source":"shortcuts"}],"scenes":{},"shortcuts":[]},
+            "scenes": [],
+            "display": {},
+            "version": 4
+        }"#
+            ),
+            Ok((vec![], false))
+        );
+        assert_eq!(
+            plan(
+                br#"{
+            "version": 4,
+            "display": {},
+            "pages": {"scenes":{},"menus":[{"source":"shortcuts"}],"shortcuts":[]},
+            "scenes": [],
+            "volume_ceiling_db": -39.5
+        }"#
+            ),
+            Ok((vec!["room.jsonc"], false))
+        );
+        assert_eq!(
+            plan(
+                br#"{
+            "version": 4,
+            "display": {},
+            "pages": {"scenes":{},"menus":[{"source":"shortcuts"}],"shortcuts":[]},
+            "scenes": [],
+            "remotes": {}
+        }"#
+            ),
+            Ok((vec!["room.jsonc"], true))
+        );
+        assert_eq!(
+            plan(
+                br#"{
+            "version": 4,
+            "display": {},
+            "pages": {"scenes":{"x":1},"menus":[{"source":"shortcuts","a":1}],"shortcuts":[]},
+            "scenes": []
+        }"#
+            ),
+            Ok((
+                vec!["pages/scenes.jsonc", "pages/menu_shortcuts.jsonc"],
+                false
+            ))
+        );
+        assert_eq!(
+            plan(
+                br#"{
+            "version": 4,
+            "display": {},
+            "pages": {"scenes":{},"menus":[{"source":"shortcuts"}],"shortcuts":[0]},
+            "scenes": [0]
+        }"#
+            ),
+            Ok((vec!["scenes.jsonc", "pages/shortcuts.jsonc"], true))
+        );
+        assert_eq!(
+            plan(
+                br#"{
+            "version": 4,
+            "display": {},
+            "pages": {"menus":[{"source":"shortcuts"},{"source":"shortcuts"}]},
+            "scenes": []
+        }"#
+            ),
+            Err(Failure::Shape)
+        );
+        assert_eq!(
+            plan(
+                br#"{
+            "version": 4,
+            "display": {},
+            "pages": {"other":{}},
+            "scenes": []
+        }"#
+            ),
             Err(Failure::Unknown)
         );
         assert!(
@@ -287,29 +389,22 @@ mod tests {
     }
     #[test]
     fn review_object_order_numbers_and_sequences() {
+        let (mut a, mut b) = ([0u8; 512], [0u8; 512]);
+        let (mut sa, mut sb) = ([[0; 4]; 128], [[0; 4]; 128]);
+        let base = read(BASE, false, &mut a, &mut sa).unwrap();
         let mut out = [0; 512];
+        let mut writer = Writer::new(&mut out);
+        let same =
+            br#"{"scenes":[0,1],"display":{},"version":4,"demo":{},"pages":{"b":2,"\u0061":1.0}}"#;
+        let reordered = read(same, true, &mut b, &mut sb).unwrap();
+        assert!(writer.changed_sections(base, reordered).unwrap().is_empty());
+        let other = br#"{"scenes":[1,0],"display":{},"version":4,"pages":{"b":2,"a":1}}"#;
+        let edit = read(other, false, &mut b, &mut sb).unwrap();
         assert_eq!(
-            attempt(
-                Section::Wheel,
-                br#"{"scenes":[0,1],"display":{},"version":4,"demo":{},"pages":{"b":2,"a":1.0}}"#,
-                &mut out
-            ),
-            Ok((0, 0))
+            writer.changed_sections(base, edit).unwrap(),
+            ["scenes", "room"]
         );
-        assert_eq!(
-            attempt(
-                Section::Wheel,
-                br#"{"scenes":[1,0],"display":{},"version":4,"pages":{"b":2,"a":1}}"#,
-                &mut out
-            ),
-            Ok((CHANGE_SCENES | CHANGE_ROOM, 0))
-        );
-        assert_eq!(
-            attempt(Section::Pages, br#"{"b":2,/* test */"\u0061":1}"#, &mut out)
-                .unwrap()
-                .0,
-            0
-        );
+        assert!(writer.written().is_empty());
         assert!(!equal_number("9007199254740993", "9007199254740992.0"));
         assert!(equal_number("-0", "0"));
     }
@@ -320,7 +415,7 @@ mod tests {
         let edit = br#"{"version":4}"#;
         assert_eq!(
             attempt(Section::Room, edit, &mut out[..expected.len()]),
-            Ok((CHANGE_ROOM, expected.len()))
+            Ok(expected.len())
         );
         assert_eq!(&out[..expected.len()], expected);
         assert_eq!(

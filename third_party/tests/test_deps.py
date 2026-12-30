@@ -34,7 +34,8 @@ class PinTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             issues = deps.check_files(self.pins, root=root, write=True)
         self.assertIn("aiowebostv==999.0.0", client.read_text())
-        self.assertIn("==999.0.0", (root / "src/idf_component.yml").read_text())
+        for project in ("hardware", "src/tests/esp_idf", "tests/denon_display"):
+            self.assertIn("==999.0.0", (root / project / "main/idf_component.yml").read_text())
         self.assertTrue(any("lvgl/lvgl" in issue for issue in issues))
         self.assertTrue(any("package-lock" in issue for issue in issues))
 

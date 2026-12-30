@@ -1,0 +1,178 @@
+{
+  "recorded_utc": "2026-12-29T17:10:32+00:00",
+  "runs_per_build": 8,
+  "batch_count": 9,
+  "sha256": {
+    "cpp": "9e750c707e4853a96b52fe76d6d66cda56795da81adb15cc2710cc9d57f71b98",
+    "partial": "385f1cebe7b4f3d488bb196159f00854a6f3e969a6a4fd371408f64269dcc96f",
+    "cutover": "5e3205efd4d286a775db6b9120ede849faf5bbbcb85f24a0f9ef9578d692838f",
+    "review": "775d5727a30875f118829cf5e913ffda3e2c5ee6cac6b7bac440145063818e32"
+  },
+  "order": "cpp partial cutover review review cutover partial cpp partial cutover review cpp cpp review cutover partial cutover review cpp partial partial cpp review cutover review cpp partial cutover cutover partial cpp review",
+  "run_medians_us": {
+    "cpp": {
+      "home_exchange": [124.096, 113.813, 113.067, 111.791, 116.954, 102.212, 105.433, 137.576],
+      "home_render": [3576.276, 2998.362, 2916.974, 3016.166, 2948.508, 2754.969, 2805.257, 3871.137],
+      "idle_exchange": [98.849, 87.447, 80.082, 84.356, 85.087, 78.143, 79.992, 102.511],
+      "level_roundtrip": [2.683475, 2.054325, 2.046675, 2.0888, 2.074125, 1.948625, 1.9701, 2.5117],
+      "settings_exchange": [87.665, 72.498, 71.685, 74.069, 70.864, 63.299, 68.046, 88.037],
+      "settings_render": [353.641, 299.392, 290.598, 297.132, 289.231, 261.108, 274.156, 367.207]
+    },
+    "partial": {
+      "home_exchange": [45.482, 37.213, 40.468, 41.355, 38.838, 39.016, 46.084, 82.028],
+      "home_render": [3683.157, 2874.274, 3064.393, 3015.1, 2761.912, 2768.425, 3189.84, 4611.08],
+      "idle_exchange": [24.389, 18.778, 19.263, 19.296, 18.322, 17.599, 19.963, 28.304],
+      "level_roundtrip": [0.88115, 0.664175, 0.708825, 0.670225, 0.643025, 0.6275, 0.682875, 0.88935],
+      "settings_exchange": [32.942, 24.193, 25.855, 25.226, 21.593, 23.105, 27.981, 42.061],
+      "settings_render": [367.08, 280.779, 282.659, 282.449, 259.415, 262.18, 299.665, 482.35]
+    },
+    "cutover": {
+      "home_exchange": [31.38, 23.061, 23.202, 26.699, 25.56, 20.004, 21.6, 24.623],
+      "home_render": [4302.05, 3200.724, 3038.421, 3090.119, 2950.234, 2713.498, 2863.99, 3404.179],
+      "idle_exchange": [10.302, 8.347, 6.956, 7.434, 6.85, 6.606, 6.761, 7.888],
+      "level_roundtrip": [0.75285, 0.666625, 0.580625, 0.588325, 0.563875, 0.528025, 0.5449, 0.6397],
+      "settings_exchange": [19.899, 18.147, 15.426, 16.882, 14.701, 13.059, 12.921, 16.028],
+      "settings_render": [391.289, 325.183, 281.123, 303.636, 280.47, 252.728, 261.09, 310.731]
+    },
+    "review": {
+      "home_exchange": [43.311, 33.604, 23.635, 24.138, 24.756, 23.25, 20.959, 22.12],
+      "home_render": [4535.902, 4235.623, 2985.206, 2952.016, 2993.633, 2955.25, 2825.613, 3254.799],
+      "idle_exchange": [10.035, 9.142, 6.592, 6.868, 6.533, 6.965, 6.504, 7.359],
+      "level_roundtrip": [0.814525, 0.771, 0.527925, 0.533125, 0.529725, 0.535925, 0.489675, 0.577225],
+      "settings_exchange": [29.075, 22.369, 14.417, 15.116, 16.21, 17.677, 14.173, 16.691],
+      "settings_render": [501.803, 396.021, 278.503, 277.67, 283.005, 291.793, 266.226, 307.543]
+    }
+  },
+  "firmware": {
+    "live": {
+      "cpp": {
+        "sha256": {
+          "media_puck.elf": "a4c5c581ade85a61b165d2c257fac6baf301d99d8d2f1a4cf4de6c61f5545bdd",
+          "media_puck.map": "e774d694d562b7ca6c3e7c0b61a704cf6b0e0d1ff06b64c86e71d534d35bebb2",
+          "media_puck.bin": "571b4ea1062e92157ff42ae3265ad34b7ecd33971382dc68117fe3858f276a60",
+          "sdkconfig.json": "020b76fb65137d7ef522b0d08b3d84d9788d358090a040e8dfa60fbf3be9e04a"
+        },
+        "cpp_exceptions": true,
+        "segments": [
+          ["0x40210020", 1671708],
+          ["0x30100000", 564],
+          ["0x30100240", 72],
+          ["0x4ff20000", 31560],
+          ["0x40000020", 2125976],
+          ["0x4ff27b48", 34648],
+          ["0x4ff30300", 16284]
+        ],
+        "trail": 36,
+        "gcc_fill": 128,
+        "bytes": {
+          "code": 2192746,
+          "eh_frame": 207000,
+          "gcc_except_table_with_fill": 66293,
+          "other_rodata": 1397827,
+          "other_flash": 588,
+          "dram": 16284,
+          "align": 0,
+          "headers_tail_misc": 190
+        },
+        "total": 3880928
+      },
+      "review": {
+        "sha256": {
+          "media_puck.elf": "c5eec4bb809d4a515e01ae90d15098693e78002b2fbcd292fca1c5ea58243fcd",
+          "media_puck.map": "74f4216754c86613a93ad3858c54287daf90e0899d5874a87ac237578dbcee37",
+          "media_puck.bin": "2998dee67a1a1cbdfc953c8c56371329a5336e1192d47713bd17d126d7512c8b",
+          "sdkconfig.json": "9877f9ae2849ede438d7aecad305ecacce356da10df85103847050e2d25a7f51"
+        },
+        "cpp_exceptions": false,
+        "segments": [
+          ["0x40260020", 1316764],
+          ["0x30100000", 564],
+          ["0x30100240", 72],
+          ["0x4ff20000", 58824],
+          ["0x40000020", 2478484],
+          ["0x4ff2e5c8", 10416],
+          ["0x4ff30e80", 15852]
+        ],
+        "trail": 48,
+        "gcc_fill": 3,
+        "bytes": {
+          "code": 2548286,
+          "eh_frame": 0,
+          "gcc_except_table_with_fill": 103,
+          "other_rodata": 1316049,
+          "other_flash": 612,
+          "dram": 15852,
+          "align": 0,
+          "headers_tail_misc": 202
+        },
+        "total": 3881104
+      }
+    },
+    "release": {
+      "cpp": {
+        "sha256": {
+          "media_puck.elf": "c4b37ffe2ad8952d099487faf61fe4c1e630106eb32ef544a4081a1e7d07524c",
+          "media_puck.map": "e9e281bf6db5d98173e5cd83a5885a088504a0c8a687844c03ad960eb95b4987",
+          "media_puck.bin": "7d2e31901aca79773fca82bb7d456b3e4e36fc13f1339a17fe9403d7fbe9c19f",
+          "sdkconfig.json": "ad55754e26041bf71b66f47d1601379ecf8767dd4ee14be9118c4de9b582e06a"
+        },
+        "cpp_exceptions": true,
+        "segments": [
+          ["0x40260020", 1735708],
+          ["0x30100000", 564],
+          ["0x30100240", 72],
+          ["0x4ff20000", 33096],
+          ["0x40000020", 2452028],
+          ["0x4ff28148", 39280],
+          ["0x4ff31b00", 24548],
+          ["0x00000000", 39944]
+        ],
+        "trail": 48,
+        "gcc_fill": 127,
+        "bytes": {
+          "code": 2524962,
+          "eh_frame": 223656,
+          "gcc_except_table_with_fill": 68412,
+          "other_rodata": 1442864,
+          "other_flash": 776,
+          "dram": 24548,
+          "align": 39944,
+          "headers_tail_misc": 214
+        },
+        "total": 4325376
+      },
+      "review": {
+        "sha256": {
+          "media_puck.elf": "16f6ea992ed6ddaa9eb89d08ad2e243452f769c4153c617f9c9c7779baac42b1",
+          "media_puck.map": "a76c956abe795a52e46c47ac6b8410f66b6e65cd8ba2f03f77feb000d42bce11",
+          "media_puck.bin": "0113b161b83f9bd664f41bb3d6f6952f732959db77b4a1aa40b148209334f358",
+          "sdkconfig.json": "32731a859ad80a9deedbf5895efc16c7dbee8431adf5bbfafbafd5bd777722a9"
+        },
+        "cpp_exceptions": false,
+        "segments": [
+          ["0x402c0020", 1377856],
+          ["0x30100000", 564],
+          ["0x30100240", 72],
+          ["0x4ff20000", 63268],
+          ["0x40000020", 2845900],
+          ["0x4ff2f724", 9212],
+          ["0x4ff31b80", 23076],
+          ["0x00000000", 5292]
+        ],
+        "trail": 48,
+        "gcc_fill": 3,
+        "bytes": {
+          "code": 2918942,
+          "eh_frame": 0,
+          "gcc_except_table_with_fill": 103,
+          "other_rodata": 1377013,
+          "other_flash": 740,
+          "dram": 23076,
+          "align": 5292,
+          "headers_tail_misc": 210
+        },
+        "total": 4325376
+      }
+    }
+  }
+}

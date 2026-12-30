@@ -55,7 +55,7 @@ with TemporaryDirectory() as work:
     private["home_assistant"] = {"switches": {"sub_a": {"entity_id": "switch.private-house"}}}
     private["scenes"][0]["input"] = "private-route"
     assert preview(private) == output
-    assert preview(private, "--cpp") == preview(example, "--cpp")
+    assert preview(private, "--json") == preview(example, "--json")
     preview(example, "--save", error="puck_config switches")
 
     # Variables are public names. Changing the name and all references keeps the same plan.
@@ -122,7 +122,7 @@ with TemporaryDirectory() as work:
     invalid(["scenes", 0, "before"], ["audio_on"], "requires after_route")
     invalid(["scenes", 0, "after_route"], ["bad"], "Unknown sub-scene")
     duplicate = json.dumps(example).replace('"sub_a": "on"', '"sub_a": "off", "sub_a": "on"')
-    preview(duplicate, "--cpp", error="Duplicate JSON key")
+    preview(duplicate, "--json", error="Duplicate JSON key")
 
     # Neither an alternate group name nor an omitted delay bypasses a guard.
     unsafe = deepcopy(example)

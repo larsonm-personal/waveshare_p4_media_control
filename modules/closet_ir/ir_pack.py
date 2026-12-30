@@ -1,4 +1,4 @@
-"""Preview selected observed IR buttons or write a private C++17 header. Offline only."""
+"""Preview selected observed IR buttons or write a private Rust module. Offline only."""
 
 import argparse
 import json
@@ -81,16 +81,21 @@ def bind_home(doc, selected, get_catalog):
 
 
 def literal(text):
-    # Preserve UTF-8 even with compilers using a different source code page.
+    """Quote Unicode scalars for Rust without depending on the source encoding."""
     if not isinstance(text, str) or "\0" in text:
         raise ValueError("Invalid text in button metadata")
-    return (
-        '"'
-        + "".join(
-            chr(c) if 32 <= c <= 126 and c not in (34, 92) else f"\\{c:03o}" for c in text.encode("utf-8")
-        )
-        + '"'
-    )
+    pieces = []
+    for char in text:
+        code = ord(char)
+        if 0xD800 <= code <= 0xDFFF:
+            raise ValueError("Invalid text in button metadata")
+        if char in ('"', "\\"):
+            pieces.append("\\" + char)
+        elif 32 <= code <= 126:
+            pieces.append(char)
+        else:
+            pieces.append(f"\\u{{{code:x}}}")
+    return '"' + "".join(pieces) + '"'
 
 
 def render(selected, home=None):
@@ -100,57 +105,62 @@ def render(selected, home=None):
         index_for[name] = index
         cmd = trial["command"]
         origin = cmd.get("origin", {})
-        labels = [
-            name,
-            origin.get("database", "local"),
-            origin.get("revision", cmd["sha256"]),
-            origin.get("profile", ""),
-            origin.get("button", ""),
-            origin.get("license", ""),
-            origin.get("status", ""),
-            " / ".join(origin.get("aliases", [])),
-        ]
+        labels = {
+            "name": name,
+            "source": origin.get("database", "local"),
+            "revision": origin.get("revision", cmd["sha256"]),
+            "profile": origin.get("profile", ""),
+            "key": origin.get("button", ""),
+            "license": origin.get("license", ""),
+            "warning": origin.get("status", ""),
+            "aliases": " / ".join(origin.get("aliases", [])),
+        }
         timings = signal["timings_us"]
-        frames.append(f"inline constexpr std::int32_t frame{index}[] = {{")
+        frames.append(f"static FRAME_{index}: [i32; {len(timings)}] = [")
         frames.extend(
             "    " + ", ".join(map(str, timings[offset : offset + 12])) + ","
             for offset in range(0, len(timings), 12)
         )
-        frames.append("};")
-        texts = ", ".join(map(literal, labels))
-        rows.append(f"    {{{texts}, {trial['id']}, {signal['carrier_hz']}, {len(timings)}, frame{index}}},")
+        frames.append("];")
+        rows.append("    ManualButton {")
+        rows.extend(f"        {key}: {literal(value)}," for key, value in labels.items())
+        rows.append(f"        trial: {trial['id']},")
+        rows.append(f"        carrier_hz: {signal['carrier_hz']},")
+        rows.append(f"        timings_us: &FRAME_{index},")
+        rows.append("    },")
     positions = []
     for slot in ir_button.HOME_SLOTS:
         binding = (home or {}).get(slot)
         if binding:
             index = index_for[binding["name"]]
-            positions.append(f"    {{{literal(binding['label'])}, &buttons[{index}]}},")
+            label = literal(binding["label"])
+            positions.append(f"    Some(HomeBinding {{ label: {label}, button: &BUTTONS[{index}] }}),")
         else:
-            positions.append("    {},")
+            positions.append("    None,")
     tables = "\n".join(
         [
             *frames,
             "",
-            "inline constexpr ManualButton buttons[] = {",
+            f"pub static BUTTONS: [ManualButton; {len(selected)}] = [",
             *rows,
-            "};",
+            "];",
             "",
-            "inline constexpr HomeBinding home[] = {",
+            "pub static HOME: [Option<HomeBinding>; 4] = [",
             *positions,
-            "};",
+            "];",
         ]
     )
-    template = Path(__file__).with_suffix(".h.in").read_text(encoding="utf-8")
+    template = Path(__file__).with_suffix(".rs.in").read_text(encoding="ascii")
     return template.replace("@TABLES@", tables)
 
 
 def write_pack(path, selected, home=None):
-    if not path.name.endswith(".local.h"):
-        raise ValueError("Use a private output name such as buttons.local.h")
+    if not path.name.endswith(".local.rs"):
+        raise ValueError("Use a private output name such as buttons.local.rs")
     data = render(selected, home).encode("utf-8")
     temporary = None
     try:
-        with NamedTemporaryFile(dir=path.parent, suffix=".local.h.tmp", delete=False) as temp:
+        with NamedTemporaryFile(dir=path.parent, suffix=".local.rs.tmp", delete=False) as temp:
             temporary = Path(temp.name)
             temp.write(data)
         temporary.replace(path)
@@ -180,7 +190,7 @@ def main(argv=None):
     cli.add_argument("--layout", type=Path, help="Bind Home IR positions from this saved layout")
     cli.add_argument("--archive", type=Path, help="Local pinned OpenInfrared ZIP")
     outputs = cli.add_mutually_exclusive_group()
-    outputs.add_argument("--write", type=Path, metavar="FILE.local.h", help="Replace one private header")
+    outputs.add_argument("--write", type=Path, metavar="FILE.local.rs", help="Replace one private module")
     outputs.add_argument(
         "--home-assistant", type=Path, metavar="FILE.local.json", help="Export named keys for one emitter"
     )

@@ -38,10 +38,12 @@ with TemporaryDirectory() as tmp:
     assert {key: example_wheel[key] for key in factory} == factory
     assert json.loads(run("export")) == factory
     keypad = Path(example).parent / "docs" / "examples" / "shield-keypad.json"
-    compiled = run("compile-dial", keypad)
-    assert 'home.ring[0] = puck::namedAction("player keypad")' in compiled
-    for slot, action in ((0, "previous"), (2, "next"), (6, "player.back"), (8, "player.home")):
-        assert f'keypad.keys[{slot}] = puck::namedAction("{action}")' in compiled
+    compiled = json.loads(run("compile-dial", keypad))["wheel"]["pages"]
+    assert compiled["home"]["top"] == {"action": "page.open", "page": "keypad"}
+    for slot, action in [("top_left", "previous"), ("top_right", "next"),
+                         ("bottom_left", "player.back"), ("bottom_right", "player.home")]:
+        value = compiled["keypad"][slot]
+        assert (value["action"] if isinstance(value, dict) else value) == action
     assert "No scene changes" in run("restore-defaults", "--save")
     assert not active.exists() and not previous.exists()
     (folder / "config.example.json").write_text("not JSON", encoding="utf-8")
@@ -100,14 +102,15 @@ with TemporaryDirectory() as tmp:
     layouts["remote"].update(right="previous", left="next")
     layouts["step"]["arm"] = layouts["observer"]["bottom"] = "none"
     proposed.write_text(json.dumps(public), encoding="utf-8")
-    compiled = run("compile-dial", proposed)
-    assert "home.regions.sectors[1] = {150, 204, 50, 130};" in compiled
-    assert "scenes.regions.sectors[1] = {76, 233, 10, 80};" in compiled
-    assert "scenes.bottomBar = {0, 178, 160, 50};" in compiled
-    assert 'receiver.ring[3] = puck::namedAction("screen off")' in compiled
-    assert 'remote.right = puck::namedAction("previous")' in compiled
-    for slot in ["scenes.retry", "scenes.cancel", "step.arm", "observer.bottom"]:
-        assert f'{slot} = puck::namedAction("none")' in compiled
+    compiled = json.loads(run("compile-dial", proposed))["wheel"]["pages"]
+    assert compiled["home"]["regions"]["right"] == {"radius": [150, 204], "angle": [50, 130]}
+    assert compiled["scenes"]["regions"]["top_right"] == {"radius": [76, 233], "angle": [10, 80]}
+    assert compiled["scenes"]["regions"]["bottom"] == {"center": [0, 178], "size": [160, 50]}
+    assert compiled["receiver"]["left"] == "screen off"
+    assert compiled["remote"]["right"] == "previous"
+    for name in ["scenes.retry", "scenes.cancel", "step.arm", "observer.bottom"]:
+        page, slot = name.split(".")
+        assert compiled[page][slot] == "none"
     subprocess.run(
         [plan, "--config", proposed, "off", "shield", "off"],
         cwd=folder,
@@ -234,27 +237,11 @@ with TemporaryDirectory() as tmp:
     assert saved["pages"] == exported["pages"] == pages
     wheel = folder / "wheel.json"
     wheel.write_text(json.dumps({**factory, "pages": pages}), encoding="ascii")
-    compiled = run("compile-dial", wheel)
-    assert "content->playback.source = {10, -77, 265}" in compiled
-    assert "content->playback.time = {0, 0, 0}" in compiled
-    assert 'content->playback.status = "Monitor"' in compiled
-    assert 'content->menus[0].exitLabel = "Done"' in compiled
-    assert compiled.count("d.shortcuts.push_back(") == 5
-    assert compiled.count('page_config::HandsetPress{"tv", "heart"}') == 2
-    assert 'd.setHomeButton(1, page_config::HandsetPress{"tv", "heart"})' in compiled
-    assert 'd.byScene["roku"]' in compiled
-    assert 'home.center = puck::namedAction("play")' in compiled
-    assert 'home.fullRemote = puck::namedAction("none")' in compiled
-    assert 'page_config::SceneLink{"roku", puck::namedAction("select scene 3")' in compiled
-    assert 'home.ring[3] = puck::namedAction("select scene 3")' in compiled
-    assert 'scenes.tiles[1] = puck::namedAction("select scene 3")' in compiled
-    assert 'scenes.tiles[2] = puck::namedAction("select scene 4")' in compiled
-    assert 'settings.bottom = puck::namedAction("page.back")' in compiled
-    assert "settings.screenSeconds = {30, 90, 300," in compiled
-    assert "settings.sleepMinutes = {5, 25," in compiled
-    assert 'settings.sections[0] = puck::namedAction("pairing.open")' in compiled
-    assert "menus[0] = {false, puck::Key::closeMenu}" in compiled
-    assert 'puck::namedAction("play/pause")' in compiled
+    compiled = json.loads(run("compile-dial", wheel))["wheel"]["pages"]
+    assert compiled == pages
+    assert compiled["home"]["right"] == compiled["shortcuts"][4]["bind"] == heart
+    assert compiled["playback"]["readouts"]["time"] is False
+    assert compiled["home"]["left"] == compiled["scenes"]["top_right"]
     assert saved["demo"]["volume"] == exported["demo"]["volume"] == changes["demo"]["volume"]
     assert saved["scenes"] == exported["scenes"] == changes["scenes"]
     assert "audio" not in saved["scenes"][2]
@@ -454,7 +441,20 @@ with TemporaryDirectory() as tmp:
     assert "private IR" in run("apply", proposed, "--save")
     assert "599" not in run("restore", "--save")
     assert json.loads(active.read_bytes()) == linked
+    # The largest private capture exceeds the public document budget by itself.
+    # Retain all marks, never leak them to previews or public exports.
+    full = dict(frame, timings_us=[127, -139] * 3583 + [127, -139])
+    home["right"]["ir"] = full
+    proposed.write_text(json.dumps(layout), encoding="utf-8")
+    summary = run("apply", proposed, "--save")
+    assert "private IR" in summary and "38123" not in summary and "-139" not in summary
+    saved_frame = json.loads(active.read_bytes())["pages"]["home"]["right"]["ir"]
+    assert saved_frame["timings_us"] == full["timings_us"][:-1]
+    assert json.loads(run("export")) == public
+    assert "38123" not in run("restore", "--save")
+    assert json.loads(active.read_bytes()) == linked
     for bad in (
+        dict(full, timings_us=full["timings_us"] + [127]),
         dict(ref, revision="short"),
         dict(ref, database="Other"),
         dict(ref, **frame),

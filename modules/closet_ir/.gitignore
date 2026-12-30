@@ -5,6 +5,8 @@ __pycache__/
 *.local.sqlite3*
 *.local.h
 *.local.h.tmp
+*.local.rs
+*.local.rs.tmp
 esphome/.esphome/
 esphome/secrets.yaml
 esphome/secrets.yml

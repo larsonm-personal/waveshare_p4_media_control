@@ -1,115 +1,6 @@
-//! Public route identities, capabilities and single-use dispatch permits.
-//! Names, sockets, entity assignments and credentials stay at the edge.
-
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-pub enum Player {
-    #[default]
-    Off,
-    Disc,
-    Shield,
-    Roku,
-    Phone,
-}
-
-#[derive(Clone, Copy, Default)]
-pub struct Entry {
-    pub input: u32,
-    pub port: u32,
-    pub player: Player,
-}
-
-#[derive(Clone, Copy, Default)]
-pub struct Reading {
-    pub input: u32,
-    pub port: u32,
-    pub selected: Option<Entry>,
-    pub changing: bool,
-    pub tv_off: bool,
-    pub app: bool,
-    pub expired: bool,
-    pub awake: bool,
-    pub foreground: bool,
-    pub disc: u32,
-    pub roku: u32,
-}
-
-pub const ARROWS: u32 = (1 << 7) - 1;
-pub const ALL: u32 = (1 << 12) - 1;
-pub const PLAYBACK: u32 = ALL ^ ARROWS;
-
-#[derive(Default, Debug, PartialEq, Eq)]
-pub struct Route {
-    pub active: Player,
-    pub unique: Option<usize>,
-    pub check_tv: bool,
-    pub mismatch: bool,
-    pub commands: u32,
-    pub cast: bool,
-}
-
-pub fn resolve(entries: impl Iterator<Item = Entry>, r: Reading) -> Route {
-    let mut player = None;
-    let mut first = None;
-    let mut shared = false;
-    let mut check = false;
-    let mut port_match = false;
-    for (index, entry) in entries.enumerate() {
-        if entry.input == 0 || entry.input != r.input {
-            continue;
-        }
-        if first.is_some() {
-            shared = true;
-        } else {
-            first = Some(index);
-        }
-        player = Some(match player {
-            None => entry.player,
-            Some(prior) if prior == entry.player => prior,
-            _ => Player::Off,
-        });
-        if entry.port != 0 {
-            check = true;
-            port_match |= entry.port == r.port;
-        }
-    }
-    // Explicit port ownership takes precedence over another preset using
-    // the same receiver input. An unspecified port requires no TV check.
-    if let Some(chosen) = r.selected {
-        let same = chosen.input == r.input;
-        if chosen.port != 0 {
-            check = true;
-            port_match = (chosen.input == 0 || same) && chosen.port == r.port;
-        } else if same {
-            check = false;
-        }
-    }
-    if check && !port_match {
-        return Route {
-            check_tv: true,
-            mismatch: true,
-            ..Route::default()
-        };
-    }
-    let active = player.unwrap_or_default();
-    let commands = if r.changing || r.tv_off {
-        0
-    } else {
-        match active {
-            Player::Shield if r.awake => ARROWS | if r.foreground { PLAYBACK } else { 0 },
-            Player::Disc => r.disc,
-            Player::Roku => r.roku,
-            _ => 0,
-        }
-    };
-    Route {
-        active,
-        check_tv: check,
-        mismatch: false,
-        unique: if shared { None } else { first },
-        commands,
-        cast: active == Player::Shield && commands & PLAYBACK != 0 && !r.app && !r.expired,
-    }
-}
+//! Player routing, handset capabilities and single-use dispatch permits.
+mod players;
+pub use players::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -165,18 +56,26 @@ pub fn handset(mode: Mode, b: Button) -> Delivery {
     }
 }
 
-pub fn shortcut(trigger: u16, bindings: &[u16], enabled: bool) -> Option<usize> {
+pub fn shortcut<T>(
+    trigger: crate::shortcuts::Trigger,
+    bindings: &[crate::shortcuts::Shortcut<T>],
+    enabled: bool,
+) -> Option<&T> {
     if !enabled {
         return None;
     }
-    bindings.iter().position(|&key| key == trigger)
+    bindings
+        .iter()
+        .find(|s| s.trigger == trigger)
+        .map(|s| &s.bind)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Scope {
     Home,
     Favorite,
     Scene,
+    #[default]
     Hidden,
 }
 
@@ -254,6 +153,18 @@ pub struct Presses {
 }
 
 impl Presses {
+    /// An app change matters to a Shield player command only. An AVR
+    /// or TV route change invalidates every pending player preflight.
+    /// Never lose a receipt for an operation already handed to a driver.
+    pub(crate) fn route_changed(&mut self, source: bool) {
+        if let Some((permit, pins)) = &mut self.slots[0]
+            && permit.result == Result::Reserved
+            && (source || pins.shield != 0)
+        {
+            permit.deadline = 0;
+        }
+    }
+
     pub fn apply(&mut self, p: Press) -> Permit {
         let index = match p.lane {
             Lane::Player => 0,

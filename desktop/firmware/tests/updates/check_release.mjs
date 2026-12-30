@@ -32,8 +32,11 @@ try {
         boot(0, false);
         const defaults = settings();
         tap(233, 143); // Change screen timeout.
+        const timeout = Buffer.from(board.pixels);
+        assert.ok(!timeout.equals(defaults));
+        tap(233, 203); // Change deep sleep independently.
         const changed = Buffer.from(board.pixels);
-        assert.ok(!changed.equals(defaults));
+        assert.ok(!changed.equals(timeout));
         // The live dial persists display changes immediately.
         restart();
         boot(0, false);

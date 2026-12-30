@@ -1,7 +1,14 @@
 #![no_std]
 #![forbid(unsafe_code)]
-//! Borrowed simple polygons. Integer layout checks, strict interior selection
+//! Bounded simple polygons. Integer layout checks, strict interior selection
 //! and one uniform scale. No drawing, identifiers beyond a number or actions.
+
+#[cfg(feature = "alloc")]
+extern crate alloc;
+#[cfg(feature = "alloc")]
+mod indexed;
+#[cfg(feature = "alloc")]
+pub use indexed::IndexedLayout;
 
 pub mod controls;
 mod geometry;
@@ -13,7 +20,6 @@ pub const MAX_VERTICES: usize = 64;
 pub const MAX_EXTENT: i32 = 8192;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-#[repr(C)]
 pub struct Point {
     pub x: i32,
     pub y: i32,
@@ -22,7 +28,6 @@ pub struct Point {
 /// An application ID and exclusive end in the shared array of points.
 /// The first region begins at zero. Later regions start at the preceding end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(C)]
 pub struct Region {
     pub id: u32,
     pub end: u32,
@@ -241,6 +246,37 @@ impl Projection {
             x: place(point.x, self.origin.x)?,
             y: place(point.y, self.origin.y)?,
         })
+    }
+
+    /// Lend a complete projected polygon and its bounds to the caller. Validate the last
+    /// point before publishing the first. Negative screen positions are
+    /// common when a zoomed image extends outside its viewport.
+    pub fn outline<T>(
+        &self,
+        polygon: &[Point],
+        consume: impl FnOnce(&[Point], Bounds) -> T,
+    ) -> Result<T, Error> {
+        if !(3..=MAX_VERTICES).contains(&polygon.len()) {
+            return Err(Error::Count);
+        }
+        let mut scratch = [Point::default(); MAX_VERTICES];
+        let first = self.project(polygon[0])?;
+        scratch[0] = first;
+        let mut b = Bounds {
+            left: first.x,
+            top: first.y,
+            right: first.x,
+            bottom: first.y,
+            smallest_span: 0,
+        };
+        for (dst, &point) in scratch[1..].iter_mut().zip(&polygon[1..]) {
+            *dst = self.project(point)?;
+            b.enclose(*dst);
+        }
+        // Each offset is nonnegative and fits i32 before the common
+        // origin is added, so both spans fit i32 even across zero.
+        b.smallest_span = (b.right - b.left).min(b.bottom - b.top);
+        Ok(consume(&scratch[..polygon.len()], b))
     }
 
     pub fn original(&self, screen: Point) -> (f64, f64) {

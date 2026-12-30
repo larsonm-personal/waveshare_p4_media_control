@@ -1,0 +1,25 @@
+[package]
+name = "puck-probes"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+doctest = false
+
+[features]
+hid = ["dep:hid-input"]
+receiver = ["dep:media-clients","media-clients/fixtures"]
+ir-pack = []
+ir-home = ["ir-pack", "dep:puck-panel", "dep:puck-policy", "puck-panel/graphics"]
+
+[dependencies]
+hid-input = { path = "../hid", optional = true, features = ["fixtures"] }
+media-clients = { path = "../runtime", optional = true }
+puck-panel = { path = "../app/panel", optional = true }
+puck-policy = { path = "../app/policy", optional = true }
+
+[[bin]]
+name = "ir_pack_tests"
+required-features = ["ir-pack"]

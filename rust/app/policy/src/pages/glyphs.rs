@@ -1,0 +1,26 @@
+//! Montserrat symbols bundled in the LVGL display font.
+pub const MUTE: &str = "\u{f026}";
+pub const VOLUME_MAX: &str = "\u{f028}";
+pub const LIST: &str = "\u{f00b}";
+pub const SETTINGS: &str = "\u{f013}";
+pub const PLAY: &str = "\u{f04b}";
+pub const PAUSE: &str = "\u{f04c}";
+pub const PREV: &str = "\u{f048}";
+pub const NEXT: &str = "\u{f051}";
+pub const PLUS: &str = "\u{f067}";
+pub const MINUS: &str = "\u{f068}";
+pub const LEFT: &str = "\u{f053}";
+pub const REFRESH: &str = "\u{f021}";
+pub const RIGHT: &str = "\u{f054}";
+pub const OK: &str = "\u{f00c}";
+pub const SAVE: &str = "\u{f0c7}";
+pub const VIDEO: &str = "\u{f008}";
+pub const IMAGE: &str = "\u{f03e}";
+pub const BLUETOOTH: &str = "\u{f293}";
+pub const HOME: &str = "\u{f015}";
+pub const WARNING: &str = "\u{f071}";
+pub const POWER: &str = "\u{f011}";
+pub const EYE_OPEN: &str = "\u{f06e}";
+pub const WIFI: &str = "\u{f1eb}";
+pub const UP: &str = "\u{f077}";
+pub const DOWN: &str = "\u{f078}";

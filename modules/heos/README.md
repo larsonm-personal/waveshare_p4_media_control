@@ -1,17 +1,15 @@
 # HEOS playback observer
 
-The [firmware observer](observer.cpp) reads HEOS status directly on the P4. See the [live room guide](../../docs/live-room.md). The Python tool below runs independently for diagnostics.
+The [firmware observer](../../rust/runtime/src/lan/heos.rs) reads HEOS status directly on the P4. See the [live room guide](../../docs/live-room.md). The Python tool below runs independently for diagnostics.
 
 Read one player through a known HEOS host on the LAN. The observer reports the player's state and available timing. It needs no Home Assistant connection, HEOS login, network search or background service. It never requests playback, changes an input or adjusts the receiver.
 
 ## Independent ESP-IDF component
 
-Link `heos` with tcp_transport and set the ESP-IDF build property
-`NLOHMANN_JSON_INCLUDE` to the directory containing `nlohmann/json.hpp`.
-Construct one `heos::Observer` per monitored address, call `open`,
-then `poll`. A false result ends the observation. Opening another
-session drops partial lines and the previous player. This is a read-only
-comparison and never selects a player by list position.
+The HEOS protocol is part of [media-clients](../../rust/runtime/).
+The [standalone kiosk](../../docs/module-reuse.md#esp-idf-clients-outside-the-checkout)
+shows the compiler, required transport adapters and example consumer.
+The puck does not call the optional Python tools below.
 
 ## Setup and offline checks
 

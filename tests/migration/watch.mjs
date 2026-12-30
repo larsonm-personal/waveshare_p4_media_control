@@ -16,7 +16,6 @@ const put = (name, data) => {
 for (const folder of [
     "src",
     "modules",
-    "adapters",
     "hardware",
     "desktop/firmware/shared",
     "third_party/cmake",
@@ -30,8 +29,8 @@ put(
     JSON.stringify({ shell: process.argv[2] ?? "powershell.exe", sdk: {}, directories: [] }),
 );
 put("runtime/flash", "saved state");
-put("rust/app/ffi/src/lib.rs", "A");
-put("rust/bindings/contract.py", "B");
+put("rust/app/product/src/lib.rs", "A");
+put("rust/bridge/generate.py", "B");
 put("rust/Cargo.lock", "locked");
 put("hardware/main/view.js", "C");
 put(image, "ABC");
@@ -40,12 +39,12 @@ put(
     String.raw`param([switch]$LiveRoom)
 $ErrorActionPreference = 'Stop'
 if (!$LiveRoom) { exit 4 }
-$code = Get-Content -Raw -LiteralPath rust/app/ffi/src/lib.rs
+$code = Get-Content -Raw -LiteralPath rust/app/product/src/lib.rs
 if ($code -eq 'broken') { exit 3 }
-$api = Get-Content -Raw -LiteralPath rust/bindings/contract.py
+$api = Get-Content -Raw -LiteralPath rust/bridge/generate.py
 $web = Get-Content -Raw -LiteralPath hardware/main/view.js
 $extra = ''
-if (Test-Path rust/app/ffi/src/new.rs) { $extra = Get-Content -Raw -LiteralPath rust/app/ffi/src/new.rs }
+if (Test-Path rust/app/product/src/new.rs) { $extra = Get-Content -Raw -LiteralPath rust/app/product/src/new.rs }
 [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'hardware/build-live/board-merged.bin'),"$code$api$web$extra")
 `,
 );
@@ -74,7 +73,7 @@ try {
     put("rust/target/generated.rs", "ignored");
     await delay(1400);
     assert.equal(builds, 0);
-    const src = "rust/app/ffi/src/lib.rs";
+    const src = "rust/app/product/src/lib.rs";
     await expect(
         () => {
             put(src, "V");
@@ -86,9 +85,9 @@ try {
     await expect(() => put("rust/Cargo.lock", "same bytes produced"), "Firmware unchanged.", ["XBC"]);
     await expect(() => put(src, "broken"), "Build failed. See build/emulator/reload.log.", ["XBC"]);
     await expect(() => put(src, "Y"), "Firmware updated.", ["XBC", "YBC"]);
-    await expect(() => put("rust/bindings/contract.py", "T"), "Firmware updated.", ["XBC", "YBC", "YTC"]);
+    await expect(() => put("rust/bridge/generate.py", "T"), "Firmware updated.", ["XBC", "YBC", "YTC"]);
     await expect(() => put("hardware/main/view.js", "U"), "Firmware updated.", ["XBC", "YBC", "YTC", "YTU"]);
-    const extra = "rust/app/ffi/src/new.rs";
+    const extra = "rust/app/product/src/new.rs";
     await expect(() => put(extra, "+"), "Firmware updated.", ["XBC", "YBC", "YTC", "YTU", "YTU+"]);
     await expect(() => unlinkSync(path(extra)), "Firmware updated.", [
         "XBC",

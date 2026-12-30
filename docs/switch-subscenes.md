@@ -14,7 +14,7 @@ Run the following from the checkout root. Only the switch fields are checked. Th
 
 Try removing `after_route` from a copy of the Shield scene. The receiver-on template still includes Audio on. The Shield preview now shows no switch requests. To explicitly silence the subs, add `"before": ["audio_off"]`. This leaves the receiver on.
 
-The same reader can emit a portable C++ header with `--cpp`. The [compiled example](../tests/config/switch_defaults.cpp) checks the plan without linking a JSON library.
+The same reader can emit a portable C++ header with `--cpp`. The [compiled example](../rust/app/product/tests/settings.rs) checks the plan without linking a JSON library.
 
 ## Rehearse switches offline
 
@@ -74,7 +74,7 @@ $links = '.\docs\examples\home-assistant-links.example.json'
 
 The first reports all three roles as **Unlinked**. The second reports three **Linked** roles. The checker never fetches a state, reads a token or saves a file. A single connection-only file uses the factory room. In that case the lamp counts as one unused assignment.
 
-The [resolver](../modules/ha_enrollment/switch_links.cpp) matches each public ID to `home_assistant.switches.<id>.entity_id`. Only an explicit mapping can bind a role. Missing roles are allowed and stay unlinked. A malformed ID, wrong domain or duplicate outlet on active roles fails the check. Entries left behind by a room change are counted and ignored. The read-only viewer's `home_assistant.subwoofers` list never fills gaps.
+The [resolver](../rust/app/product/src/private/devices.rs) matches each public ID to `home_assistant.switches.<id>.entity_id`. Only an explicit mapping can bind a role. Missing roles are allowed and stay unlinked. A malformed ID, wrong domain or duplicate outlet on active roles fails the check. Entries left behind by a room change are counted and ignored. The read-only viewer's `home_assistant.subwoofers` list never fills gaps.
 
 ## Inspect a switch on the wheel
 
@@ -161,9 +161,9 @@ Use `feedback: state` for each linked switch or light. The [Home Assistant servi
 
 The parser accepts only `state` for switch feedback. No independently measured [binary sensor](https://www.home-assistant.io/integrations/binary_sensor/) is linked to these loads. Consider one only if the switch report disagrees with the load. First compare both directions, the sensor's polarity and delay, and what HA reports when the sensor disconnects. An unavailable sensor cannot establish Off.
 
-The [observer](../modules/ha_observer/README.md) normally polls every 5 s and displays data for up to 12 s. The [switch reader](../adapters/home_assistant/ha_switches.h) uses the same response decoder and Windows transport. It asks for one GET per missing reading or confirmation interval using the [sequencer's](../modules/sequencer/sequence.h) attempt number. Only exact on/off reports for the requested entity count. The stock timeout is 4 s and samples expire 5 s after dispatch. A longer standby lead renews the readings before they expire. Each protected outlet still needs a new read started at or after the end of the lead.
+The [observer](../modules/ha_observer/README.md) normally polls every 5 s and displays data for up to 12 s. The [switch reader](../rust/desktop/src/device/assistant.rs) uses the same response decoder and Windows transport. It asks for one GET per missing reading or confirmation interval using the [sequencer's](../rust/libs/guarded-sequence/src/lib.rs) attempt number. Only exact on/off reports for the requested entity count. The stock timeout is 4 s and samples expire 5 s after dispatch. A longer standby lead renews the readings before they expire. Each protected outlet still needs a new read started at or after the end of the lead.
 
-The [switch test](../tests/desktop/ha_switches.cpp) connects the worker to a [local HTTP service](../tests/desktop/integration/mock_switches.py) on `127.0.0.1` using fictional entities and a test token. Only this test and the [All off rehearsal](#rehearse-all-off) link the [Windows sender](../desktop/home_assistant/switch_action.cpp). The viewer stays read-only. The normal dial and planner continue to use simulated switches. The emulated P4 can [run the same scenes through its enrolled HA account](../desktop/firmware/README.md#run-scenes-with-the-saved-ha-links) against a separate HTTPS test server.
+The [switch test](../rust/checks/src/bin/ha_switch_tests.rs) connects the worker to a [local HTTP service](../tests/desktop/integration/mock_switches.py) on `127.0.0.1` using fictional entities and a test token. Only this test and the [All off rehearsal](#rehearse-all-off) link the [Windows sender](../rust/desktop/src/device/assistant.rs). The viewer stays read-only. The normal dial and planner continue to use simulated switches. The emulated P4 can [run the same scenes through its enrolled HA account](../desktop/firmware/README.md#run-scenes-with-the-saved-ha-links) against a separate HTTPS test server.
 
 ### Delayed feedback
 
@@ -199,7 +199,7 @@ The test server applies the first off command and closes the connection without 
 
 ### Rehearse All off
 
-The [Windows fixture](../tests/desktop/integration/scene_shutdown.cpp) loads the factory All off scene, fixes the TV reading at off and runs the shared controller against [two local servers](../tests/desktop/integration/scene_shutdown.py). The Denon and both outlets start on. The clients use actual HTTP on `127.0.0.1` and the scene clock advances by 125 ms per main-zone read. The times show policy decisions in simulated time. They cannot predict how fast the installed outlets will respond.
+The [Windows fixture](../rust/checks/src/bin/scene_shutdown.rs) loads the factory All off scene, fixes the TV reading at off and runs the shared controller against [two local servers](../tests/desktop/integration/scene_shutdown.py). The Denon and both outlets start on. The clients use actual HTTP on `127.0.0.1` and the scene clock advances by 125 ms per main-zone read. The times show policy decisions in simulated time. They cannot predict how fast the installed outlets will respond.
 
 To see the dial log for each case, run this from the repository root after building the Windows tests.
 
@@ -230,7 +230,7 @@ The [scene test](../tests/standalone/check_scenes.mjs) runs the live P4 firmware
 
 ## One implementation and a baseline
 
-The Windows app, console planner and P4 demo now tick one [scene controller](../modules/room_sim/README.md). The [host comparison](../tests/desktop/scene_hosts.cpp) interrupts shutdown while a plug request is outstanding and again on the last tick before receiver standby. Both hosts keep the accepted write and cancel the pending standby. The planner resolves each group once at load time and passes indexed targets to the same controller. The [Rust scene planner](../rust/app/policy/src/scene.rs) has no JSON, Home Assistant or rendering dependencies.
+The Windows app, console planner and P4 demo now tick one [scene controller](../modules/room_sim/README.md). The [host comparison](../rust/app/product/tests/sequence/feedback.rs) interrupts shutdown while a plug request is outstanding and again on the last tick before receiver standby. Both hosts keep the accepted write and cancel the pending standby. The planner resolves each group once at load time and passes indexed targets to the same controller. The [Rust scene planner](../rust/app/policy/src/scene.rs) has no JSON, Home Assistant or rendering dependencies.
 
 These baselines use indexed switch readings and the factory settings.
 

@@ -14,8 +14,8 @@ BOARD_COMPONENTS = (
     "idf",
     "waveshare/waveshare_boards",
     "espressif/esp_board_manager",
-    "espressif/zlib",
-    "espressif/cjson",
+    "lvgl/lvgl",
+    "espressif/mdns",
 )
 
 CLIENTS = {
@@ -40,6 +40,8 @@ def load_pins():
         for name, value in pins[group].items():
             if not re.fullmatch(r"\d+(?:\.\d+)+(?:~\d+)?", value):
                 raise ValueError(f"{name} needs an exact version, got {value!r}")
+    if not re.fullmatch("[0-9a-f]{64}", pins["usb_client_sha256"]):
+        raise ValueError("The espp/ota client needs an archive SHA-256")
     return pins
 
 
@@ -71,25 +73,18 @@ def manifests(pins):
     )
 
     components = idf_versions(pins)
-    lvgl = components["lvgl/lvgl"]
 
     def exact(*names):
         return "".join(f'  {name}: "=={components[name]}"\n' for name in names)
 
-    usb = ("espp/usb_device", "espressif/esp_tinyusb")
     yield (
         "hardware/main/idf_component.yml",
         "targets:\n  - esp32p4\ndependencies:\n" + exact(*BOARD_COMPONENTS),
     )
-    yield "hardware/main/remote_store/idf_component.yml", "dependencies:\n" + exact("espressif/zlib")
-    yield "modules/ha_discovery/idf_component.yml", "dependencies:\n" + exact("espressif/mdns")
-    yield "hardware/main/usb/puck_usb/idf_component.yml", "dependencies:\n" + exact(*usb)
-    yield "tests/ota_probe/main/idf_component.yml", "dependencies:\n" + exact("espp/ota", *usb)
-    yield (
-        "modules/firmware_update/idf_component.yml",
-        ("dependencies:\n" + exact("espressif/cjson", "espp/ota") + '  idf: ">=6.1"\n'),
-    )
-    yield "src/idf_component.yml", f'dependencies:\n  lvgl/lvgl:\n    version: "=={lvgl}"\n    public: true\n'
+    yield "hardware/main/usb/puck_usb/idf_component.yml", "dependencies:\n" + exact("espressif/esp_tinyusb")
+
+    for project in ("src/tests/esp_idf", "tests/denon_display"):
+        yield f"{project}/main/idf_component.yml", "dependencies:\n" + exact("lvgl/lvgl")
 
     web = {
         "name": "puck-web-lint",
@@ -129,7 +124,7 @@ def check_files(pins, *, write=False, root=ROOT):
     expected = idf_versions(pins)
     problems.extend(
         f"Reconfigure the normal hardware build to lock {name} at {expected[name]}."
-        for name in (*BOARD_COMPONENTS, "lvgl/lvgl")
+        for name in BOARD_COMPONENTS
         if locked.get(name) != expected[name]
     )
     return problems

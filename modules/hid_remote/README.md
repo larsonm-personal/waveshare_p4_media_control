@@ -1,8 +1,12 @@
 # HID media remote
 
-Small C++17 routers for media and navigation keys. The portable core has no Bluetooth stack, UI, OS, network or room dependency. The optional input decoders read the clicker or keyboard's own report layout. The optional ESP-IDF output adapter targets one subscribed player. The ESP32-P4 test uses ESP-IDF's own HID profiles. No driver or SDK code is vendored here.
+[media-keys](../../rust/libs/media-keys/) handles media buttons,
+navigation pulses and keyboard edges. [hid-input](../../rust/hid/)
+compiles peer report maps and handles one subscription per player
+characteristic. Firmware owns Bluetooth and dispatch. Both libraries
+are usable without a room model or UI.
 
-In the full checkout, `.\run.ps1 -Firmware -HidDemo` opens the [Waveshare emulator](../../desktop/firmware/README.md#bluetooth-media-keys). The Windows and P4 simulations share [HidDial](../hid_sim/hid_dial.h). Its [pairing menu](../hid_sim/hid_pairing.cpp) supplies synthetic peers and example codes. The P4 simulator sends sample reports through the same decoder as Windows. Actual radio pairing and GATT delivery remain separate hardware work.
+In the full checkout, `.\run.ps1 -Firmware -HidDemo` opens the [Waveshare emulator](../../desktop/firmware/README.md#bluetooth-media-keys). The Windows and P4 simulations share [HidDial](../../rust/app/product/src/sim/hid.rs). Its [pairing menu](../../rust/app/policy/src/rehearsal/hid/pair.rs) supplies synthetic peers and example codes. The P4 simulator sends sample reports through the same decoder as Windows. Actual radio pairing and GATT delivery remain separate hardware work.
 
 ## Try both roles on Windows
 
@@ -24,7 +28,7 @@ With a paired phone, choose **Player > Drop LAN**. The demo stops polling the ro
 - Try **Exit remote**, Bluetooth setup, phone disconnection or **Restore LAN**. Each ends direct control. Reconnecting a phone alone cannot resume forwarding during the outage.
 - Start from a Shield scene and repeat. The panel shows a key addressed to Phone. Only the room's attached player has a playback sample, so an off-source phone key has no visible playback result. Restore the LAN to check the Shield stayed unchanged.
 
-In a host application, call `route(0)` when room confirmation is lost, even if the old Bluetooth connection survives. Choose a new token only after a deliberate user action or fresh room confirmation. Release the old route when switching between these modes, even when they select the same player.
+In a host application, call `route(None)` when room confirmation is lost, even if the old Bluetooth connection survives. Choose a new token only after a deliberate user action or fresh room confirmation. Release the old route when switching between these modes, even when they select the same player.
 
 ## Roles
 
@@ -37,109 +41,24 @@ In a host application, call `route(0)` when room confirmation is lost, even if t
 
 The phone can stay paired with its audio receiver while the puck acts as a small media remote. Test simultaneous connections and the intended app on the actual phone. [Android media-button dispatch](https://developer.android.com/media/legacy/media-buttons) can select a foreground app or a media session. A key cannot name an app.
 
-## Embed the router
+## Use the Rust libraries
 
-Build and test just this directory, or use `add_subdirectory` and link the `hid_remote` target. ESP-IDF applications can list the folder under `EXTRA_COMPONENT_DIRS` and require `hid_remote`. Only the test app depends on Bluetooth.
-
-```sh
-cmake -S . -B build
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-```
-
-```cpp
-#include <media_keys.h>
-
-media_keys::Router keys;
-keys.route(1);  // A ready application link. Zero disables output.
-auto reports = keys.tap(media_keys::Key::playPause); // press, release
-auto down = keys.keypad(media_keys::Key::next);
-auto up = keys.keypad(media_keys::Key::up);
-```
-
-- Call from one task. Assign a nonzero token per output connection. A raw BLE handle can be zero. Route only to an identified, encrypted peer after it has subscribed. Start a new subscription with all keys up.
-- Pass each nonempty result, including a release from `route()`, to the link in the result. Ignore results for a link that has gone away. A valid release has a zero **payload** and a nonzero **link**. Preserve report order. Never queue a failed Play/Pause to retry later.
-- Decode an input peer's own report descriptor and report ID before calling `keypad()`. Pass one mapped Consumer usage or `Key::up` for its release. Call `keypad(Key::up)` if the input device disappears. This router handles one held button. It ignores repeats and does not interleave a tap with a hold.
-- `reportMap` describes the **outgoing** HID over GATT service. Report ID 1 selects the report separately from its one-byte value. Bits 0, 1 and 2 mean Play/Pause, Next and Previous on Consumer page 0x0C. No keyboard, typing, power or volume reports are present. See the [HID usage tables](https://www.usb.org/sites/default/files/hut1_12.pdf) and [HID over GATT profile](https://www.bluetooth.com/specifications/specs/hid-over-gatt-profile/).
-
-## Send navigation
-
-Include `navigation_keys.h`. Report ID 2 uses a separate Consumer Control input characteristic. Its single byte encodes Up, Down, Left, Right, Select, Back and Home as bits 0 through 6 respectively. Zero releases all buttons. The [report map](media_keys.h) and [navigation test](tests/navigation_test.cpp) are independent of the simulator.
-
-- Pass the chosen subscription token to `NavigationKeys::route`. Deliver any returned release to its original link if still connected.
-- Call `press(key, now)` once per fresh press and `release()` on key-up, cancellation or keyboard disconnect. For a touch tap, send the press and release in order.
-- Call `tick(now)` with monotonic milliseconds. The [router](navigation_keys.cpp) releases each pulse after 55 ms. A held arrow repeats after 500 ms and then every 180 ms. Late ticks skip missed taps. Select, Back and Home never repeat. These timings are provisional until tested on Shield.
-- After losing the output link, clear the route and wait for a fresh press. The [simulator](../hid_sim/shield_navigation.cpp) logs the token and byte for each notification.
-
-## Decode an external clicker
-
-The optional `hid_input` target links the router and privately builds [hid-report-parser](https://github.com/pasztorpisti/hid-report-parser/tree/2ec9b054decd44a7560d1554e56593e18b4df29b) from a pinned, hash-checked archive. Its implementation uses C++20. Callers use the C++17 headers `clicker.h` and `keyboard.h`. The standalone router still builds without downloads. To include the decoder and its tests, run these commands in this directory.
-
-```sh
-cmake -S . -B build-input -DHID_REMOTE_INPUT=ON
-cmake --build build-input --config Release
-ctest --test-dir build-input -C Release --output-on-failure
-```
-
-With ESP-IDF, list both `hid_remote` and its `hid_input` subdirectory in `EXTRA_COMPONENT_DIRS` and require `hid_input`. For a disconnected build, pass `-DFETCHCONTENT_SOURCE_DIR_HID_REPORT_PARSER=/path/to/unpacked/source` at configure time. Include the parser's MIT license from `LICENSE.txt` when redistributing the compiled decoder.
-
-**P4 build note.** GCC 14.2 and 15.2 emit shift-count warnings in the pinned parser's `hid_report_parser.cpp` for cases that copy five to eight bytes. On the 32-bit P4 the parser limits each block to 24 bits. Even with a seven-bit offset this spans at most four bytes. The ESP-IDF build keeps warnings visible and allows them in that upstream source file only. Project sources keep the SDK's warning policy. The module uses the original dependency unchanged.
-
-Give each trusted input link its own `Clicker`. Parse the peer's Report Map once with `open(bytes, length)`. A false result leaves the decoder inactive. Pass the input report ID from the Report Reference separately from the characteristic value. Use zero for an unnumbered map. For example, this complete exchange uses the synthetic peer from the simulator.
-
-```cpp
-#include <clicker.h>
-#include <examples/example_clicker.h>
-
-namespace sample = example_clicker;
-bool checkClicker() {
-    media_keys::Clicker clicker;
-    if (!clicker.open(sample::descriptor, sizeof sample::descriptor)) return false;
-    auto down = clicker.input(sample::id, &sample::playPause, 1);
-    std::uint8_t neutral = 0;
-    auto up = clicker.input(sample::id, &neutral, 1);
-    return down == media_keys::Key::playPause && up == media_keys::Key::up;
-}
-```
-
-- A result with no value means no event. The decoder selects absolute Play/Pause, Next and Previous in a Consumer Control application. It handles individual button bits and an array containing a numeric usage. It ignores other report IDs, keyboard input and volume commands. A held key or a chord must return to neutral before a new press.
-- During setup, record the first recognized key without forwarding it. During playback, pass only the chosen key's assigned action to `Router::keypad`. Forward `Key::up` on release. On disconnection, call `close()` and release the router even if the last notification never arrived.
-- The demo clicker sends Play/Pause as `0x04` on report 7. The puck sends that action as `0x01` on report 1. Treating both payloads alike would have turned Play/Pause into Previous.
-
-## Decode keyboard shortcuts
-
-Link `hid_input` as above. `media_keys::Keyboard` decodes Keyboard/Keypad reports for one trusted input. `media_keys::KeyPressMatcher` identifies one plain key or shortcut per press. The caller decides which action to bind. There is no room dependency.
-
-- Open the keyboard with its Report Map. Call `matcher.reset()` on disconnect, on a new link or when leaving setup. Supply an initial all-keys-up report before accepting shortcuts. Call `keyboard.close()` on disconnect.
-- Pass the Report Reference ID and value separately to `keyboard.input(id, data, size)`. Ignore an empty result. Pass every decoded state, including releases, to `matcher.classify(state)`. Use `Press::plain` for unmodified navigation. For `Press::shortcut`, use the usage, Ctrl or Alt and optional Shift. Left and right modifiers have the same meaning.
-- Release the main key between taps. Ctrl can stay held. After multiple main keys or rollover, release everything. Other report IDs, Consumer Control, ordinary typing, repeats and adding a modifier to a held letter produce no shortcut.
-
-The [keyboard test](tests/keyboard_test.cpp) exercises the API with [two report maps](examples/example_keyboard.h). The [P4 virtual keyboard](../../desktop/firmware/README.md#virtual-keyboard) displays shortcut matches and sends plain navigation to a simulated player.
-
-## Send to one NimBLE player
-
-Use `hid_player` when the puck acts as a peripheral to a phone while also hosting a clicker. Add `hid_remote` and its `hid_player` subdirectory to `EXTRA_COMPONENT_DIRS` and require `hid_player`. This ESP-IDF component uses NimBLE directly. The portable router and the optional clicker decoder both build independently.
-
-The application owns pairing, stored identities, service registration and the choice of player. After connecting, create one `NimblePlayer` for the selected phone. Give it a fresh nonzero router token, the BLE connection handle (zero is valid), the value handle of the Consumer Control input characteristic and the saved identity address from the bond. Include the identity address type. A display name or changing over-the-air address cannot identify the saved phone.
-
-```cpp
-#include <nimble_player.h>
-
-// The application supplies these values for one connection.
-media_keys::NimblePlayer phone(token, connection, inputHandle, savedIdentity);
-media_keys::Router keys;
-```
-
-1. Forward GAP events to `phone.event(event)` from the start of the connection. Keep this and report delivery on one task. Events for the clicker cannot select it as the player. The adapter checks the phone's role, bond, encrypted link, identity and subscription. It sends an all-keys-up report before returning a nonzero token from `phone.ready()`.
-2. Route to `phone.ready()` only while that player is selected. Use `keys.route(0)` when selection or readiness is lost. During a deliberate switch, send the returned release to the old player if still available. Discard it if the link is gone.
-3. Pass each nonempty report from `keys.keypad(...)` or `keys.tap(...)` to `phone.send(report)` in order. A failed notification clears readiness. Clear the route and discard the rest of that press. Never replay a toggle. A successful return means NimBLE accepted the notification. Playback still needs a separate observation.
-4. On clicker loss, pass `Key::up` to the router and deliver any release to the surviving phone. On phone loss, discard the player object. For a reconnect create a new one with a new token, even if the handle is reused. Keep the router alive so an already held clicker stays latched until released.
-
-Use one adapter per player and characteristic. Media uses report ID 1 by default. To send navigation to Shield, construct `NimblePlayer(token, connection, navigationHandle, shieldIdentity, navigationId)`. Forward its GAP events and use its own `ready()` token. The ID selects the characteristic and stays out of the one-byte payload. Each adapter rejects reports for another ID or token. See the [connection tests](tests/esp_idf/main/links.cpp).
+- See the [clicker example](../../rust/libs/media-keys/examples/clicker.rs)
+  for a press and release, and the [keyboard example](../../rust/libs/media-keys/examples/keyboard.rs)
+  for neutral startup and a single shortcut edge. These need only
+  `media-keys`.
+- The [input and connection guide](../../rust/hid/README.md) covers
+  external descriptors, map ownership, destination tokens and the
+  neutral first report. Use [the HID tests](../../rust/hid/src/tests.rs)
+  to check an alternative descriptor. Generate navigation ticks from
+  a monotonic clock. Release before changing routes.
+- The [P4 probe](../../rust/probes/src/hid/mod.rs) connects
+  `player::Player` to a [NimBLE adapter](tests/esp_idf/main/adapter.c).
+  The production board transport needs the separate Bluedroid work below.
 
 ## Check the P4 without a radio
 
-With ESP-IDF 5.5.4 active in `tests/esp_idf` run
+Prepare the [Rust toolchain](../../rust/README.md) and activate the ESP-IDF environment. From `tests/esp_idf` run
 
 ```sh
 idf.py set-target esp32p4
@@ -153,7 +72,7 @@ The emulated P4 ran both SDK initializers, registered a local GATT service and r
 
 The connection tests use the registered ESP-IDF device callback. Test-only linker wrappers provide connection descriptors and capture the destination handle, attribute and byte passed to NimBLE. The connection events, identities, bonds, encryption flags and subscriptions are synthetic. No packet reaches a radio. Keep the wrappers and controller substitute confined to this test image.
 
-| Simulated sequence | ESP-IDF 5.5.4 device helper | `NimblePlayer` |
+| Simulated sequence | ESP-IDF 5.5.4 device helper | `player::Player` |
 | --- | --- | --- |
 | Phone connects, then clicker | Addresses the next report to the clicker | Addresses it to the phone |
 | Clicker disconnects with the phone present | Reports the device disconnected | Releases the held key to the phone and accepts a local tap |
@@ -191,18 +110,21 @@ For HID-04, the SDK's `components/esp_hid/src/ble_hidd.c` stores one connection 
 
 For HID-01 and KBD-04, the Bluedroid host reads the ID from the Report Reference descriptor. Its `ESP_HIDH_INPUT_EVENT` carries `report_id`, `map_index`, `length` and the value bytes separately. Use the map for that trusted device and map index. Pass the ID separately to the decoder. The same report number can mean volume on one device and Play/Pause on another.
 
-The [map checks](tests/extconn/maps/maps.cpp) build the ESP-IDF common map parser on the PC with device logging disabled. They compare the unnumbered eight-byte keyboard, numbered 14-byte keyboard, clicker and puck descriptors. They also decode all three media presses, seven navigation presses and their releases using the pinned HID parser. Run with a native compiler and `IDF_PATH` set. The following commands reuse a local parser checkout.
+The [Rust map checks](../../rust/hid/src/bin/hid_maps.rs) read an
+unnumbered eight-byte keyboard, a numbered 14-byte keyboard, a clicker
+and the puck descriptor. The [tests](../../rust/hid/src/tests.rs)
+also check every outgoing media and navigation bit against the descriptor.
+Run these commands from the checkout root.
 
 ```powershell
-$parser = (Resolve-Path build/_deps/hid_report_parser-src).Path
-cmake -S modules/hid_remote/tests/extconn/maps -B build/hid-maps "-DFETCHCONTENT_SOURCE_DIR_HID_REPORT_PARSER=$parser"
-cmake --build build/hid-maps --config Release
-ctest --test-dir build/hid-maps -C Release --output-on-failure
+cargo test --manifest-path rust/Cargo.toml --offline -p hid-input -p media-keys
+cargo run --manifest-path rust/Cargo.toml --offline -p hid-input --features fixtures --bin hid_maps
 ```
 
-To compare a trusted keyboard's layout later, pass the binary Report Map characteristic alone to `build/hid-maps/Release/hid_maps.exe`. Keep the file outside the checkout. Do not record keypresses, pairing codes or addresses. The tool lists input IDs, byte counts, usage groups and which decoders accepted the map. Acceptance cannot establish a trusted connection.
+To inspect a trusted keyboard, append `-- REPORT_MAP.bin` with a local
+path to the binary Report Map characteristic alone. Keep the file outside the checkout. Do not record keypresses, pairing codes or addresses. The tool lists input IDs, byte counts, usage groups and which decoders accepted the map. Acceptance cannot establish a trusted connection.
 
-For HID-02, compare the [keyboard mapping](../../src/ui/navigation.h), [outgoing reports](media_keys.h) and [Android TV short keys](../android_tv/tests/test_android_tv.py) against the launcher and a playback app separately. Consumer values are hexadecimal usages on page 0x0C. Each press on report 2 has a one-byte payload followed by zero.
+For HID-02, compare the [keyboard mapping](../../rust/app/policy/src/routing.rs), [outgoing reports](../../rust/libs/media-keys/src/lib.rs) and [Android TV short keys](../android_tv/tests/test_android_tv.py) against the launcher and a playback app separately. Consumer values are hexadecimal usages on page 0x0C. Each press on report 2 has a one-byte payload followed by zero.
 
 | Key | Keyboard usage | Consumer usage | Payload | Android TV |
 | --- | --- | --- | --- | --- |

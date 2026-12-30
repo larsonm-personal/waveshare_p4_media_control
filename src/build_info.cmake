@@ -28,10 +28,15 @@ if(git)
     endif()
 endif()
 
-# file(CONFIGURE) leaves the timestamp alone when the text has not changed.
-file(CONFIGURE OUTPUT "${OUTPUT}" CONTENT [=[
-#pragma once
-namespace puck {
-inline constexpr char buildSummary[] = "Build @day@  |  @revision@";
-}
-]=] @ONLY)
+# The policy crate reads the label at compile time. Pass it only to
+# this Cargo invocation so an unchanged day and tree stay incremental.
+set(ENV{PUCK_BUILD_LABEL} "Build ${day}  |  ${revision}")
+if(NOT CMAKE_ARGV3 STREQUAL "--" OR CMAKE_ARGC LESS 5)
+    message(FATAL_ERROR "Expected cmake -P build_info.cmake -- cargo ...")
+endif()
+math(EXPR last "${CMAKE_ARGC}-1")
+set(command)
+foreach(index RANGE 4 ${last})
+    list(APPEND command "${CMAKE_ARGV${index}}")
+endforeach()
+execute_process(COMMAND ${command} COMMAND_ERROR_IS_FATAL ANY)

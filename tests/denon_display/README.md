@@ -6,7 +6,7 @@ Open **Denon-P4-display.html** in Chrome or Edge. The dial reads a synthetic rec
 
 ## One-step loopback
 
-`.\run.ps1 -Firmware -DenonStepDemo` uses a separate [board fixture](step/board_step.cpp). The [native trace](step/step_trace.cpp) and the board drive the [same dial](step/step_dial.h). Both consume completed observations through [DenonStep](../../adapters/denon/denon_step.h). The board worker issues HTTP requests and the native trace supplies the expected readings. The [protocol fixture](../../modules/denon/tests/esp_idf/step_fixture.h) supplies an independent URL and sample main-zone replies for checking the actual wire traffic. See [the five scenarios](../../desktop/firmware/README.md#one-denon-step).
+`.\run.ps1 -Firmware -DenonStepDemo` uses a separate [board fixture](../../rust/app/product/src/demo/receiver/step.rs). The [native trace](../../rust/app/product/src/bin/denon_step_trace.rs) and the board drive the [same dial](../../rust/app/product/src/receiver/step.rs). Both consume completed observations through [DenonStep](../../rust/app/product/src/receiver/step.rs). The board worker issues HTTP requests and the native trace supplies the expected readings. The [protocol fixture](../../rust/app/product/src/receiver/fixture.rs) supplies an independent URL and sample main-zone replies for checking the actual wire traffic. See [the five scenarios](../../desktop/firmware/README.md#one-denon-step).
 
 ## Try it
 
@@ -24,16 +24,20 @@ The receiver controls in the sidebar select test replies. The dial only changes 
 
 ## How it works
 
-- `modules/denon` owns HTTP, model verification and XML parsing. One FreeRTOS worker owns an `EspReader`. It sends the existing read queries to 127.0.0.1. Denon uses HTTP POST for some queries. The loopback server checks paths and bodies against the reader's three queries.
-- `adapters/denon/denon_face.cpp` formats an observation for the round screen. The Windows dashboard and P4 use the same adapter. Neither library depends on the other.
-- [The test receiver](receiver.cpp) and its worker handoff serve both display hosts. The portable [Denon dial](../../adapters/denon/denon_dial.cpp) owns local Settings and screen state. [DenonPoll](../../adapters/denon/denon_poll.cpp) tracks observations and expiry for Windows and the P4. The RAM test asks for a combined observation per command. The board publishes the main zone first and schedules diagnostics separately. The LVGL thread handles input and consumes finished reads. One read can be outstanding. A held request is acknowledged only after the server receives it.
-- `src/tests` supplies the off-screen display, pointer device, UART and browser host. The UI-only firmware and the original Denon loopback test still build separately.
+- [media-clients](../../rust/runtime/src/denon.rs) owns HTTP, model
+  verification and XML parsing. Its worker sends read queries to
+  127.0.0.1. The loopback server checks paths and request bodies.
+- [Receiver presentation](../../rust/app/product/src/receiver/) is
+  shared by the two hosts. The [P4 test](../../rust/app/product/src/samples/)
+  uses an off-screen display, a synthetic pointer and UART. The LVGL
+  owner handles input and consumes finished reads. One read can be
+  outstanding. The server acknowledges a held request after receiving it.
 
 The emulator pauses between inputs. **Expire data** advances the test clock six seconds. **Timeout** exercises the actual client timer by delaying the server for 2.4 emulated seconds. A held request has a separate 1.8-second limit in running chip time, so many consecutive interactions can also cause it to fail. A manual hold demonstrates navigation during a pending read. The test harness waits for the result of a normal sample change. This is a request-driven test with no background LAN polling.
 
 ## Build and compare
 
-Use an activated ESP-IDF 5.5.4 shell, CMake 3.24 or later and Node.js 24. Use the [pinned ESP-EMU package](../../third_party/README.md). Run these commands from the repository root in PowerShell. The first build fetches LVGL 9.5.0 and TinyXML-2 11.0.0.
+Prepare [Rust](../../rust/README.md) and use an activated ESP-IDF shell, CMake 3.24 or later and Node.js 24. Use the [pinned ESP-EMU package](../../third_party/README.md). Run these commands from the repository root in PowerShell. The first build fetches LVGL 9.5.0.
 
 ```powershell
 .\third_party\setup.ps1 -Emulator
@@ -43,7 +47,7 @@ idf.py set-target esp32p4
 idf.py build
 idf.py merge-bin -o denon-screen.bin
 $hostDir = '..\..\src\tests\esp_idf'
-node "$hostDir\pack.mjs" $emu build\denon-screen.bin managed_components\lvgl__lvgl build\Denon-P4-display.html . build\_deps\tinyxml2-src\LICENSE.txt
+node "$hostDir\pack.mjs" $emu build\denon-screen.bin managed_components\lvgl__lvgl build\Denon-P4-display.html .
 ```
 
 For the frame comparison, first configure the normal Windows build at the repository root. From the same `tests\denon_display` shell, run
@@ -53,7 +57,7 @@ cmake --build ..\..\build --config Release --target denon_display_trace
 node "$hostDir\verify.mjs" $emu build\denon-screen.bin ..\..\build\Release\denon_display_trace.exe --heap
 ```
 
-Windows parses the shared sample XML locally. The P4 receives the XML over HTTP. The verifier compares each state and every RGB565 byte. The extended run matched 43 states and 18,675,416 bytes. The last nine steps feed simulated disc and Cast observations to the [shared player adapter](../../adapters/denon/player_report.cpp), including unknown playback speed, a running clock, pause, a live stream and inactive HDMI. The optional `--heap` flag prints free internal memory, the minimum since boot and the largest available block after each command. A warning about the receive timeout and a failed server send are expected during the deliberate timeout.
+Windows parses the shared sample XML locally. The P4 receives the XML over HTTP. The verifier compares each state and every RGB565 byte. The extended run matched 43 states and 18,675,416 bytes. The last nine steps feed simulated disc and Cast observations to the [shared player adapter](../../rust/desktop/src/views/player.rs), including unknown playback speed, a running clock, pause, a live stream and inactive HDMI. The optional `--heap` flag prints free internal memory, the minimum since boot and the largest available block after each command. A warning about the receive timeout and a failed server send are expected during the deliberate timeout.
 
 ## Memory and hardware
 

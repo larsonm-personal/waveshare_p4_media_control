@@ -1,0 +1,22 @@
+[package]
+name = "ir-picker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+beamhound = ["dep:cxx", "dep:cxx-build"]
+
+[dependencies]
+cxx = { version = "1", optional = true }
+
+[build-dependencies]
+cxx-build = { version = "1", optional = true }
+
+[[bin]]
+name = "puck_ir_index"
+required-features = ["beamhound"]
+
+[[bin]]
+name = "ir_picker_tests"
+required-features = ["beamhound"]

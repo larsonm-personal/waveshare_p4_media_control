@@ -1,0 +1,14 @@
+<rx>
+    <cmd><name>GetAudioInfo</name><list><param name="signal">PCM</param>
+        <param name="fs">48 kHz</param></list></cmd>
+    <cmd><name>GetInputSignal</name><list>
+        <param name="inputsigb2" control="2">FL</param>
+        <param name="inputsigc2" control="1">C</param>
+        <param name="inputsigd2" control="2">FR</param></list></cmd>
+    <cmd><name>GetVideoInfo</name><list><param name="hdmisigin">2160p HDR10</param>
+        <param name="hdmisigout">1080p</param></list></cmd>
+    <cmd><name>GetSurroundParameter</name><list><param name="dyncomp">2</param>
+        <param name="loudness" control="0">0</param></list></cmd>
+    <cmd><name>GetAudyssey</name><list><param name="dynamicvol">1</param>
+        <param name="dynamiceq">1</param></list></cmd>
+</rx>

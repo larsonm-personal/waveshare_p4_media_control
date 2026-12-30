@@ -1,17 +1,13 @@
-use super::{Kind, ResultDoc, USAGES, Value, Writer};
+use super::{
+    Kind, ResultDoc, Value, Writer,
+    actions::{Binding, Catalog, Site},
+};
 
-// Usage, modifier and key order are stable keyboard positions. Shift is
-// optional. Ctrl and Alt always select different bindings.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Trigger {
-    pub usage: u8,
-    pub ctrl: bool,
-    pub shift: bool,
-}
+use crate::shortcuts::{Modifiers, Shortcut, Trigger};
 
 impl Writer<'_> {
-    fn trigger(&mut self, item: Value<'_>, i: usize) -> ResultDoc<Trigger> {
-        let (Some(key), Some(mods), Some(_)) =
+    fn trigger<'a>(&mut self, item: Value<'a>, i: usize) -> ResultDoc<(Trigger, Value<'a>)> {
+        let (Some(key), Some(mods), Some(bind)) =
             (item.get("key"), item.get("mods"), item.get("bind"))
         else {
             return Err(self.invalid(format_args!(
@@ -28,14 +24,6 @@ impl Writer<'_> {
                 "Expected a key name at pages.shortcuts[{i}].key"
             ))
         })?;
-        let pos = USAGES
-            .iter()
-            .position(|s| key.eq_ignore_ascii_case(s))
-            .ok_or_else(|| {
-                self.invalid(format_args!(
-                    "Unknown keyboard key at pages.shortcuts[{i}].key"
-                ))
-            })?;
         if mods.kind() != Kind::Array {
             return Err(self.invalid(format_args!(
                 "Expected a modifier list at pages.shortcuts[{i}].mods"
@@ -65,54 +53,53 @@ impl Writer<'_> {
                 "Use either Ctrl or Alt with optional Shift at pages.shortcuts[{i}].mods"
             )));
         }
-        Ok(Trigger {
-            usage: 4 + pos as u8,
-            ctrl,
-            shift,
-        })
+        let modifiers = Modifiers::from_keys(ctrl, shift);
+        let trigger = Trigger::named(key, modifiers).ok_or_else(|| {
+            self.invalid(format_args!(
+                "Unknown keyboard key at pages.shortcuts[{i}].key"
+            ))
+        })?;
+        Ok((trigger, bind))
     }
 
-    pub(super) fn shortcuts(&mut self, items: Value<'_>) -> ResultDoc {
+    pub fn shortcuts(
+        &mut self,
+        items: Value<'_>,
+        catalog: Catalog<'_>,
+    ) -> ResultDoc<Vec<Shortcut<Binding>>> {
+        self.used = 0;
         if items.kind() != Kind::Array {
             return Err(self.invalid(format_args!("Expected an array at pages.shortcuts")));
         }
-        let mut seen = [0u8; USAGES.len()];
+        let mut shortcuts = Vec::<Shortcut<Binding>>::new();
         for (i, item) in items.elements().enumerate() {
-            let key = self.trigger(item, i)?;
-            let bit = 1 << (u8::from(key.ctrl) + 2 * u8::from(key.shift));
-            let mask = &mut seen[usize::from(key.usage - 4)];
-            if *mask & bit != 0 {
-                let first = items
-                    .elements()
-                    .take(i)
-                    .position(|value| self.trigger(value, 0) == Ok(key))
-                    .unwrap_or(i);
+            let (key, value) = self.trigger(item, i)?;
+            if let Some(first) = shortcuts.iter().position(|other| other.trigger == key) {
                 return Err(self.invalid(format_args!(
                     "Duplicate shortcut at pages.shortcuts[{first}] and pages.shortcuts[{i}]"
                 )));
             }
-            *mask |= bit;
-            if self.buf.len() - self.used < 12 {
-                self.used = 0;
-                return Err(super::Failure::Capacity);
-            }
-            for word in [
-                u32::from(key.usage),
-                u32::from(key.ctrl),
-                u32::from(key.shift),
-            ] {
-                self.buf[self.used..self.used + 4].copy_from_slice(&word.to_ne_bytes());
-                self.used += 4;
-            }
-            if let Some(bind) = item.get("bind")
-                && (bind.text() == Some("none")
-                    || bind.get("ir").and_then(|ir| ir.get("timings_us")).is_some())
+            if value.text() == Some("none")
+                || value
+                    .get("ir")
+                    .and_then(|ir| ir.get("timings_us"))
+                    .is_some()
             {
                 return Err(self.invalid(format_args!(
                     "Use a Home action or public catalog reference at pages.shortcuts[{i}].bind"
                 )));
             }
+            let binding = self.resolve_action(
+                catalog,
+                Site::Shortcut,
+                format_args!("pages.shortcuts[{i}].bind"),
+                value,
+            )?;
+            shortcuts.push(Shortcut {
+                trigger: key,
+                bind: binding,
+            });
         }
-        Ok(())
+        Ok(shortcuts)
     }
 }

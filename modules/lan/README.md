@@ -1,23 +1,23 @@
-# LAN transport component
+# LAN clients
 
-An ESP-IDF C++20 component for synchronous TLS streams, text WebSockets
-and selected length-delimited protobuf fields. It requires tcp_transport,
-mbedTLS and lwIP. Enable exceptions, the WebSocket transport, the TLS
-certificate bundle callback and retained peers. X.509 creation and
-certificate writing support generation of an individual client identity.
-See the consumer's SDK defaults for a tested example.
+[media-clients](../../rust/runtime/src/lan/) owns synchronous TLS,
+WebSocket message assembly and player packets. Its [ESP-IDF adapter](../../rust/runtime/src/lan/sdk.rs)
+uses [the SDK bridge](../../rust/bridge/) and the project's
+[SDK defaults](../../hardware/sdkconfig.defaults). The [offline transport](../../rust/runtime/src/lan/offline.rs)
+uses synthetic responses for host tests. The reusable
+[player-wire](../../rust/libs/player-wire/) crate handles frame boundaries
+and protocol payloads without opening sockets.
 
-One task owns each connection from open through close. Supply an approved
-host and an expected leaf fingerprint to `Peer`. Set `enroll` only during
-a deliberate first connection. Persist the new fingerprint and any client
-key at the application layer. A stream can also take an application-owned
-`Identity`. Generate one with a caller-supplied common name. The client
-must keep credentials alive for the connection. No file paths, user
-records, application policy or credentials are built into the component.
+One task owns each connection through close. Use `Peer::pinned` for a
+known host and leaf fingerprint. Reserve `Peer::enrolling` for a deliberate
+first connection. Store credentials and the confirmed fingerprint in the
+application. A client identity belongs to the caller.
 
-`Read::idle` preserves partial input. `Read::disconnected` ends this
-attempt. The caller owns any reconnect and decides whether an operation
-can safely be attempted again. WebSocket messages are capped at 256 KiB.
-Protocol clients impose their own frame limits for streams. Protobuf
-fields borrow the input buffer. `tests/messages.h` exercises partial
-lengths, malformed messages and unavailable sockets without a network.
+A read returning `Ok(None)` keeps incomplete input for the next poll.
+An error ends the attempt. The equipment owner decides when to reconnect
+and whether a command is safe to repeat. WebSocket messages are capped at
+256 KiB. Each stream protocol has its own frame limit.
+
+From [rust](../../rust/) run `cargo test --offline -p media-clients -p player-wire`.
+The [LAN tests](../../rust/runtime/src/lan/tests.rs) exercise packet
+assembly and delivery using offline connections.

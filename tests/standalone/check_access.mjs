@@ -63,7 +63,10 @@ try {
         const setup = await s.api("allow-pairing", { allow: true, password });
         assert.ok(setup.pairing);
         await s.advance(301000);
-        assert.equal((await s.api("dial")).pairing, false);
+        const closed = await s.api("dial");
+        assert.equal(closed.pairing, false);
+        assert.notEqual(closed.dial.version, setup.dial.version);
+        await s.api("input", { version: setup.dial.version, page: "home" }, 409);
         await s.api("discover", { device: "all" }, 403);
         console.log("Five-minute setup window expired without browser polls.");
         await s.advance(901000);

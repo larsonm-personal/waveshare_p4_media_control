@@ -26,7 +26,7 @@ Create `profile.jsonc` and `face.svg` in `modules/image_remote/profiles/<id>/` (
 ## Button
 
 - 1-128 buttons. Require unique `id`, `label`, simple `polygon` (3-64 integer pixel pairs, top-left origin, no overlapping interiors).
-- Exactly one of `ip.command`, `action` (e.g. `{"action":"remote.key","key":"select"}`) or `unavailable` (reason). Use `modules/image_remote/bindings.cpp` for supported values.
+- Exactly one of `ip.command`, `action` (e.g. `{"action":"remote.key","key":"select"}`) or `unavailable` (reason). Use the [IP command table](../../rust/app/policy/src/documents/profile/author.rs) and [action vocabulary](../../rust/app/product/src/config/handsets.rs) for supported values.
 - Optional `ir.button` is case-sensitive. Override `ir.profile` per key. Explain tentative matches in `ir.uncertainty`. Never copy waveforms.
 - Optional physical `tags` are distinct strings from `app_shortcut`, `numeric_keypad`, `color_key`, `secondary_device`, `voice`, `handset_only`, `multi_zone`, `preset`, `broadcast_tv`, `sound_mode`, `disc_specific`.
 - Room `remotes.<device>.hide_tags` hides any match. Default `["app_shortcut"]`. Use `[]` for all visible. Keep one visible.

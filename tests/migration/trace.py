@@ -71,7 +71,7 @@ def main():
     if args.save:
         args.save.parent.mkdir(parents=True, exist_ok=True)
         args.save.write_text(json.dumps(results, indent=2) + "\n", encoding="ascii")
-    print("Host us, median/p95.  Owner   End to end     Changed / submitted   Bands  C++ new calls")
+    print("Host us, median/p95.  Owner   End to end     Changed / submitted   Bands  Rust allocs")
     for case, row in results["rows"].items():
         owner = "/".join(str(round(x)) for x in row["owner_us"])
         total = "/".join(str(round(x)) for x in row["total_us"])

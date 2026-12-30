@@ -10,13 +10,13 @@ The [desktop viewer](../desktop/README.md) and [offline firmware exercises](../d
 
 **What runs today.** An LG arrow press follows one path on both targets.
 
-1. A physical tap or [Webmin input](../hardware/main/room/reports.cpp) reaches
-   the [dial](../modules/live_room/dial.cpp). The dial resolves the configured
+1. A physical tap or [Webmin input](../rust/app/product/src/board/reports.rs) reaches
+   the [dial](../rust/app/product/src/live/dial.rs). The dial resolves the configured
    button against the installed handset and reported capabilities.
-2. The [room](../hardware/main/room/room.cpp) passes the command to the
-   [TV task](../hardware/main/room/television.cpp). Network waits stay off
+2. The [room](../rust/app/product/src/board/controller.rs) passes the command to the
+   [TV task](../rust/app/product/src/board/equipment/players.rs). Network waits stay off
    the display task.
-3. The [webOS client](../modules/lg_webos/webos.cpp) writes to its input socket.
+3. The [webOS client](../rust/runtime/src/lan/webos.rs) writes to its input socket.
    The room processes the result and updates both views. The [fixture](../tests/standalone/tv.mjs)
    receives ordinary webOS traffic, never internal actions.
 
@@ -38,10 +38,10 @@ leaves the underlying page history intact. A direct handset link follows
 the same path and skips the picker.
 
 LVGL can repaint after touch release and before the next room update.
-The [panel](../modules/live_room/remote_panel.cpp) records the requested
+The [panel](../rust/app/product/src/live/panel.rs) records the requested
 destination and keeps the current view drawable. The dial changes the
 overlay and its contents together under the display lock. Equipment
-updates preserve the open overlay. The [display test](../tests/desktop/live_display.cpp)
+updates preserve the open overlay. The [display test](../rust/app/product/tests/live_display.rs)
 forces a repaint between release and the update to catch transient pages
 that a final Webmin snapshot would miss.
 
@@ -105,32 +105,32 @@ mouse / wheel / keys         touch / direction GPIO / IMU / PWR
 | Owner | Responsibility | Current boundary |
 | --- | --- | --- |
 | Shared domain | Enabled controls, display values, power and the timestamped playback clock | `src/puck.*` has no platform, clock or network calls. |
-| [Rust scene planner](../rust/app/policy/src/scene.rs) | Decide the next action from a target, timed observations and pending work | The [scene host](../modules/room_sim/scenes/scene_run.h) passes observations and dispatch receipts through a [typed adapter](../modules/room_sim/scenes/scene_planner.cpp). |
-| Shared face | Draw a 466 x 466 dial with a circular active area | [Pages](../rust/app/policy/src/pages/) draw individual screens. [Widgets](../rust/app/policy/src/pages/home.rs), [touch](../rust/app/policy/src/gestures.rs) and [theme](../src/ui/theme.h) are shared. The [factory JSON](../src/defaults/) supplies the initial bindings and appearance. |
-| Host and board | Initialize the display and translate physical input | [Windows](../desktop/README.md) and the [P4](../hardware/main/main.cpp) host the same dial. The P4 keeps [storage](../hardware/main/storage/) separate from [update screens and boot checks](../hardware/main/updates/). |
+| [Rust scene planner](../rust/app/policy/src/scene.rs) | Decide the next action from a target, timed observations and pending work | The [scene host](../rust/app/product/src/room/run.rs) passes observations and dispatch receipts through a [typed adapter](../rust/app/policy/src/scene.rs). |
+| Shared face | Draw a 466 x 466 dial with a circular active area | [Pages](../rust/app/policy/src/pages/) draw individual screens. [Widgets](../rust/app/policy/src/pages/home.rs), [touch](../rust/app/policy/src/gestures.rs) and [theme](../rust/app/policy/src/model/layout.rs) are shared. The [factory JSON](../src/defaults/) supplies the initial bindings and appearance. |
+| Host and board | Initialize the display and translate physical input | [Windows](../desktop/README.md) and the [P4](../rust/app/product/src/lib.rs) host the same dial. The P4 keeps [storage](../hardware/main/storage/) separate from [update screens and boot checks](../hardware/main/updates/). |
 | [Firmware simulator](../desktop/firmware/README.md#source-layout) | Boot the P4 image and display its panel | [Emulator](../desktop/firmware/emulator/) models the board. [Monitor](../desktop/firmware/monitor/) supplies the browser controls and logs. |
-| [Webmin](../modules/local_admin/README.md) | Serve HTTPS and route browser inputs | The [live server](../hardware/main/room/web.cpp) embeds its [dashboard](../modules/local_admin/room). The update trial exercises a separate maintenance portal. |
+| [Webmin](../modules/local_admin/README.md) | Serve HTTPS and route browser inputs | The [live server](../rust/app/product/src/admin/web.rs) embeds its [dashboard](../modules/local_admin/room). The update trial exercises a separate maintenance portal. |
 | [Room model](../modules/room_sim/README.md) | Simulate equipment and drive scenes | [Home](../modules/room_sim/home/) renders observations. [Scenes](../modules/room_sim/scenes/) and [switches](../modules/room_sim/switches/) share the same equipment model on both hosts. |
 | [UI volume dial](../rust/libs/confirmed-volume/README.md) | Convert knob steps and mute requests to bounded absolute changes | The app supplies limits and fresh observations, then maps requests to receiver commands. The dial has no protocol or display dependency. |
-| Direct Denon | Main-zone control and readback | [ESP-IDF client](../modules/denon/src/esp_idf.cpp), [worker](../hardware/main/room/commands.cpp) and [receiver tests](../tests/standalone/check_receiver.mjs). |
-| [LG webOS](../modules/lg_webos/README.md) | Pair, monitor inputs and send keys | [C++ client](../modules/lg_webos/webos.cpp) with persistent control and input sockets. |
-| [Android TV](../modules/android_tv/README.md) | Pair, follow apps and route keypad presses | [PIN exchange](../modules/android_tv/pairing.cpp) and [remote](../modules/android_tv/android_tv.cpp) run on the device. |
-| [Cast status](../modules/cast_status/README.md) | Read the current Cast timeline | The [reader](../modules/cast_status/monitor.cpp) stops on a route change. |
-| [HEOS](../modules/heos/README.md) | Compare playback with receiver readings | The [observer](../modules/heos/observer.cpp) selects the player by receiver IP. |
+| Direct Denon | Main-zone control and readback | [ESP-IDF client](../rust/runtime/src/http/idf.rs), [worker](../rust/app/product/src/board/dispatch.rs) and [receiver tests](../tests/standalone/check_receiver.mjs). |
+| [LG webOS](../modules/lg_webos/README.md) | Pair, monitor inputs and send keys | [C++ client](../rust/runtime/src/lan/webos.rs) with persistent control and input sockets. |
+| [Android TV](../modules/android_tv/README.md) | Pair, follow apps and route keypad presses | [PIN exchange](../rust/runtime/src/lan/android.rs) and [remote](../rust/runtime/src/lan/android.rs) run on the device. |
+| [Cast status](../modules/cast_status/README.md) | Read the current Cast timeline | The [reader](../rust/runtime/src/lan/cast.rs) stops on a route change. |
+| [HEOS](../modules/heos/README.md) | Compare playback with receiver readings | The [observer](../rust/runtime/src/lan/heos.rs) selects the player by receiver IP. |
 | [Panasonic Blu-ray](../modules/panasonic_bluray/README.md) | Read disc playback, elapsed time and duration when supported | Optional desktop client. The dial uses the same playback view as Cast. |
-| [Home Assistant](../modules/ha_observer/README.md) | Read switch feedback and handle linked controls | [Enrollment](../modules/ha_enrollment) and the [ESP-IDF adapter](../adapters/home_assistant/ha_esp.cpp) serve the same controller on both targets. |
+| [Home Assistant](../modules/ha_observer/README.md) | Read switch feedback and handle linked controls | [Enrollment](../modules/ha_enrollment) and the [ESP-IDF adapter](../rust/app/product/src/board/equipment/assistant.rs) serve the same controller on both targets. |
 | Real coordinator | Own the scene generation, retries, sequencing, fault state and manual overrides | Run the same decision logic on Windows and the P4. Inhibit sleep during a transition. Re-read state after a reset and discard superseded requests. |
 | Device adapters | Discover capabilities, normalize feedback, send explicit commands, retain each field's origin and timestamp | Prefer the device's local protocol for AV control. The AR01V3 is a separate encrypted IR endpoint. HA owns plugs and lighting. Keep pairing secrets with each adapter. |
 
 For the live protocol, use a small set of requests such as `Turn(+2)`, `SetMute(true)`, `Transport(next)` and `ChooseScene(shield)`. A request carries a sequence number, creation time and scene generation. Observations carry device, field, value, source, receive time and availability. Keep desired, pending and confirmed values separate. Treat stale, unsupported, off and unreachable as different outcomes.
 
-The Windows app and `puck_plan` both drive the `simulated_room` library. This library and the P4 demo call the same [SceneRun controller](../modules/room_sim/README.md). It stores the goal and observations, updates the sequencer once per tick and enables controls from confirmed readings. Windows and the P4 share the [dial update](../modules/room_sim/dial_actions.cpp) for fresh readings, playback and screen idle. The [board simulator](../desktop/firmware/README.md) advances the chip, which runs the firmware timers. Pausing the chip freezes the room and all deadlines. Only the RAM test fixture accepts explicit clock ticks from the browser.
+The Windows app and `puck_plan` both drive the `simulated_room` library. This library and the P4 demo call the same [SceneRun controller](../modules/room_sim/README.md). It stores the goal and observations, updates the sequencer once per tick and enables controls from confirmed readings. Windows and the P4 share the [dial update](../rust/app/product/src/sim/dial.rs) for fresh readings, playback and screen idle. The [board simulator](../desktop/firmware/README.md) advances the chip, which runs the firmware timers. Pausing the chip freezes the room and all deadlines. Only the RAM test fixture accepts explicit clock ticks from the browser.
 
 Scene changes, countdowns and output messages come from firmware. The console runs simulated time in 125 ms increments, records the worker's decisions and stops on the first failed scene. Use `--interrupt-ms` to change the goal at a chosen millisecond during the first transition. It does not use the Windows network transports. Its timeline shows the simulated delay between requests and observations. Use the timestamps to check ordering and interlocks. Measure real equipment latency separately.
 
 The example simulator opens with an active Shield session. Version 4 uses an ordered `scenes` array. Each entry has a stable ID, a tile label, receiver and TV power goals, optional switch groups and receiver input, a playback recipient and optional audio preferences. Multiple entries can use the same player. The host maps a tapped position to the matching entry and highlights the completed selection independently of playback. The center action always requests All off.
 
-**Switch plans.** The [switch compiler](../modules/switch_plan/README.md) expands named groups into entry, guard and after-route lists. The Rust document service checks version 4 for local and public wheels. The editor saves the original group references. The worker uses numeric indices for one loaded room, finishes entry actions once and rechecks the guard before any receiver power change. The native fixture and P4 compile the same [generated C++](../desktop/config/dial_defaults.cpp) from the [factory files](../src/defaults/README.md). Private Home Assistant mappings stay separate.
+**Switch plans.** The [switch compiler](../modules/switch_plan/README.md) expands named groups into entry, guard and after-route lists. The Rust document service checks version 4 for local and public wheels. The editor saves the original group references. The worker uses numeric indices for one loaded room, finishes entry actions once and rechecks the guard before any receiver power change. The native fixture and P4 compile the same [generated C++](../rust/app/product/src/config/files.rs) from the [factory files](../src/defaults/README.md). Private Home Assistant mappings stay separate.
 
 The simulator can delay or lose the second plug reading or force it to remain on. The timer runs a worker that checks the latest readings against the desired scene. It stops on success, when the current device runs out of attempts or when the whole scene times out. A new selection replaces the goal. The mock transport accepts one write at a time. Replacing the scene drops its old retry schedule while preserving an accepted write. The adapter reports the pending device to `ScenePlanner::poll` until its next observation accounts for the effect. An outstanding input change keeps playback disabled. The replacement scene cannot complete while the earlier request is pending. The worker then checks the new goal against the latest readings. If the wait expires, later feedback can update the display without restarting control. A real adapter must establish when its command has taken effect using device feedback.
 
@@ -204,15 +204,15 @@ Viewers that already use the local connection settings load these choices on sta
 
 The dial and Denon library each build independently. Only the application connects them. The dial is tested without Win32 or LVGL. In `--denon-demo`, it uses a 75 ms aggregation window, 3 dB maximum change, 1.2 s confirmation deadline and 3 s freshness window. These are initial testing values. The simulator generates the absolute receiver path and changes only an in-memory main zone. Its -30 dB ceiling never applies to a physical receiver. The direct viewer stays read-only.
 
-The [live P4 controller](../modules/live_room/volume_control.cpp) needs an explicit [room ceiling](live-room.md#use-the-dial). The receiver task verifies the model and main zone before sending. A second turn waits for confirmation. On an ambiguous response the firmware clears queued turns and reads the level again without replaying the command.
+The [live P4 controller](../rust/app/product/src/live/volume.rs) needs an explicit [room ceiling](live-room.md#use-the-dial). The receiver task verifies the model and main zone before sending. A second turn waits for confirmation. On an ambiguous response the firmware clears queued turns and reads the level again without replaying the command.
 
-The [emulator](../desktop/firmware/emulator/open.mjs) runs the P4 clock and peripheral model. The [room](../hardware/main/room/room.cpp) times retries, expiry and confirmation with the firmware clock. Measure wall time separately for UI responsiveness.
+The [emulator](../desktop/firmware/emulator/open.mjs) runs the P4 clock and peripheral model. The [room](../rust/app/product/src/board/controller.rs) times retries, expiry and confirmation with the firmware clock. Measure wall time separately for UI responsiveness.
 
 The read-only viewer uses one worker at a time. Each cycle publishes the main zone first. On a new active input or listening mode, and about every four seconds while stable, it requests diagnostics and then checks the main zone again. It accepts the signal only across matching active inputs and modes. A volume or mute change keeps the same signal. Both kinds of reading expire six seconds after dispatch. An unusually slow diagnostic request can delay the next poll. The one-step trial uses a separate schedule.
 
 `desktop/denon/denon_trace.cpp` is an optional desktop adapter. The recorder sees completed Denon observations with relative dispatch and completion times. It writes one JSON line per result, uses session-local aliases for custom inputs and collapses transport errors to an unavailable flag. The replay reader runs those observations through `DenonMonitor` once, retaining a copy of its state per reading. Seeking and playback use the recording clock for expiry. Memory use grows with the number of readings, so use short sessions for room checks. No replay object owns a transport. Raw XML and device configuration stay outside the recording.
 
-[DenonStep](../adapters/denon/denon_step.cpp) holds one target, 0.5 dB below the supplied starting level. `--denon-step-demo` uses an in-memory zone. In `--denon-step START_DB` the worker polls the real main zone every second. A fresh reading matching the known starting level and reporting an active input with mute off allows ten seconds to request a step. A changed input, mode, mute or level cancels arming. An expired reading also disarms it.
+[DenonStep](../rust/app/product/src/receiver/step.rs) holds one target, 0.5 dB below the supplied starting level. `--denon-step-demo` uses an in-memory zone. In `--denon-step START_DB` the worker polls the real main zone every second. A fresh reading matching the known starting level and reporting an active input with mute off allows ten seconds to request a step. A changed input, mode, mute or level cancels arming. An expired reading also disarms it.
 
 One worker rechecks the model and main zone, requests the absolute level once and calls `readFor(command)` immediately. A still-unchanged level permits two more reads at least 250 ms apart. The three-second deadline starts with the gesture. A late reply may refresh the level but cannot confirm a timed-out step. No diagnostics or automatic writes compete with the trial. The final check and write are separate HTTP requests, so another controller can still intervene.
 
@@ -240,7 +240,7 @@ A received target level and an acknowledged step are separate observations. An a
 
 ### Closet IR path
 
-The [guided IR picker](../modules/ir_picker/README.md) uses Beamhound's index builder, decoder, matcher and button labels directly. CMake builds the upstream core without its Cardputer screens, Linux device handling or installer. The picker exposes questions and rows to a small desktop adapter. That adapter and the static catalog implement the same scrolling menu interface. The round LVGL list owns touch handling and layout. The optional one or two button filter reads Beamhound's ranked code sets without changing its evidence. Clearing the filter brings back raw-only candidates. Candidate selection stays local and cannot call a transmitter. The optional desktop listener uses the existing closet module to collect only new presses for the session.
+The [guided IR picker](../rust/libs/ir-picker/README.md) uses Beamhound's index builder, decoder, matcher and button labels directly. CMake builds the upstream core without its Cardputer screens, Linux device handling or installer. The picker exposes questions and rows to a small desktop adapter. That adapter and the static catalog implement the same scrolling menu interface. The round LVGL list owns touch handling and layout. The optional one or two button filter reads Beamhound's ranked code sets without changing its evidence. Clearing the filter brings back raw-only candidates. Candidate selection stays local and cannot call a transmitter. The optional desktop listener uses the existing closet module to collect only new presses for the session.
 
 The [IR catalog and remote search notes](ir-catalog.md) document the optional OpenInfrared build. The desktop generator owns the four room shortcuts. It converts and checks buttons with the isolated IR library and exports a menu of labels and summaries. The host keeps room searches and four recent key previews in memory. It looks up one brand at a time in a separate generated directory. The optional directory stays on the desktop. The shared LVGL page receives four visible rows, a heading and list position. It has no database or transmitter dependencies. The [Home linking flow](ir-catalog.md#link-an-ir-button-to-home) stores the database revision, profile and exact button name in the chosen slot. A separate library view embeds hand-learned frames. Only the host sees the source data. Taps preview the choice offline. The standalone matcher compares two recordings of each of two keys against the pinned archive. The Windows adapter turns the shortlist into the same catalog format. Ties stay visible and no result arms a command. Compare real recordings with the synthetic examples before using a match in the room.
 
@@ -297,7 +297,7 @@ The optional [clicker decoder](../modules/hid_remote/README.md#decode-an-externa
 
 The optional [NimBLE player adapter](../modules/hid_remote/README.md#send-to-one-nimble-player) targets one bonded, encrypted phone connection and its subscribed input characteristic. The emulated P4 reproduced a conflict in the ESP-IDF 5.5.4 device helper when the clicker connected last. The adapter addresses the phone explicitly. It sends all keys up before enabling a new route. The application assigns a fresh router token on reconnect even when the stack reuses the same connection handle.
 
-The [offline demo](../README.md#try-bluetooth-media-keys-offline) runs the same [HidDial](../modules/hid_sim/hid_dial.h) on Windows and the emulated P4. It wraps [DemoDial](../modules/room_sim/demo_dial.h) so scene selection, receiver state and volume stay with the room. Windows passes in simulated events from its side panel. The [P4 adapter](../tests/hid_display/hid_panel.h) accepts peer events over UART and leaves dial input to the board drivers.
+The [offline demo](../README.md#try-bluetooth-media-keys-offline) runs the same [HidDial](../rust/app/product/src/sim/hid.rs) on Windows and the emulated P4. It wraps [DemoDial](../rust/app/product/src/sim/dial.rs) so scene selection, receiver state and volume stay with the room. Windows passes in simulated events from its side panel. The [P4 adapter](../rust/app/product/src/demo/hid.rs) accepts peer events over UART and leaves dial input to the board drivers.
 
 The simulation models two remembered players, one active player and one input at a time. Pairing runs for up to 60 seconds with no text entry. It consumes the clicker's identification press and disables forwarding during setup. The simulated phone shows a number for comparison. A real stack chooses the association method according to the devices' capabilities.
 

@@ -109,8 +109,10 @@ with TemporaryDirectory() as tmp:
     room["home_assistant"] = links
     save(folder / "room.json", room)
     generated = run("compile-dial", folder)
-    assert '"lamp","Reading lamp"' in generated and '"lamp_off","Lamp off"' in generated
-    assert "factoryPlan()" in generated and "d.initial = 1;" in generated
+    value = json.loads(generated)["wheel"]
+    assert value["switches"]["lamp"]["label"] == "Reading lamp"
+    assert value["subscenes"]["lamp_off"]["label"] == "Lamp off"
+    assert value["demo"]["initial_scene"] == value["scenes"][0]["id"]
     assert "switch.private" not in generated and "entity_id" not in generated
     # Preview the same wheel as one file. The local config is still unreadable.
     save(candidate, {**custom, "home_assistant": links})
@@ -139,7 +141,7 @@ with TemporaryDirectory() as tmp:
     ring["left"] = dict(ring["right"], value="off", label="Movie")
     save(candidate, buttons)
     preview = run("compile-dial", candidate)
-    assert "d.setHomeButton(1," in preview and "d.setHomeButton(3," in preview
+    assert json.loads(preview)["wheel"]["pages"]["home"] == ring
     assert '"Movie"' in preview
     ring["right"]["action"] = "compresson"
     save(candidate, buttons)
@@ -161,9 +163,25 @@ with TemporaryDirectory() as tmp:
     home["top"] = {"label": "Sample", "ir": {"carrier_hz": 38123, "timings_us": [7319, -8319, 500]}}
     save(candidate, ir)
     preview = run("compile-dial", candidate)
-    assert 'ir_button::Button{"Menu", ir_button::CatalogKey{' in preview
-    assert '"DVD/Test/One", "TOP MENU"' in preview and "a" * 40 in preview
+    compiled = json.loads(preview)
+    assert compiled["wheel"]["pages"]["home"]["left"] == home["left"]
+    assert compiled["ir_labels"][""]["top"] == "Sample"
     assert '"Sample"' in preview and all(value not in preview for value in ("38123", "7319", "8319"))
+    # A complete private frame can exceed the entire public document
+    # budget. Include an override beside a public scene link and make
+    # sure both strings and recordings take the intended path.
+    complete = deepcopy(ir)
+    top = complete["pages"]["home"]
+    signal = {"carrier_hz": 39871, "timings_us": [103, -140] * 3583 + [101]}
+    first = complete["scenes"][0]["id"]
+    top["by_scene"] = {first: {"right": {"label": 'A "long" \\ frame', "ir": signal}}}
+    complete["pages"]["favorites"]["top"] = {"action": "scene.select", "scene": first}
+    save(candidate, complete)
+    preview = run("compile-dial", candidate)
+    compiled = json.loads(preview)
+    assert compiled["ir_labels"][first]["right"] == top["by_scene"][first]["right"]["label"]
+    assert compiled["wheel"]["pages"]["favorites"]["top"] == {"action": "scene.select", "scene": first}
+    assert all(secret not in preview for secret in ("39871", "timings_us", "carrier_hz"))
     home["top"]["ir"]["timings_us"][1] = 8319
     save(candidate, ir)
     assert not run("compile-dial", candidate, ok=False)

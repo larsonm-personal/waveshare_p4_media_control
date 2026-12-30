@@ -1,8 +1,8 @@
 # Touch regions
 
 This package validates a bounded set of labelled polygons and selects
-a region only for a point in its open interior. It uses only Rust core,
-borrows two slices and allocates no heap memory. There are no graphics,
+a region only for a point in its open interior. With default features it
+uses only Rust core, borrows two slices and allocates no heap memory. There are no graphics,
 file format, network or event loop dependencies.
 
 Use `Layout::new` once with the source width and height (1 to 8192).
@@ -13,10 +13,25 @@ Both winding orders are allowed. Invalid, folded and overlapping polygons
 are rejected. Touching is allowed. An exact edge, a gap or a non-finite
 query coordinate never selects a region.
 
+For an owned map, enable the optional `alloc` feature. Construct
+[`IndexedLayout`](src/indexed.rs) once with the same dimensions, the
+region slice and a vector of points. It checks the map before accepting
+it and adds eight bytes per region for integer bounds. No allocation is
+needed for a query. Use `hit` for the original ID, or `hit_index` and
+`polygon` for the zero-based position and its outline. Only a full
+polygon test can accept a point.
+
 `Projection` uses the rendered width and a signed offset. It rounds each
 scaled distance to the nearest pixel before adding that offset. Conversion
 checks prevent overflow. Use `original` for a tap. Rounding an outline and
 then using those pixels for selection would change the boundary.
+
+Use `Projection::outline` for one polygon when both screen points and
+a damage rectangle are needed. The closure receives one complete slice
+and its bounds. An invalid final vertex prevents the closure from
+running. The closure can draw immediately or copy into caller storage.
+The implementation checks up to 64 points using 512 bytes of local
+point storage. Bounds include offscreen and negative coordinates.
 
 Keep the validated slices immutable. `hit_prepared` supports callers which
 cannot keep a Rust borrow between calls. It checks offsets and ambiguous

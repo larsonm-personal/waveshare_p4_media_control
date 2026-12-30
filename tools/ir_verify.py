@@ -77,9 +77,9 @@ def main(argv=None):
     parser.add_argument("--library", type=Path, default=ir_library.DEFAULT_PATH)
     parser.add_argument("--journal", type=Path, default=ir_trial.DEFAULT_JOURNAL)
     files = parser.add_mutually_exclusive_group(required=True)
-    files.add_argument("--header", type=Path, help="Existing private C++ header")
+    files.add_argument("--module", type=Path, help="Existing private Rust module")
     files.add_argument("--home-assistant", type=Path, help="Existing emitter JSON file")
-    parser.add_argument("--layout", type=Path, help="Home layout used with --header")
+    parser.add_argument("--layout", type=Path, help="Home layout used with --module")
     parser.add_argument("--archive", type=Path, help="Pinned local catalog for --layout")
     parser.add_argument("--room", type=Path, help="Also check IR command names in this room.jsonc")
     parser.add_argument("--emitter", help="One infrared.* destination in --room")
@@ -88,20 +88,20 @@ def main(argv=None):
     )
     parser.add_argument("--checker", type=Path, help="Path to puck_remote_check")
     args = parser.parse_args(argv)
-    if (args.archive and not args.layout) or (args.layout and not args.header):
-        parser.error("Use --archive with --layout and --layout with --header")
+    if (args.archive and not args.layout) or (args.layout and not args.module):
+        parser.error("Use --archive with --layout and --layout with --module")
     check_room = args.room or args.emitter is not None or args.profiles or args.checker
     if check_room and not (args.home_assistant and args.room and args.emitter):
         parser.error("Checking IR assignments needs --home-assistant, --room and --emitter")
 
     selected = ir_pack.select(args.trials, args.library, args.journal)
     bindings = {}
-    if args.header:
+    if args.module:
         if args.layout:
             with ir_button.layout_catalog(args.archive) as get_catalog:
                 bindings = ir_pack.bind_home(ir_button.read_layout(args.layout), selected, get_catalog)
-        if args.header.read_bytes() != ir_pack.render(selected, bindings).encode("utf-8"):
-            raise ValueError("Header differs. Check the trial order, Home layout and generator version.")
+        if args.module.read_bytes() != ir_pack.render(selected, bindings).encode("utf-8"):
+            raise ValueError("Module differs. Check the trial order, Home layout and generator version.")
     else:
         groups = check_emitter(args.home_assistant, selected)
         if args.room:

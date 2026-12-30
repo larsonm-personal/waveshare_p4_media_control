@@ -1,7 +1,10 @@
 {
   "rust": {
     "channel": "1.99.1",
-    "targets": ["riscv32imafc-unknown-none-elf"]
+    "firmware": "nightly-2026-07-01",
+    "targets": [
+      "riscv32imafc-esp-espidf"
+    ]
   },
   "github": {
     "lvgl": {
@@ -9,24 +12,6 @@
       "ref": "v9.5.0",
       "archive": "tar.gz",
       "sha256": "34a955cdf3a2d005507b704e87357af669a114523b6d3f77b5344fdc68717bc6"
-    },
-    "json": {
-      "repo": "nlohmann/json",
-      "ref": "v3.12.0",
-      "archive": "tar.gz",
-      "sha256": "4b92eb0c06d10683f7447ce9406cb97cd4b453be18d7279320f7b2f025c10187"
-    },
-    "tinyxml2": {
-      "repo": "leethomason/tinyxml2",
-      "ref": "11.0.0",
-      "archive": "tar.gz",
-      "sha256": "5556deb5081fb246ee92afae73efd943c889cef0cafea92b0b82422d6a18f289"
-    },
-    "hid_report_parser": {
-      "repo": "pasztorpisti/hid-report-parser",
-      "ref": "2ec9b054decd44a7560d1554e56593e18b4df29b",
-      "archive": "tar.gz",
-      "sha256": "ecfdf960ae3012dd7b5fbd1cdb54b69731dbbe1d4e2202cdacb4caa9ff777175"
     },
     "beamhound": {
       "repo": "bfeller/beamhound",
@@ -58,20 +43,13 @@
     "esp_idf": {
       "repo": "espressif/esp-idf",
       "ref": "v6.1"
-    },
-    "esp_idf_ram": {
-      "repo": "espressif/esp-idf",
-      "ref": "v5.5.4"
     }
   },
   "idf": {
     "waveshare/waveshare_boards": "0.3.9",
     "espressif/esp_board_manager": "0.7.5",
-    "espp/usb_device": "1.6.0",
     "espressif/esp_tinyusb": "3.0.1",
-    "espressif/cjson": "1.7.19~2",
     "espressif/mdns": "1.16.1",
-    "espressif/zlib": "1.4.0",
     "espp/ota": "1.6.0"
   },
   "python": {
@@ -99,5 +77,6 @@
     "tcpip": "0.4.1",
     "ws": "8.23.4",
     "npm": "11.6.2"
-  }
+  },
+  "usb_client_sha256": "f5e7aa20ab5fb6a58383826c820d1811fd0b8b2272a221dc746e566ce9dcd215"
 }

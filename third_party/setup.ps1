@@ -43,6 +43,7 @@ if ($Board) {
         throw "Expected Waveshare $($pin.ref) at $path. The existing directory was left alone."
     }
     Invoke-PuckSetupTool python -m pip install -r "$PSScriptRoot/python/board.txt"
+    Invoke-PuckSetupTool python "$PSScriptRoot/python/espp_ota.py"
     $env:WAVESHARE_KNOB_DIR = $path
     Write-Host "WAVESHARE_KNOB_DIR=$path"
 }

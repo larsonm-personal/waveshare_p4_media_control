@@ -1,0 +1,17 @@
+[package]
+name = "puck-panel"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Retained round-panel drawing, input and optional LVGL widget"
+
+[features]
+graphics = []
+framebuffer = ["graphics"]
+
+[dependencies]
+puck-policy = { path = "../policy" }
+
+[[example]]
+name = "press_release"
+required-features = ["graphics"]

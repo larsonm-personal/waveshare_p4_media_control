@@ -130,7 +130,9 @@ fn outside_control_wins() {
 
 #[test]
 fn wake_needs_fresh_source() {
-    let mut d = dial();
+    let mut d = Dial::new(LIMITS).unwrap();
+    assert!(!d.wake_turn(1, 0));
+    d.observe(value(-90), 1, 1);
     assert!(d.wake_turn(-1, 60000));
     d.observe(value(-90), 59990, 60040);
     assert_eq!(d.next(60100, Collecting), None);
@@ -155,6 +157,17 @@ fn wake_needs_fresh_source() {
     assert_eq!(d.next(65200, Collecting), None);
     d.observe(value(-80), 64100, 65300);
     assert_eq!(d.confirmed(), None);
+    d.observe(value(-80), 65301, 65302);
+    assert_eq!(d.next(65400, Collecting), None);
+    assert!(d.wake_turn(1, 66000));
+    d.reset(66001);
+    d.observe(value(-110), 66002, 66003);
+    assert_eq!(d.next(66200, Collecting), None);
+    assert!(d.wake_turn(1, 67000));
+    // Expiry applies even if there was no tick while the poll was in flight.
+    d.observe(value(-90), 67001, 68200);
+    assert_eq!(d.wake_delta(), None);
+    assert_eq!(d.next(68200, Collecting), None);
 }
 
 #[test]
@@ -176,6 +189,24 @@ fn invalid_limits_and_step_grid() {
     d.observe(value(-161), 120, 140);
     assert!(!d.pending());
     assert!(d.confirmed().is_none());
+}
+
+#[test]
+fn fresh_receiver_readback_completes_one_detent() {
+    let mut d = Dial::new(Limits {
+        ceiling: -50,
+        ..LIMITS
+    })
+    .unwrap();
+    assert!(!d.turn(1, 0));
+    d.observe(value(-80), 1, 2);
+    assert!(d.turn(-1, 4));
+    assert_eq!(d.next(5, Complete), Some(Volume(-81)));
+    assert_eq!(d.next(6, Complete), None);
+    assert!(d.waiting());
+    d.observe(value(-81), 6, 7);
+    assert!(!d.waiting());
+    assert_eq!(d.confirmed(), Some(value(-81)));
 }
 
 #[test]

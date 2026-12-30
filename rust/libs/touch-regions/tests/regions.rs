@@ -36,6 +36,8 @@ fn concavity_winding_and_shared_boundaries() {
     ];
     for _ in 0..2 {
         let layout = Layout::new(100, 100, &keys, &poly).unwrap();
+        #[cfg(feature = "alloc")]
+        let indexed = touch_regions::IndexedLayout::new(100, 100, &keys, poly.clone()).unwrap();
         assert_eq!(
             layout.bounds(),
             Bounds {
@@ -60,6 +62,14 @@ fn concavity_winding_and_shared_boundaries() {
             (0., f64::INFINITY, None),
         ] {
             assert_eq!(layout.hit(x, y), expected);
+            #[cfg(feature = "alloc")]
+            {
+                assert_eq!(indexed.hit(x, y), expected);
+                let slot = keys.iter().position(|r| Some(r.id) == expected);
+                assert_eq!(indexed.hit_index(x, y), slot);
+                assert_eq!(indexed.polygon(0), Some(&poly[..8]));
+                assert_eq!(indexed.polygon(keys.len()), None);
+            }
             assert_eq!(hit_prepared(&keys, &poly, x, y), Ok(expected));
         }
         poly[..8].reverse();
@@ -204,4 +214,33 @@ fn projection_and_extreme_offsets() {
         Err(Error::Projection)
     );
     assert_eq!(huge.project(Point { x: -1, y: 0 }), Err(Error::Extent));
+}
+
+#[test]
+fn projected_outline_handles_negative_bounds_and_limits() {
+    use touch_regions::MAX_VERTICES;
+    let projection = Projection::new(Point { x: -600, y: -1000 }, 100, 150).unwrap();
+    let mut points = [Point { x: 50, y: 20 }; MAX_VERTICES];
+    points[0] = Point { x: 1, y: 5 };
+    points[1] = Point { x: 83, y: 50 };
+    let bounds = projection
+        .outline(&points, |ring, bounds| {
+            assert_eq!(ring.len(), points.len());
+            for (&point, &actual) in points.iter().zip(ring) {
+                assert_eq!(projection.project(point), Ok(actual));
+            }
+            bounds
+        })
+        .unwrap();
+    assert_eq!(
+        (bounds.left, bounds.top, bounds.right, bounds.bottom),
+        (-598, -992, -475, -925)
+    );
+    assert_eq!(bounds.smallest_span, 67);
+    fn reject(_: &[Point], _: Bounds) {
+        panic!("Partial polygon");
+    }
+    assert_eq!(projection.outline(&points[..2], reject), Err(Error::Count));
+    points[MAX_VERTICES - 1].x = -1;
+    assert_eq!(projection.outline(&points, reject), Err(Error::Extent));
 }

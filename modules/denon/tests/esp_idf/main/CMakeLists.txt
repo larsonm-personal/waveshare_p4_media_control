@@ -1,1 +1,6 @@
-idf_component_register(SRCS "main.cpp" PRIV_REQUIRES denon esp_http_server esp_netif esp_event)
+set(bridge "${CMAKE_CURRENT_LIST_DIR}/../../../../../rust/bridge")
+idf_component_register(SRCS "${bridge}/http.c"
+    PRIV_REQUIRES esp_netif esp_event esp_http_client lwip esp_timer mbedtls)
+include("${bridge}/cargo.cmake")
+puck_link_rust(puck-probes receiver)
+puck_sdk_headers(clients)

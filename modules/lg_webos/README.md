@@ -1,16 +1,13 @@
 # LG webOS client
 
-The [C++ client](webos.h) runs on the board and in ESP-EMU. It uses the [firmware WebSocket transport](../lan/websocket.cpp) for the control and input connections. The [TV task](../../hardware/main/room/television.cpp) reconnects for observation and never repeats a key on reconnect. The [firmware tests](../../tests/standalone/check_room.mjs) exercise a separate local webOS peer.
+The [Rust client](../../rust/runtime/src/lan/webos.rs) runs on the board and in ESP-EMU. It uses the [firmware WebSocket transport](../../rust/runtime/src/lan/mod.rs) for the control and input connections. The [TV task](../../rust/app/product/src/board/equipment/players.rs) reconnects for observation and never repeats a key on reconnect. The [firmware tests](../../tests/standalone/check_room.mjs) exercise a separate local webOS peer.
 
 ## Independent ESP-IDF component
 
-Link `lg_webos` and its `lan` dependency. Set the ESP-IDF build property
-`NLOHMANN_JSON_INCLUDE` to the directory containing `nlohmann/json.hpp`.
-Each `webos::Client` owns a control and a key socket. Provide a client
-name for the registration dialog, a permitted peer and a cancellation
-function. Store the key and fingerprint only after explicit approval.
-The application decides when to reconnect. An uncertain key must never
-be retried on another connection.
+The LG webOS protocol is part of [media-clients](../../rust/runtime/).
+The [standalone kiosk](../../docs/module-reuse.md#esp-idf-clients-outside-the-checkout)
+shows the compiler, required transport adapters and example consumer.
+The puck does not call the optional Python tools below.
 
 ## Optional Python tool
 
@@ -30,7 +27,7 @@ python -m venv lg_webos\.venv
 
 On Linux or macOS use `lg_webos/.venv/bin/python`. The tests use synthetic reports, mocked connections and a loopback WebSocket for the pairing prompt. They never open a TV session or use your pairing file.
 
-The parent CMake project adds the `lg_webos` test when it finds this folder's virtual environment at configure time. Use `-DLG_WEBOS_PYTHON=<path-to-python>` for another interpreter with the dependency installed. There is no Python dependency in the C++ app or the firmware.
+The parent CMake project adds the `lg_webos` test when it finds this folder's virtual environment at configure time. Use `-DLG_WEBOS_PYTHON=<path-to-python>` for another interpreter with the dependency installed. There is no Python dependency in the desktop app or firmware.
 
 ## First visit to the TV
 
@@ -52,7 +49,7 @@ For the standalone tool, start in `modules` with the TV already on. Substitute i
 
 ## Picture observations
 
-The [live room check](../../docs/live-room.md#compare-the-tv-and-receiver) calls `tv.picture(group)` on the existing connection. The [firmware session](webos.cpp) checks that the TV is active and the same source is selected before and after the requests. It makes a separate `settings/getSystemSettings` request per candidate, including `pictureMode`, with a four-second timeout and no retries. One rejected key cannot hide the other results. No write, alert, internal service call or extra dependency is required.
+The [live room check](../../docs/live-room.md#compare-the-tv-and-receiver) calls `tv.picture(group)` on the existing connection. The [firmware session](../../rust/runtime/src/lan/webos.rs) checks that the TV is active and the same source is selected before and after the requests. It makes a separate `settings/getSystemSettings` request per candidate, including `pictureMode`, with a four-second timeout and no retries. One rejected key cannot hide the other results. No write, alert, internal service call or extra dependency is required.
 
 The query shape follows [LGWebOSRemote](https://github.com/klattimer/LGWebOSRemote/blob/master/LGTV/remote.py). Candidate keys come from [LGTVCompanion](https://github.com/JPersson77/LGTVCompanion/blob/master/Common/lg_api_commands.h) and [aiopylgtv](https://github.com/bendavid/aiopylgtv/blob/master/aiopylgtv/webos_client.py). The physical TV decides what a paired client may read. A missing key alone does not establish that a feature is absent.
 

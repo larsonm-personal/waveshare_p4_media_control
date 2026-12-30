@@ -1,6 +1,6 @@
 # Cast receiver and playback status
 
-The [firmware monitor](monitor.cpp) reads Cast status directly on the P4. See the [live room guide](../../docs/live-room.md). The Python tool below runs independently for diagnostics.
+The [firmware monitor](../../rust/runtime/src/lan/cast.rs) reads Cast status directly on the P4. See the [live room guide](../../docs/live-room.md). The Python tool below runs independently for diagnostics.
 
 Use this optional desktop reader to see what one known Cast device reports before and after a physical remote action. It reads the device description and receiver status directly on the LAN. It sends no wake, launch, playback, volume or power commands. No Home Assistant account or Android TV pairing is needed.
 
@@ -8,12 +8,10 @@ The module uses [PyChromecast 14.1.1](https://pypi.org/project/PyChromecast/14.1
 
 ## Independent ESP-IDF component
 
-Link `cast_status` with `lan` and set the ESP-IDF build property
-`NLOHMANN_JSON_INCLUDE` to the directory containing `nlohmann/json.hpp`.
-Pass an authorized host to `cast_status::Monitor`. Each `read` returns
-an optional public status. Keep one instance per watch and discard it
-when the watch ends. No launch, playback command or volume write is
-provided. Frames exceeding 64 KiB end the read.
+The Cast protocol is part of [media-clients](../../rust/runtime/).
+The [standalone kiosk](../../docs/module-reuse.md#esp-idf-clients-outside-the-checkout)
+shows the compiler, required transport adapters and example consumer.
+The puck does not call the optional Python tools below.
 
 ## Setup and offline checks
 

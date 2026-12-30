@@ -13,16 +13,6 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 4.2.3
-  espressif/cjson:
-    component_hash: e788323270d90738662d66fffa910bfe1fba019bba087f01557e70c40485b469
-    dependencies:
-    - name: idf
-      require: private
-      version: '>=5.0'
-    source:
-      registry_url: https://components.espressif.com/
-      type: service
-    version: 1.7.19~2
   espressif/cmake_utilities:
     component_hash: 351350613ceafba240b761b4ea991e0f231ac7a9f59a9ee901f751bddc0bb18f
     dependencies:
@@ -324,6 +314,16 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 1.6.59~1
+  espressif/mdns:
+    component_hash: 29c9a54a0ac5bc47ef6bc6fad0e25562e93e4daba858a9742b7a8e3c3077503f
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.16.1
   espressif/qoi:
     component_hash: a6ba68ee51fabb676458c70b5203e4322b00eabaceecbc969bde360e41d4e304
     dependencies:
@@ -386,7 +386,7 @@ dependencies:
       require: private
       version: '>=5.1'
     source:
-      registry_url: https://components.espressif.com/
+      registry_url: https://components.espressif.com
       type: service
     version: 1.4.0
   idf:
@@ -426,17 +426,16 @@ dependencies:
       type: service
     version: 0.3.9
 direct_dependencies:
-- espressif/cjson
 - espressif/esp-extconn
 - espressif/esp_board_manager
 - espressif/esp_codec_dev
 - espressif/esp_lcd_co5300
 - espressif/esp_lvgl_adapter
-- espressif/zlib
+- espressif/mdns
 - idf
 - lvgl/lvgl
 - waveshare/esp_lcd_touch_cst9217
 - waveshare/waveshare_boards
-manifest_hash: 10747e7bb8f4f72e5590a8df5d6565e36561af9bb502648532bd3b496aa4e670
+manifest_hash: e3f1c7e9774baa9e84e46d11637d24732a099dbe80ee29931e4285600286cf79
 target: esp32p4
 version: 3.0.0

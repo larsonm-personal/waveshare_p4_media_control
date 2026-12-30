@@ -42,6 +42,43 @@ impl Value<'_> {
     /// optional input BOM are not data. Errors from the sink propagate.
     /// Discard partial output on error.
     pub fn write_json(self, out: &mut impl Write, pretty: bool) -> fmt::Result {
+        self.write_at(out, pretty, 0)
+    }
+
+    /// Write an object containing the selected top-level members, in their
+    /// original order. Nested objects pass through unchanged. An empty
+    /// selection yields {}. Reject other kinds before touching the sink.
+    pub fn write_object(
+        self,
+        out: &mut impl Write,
+        pretty: bool,
+        mut keep: impl FnMut(&str) -> bool,
+    ) -> fmt::Result {
+        if self.kind() != Kind::Object {
+            return Err(fmt::Error);
+        }
+        out.write_char('{')?;
+        let mut any = false;
+        for (key, value) in self.members() {
+            if !keep(key) {
+                continue;
+            }
+            if any {
+                out.write_char(',')?;
+            }
+            any = true;
+            line(out, pretty, 1)?;
+            quoted(out, key)?;
+            out.write_str(if pretty { ": " } else { ":" })?;
+            value.write_at(out, pretty, 1)?;
+        }
+        if any {
+            line(out, pretty, 0)?;
+        }
+        out.write_char('}')
+    }
+
+    fn write_at(self, out: &mut impl Write, pretty: bool, base: usize) -> fmt::Result {
         // A nonempty container at the depth limit would need another
         // level for its children and has already been rejected.
         let mut parents = [0usize; MAX_DEPTH];
@@ -105,7 +142,7 @@ impl Value<'_> {
                         break;
                     }
                     depth -= 1;
-                    line(out, pretty, depth)?;
+                    line(out, pretty, base + depth)?;
                     out.write_char(if parent.kind() == Kind::Object {
                         '}'
                     } else {
@@ -113,7 +150,7 @@ impl Value<'_> {
                     })?;
                 }
             }
-            line(out, pretty, depth)?;
+            line(out, pretty, base + depth)?;
             let parent = Self {
                 index: parents[depth - 1],
                 ..self

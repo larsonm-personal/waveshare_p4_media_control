@@ -17,7 +17,7 @@ class PackTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         self.library, self.journal = pack_sample.populate(self.folder)
-        self.output = self.folder / "buttons.local.h"
+        self.output = self.folder / "buttons.local.rs"
         self.send = self.enterContext(patch("modules.closet_ir.cli.send_once"))
 
     def tearDown(self):
@@ -54,12 +54,12 @@ class PackTests(unittest.TestCase):
         self.assertNotIn("timings_us", json.dumps(result))
         self.assertFalse(self.output.exists())
         self.assertEqual(self.pack(2, 1, write=True)["use"], "manual only")
-        header = self.output.read_text()
-        self.assertLess(header.index("disc.back"), header.index("disc.info"))
-        self.assertIn("Check aliases", header)
-        self.assertIn("abc123", header)
+        module = self.output.read_text()
+        self.assertLess(module.index("disc.back"), module.index("disc.info"))
+        self.assertIn("Check aliases", module)
+        self.assertIn("abc123", module)
         for label in ("disc.menu", "other.unused", "private-node", "Private test note", "Test player"):
-            self.assertNotIn(label, header)
+            self.assertNotIn(label, module)
         self.assertEqual(before, (self.library.read_bytes(), self.journal.read_bytes()))
         self.pack(1, write=True)
         self.assertNotIn("disc.back", self.output.read_text())
@@ -80,18 +80,18 @@ class PackTests(unittest.TestCase):
         self.assertNotIn("timings_us", json.dumps(preview))
         self.assertFalse(self.output.exists())
         self.pack(3, 2, home=home, write=True)
-        header = self.output.read_text()
-        self.assertEqual(header.count("&buttons[1]"), 2)
-        self.assertEqual(header.count("std::int32_t frame"), 2)
-        self.assertIn(r"Back \042A\042", header)
-        self.assertNotIn("-6000,", header)
-        self.assertNotIn("Quiet", header)
+        module = self.output.read_text()
+        self.assertEqual(module.count("&BUTTONS[1]"), 2)
+        self.assertEqual(module.count("static FRAME_"), 2)
+        self.assertIn(r'Back \"A\"', module)
+        self.assertNotIn("-6000,", module)
+        self.assertNotIn("Quiet", module)
         home["top"]["ir"] = signal
         with self.assertRaisesRegex(ValueError, "Invalid IR button at pages.home.top"):
             self.pack(3, 2, home=home)
         # Exporting without a layout removes previous bindings.
         self.pack(2, write=True)
-        self.assertNotIn("&buttons[", self.output.read_text())
+        self.assertNotIn("&BUTTONS[", self.output.read_text())
 
     def test_home_rejects_changed_unselected_and_ambiguous_captures(self):
         signal = ir_library.lookup("disc.back", self.library)
