@@ -1,0 +1,9 @@
+<Device_Info><ModelName>AVR-X3900H</ModelName>
+<DeviceZoneCapabilities><Zone><No>1</No></Zone><InputSource><List>
+    <Source><FuncName>SOURCE</FuncName></Source>
+</List></InputSource></DeviceZoneCapabilities>
+<DeviceZoneCapabilities><Zone><No>0</No></Zone><InputSource><List>
+    <Source><FuncName>Blu-ray</FuncName><DefaultName>Blu-ray</DefaultName></Source>
+    <Source><FuncName>Media Player</FuncName><DefaultName>Media Player</DefaultName></Source>
+    <Source><FuncName>GAME1</FuncName><DefaultName>Game</DefaultName></Source>
+</List></InputSource></DeviceZoneCapabilities></Device_Info>

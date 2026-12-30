@@ -1,0 +1,8 @@
+<InputAssign>
+    <Source index="3"><Name>Player &amp; TV</Name><HDMI display="3">5</HDMI></Source>
+    <Source index="8"><Name>Player &amp; TV</Name><HDMI display="3">6</HDMI></Source>
+    <Source index="7"><Name>Game</Name><HDMI display="3">1</HDMI></Source>
+    <SelectionList><HDMI><List>
+        <Item index="1">-</Item><Item index="6">2</Item><Item index="5">4</Item>
+    </List></HDMI></SelectionList>
+</InputAssign>

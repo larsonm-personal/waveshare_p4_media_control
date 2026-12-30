@@ -40,11 +40,11 @@ model.controls.volume = true;
 dial.show(model);
 ```
 
-The view copies the snapshot. Update the model in the host and call `show` again after handling a key or receiving a reading. Keep network calls outside the callback. The example above assumes these local variables are in the function that runs the UI loop. [tests/press_release.cpp](tests/press_release.cpp) shows the complete display and pointer lifecycle. Buttons activate on release. A drag or a page change cancels the tap. A dark screen wakes on first contact and consumes that touch.
+The view copies the snapshot. Update the model in the host and call `show` again after handling a key or receiving a reading. Keep network calls outside the callback. The example above assumes these local variables are in the function that runs the UI loop. [press_release.rs](../rust/app/panel/examples/press_release.rs) shows the complete display and pointer lifecycle. Buttons activate on release. A drag or a page change cancels the tap. A dark screen wakes on first contact and consumes that touch.
 
 ## Arrange the buttons
 
-Assign `model.pages` before calling `show`. A host can use the [portable defaults](ui/actions.h) directly or load them from the optional [JSON adapter](../modules/page_config/README.md). The Home ring runs clockwise from the top. The picker uses the top row first. The example swaps the first two tiles while keeping the same two scene definitions.
+Assign `model.pages` before calling `show`. A host can use the [portable defaults](../rust/app/policy/src/dial.rs) directly or load them from the optional [JSON adapter](../modules/page_config/README.md). The Home ring runs clockwise from the top. The picker uses the top row first. The example swaps the first two tiles while keeping the same two scene definitions.
 
 ```cpp
 using puck::Key;
@@ -61,7 +61,7 @@ For a Home IR shortcut, call `model.setIrButton(i, label)`. This pairs the tap w
 
 ## Theme
 
-Set `model.settings.theme` before calling `dial.show(model)`. Each face carries its own colors and sizes. For example, `model.settings.theme.accent = 0xffbb65` changes the active controls and meter. [Theme](ui/theme.h) is plain C++ and the default appearance requires no setup. Choose from the [compiled font sizes and supported style ranges](../modules/page_config/README.md#dial-themes). The desktop host can read `display.theme` with the optional JSON adapter. The P4 test fixture embeds the [same factory theme](defaults/display.json) during its build.
+Set `model.settings.theme` before calling `dial.show(model)`. Each face carries its own colors and sizes. For example, `model.settings.theme.accent = 0xffbb65` changes the active controls and meter. [Theme](../rust/app/policy/src/model/layout.rs) is plain C++ and the default appearance requires no setup. Choose from the [compiled font sizes and supported style ranges](../modules/page_config/README.md#dial-themes). The desktop host can read `display.theme` with the optional JSON adapter. The P4 test fixture embeds the [same factory theme](defaults/display.json) during its build.
 
 ## Navigation and settings
 
@@ -69,9 +69,9 @@ Use `Face::view` to select `View::home`, `View::scenes` or `View::settings`. `Fa
 
 Set `face.pages` and the available sections, then call `face.syncSettings()` before showing Settings. It expands `display.rows`, skips unavailable sections, and clamps the saved scroll position. Call it again after changing capabilities or layout. See [Settings and generated menus](../modules/page_config/README.md#settings-and-generated-menus) for the JSON format.
 
-- `face.hasSwitches` enables the [switch menu](../modules/room_sim/switches/switch_menu.h). `face.hasRemotes` exposes the IR browser shortcut.
-- `face.hasPairing` enables [Pair equipment](../modules/live_room/pairing_menu.h) when discovery is available.
-- The [shortcut menu](../modules/room_sim/keyboard/shortcut_menu.h) enables `face.hasShortcuts` when configured. Pass a save callback for the complete shortcut list. Set `canListen` to `false` for manual selection.
+- `face.hasSwitches` enables the [switch menu](../rust/app/product/src/sim/switches.rs). `face.hasRemotes` exposes the IR browser shortcut.
+- `face.hasPairing` enables [Pair equipment](../rust/app/product/src/live/pairing.rs) when discovery is available.
+- The [shortcut menu](../rust/app/product/src/sim/keyboard.rs) enables `face.hasShortcuts` when configured. Pass a save callback for the complete shortcut list. Set `canListen` to `false` for manual selection.
 - Set `face.displaySave` to `DisplaySave::ready` to offer **Save display**. On `Key::saveDisplay`, store the six values in `face.settings`. Use `DisplaySave::saved` for the inactive check mark or `DisplaySave::failed` for retry. Return to `ready` after an edit.
 - Set `face.restore = Restore::ready` to offer **Restore defaults**. On `Key::restoreDefaults`, switch to `Restore::confirm` and suppress scrolling. Cancel returns to the list. Handle `Key::confirmDefaults` only while confirming. Reload the [factory settings](defaults/README.md) or show `Restore::failed` for retry.
 
@@ -79,7 +79,7 @@ For smooth scrolling use `list.turnSettings(detents)` for the knob. Bind `FaceVi
 
 For `View::choices`, `View::shortcuts` and `View::pairing`, save the previous list in `choices.previous` and supply `choices.title` and `choices.rows`. Set `list.count` to the number of rows. `choices.current` holds the zero-based selection (-1 if unknown). `View::browser` and `View::switches` use up to four visible `menu.rows` and whole-row scrolling. Set `menu.source` for a browser other than IR.
 
-A `MenuRow` with `opens = true` accepts taps when its template allows selection. Use `face.selectedRow(key)` to resolve a tap or [Enter](ui/navigation.h), including a partially visible fifth row. A negative result means no selection. Set `id` for items that can move, and increment `face.listRevision` when replacing the list. Keep IDs stable during ordinary status refreshes. Handle `Key::back` for one level and `Key::closeMenu` to exit directly. The [controller](../modules/room_sim/home/compression_picker.cpp) retains the typed values and checks current equipment state.
+A `MenuRow` with `opens = true` accepts taps when its template allows selection. Use `face.selectedRow(key)` to resolve a tap or [Enter](../rust/app/policy/src/routing.rs), including a partially visible fifth row. A negative result means no selection. Set `id` for items that can move, and increment `face.listRevision` when replacing the list. Keep IDs stable during ordinary status refreshes. Handle `Key::back` for one level and `Key::closeMenu` to exit directly. The [controller](../rust/app/product/src/room/audio.rs) retains the typed values and checks current equipment state.
 
 Keep a pointer pressed across move samples and release it at the final coordinates. A list row activates only on release over the same option. Dragging more than 10 display pixels cancels the tap. Settings follows the finger, including partial rows. Hosts without a pixel callback and paged menus use whole-row keys. A finger held across navigation or wake cannot scroll or select an option on the new page.
 
@@ -97,7 +97,7 @@ Set `face.view = View::keypad` and use `face.source` for the destination or mode
 
 Use `face.playerFilter.block(Key::next)` to disable a player action on Home, Favorites and the keypad, even if a layout moves the button. Start with a fresh `PlayerKeyFilter` when the player changes. A device with separate Play and Pause commands can allow `Key::playOnly` and `Key::pauseOnly` while blocking the toggle (`Key::play`).
 
-The [keypad page](../rust/app/policy/src/pages/controls.rs) and touch handler share the [button positions](ui/keypad.h). Gaps are inert. A touch emits one key until release. To show feedback, set `face.highlight` to the pressed key and clear it on the host's next update. The host decides where to send the key and what Back and Home mean.
+The [keypad page](../rust/app/policy/src/pages/controls.rs) and touch handler share the [button positions](../rust/app/policy/src/pages/keys.rs). Gaps are inert. A touch emits one key until release. To show feedback, set `face.highlight` to the pressed key and clear it on the host's next update. The host decides where to send the key and what Back and Home mean.
 
 ## Bluetooth remote during a LAN outage
 
@@ -114,8 +114,8 @@ Only the active page with `controls.playback` enabled exposes Play/Pause, Previo
 
 ## Add a page
 
-1. Describe only the input fields the new view reads in [pages.py](../rust/bindings/pages.py). The generator writes both the C++ input adapter and the Rust accessors. Keep private values outside the plan.
-2. Select the view in [picture.cpp](ui/picture.cpp) and add its branch in [pages.rs](../rust/app/policy/src/pages.rs). Use [Home](../rust/app/policy/src/pages/home.rs) for a radial example. Submit hits in priority order before returning from a controls-only pass. Use the same geometry and availability to paint.
-3. Run [the reference inputs](../tests/migration/page_inputs.cpp), [frame checks](../tests/migration/pictures.cpp) and [press tests](tests/press_release.cpp). Add cases for disabled items, interrupted presses, a repeated frame and a change during a hold. Inspect any change in the reference data before updating its expected values.
+1. Describe only the input fields the new view reads in [pages.rs](../rust/app/policy/src/pages.rs). The generator writes both the C++ input adapter and the Rust accessors. Keep private values outside the plan.
+2. Select the view in [picture.rs](../rust/app/policy/src/picture.rs) and add its branch in [pages.rs](../rust/app/policy/src/pages.rs). Use [Home](../rust/app/policy/src/pages/home.rs) for a radial example. Submit hits in priority order before returning from a controls-only pass. Use the same geometry and availability to paint.
+3. Run [the reference inputs](../rust/app/panel/tests/touch.rs), [frame checks](../rust/app/product/tests/frames.rs) and [press tests](../rust/app/panel/examples/press_release.rs). Add cases for disabled items, interrupted presses, a repeated frame and a change during a hold. Inspect any change in the reference data before updating its expected values.
 
-LVGL delivers samples to [FaceView](face.cpp). [Rust](../rust/app/policy/src/gestures.rs) resolves contacts on the current revision. A dark dial consumes a wake tap. Deep sleep and read-only pages have no action unless a read-only page exposes local settings. The shared [presenter](ui/presenter.cpp) owns label metrics, dirty rectangles, panel and viewer replay. The standalone view gets one private session on first use. The live room supplies its existing session and consumes samples in the room task.
+LVGL delivers samples to [FaceView](../rust/app/policy/src/model/mod.rs). [Rust](../rust/app/policy/src/gestures.rs) resolves contacts on the current revision. A dark dial consumes a wake tap. Deep sleep and read-only pages have no action unless a read-only page exposes local settings. The shared [presenter](../rust/app/panel/src/presenter.rs) owns label metrics, dirty rectangles, panel and viewer replay. The standalone view gets one private session on first use. The live room supplies its existing session and consumes samples in the room task.

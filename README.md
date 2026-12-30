@@ -18,7 +18,7 @@
 
 ## Run the Waveshare firmware on Windows
 
-**Building from source.** Install the [pinned Rust tools](rust/README.md) before building the app, the core or planning tests, or any P4 firmware, including the demos. The controller runs on the puck. Using Webmin on a phone or PC needs no Rust installation. See the [architecture diagrams](docs/rust-ownership.md), [measured migration results](docs/rust-results.md#combined-firmware-qualification) and [quick benchmarks](docs/benchmarks.md).
+**Building from source.** Install the [pinned Rust tools](rust/README.md) before building the app, the core or planning tests, or any P4 firmware, including the demos. The controller runs on the puck. Using Webmin on a phone or PC needs no Rust installation. See the [architecture diagrams](docs/rust-cutover.md), [measured migration results](docs/rust-cutover.md#measurements) and [quick benchmarks](docs/benchmarks.md).
 
 | Command | What opens |
 | --- | --- |
@@ -270,7 +270,7 @@ The [Rust scene planner](rust/app/policy/src/scene.rs) compares the chosen scene
 
 ## Try Bluetooth media keys offline
 
-Run `.\run.ps1 -Firmware -HidDemo` for the [emulated P4](desktop/firmware/README.md#bluetooth-media-keys) or `.\run.ps1 -HidDemo` for native Windows. The extracted Windows bundle also accepts `.\puck.exe --hid-demo`. Both builds use the same [pairing and key routing](modules/hid_sim/hid_dial.cpp). The simulated devices appear below the puck in the browser and on the right in Windows.
+Run `.\run.ps1 -Firmware -HidDemo` for the [emulated P4](desktop/firmware/README.md#bluetooth-media-keys) or `.\run.ps1 -HidDemo` for native Windows. The extracted Windows bundle also accepts `.\puck.exe --hid-demo`. Both builds use the same [pairing and key routing](rust/app/product/src/sim/hid.rs). The simulated devices appear below the puck in the browser and on the right in Windows.
 
 The rehearsal starts on the Bluetooth page with a simulated Phone scene. It uses the embedded factory configuration. No radio, audio playback or network connection is used. Pairings last until you exit.
 
@@ -364,11 +364,11 @@ For a standalone recording, use the [direct viewer configuration](#observe-the-d
 
 Each line contains the relative completion time, read duration and parsed main-zone result or an unavailable flag. Diagnostic replies can add the signal, HDMI formats and audio settings. Unknown input names become stable labels such as `Input 1` within that session. The file excludes the host, raw XML, credentials, free-form errors and other zones. Receiver-supplied format and mode strings, factory input names, mute and volume remain visible. Review before sharing and use the Git-ignored `*.local.jsonl` suffix for private recordings. The normal viewer creates no recording.
 
-Compare the timeline with the receiver's INFO screen. The dial and the offline tools share the [trace format](adapters/denon/trace.h).
+Compare the timeline with the receiver's INFO screen. The dial and the offline tools share the [trace format](rust/desktop/src/recording.rs).
 
 ## Rehearse a single half-step
 
-Run `.\run.ps1 -Firmware -DenonStepDemo` for the [Waveshare simulation](desktop/firmware/README.md#one-denon-step) with a receiver on the chip's own HTTP loopback. Use `.\run.ps1 -DenonStepDemo` or `puck.exe --denon-step-demo` for a native Windows rehearsal with an in-memory receiver. Both use the [same controller](adapters/denon/denon_step.cpp) and start at -45.0 dB. Neither connects to your room.
+Run `.\run.ps1 -Firmware -DenonStepDemo` for the [Waveshare simulation](desktop/firmware/README.md#one-denon-step) with a receiver on the chip's own HTTP loopback. Use `.\run.ps1 -DenonStepDemo` or `puck.exe --denon-step-demo` for a native Windows rehearsal with an in-memory receiver. Both use the [same controller](rust/app/product/src/receiver/step.rs) and start at -45.0 dB. Neither connects to your room.
 
 Tap **Arm one step** at the top of the dial. Within ten seconds, turn the rim down, scroll down or tap the highlighted lower sector. With a normal reply the display should change to -45.5 dB and lock. Restart to rehearse again.
 
@@ -613,15 +613,15 @@ The demo starts during a Shield session. Try **Scenes > All off**, wait for stan
 
 | Directory | What belongs here |
 | --- | --- |
-| [src](src/) | Dial logic, UI pages, drawing primitives and factory JSON |
-| [modules](modules/) | Reusable components, including [room configuration](modules/room_config/), equipment clients and OTA |
-| [adapters](adapters/) | Denon and Home Assistant integration, screen drawing commands and Webmin styling |
+| [rust](rust/README.md) | Product, simulator, desktop tools, protocol clients, reusable crates and SDK adapters |
+| [src](src/) | Factory JSON, build metadata and the RAM display fixture |
+| [modules](modules/) | Webmin assets, IR data, setup tools, independent fixtures and module guides |
 | [hardware](hardware/) | Waveshare board setup, ESP-IDF profiles and release packaging |
 | [desktop](desktop/README.md) | Windows tools, emulator host and local file access |
 | [tests](tests/) | Cross-module tests and board fixtures. Unit tests live under each component's own `tests/` folder. |
 | [third_party](third_party/README.md) | Dependency versions, acquisition, build integration and interpreter selection |
 
-Start with [the shared UI](src/ui/) for a page change, [the public parser](modules/room_config/scene_config.cpp) for a settings change or [the firmware controller](docs/live-room.md#code-layout) for device and browser integration.
+Start with [the page painters](rust/app/policy/src/pages/) for a page change, [public configuration](rust/app/product/src/config/) for settings, [the live dial](rust/app/product/src/live/) for input and [the firmware controller](rust/app/product/src/board/) for device integration.
 
 [Third-party dependencies](third_party/README.md) lists the libraries and setup commands. Edit [the pins](third_party/versions.json) in one place. Run `python third_party/deps.py updates` for a read-only upstream comparison or `python third_party/deps.py check` for an offline consistency check.
 
@@ -649,7 +649,7 @@ Cppcheck analyzes headers through their source files with exhaustive warning, st
 
 ## Build and test
 
-Use Windows x64, Visual Studio 2022 with Desktop development with C++, CMake 3.24 or later and PowerShell. CMake verifies the hashes of LVGL 9.5.0, nlohmann/json 3.12.0, TinyXML-2 11.0.0, the [HID report parser](modules/hid_remote/README.md#decode-an-external-clicker) and the [Beamhound core](modules/ir_picker/README.md) on the first download. Set `-DPUCK_BEAMHOUND=OFF` for a desktop build without the guided picker. The portable and console-only builds skip it automatically. Later launches of the executable need no build tools or downloads on this PC.
+Use Windows x64, Visual Studio 2022 with Desktop development with C++, CMake 3.24 or later and PowerShell. Install the [pinned Rust toolchains](rust/README.md#prepare-once). Cargo resolves the Rust dependencies from the lockfile. CMake retrieves the pinned LVGL and optional [Beamhound core](rust/libs/ir-picker/README.md) archives. Set `-DPUCK_BEAMHOUND=OFF` for a desktop build without the guided picker. The portable and console-only builds skip it automatically. Later launches of the executable need no build tools or downloads on this PC.
 
 ```powershell
 Set-Location C:\local\waveshare_p4_media_control
@@ -659,7 +659,7 @@ Set-Location C:\local\waveshare_p4_media_control
 
 The script looks for CMake on PATH, in Visual Studio and in the local vcpkg tool cache. Close the simulator before relinking. With Python 3 available, CTest also runs a loopback-only mock HA server and checks the compiled HTTP client. The optional LG, Android TV, Cast, HEOS and Panasonic tests run when CMake finds their individual Python environments. Pass `--capture` to `puck_tests` to save PPM snapshots. No ESP-IDF setup is required for the desktop target.
 
-To run the portable input, timing, volume and [headless scene worker](modules/room_sim/README.md#run-without-a-display) tests, use a separate build folder. This skips downloaded libraries. The headless worker builds the [offline Rust controller](rust/README.md) with the host toolchain and Python 3.11 or newer.
+To run the portable input, timing, volume and [headless scene worker](modules/room_sim/README.md#run-without-a-display) tests, use a separate build folder. This skips the external graphics libraries. The [Rust workspace](rust/README.md) supplies the controller, worker scheduling and tests. Cargo needs its registry cache or network access for the initial build.
 
 ```powershell
 cmake -S . -B build/core-only -DPUCK_CORE_ONLY=ON
@@ -667,7 +667,7 @@ cmake --build build/core-only --config Release
 ctest --test-dir build/core-only -C Release --output-on-failure
 ```
 
-For the offline console tools and portable tests, use the same tools plus nlohmann/json. The build generates the host bindings and runs the command-line tests through Python.
+For offline console tools and portable tests, build the Rust configuration and planning tools without graphics.
 
 ```powershell
 cmake -S . -B build/plan-only -DPUCK_PLAN_ONLY=ON
@@ -696,9 +696,9 @@ The first installation downloads Python packages and their dependencies from you
 | Panasonic Blu-ray | `panacotta==0.2` |
 | HEOS playback | `pyheos==1.0.6` |
 
-On a fresh build, CMake fetches the enabled C++ archives listed above from GitHub. After setup, repeat `.\run.ps1 -TestAll` in the same checkout. It checks the Python interpreters selected by CTest, verifies the client versions and requires the ESPHome infrared model types. This catches a missing or incompatible client before the two transmitter tests can be skipped. The PC host tests use their own environment and temporary profiles.
+On a fresh build, CMake fetches the enabled third-party archives listed above from GitHub. After setup, repeat `.\run.ps1 -TestAll` in the same checkout. It checks the Python interpreters selected by CTest, verifies the client versions and requires the ESPHome infrared model types. This catches a missing or incompatible client before the two transmitter tests can be skipped. The PC host tests use their own environment and temporary profiles.
 
-The [All off test](docs/switch-subscenes.md#rehearse-all-off) checks the dial log against the requests received by local Home Assistant and Denon servers. The [scene_hosts test](tests/desktop/scene_hosts.cpp) compares the Windows room's decisions and log with the P4 fixture at every step of an interrupted shutdown. The `denon_step` test drives a hidden copy of the executable with a temporary, loopback-only config. The additional real-catalog rehearsal is opt-in and runs with `.\build\Release\puck_tests.exe --ir-catalog .\build\ir\menu.json`. The standalone `face_example` check holds a simulated finger down while the dial changes pages. The tests use mock devices and loopback servers. They require neither `config.local.json` nor pairing data.
+The [All off test](docs/switch-subscenes.md#rehearse-all-off) checks the dial log against the requests received by local Home Assistant and Denon servers. The [shutdown test](rust/checks/src/bin/scene_shutdown.rs) checks the room policy through interrupted shutdowns. The `denon_step` test drives a hidden copy of the executable with a temporary, loopback-only config. The additional real-catalog rehearsal is opt-in and runs with `.\build\Release\puck_tests.exe --ir-catalog .\build\ir\menu.json`. The standalone `face_press_release` check holds a simulated finger down while the dial changes pages. The tests use mock devices and loopback servers. They require neither `config.local.json` nor pairing data.
 
 The simulator tests render and check the display on every run. To save the PPM screenshots for visual review, run the following from the repository root after building. The files go in `build`. The example `build\dial-preview.json` is still generated by the ordinary test run.
 

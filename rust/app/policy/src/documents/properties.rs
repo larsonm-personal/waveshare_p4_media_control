@@ -1,7 +1,9 @@
-//! Validate public setter/readback pairs and resolve goals against this
-//! document. Protocol-specific label conversion remains with the client.
+//! Resolve public properties once. Keep the authored input and compression
+//! keys so the client can validate their original values and report their paths.
 use super::*;
-use bounded_json::quoted;
+mod aliases;
+use aliases::Names;
+
 const INPUT: &str = "receiver.input";
 const TV: &str = "tv.input";
 const COMPRESSION: &str = "receiver.compression";
@@ -10,183 +12,121 @@ fn text<'a>(v: Value<'a>, k: &str) -> Option<&'a str> {
     v.get(k)?.text()
 }
 
-fn pair<'a>(spec: Value<'a>, switches: Option<Value<'a>>) -> Option<&'a str> {
-    let (set, read) = (spec.get("set")?, spec.get("read")?);
-    let device = text(set, "device")?;
-    if text(read, "device")? != device {
-        return None;
-    }
-    match (
-        device,
-        text(set, "action")?,
-        text(read, "field")?,
-        set.count(),
-        read.count(),
-    ) {
-        ("denon", "input", "main_zone.input", 2, 2) => Some(INPUT),
-        ("denon", "compression", "signal.compression", 2, 2) => Some(COMPRESSION),
-        ("home_assistant", "switch", "state", 3, 3) => {
-            let role = text(set, "target")?;
-            (text(read, "target") == Some(role) && switches?.get(role).is_some()).then_some(role)
-        }
-        _ => None,
-    }
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PropertyEdits {
+    pub aliases: Vec<SwitchAlias>,
+    pub scenes: Vec<SceneProperties>,
 }
 
-#[derive(Clone, Copy)]
-struct Names<'a> {
-    aliases: Option<Value<'a>>,
-    switches: Option<Value<'a>>,
+#[derive(Debug, PartialEq, Eq)]
+pub struct SwitchAlias {
+    pub name: String,
+    pub role: String,
 }
-impl<'a> Names<'a> {
-    fn resolve(self, key: &'a str) -> &'a str {
-        self.aliases
-            .and_then(|v| v.get(key))
-            .and_then(|spec| pair(spec, self.switches))
-            .unwrap_or(key)
-    }
-    fn entries(self) -> impl Iterator<Item = (&'a str, Value<'a>)> {
-        self.aliases.into_iter().flat_map(Value::members)
-    }
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SceneProperties {
+    pub input_key: Option<String>,
+    pub tv_input: String,
+    pub compression_key: Option<String>,
+    pub rule: Option<CodecCondition>,
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct CodecCondition {
+    pub equals: String,
+    pub then_level: Option<String>,
+    pub else_level: Option<String>,
+    pub skip_unknown: bool,
+}
+
 impl Writer<'_> {
-    fn names(&mut self, names: Names<'_>) -> ResultDoc {
-        if names.aliases.is_some_and(|v| v.kind() != Kind::Object) {
-            return Err(self.invalid(format_args!("Expected an object at properties.")));
-        }
-        for (name, spec) in names.entries() {
-            if name.is_empty()
-                || name.len() > 64
-                || !name.bytes().all(|b| {
-                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'.' | b'-')
-                })
-            {
-                return Err(self.invalid(format_args!("Invalid name in properties.")));
+    pub fn scene_properties(&mut self, doc: Value<'_>) -> ResultDoc<PropertyEdits> {
+        let names = self.names(doc)?;
+        let aliases = self.switch_aliases(names, doc)?;
+        let mut scenes = Vec::new();
+        if let Some(items) = doc.get("scenes") {
+            if items.count() > 4 {
+                return Err(self.invalid(format_args!("Expected one to four scenes.")));
             }
-            if spec.count() != 2 || spec.get("set").is_none() || spec.get("read").is_none() {
-                return Err(
-                    self.invalid(format_args!("Expected set and read at properties.{name}"))
-                );
-            }
-            let Some(key) = pair(spec, names.switches) else {
-                return Err(self.invalid(format_args!(
-                    "Unsupported setter or incompatible readback at properties.{name}"
-                )));
-            };
-            if (matches!(name, INPUT | TV | COMPRESSION)
-                || names.switches.and_then(|v| v.get(name)).is_some())
-                && key != name
-            {
-                return Err(self.invalid(format_args!("Cannot redirect built-in property {name}")));
+            scenes.reserve_exact(items.count());
+            for (index, scene) in items.elements().enumerate() {
+                scenes.push(self.goals(scene, names, index)?);
             }
         }
-        Ok(())
+        Ok(PropertyEdits { aliases, scenes })
     }
-    fn scene_fields(&mut self, names: Names<'_>) -> ResultDoc {
-        self.write_str(r#"{"receiver.input":"input","receiver.compression":"compression","tv.input":"tvInput""#)?;
-        for (name, _) in names.entries() {
-            if matches!(name, INPUT | TV | COMPRESSION) {
-                continue;
-            }
-            let field = match names.resolve(name) {
-                INPUT => "input",
-                COMPRESSION => "compression",
-                _ => continue,
-            };
-            write!(self, ",\"{name}\":\"{field}\"")?;
-        }
-        self.write_char('}')?;
-        Ok(())
-    }
-    fn remap(&mut self, names: Names<'_>, doc: Value<'_>) -> ResultDoc {
-        self.write_char('{')?;
-        let mut first = true;
-        if names.entries().next().is_some()
-            && let Some(groups) = doc.get("subscenes")
-        {
-            for (id, group) in groups.members() {
-                let Some(set) = group.get("set").filter(|s| s.kind() == Kind::Object) else {
-                    continue;
-                };
-                if !first {
-                    self.write_char(',')?;
-                }
-                first = false;
-                quoted(self, id)?;
-                self.write_str(":{")?;
-                for (index, (name, value)) in set.members().enumerate() {
-                    let role = names.resolve(name);
-                    if set
-                        .members()
-                        .take(index)
-                        .any(|(k, _)| names.resolve(k) == role)
-                    {
-                        return Err(self.invalid(format_args!(
-                            "Duplicate switch goal for {role} in subscenes.{id}"
-                        )));
-                    }
-                    if index != 0 {
-                        self.write_char(',')?;
-                    }
-                    quoted(self, role)?;
-                    self.write_char(':')?;
-                    value.write_json(self, false)?;
-                }
-                self.write_char('}')?;
-            }
-        }
-        self.write_char('}')?;
-        Ok(())
-    }
-    fn goals(&mut self, scene: Value<'_>, names: Names<'_>, i: usize) -> ResultDoc<bool> {
+
+    fn goals<'a>(
+        &mut self,
+        scene: Value<'a>,
+        names: Names<'a>,
+        i: usize,
+    ) -> ResultDoc<SceneProperties> {
+        let mut edits = SceneProperties::default();
         let audio = scene.get("audio");
         let mut compression = audio.and_then(|a| a.get("compression")).is_some();
-        let Some(goals) = scene.get("ensure") else {
-            return Ok(compression);
-        };
-        if goals.kind() != Kind::Object || goals.count() == 0 {
-            return Err(self.invalid(format_args!(
-                "Expected a nonempty object at scenes[{i}].ensure"
-            )));
-        }
-        let mut input = scene.get("input").is_some();
-        for (name, value) in goals.members() {
-            match names.resolve(name){
-                INPUT=>{
-                    if input {return Err(self.invalid(format_args!("Duplicate input goal at scenes[{i}].ensure")));}
-                    input=true;
-                    if value.text().is_none() {
-                        return Err(self.invalid(format_args!("Expected a Denon input at scenes[{i}].ensure.{name}")));
+        if let Some(goals) = scene.get("ensure") {
+            if goals.kind() != Kind::Object || goals.count() == 0 {
+                return Err(self.invalid(format_args!(
+                    "Expected a nonempty object at scenes[{i}].ensure"
+                )));
+            }
+            for (name, value) in goals.members() {
+                match names.resolve(name) {
+                    INPUT => {
+                        if scene.get("input").is_some() || edits.input_key.is_some() {
+                            return Err(self.invalid(format_args!(
+                                "Duplicate input goal at scenes[{i}].ensure"
+                            )));
+                        }
+                        if value.text().is_none() {
+                            return Err(self.invalid(format_args!(
+                                "Expected a Denon input at scenes[{i}].ensure.{name}"
+                            )));
+                        }
+                        edits.input_key = Some(name.into());
                     }
-                    self.write_str(r#","input":"#)?;
-                    quoted(self,name)?;
+                    TV => {
+                        let Some(port) = value.text().filter(|id| crate::bindings::tv_input(id))
+                        else {
+                            return Err(self.invalid(format_args!(
+                                "Expected a TV input ID at scenes[{i}].ensure.{name}"
+                            )));
+                        };
+                        if text(scene, "tv") == Some("off") {
+                            return Err(self.invalid(format_args!(
+                                "Cannot check TV input with TV off at scenes[{i}].ensure"
+                            )));
+                        }
+                        edits.tv_input = port.into();
+                    }
+                    COMPRESSION => {
+                        if audio.is_some_and(|a| a.kind() != Kind::Object) {
+                            return Err(self.invalid(format_args!(
+                                "Expected an audio object for scenes[{i}].ensure"
+                            )));
+                        }
+                        if compression {
+                            return Err(self.invalid(format_args!(
+                                "Duplicate compression goal at scenes[{i}].ensure"
+                            )));
+                        }
+                        compression = true;
+                        edits.compression_key = Some(name.into());
+                    }
+                    _ => {
+                        return Err(self.invalid(format_args!(
+                            "Expected a scene property at scenes[{i}].ensure.{name}. Use subscenes for switches."
+                        )));
+                    }
                 }
-                TV=>{
-                    if !value.text().is_some_and(crate::bindings::tv_input) {
-                        return Err(self.invalid(format_args!("Expected a TV input ID at scenes[{i}].ensure.{name}")));
-                    }
-                    if text(scene,"tv")==Some("off") {
-                        return Err(self.invalid(format_args!("Cannot check TV input with TV off at scenes[{i}].ensure")));
-                    }
-                    self.write_str(r#","tv":"#)?;
-                    value.write_json(self,false)?;
-                }
-                COMPRESSION=>{
-                    if audio.is_some_and(|a|a.kind()!=Kind::Object){
-                        return Err(self.invalid(format_args!("Expected an audio object for scenes[{i}].ensure")));
-                    }
-                    if compression {
-                        return Err(self.invalid(format_args!("Duplicate compression goal at scenes[{i}].ensure")));
-                    }
-                    compression=true;
-                    self.write_str(r#","compression":"#)?;
-                    value.write_json(self,false)?;
-                }
-                _=>return Err(self.invalid(format_args!("Expected a scene property at scenes[{i}].ensure.{name}. Use subscenes for switches."))),
             }
         }
-        Ok(compression)
+        edits.rule = self.rule(scene, names, i, compression)?;
+        Ok(edits)
     }
+
     fn branch<'a>(
         &mut self,
         branch: Value<'a>,
@@ -219,9 +159,9 @@ impl Writer<'_> {
         names: Names<'_>,
         i: usize,
         compression: bool,
-    ) -> ResultDoc {
+    ) -> ResultDoc<Option<CodecCondition>> {
         let Some(rules) = scene.get("rules") else {
-            return Ok(());
+            return Ok(None);
         };
         if text(scene, "receiver") != Some("on") {
             return Err(self.invalid(format_args!(
@@ -288,42 +228,11 @@ impl Writer<'_> {
                 "Expected a compression goal in at least one branch at scenes[{i}].rules[0]"
             )));
         }
-        self.write_str(r#","codec":"#)?;
-        quoted(self, codec)?;
-        write!(self, ",\"skip\":{skip}")?;
-        for (field, value) in [("then", yes), ("else", no)] {
-            if let Some(value) = value {
-                write!(self, ",\"{field}\":")?;
-                quoted(self, value)?;
-            }
-        }
-        Ok(())
-    }
-    pub(super) fn properties(&mut self, doc: Value<'_>, editor: bool) -> ResultDoc {
-        self.fields(doc, &["switches", "properties", "subscenes", "scenes"])?;
-        let names = Names {
-            switches: doc.get("switches"),
-            aliases: doc.get("properties"),
-        };
-        self.names(names)?;
-        if editor {
-            return self.scene_fields(names);
-        }
-        self.write_str(r#"{"sets":"#)?;
-        self.remap(names, doc)?;
-        self.write_str(r#","checks":["#)?;
-        if let Some(scenes) = doc.get("scenes") {
-            for (i, scene) in scenes.elements().enumerate() {
-                if i != 0 {
-                    self.write_char(',')?;
-                }
-                write!(self, "{{\"slot\":{i}")?;
-                let compression = self.goals(scene, names, i)?;
-                self.rule(scene, names, i, compression)?;
-                self.write_char('}')?;
-            }
-        }
-        self.write_str("]}")?;
-        Ok(())
+        Ok(Some(CodecCondition {
+            equals: codec.into(),
+            skip_unknown: skip,
+            then_level: yes.map(str::to_owned),
+            else_level: no.map(str::to_owned),
+        }))
     }
 }

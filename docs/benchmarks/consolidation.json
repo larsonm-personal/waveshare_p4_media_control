@@ -1,0 +1,1078 @@
+{
+  "baseline": "b48cb1a1bb3c5810f7c5873f44a130ece3eb08c9",
+  "source_excluding_docs_sha256": {
+    "before": "346b8e2bb0d554219e87d85e83e75b213064c8ffebb89acc646f2292a91266e3",
+    "after": "ab9e401626bc9ed19e0521ee2775320f42a1653df9a17099271afe4a01117f99"
+  },
+  "versions_json_sha256": "54938b99cc7c27fda09ff50ccc8f00faf5dc3b8d0d1480760509b4a7d948edea",
+  "controller": "1.99.1 riscv32imafc-unknown-none-elf",
+  "idf": "6.1",
+  "emulator": "1.5.0",
+  "release": {
+    "version": "0.1.0",
+    "stamp": "2026-12-28 00:00 UTC",
+    "note": "Migration test",
+    "graphics": "off"
+  },
+  "native_inputs": {
+    "before": {
+      "live": {
+        "files": 104,
+        "nonblank": 16122
+      },
+      "release": {
+        "files": 120,
+        "nonblank": 17600
+      }
+    },
+    "after": {
+      "live": {
+        "files": 103,
+        "nonblank": 15857
+      },
+      "release": {
+        "files": 119,
+        "nonblank": 17336
+      }
+    }
+  },
+  "before": {
+    "live": {
+      "sha256": {
+        "config/sdkconfig.json": "020b76fb65137d7ef522b0d08b3d84d9788d358090a040e8dfa60fbf3be9e04a",
+        "media_puck.elf": "4282e2e71848217323965939f16be6e2a266742fdf3f12af8d77360dbd2d0865",
+        "media_puck.map": "0b7532b6177c2e4da220d3278ef648af7caa65765a81e7c278a2e5dd7188ded4",
+        "media_puck.bin": "7be03a427a1594510accfdb940bbc3fe6f2f9f6b415121d6d9c6d0b9ac7d050a",
+        "compile_commands.json": "a343ce0b396786b1797ed999a61b42824b481f472d40da432280486412e94f8e",
+        "dependencies.lock": "c375fd09d6d2f249553ef6fb685fa40a088b5867334597c0fd75b4948ac2ba7c",
+        "board-merged.bin": "e7d0aec073b4a286bef24b338a005c3cc46a5255dc219ab4865bc4d0319f669d"
+      },
+      "sections": {
+        ".iram0.text": 69148,
+        ".dram0.data": 16138,
+        ".dram0.bss": 35432,
+        ".flash.text": 2544316,
+        ".flash.rodata": 1521028
+      },
+      "abi": "940a99ace05ce9cc",
+      "measurement": {
+        "code": 2614026,
+        "image": 4371504,
+        "built": "2026-12-28T18:03:05+00:00",
+        "sha256": "7be03a427a1594510accfdb940bbc3fe6f2f9f6b415121d6d9c6d0b9ac7d050a"
+      },
+      "sizeof": {
+        "Completion": 328,
+        "Job": 184,
+        "Observation": 96,
+        "Response": 144,
+        "Worker": 696
+      },
+      "executable_bytes": {
+        "Other archives": 1575566,
+        "Project native objects": 796238,
+        "Rust archive": 242156,
+        "Other executable bytes": 66
+      },
+      "rust_members": {
+        "puck_ffi": 54656,
+        "puck_policy": 156962,
+        "touch_regions": 12110,
+        "compiler_builtins": 534,
+        "bounded_json": 5042,
+        "confirmed_volume": 1608,
+        "core": 11244
+      },
+      "image_free": 1919952
+    },
+    "release": {
+      "sha256": {
+        "config/sdkconfig.json": "ad55754e26041bf71b66f47d1601379ecf8767dd4ee14be9118c4de9b582e06a",
+        "media_puck.elf": "816b7d1e81a0fd367236aff06bb340c35e5145be776b15e73c23eacf39f56b2b",
+        "media_puck.map": "dfb3b4a41939fc00d7b7dff240ceeb8f26f166fa9a2e547cac67e83987cb9cce",
+        "media_puck.bin": "ba0c5df1a9c06d1b29670e5ee2cd4b5a238803723b16c5466d71769b9b6b4804",
+        "compile_commands.json": "8bd4ffa4e3526a1397d96102ee9f80d38d81215ce018015b48853e255fac6852",
+        "dependencies.lock": "029e1748cfae55f5fa97f12ba2f49a21c4ac35e87228624a963220f1293dbdbf"
+      },
+      "sections": {
+        ".iram0.text": 72374,
+        ".dram0.data": 24482,
+        ".dram0.bss": 50728,
+        ".flash.text": 2857874,
+        ".flash.rodata": 1564500
+      },
+      "abi": "940a99ace05ce9cc",
+      "measurement": {
+        "code": 2930810,
+        "image": 4784128,
+        "built": "2026-12-28T18:08:08+00:00",
+        "sha256": "ba0c5df1a9c06d1b29670e5ee2cd4b5a238803723b16c5466d71769b9b6b4804"
+      },
+      "sizeof": {
+        "Completion": 328,
+        "Job": 184,
+        "Observation": 96,
+        "Response": 144,
+        "Worker": 696
+      },
+      "executable_bytes": {
+        "Other archives": 1832148,
+        "Project native objects": 856440,
+        "Rust archive": 242156,
+        "Other executable bytes": 66
+      },
+      "rust_members": {
+        "puck_ffi": 54656,
+        "puck_policy": 156962,
+        "touch_regions": 12110,
+        "compiler_builtins": 534,
+        "bounded_json": 5042,
+        "confirmed_volume": 1608,
+        "core": 11244
+      },
+      "image_free": 1503232
+    }
+  },
+  "after": {
+    "live": {
+      "sha256": {
+        "config/sdkconfig.json": "020b76fb65137d7ef522b0d08b3d84d9788d358090a040e8dfa60fbf3be9e04a",
+        "media_puck.elf": "bc70431cad95849ea91efe63b4793fb8446c736caeed87f388f2ecc590fe0fb1",
+        "media_puck.map": "ce0575a9ee22d93ac94f3c4d6180afeac8989cbb58b1ec27573c11fef8dece04",
+        "media_puck.bin": "ebab8d355dcea53ccca5fcf2dea034f4ea04034191c38951018058af00abf169",
+        "compile_commands.json": "011eb22d762d48b85ff2cf7867b3e649a82ad68ff12c92ba83cf958bb5b831da",
+        "dependencies.lock": "c375fd09d6d2f249553ef6fb685fa40a088b5867334597c0fd75b4948ac2ba7c",
+        "board-merged.bin": "f77166183886a0dc3b61cd3c815cc0ce2c5ac5c38f31bdf3b707831e183b18a5"
+      },
+      "sections": {
+        ".iram0.text": 69148,
+        ".dram0.data": 16130,
+        ".dram0.bss": 36024,
+        ".flash.text": 2561812,
+        ".flash.rodata": 1517600
+      },
+      "abi": "32d461de17ffefaf",
+      "measurement": {
+        "code": 2631522,
+        "image": 4383968,
+        "built": "2026-12-29T02:31:51+00:00",
+        "sha256": "ebab8d355dcea53ccca5fcf2dea034f4ea04034191c38951018058af00abf169"
+      },
+      "sizeof": {
+        "Completion": 312,
+        "Job": 184,
+        "Observation": 96,
+        "Response": 128,
+        "Worker": 680
+      },
+      "executable_bytes": {
+        "Other archives": 1574924,
+        "Project native objects": 762078,
+        "Rust archive": 294454,
+        "Other executable bytes": 66
+      },
+      "rust_members": {
+        "puck_ffi": 74070,
+        "puck_policy": 189892,
+        "touch_regions": 12250,
+        "compiler_builtins": 288,
+        "bounded_json": 5086,
+        "confirmed_volume": 1608,
+        "core": 11260
+      },
+      "image_free": 1907488
+    },
+    "release": {
+      "sha256": {
+        "config/sdkconfig.json": "ad55754e26041bf71b66f47d1601379ecf8767dd4ee14be9118c4de9b582e06a",
+        "media_puck.elf": "d0296972e74b9be65d8b558e41c9b21813bf5d1c9caa23a1c64a8fd9cb1ecd9e",
+        "media_puck.map": "c1b467fa17301713ca2c046ed0e692d40927f1b2808fcfc947176d7da4925c3c",
+        "media_puck.bin": "786c827c614d5fabe63a2eb5b670795b347d2bf22bfe48b735cd3ed77ed2ef08",
+        "compile_commands.json": "691d034ad9c41fc5afac3e75813922139ebab9b144036e5b635b7b73960ed6d6",
+        "dependencies.lock": "029e1748cfae55f5fa97f12ba2f49a21c4ac35e87228624a963220f1293dbdbf"
+      },
+      "sections": {
+        ".iram0.text": 72374,
+        ".dram0.data": 24418,
+        ".dram0.bss": 51312,
+        ".flash.text": 2874228,
+        ".flash.rodata": 1560920
+      },
+      "abi": "32d461de17ffefaf",
+      "measurement": {
+        "code": 2947164,
+        "image": 4784128,
+        "built": "2026-12-29T02:34:49+00:00",
+        "sha256": "786c827c614d5fabe63a2eb5b670795b347d2bf22bfe48b735cd3ed77ed2ef08"
+      },
+      "sizeof": {
+        "Completion": 312,
+        "Job": 184,
+        "Observation": 96,
+        "Response": 128,
+        "Worker": 680
+      },
+      "executable_bytes": {
+        "Other archives": 1831308,
+        "Project native objects": 821336,
+        "Rust archive": 294454,
+        "Other executable bytes": 66
+      },
+      "rust_members": {
+        "puck_ffi": 74070,
+        "puck_policy": 189892,
+        "touch_regions": 12250,
+        "compiler_builtins": 288,
+        "bounded_json": 5086,
+        "confirmed_volume": 1608,
+        "core": 11260
+      },
+      "image_free": 1503232
+    }
+  },
+  "repeat_sha256": {
+    "live": {
+      "config/sdkconfig.json": "020b76fb65137d7ef522b0d08b3d84d9788d358090a040e8dfa60fbf3be9e04a",
+      "media_puck.elf": "bc70431cad95849ea91efe63b4793fb8446c736caeed87f388f2ecc590fe0fb1",
+      "media_puck.map": "ce0575a9ee22d93ac94f3c4d6180afeac8989cbb58b1ec27573c11fef8dece04",
+      "media_puck.bin": "ebab8d355dcea53ccca5fcf2dea034f4ea04034191c38951018058af00abf169",
+      "compile_commands.json": "011eb22d762d48b85ff2cf7867b3e649a82ad68ff12c92ba83cf958bb5b831da",
+      "dependencies.lock": "c375fd09d6d2f249553ef6fb685fa40a088b5867334597c0fd75b4948ac2ba7c",
+      "board-merged.bin": "f77166183886a0dc3b61cd3c815cc0ce2c5ac5c38f31bdf3b707831e183b18a5"
+    },
+    "release": {
+      "config/sdkconfig.json": "ad55754e26041bf71b66f47d1601379ecf8767dd4ee14be9118c4de9b582e06a",
+      "media_puck.elf": "d0296972e74b9be65d8b558e41c9b21813bf5d1c9caa23a1c64a8fd9cb1ecd9e",
+      "media_puck.map": "c1b467fa17301713ca2c046ed0e692d40927f1b2808fcfc947176d7da4925c3c",
+      "media_puck.bin": "786c827c614d5fabe63a2eb5b670795b347d2bf22bfe48b735cd3ed77ed2ef08",
+      "compile_commands.json": "691d034ad9c41fc5afac3e75813922139ebab9b144036e5b635b7b73960ed6d6",
+      "dependencies.lock": "029e1748cfae55f5fa97f12ba2f49a21c4ac35e87228624a963220f1293dbdbf"
+    }
+  },
+  "after_timing": {
+    "sha256": {
+      "config/sdkconfig.json": "020b76fb65137d7ef522b0d08b3d84d9788d358090a040e8dfa60fbf3be9e04a",
+      "media_puck.elf": "2a0229f2621a239de1237c987024e738dd744fce2984a56ee3eaa521f03d4535",
+      "media_puck.map": "f7c4fa74b24faafb8e4b2929badf895941a0c96f976546d66a2e328d6c369fe6",
+      "media_puck.bin": "9bc08ca1184d8185256d88e93e30a660769955a26a4dca51d4fde2ed7c984636",
+      "compile_commands.json": "8eaa891d978a456e213288a577fd018ec310c91f7935b8f8a114abc5434cc674",
+      "dependencies.lock": "c375fd09d6d2f249553ef6fb685fa40a088b5867334597c0fd75b4948ac2ba7c",
+      "board-merged.bin": "79e768fb6dbe044de15378977e7316cc085bdbbb67dea2b1bd94d0bc08eda09b"
+    },
+    "sections": {
+      ".iram0.text": 69148,
+      ".dram0.data": 16138,
+      ".dram0.bss": 52456,
+      ".flash.text": 2565614,
+      ".flash.rodata": 1518492
+    },
+    "abi": "32d461de17ffefaf",
+    "sizeof": {
+      "Completion": 312,
+      "Job": 184,
+      "Observation": 96,
+      "Response": 128,
+      "Worker": 680
+    }
+  },
+  "host_run_medians_us": {
+    "before": {
+      "idle_exchange": [
+        49.501,
+        40.816,
+        40.775,
+        44.842,
+        39.599,
+        42.283,
+        42.879,
+        41.754
+      ],
+      "home_exchange": [
+        74.338,
+        73.303,
+        71.874,
+        84.718,
+        84.257,
+        81.767,
+        84.131,
+        82.139
+      ],
+      "home_render": [
+        4890.705,
+        4814.889,
+        5556.918,
+        6409.74,
+        5874.88,
+        5995.782,
+        6471.269,
+        5326.819
+      ],
+      "settings_exchange": [
+        66.071,
+        68.257,
+        63.667,
+        70.617,
+        65.094,
+        71.172,
+        74.553,
+        65.469
+      ],
+      "settings_render": [
+        457.841,
+        473.884,
+        463.92,
+        567.911,
+        515.826,
+        507.436,
+        621.405,
+        466.934
+      ],
+      "level_roundtrip": [
+        3.7799,
+        3.638925,
+        3.5271,
+        3.812025,
+        3.747325,
+        4.16245,
+        3.6924,
+        3.9341
+      ]
+    },
+    "after": {
+      "idle_exchange": [
+        31.846,
+        31.521,
+        39.174,
+        31.439,
+        33.076,
+        37.486,
+        38.195,
+        30.68
+      ],
+      "home_exchange": [
+        61.568,
+        58.485,
+        67.12,
+        63.948,
+        64.662,
+        73.698,
+        60.621,
+        64.715
+      ],
+      "home_render": [
+        5233.602,
+        5459.476,
+        6191.308,
+        5374.006,
+        5457.106,
+        6434.386,
+        4853.231,
+        5332.761
+      ],
+      "settings_exchange": [
+        39.906,
+        39.559,
+        47.888,
+        48.473,
+        39.214,
+        43.69,
+        42.704,
+        40.952
+      ],
+      "settings_render": [
+        486.048,
+        452.251,
+        524.098,
+        619.153,
+        465.832,
+        525.834,
+        497.691,
+        534.436
+      ],
+      "level_roundtrip": [
+        1.041875,
+        1.19925,
+        1.1762,
+        0.96105,
+        1.156,
+        1.2446,
+        1.1126,
+        1.16025
+      ]
+    }
+  },
+  "touch_us": {
+    "before": {
+      "swipes_missed": [
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "tap20": {
+        "n": 27,
+        "first": [
+          41401,
+          48632,
+          49076
+        ],
+        "releaseToCenter": [
+          61256,
+          67131,
+          70381
+        ]
+      },
+      "tap96": {
+        "n": 27,
+        "first": [
+          38881,
+          48568,
+          48943
+        ],
+        "releaseToCenter": [
+          61256,
+          69256,
+          69443
+        ]
+      }
+    },
+    "after": {
+      "swipes_missed": [
+        [
+          0,
+          0,
+          1
+        ],
+        [
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0
+        ]
+      ],
+      "tap20": {
+        "n": 27,
+        "first": [
+          41571,
+          47153,
+          47366
+        ],
+        "releaseToCenter": [
+          58194,
+          66257,
+          68069
+        ]
+      },
+      "tap96": {
+        "n": 27,
+        "first": [
+          37444,
+          51000,
+          51194
+        ],
+        "releaseToCenter": [
+          62007,
+          69257,
+          72257
+        ]
+      }
+    }
+  },
+  "traced_touch_us": {
+    "swipes_missed": [
+      [
+        0,
+        0,
+        0
+      ]
+    ],
+    "tap20": {
+      "n": 9,
+      "first": [
+        35263,
+        48909,
+        48909
+      ],
+      "releaseToCenter": [
+        62632,
+        67382,
+        67382
+      ],
+      "toDecision": [
+        51,
+        51,
+        51
+      ],
+      "decided": [
+        281,
+        281,
+        281
+      ],
+      "last": [
+        29148,
+        29259,
+        29259
+      ]
+    },
+    "tap96": {
+      "n": 9,
+      "first": [
+        41069,
+        49757,
+        49757
+      ],
+      "releaseToCenter": [
+        60756,
+        68882,
+        68882
+      ],
+      "toDecision": [
+        51,
+        51,
+        51
+      ],
+      "decided": [
+        281,
+        281,
+        281
+      ],
+      "last": [
+        29139,
+        29247,
+        29247
+      ]
+    }
+  },
+  "motion": {
+    "before": [
+      {
+        "panel": [
+          164,
+          167,
+          166,
+          166
+        ],
+        "gap": [
+          33359,
+          33338,
+          33356,
+          33375
+        ],
+        "missed": [
+          15,
+          13,
+          12,
+          15
+        ],
+        "worst": [
+          33549,
+          50063,
+          33869,
+          33553
+        ]
+      },
+      {
+        "panel": [
+          153,
+          149,
+          153,
+          155
+        ],
+        "gap": [
+          33433,
+          33532,
+          33379,
+          33381
+        ],
+        "missed": [
+          29,
+          20,
+          29,
+          29
+        ],
+        "worst": [
+          50182,
+          50088,
+          33484,
+          33533
+        ],
+        "r1_changed": [
+          36,
+          37,
+          36,
+          36
+        ],
+        "r1_p95": [
+          96835,
+          97244,
+          92356,
+          97382
+        ],
+        "r1_requestP95": [
+          25641,
+          25842,
+          25589,
+          25571
+        ],
+        "r1_worst": [
+          158650,
+          97691,
+          158556,
+          157994
+        ]
+      },
+      {
+        "panel": [
+          145,
+          140,
+          148,
+          144
+        ],
+        "gap": [
+          33440,
+          33473,
+          33440,
+          33499
+        ],
+        "missed": [
+          48,
+          14,
+          47,
+          48
+        ],
+        "worst": [
+          83312,
+          83465,
+          50063,
+          100121
+        ],
+        "r1_changed": [
+          34,
+          34,
+          35,
+          35
+        ],
+        "r1_p95": [
+          107597,
+          158680,
+          92167,
+          96622
+        ],
+        "r1_requestP95": [
+          45848,
+          30562,
+          30500,
+          25672
+        ],
+        "r1_worst": [
+          296725,
+          251189,
+          163141,
+          306884
+        ],
+        "r2_changed": [
+          12,
+          11,
+          10,
+          12
+        ],
+        "r2_p95": [
+          541443,
+          537626,
+          470867,
+          567030
+        ],
+        "r2_requestP95": [
+          322394,
+          387763,
+          445048,
+          342546
+        ],
+        "r2_worst": [
+          541443,
+          537626,
+          470867,
+          567030
+        ]
+      }
+    ],
+    "after": [
+      {
+        "panel": [
+          166,
+          170,
+          172,
+          164
+        ],
+        "gap": [
+          33375,
+          33280,
+          16855,
+          33397
+        ],
+        "missed": [
+          9,
+          10,
+          9,
+          11
+        ],
+        "worst": [
+          33467,
+          33555,
+          33664,
+          33554
+        ]
+      },
+      {
+        "panel": [
+          164,
+          163,
+          161,
+          159
+        ],
+        "gap": [
+          33379,
+          33375,
+          33424,
+          33404
+        ],
+        "missed": [
+          16,
+          17,
+          18,
+          16
+        ],
+        "worst": [
+          50160,
+          33588,
+          33510,
+          33868
+        ],
+        "r1_changed": [
+          35,
+          35,
+          37,
+          35
+        ],
+        "r1_p95": [
+          158885,
+          164202,
+          96495,
+          162833
+        ],
+        "r1_requestP95": [
+          25495,
+          15577,
+          15500,
+          15683
+        ],
+        "r1_worst": [
+          168249,
+          168399,
+          96988,
+          169374
+        ]
+      },
+      {
+        "panel": [
+          158,
+          150,
+          157,
+          148
+        ],
+        "gap": [
+          33455,
+          33443,
+          33375,
+          33410
+        ],
+        "missed": [
+          22,
+          21,
+          17,
+          21
+        ],
+        "worst": [
+          50133,
+          83471,
+          83478,
+          83508
+        ],
+        "r1_changed": [
+          34,
+          35,
+          35,
+          33
+        ],
+        "r1_p95": [
+          163643,
+          87405,
+          96904,
+          87360
+        ],
+        "r1_requestP95": [
+          20485,
+          25318,
+          25457,
+          175320
+        ],
+        "r1_worst": [
+          164455,
+          276566,
+          280813,
+          292451
+        ],
+        "r2_changed": [
+          13,
+          12,
+          11,
+          11
+        ],
+        "r2_p95": [
+          249305,
+          522173,
+          556718,
+          557881
+        ],
+        "r2_requestP95": [
+          343202,
+          296873,
+          348000,
+          336811
+        ],
+        "r2_worst": [
+          249305,
+          522173,
+          556718,
+          557881
+        ]
+      }
+    ]
+  },
+  "combined": {
+    "before": [
+      {
+        "held": 794000,
+        "sent": 10042,
+        "receipt": 15058,
+        "reads": 11,
+        "first": 33135,
+        "maxGap": 50102,
+        "tvKeys": 4,
+        "sockets": 4,
+        "shieldKeys": 1,
+        "receiverReads": 21,
+        "assistantReads": 18,
+        "reconnect": [
+          820583,
+          4094500,
+          3341000
+        ]
+      },
+      {
+        "held": 798500,
+        "sent": 10083,
+        "receipt": 15083,
+        "reads": 11,
+        "first": 53210,
+        "maxGap": 50181,
+        "tvKeys": 4,
+        "sockets": 4,
+        "shieldKeys": 1,
+        "receiverReads": 21,
+        "assistantReads": 18,
+        "reconnect": [
+          790000,
+          4144000,
+          3402000
+        ]
+      },
+      {
+        "held": 798500,
+        "sent": 10037,
+        "receipt": 15231,
+        "reads": 11,
+        "first": 40650,
+        "maxGap": 50160,
+        "tvKeys": 4,
+        "sockets": 4,
+        "shieldKeys": 1,
+        "receiverReads": 23,
+        "assistantReads": 18,
+        "reconnect": [
+          491500,
+          4190500,
+          3569500
+        ]
+      }
+    ],
+    "after": [
+      {
+        "held": 801500,
+        "sent": 10165,
+        "receipt": 15500,
+        "reads": 11,
+        "first": 38257,
+        "maxGap": 50196,
+        "tvKeys": 4,
+        "sockets": 4,
+        "shieldKeys": 1,
+        "receiverReads": 23,
+        "assistantReads": 18,
+        "reconnect": [
+          500000,
+          4018000,
+          3739500
+        ]
+      },
+      {
+        "held": 806084,
+        "sent": 10126,
+        "receipt": 15500,
+        "reads": 11,
+        "first": 47803,
+        "maxGap": 50187,
+        "tvKeys": 4,
+        "sockets": 4,
+        "shieldKeys": 1,
+        "receiverReads": 23,
+        "assistantReads": 18,
+        "reconnect": [
+          315144,
+          4324584,
+          3294000
+        ]
+      },
+      {
+        "held": 796000,
+        "sent": 10090,
+        "receipt": 15416,
+        "reads": 11,
+        "first": 40757,
+        "maxGap": 50229,
+        "tvKeys": 4,
+        "sockets": 4,
+        "shieldKeys": 1,
+        "receiverReads": 23,
+        "assistantReads": 18,
+        "reconnect": [
+          460000,
+          4079500,
+          4268500
+        ]
+      }
+    ]
+  },
+  "load": {
+    "ordinary": {
+      "missed": [
+        0,
+        0,
+        0
+      ],
+      "gaps": [
+        83493,
+        66670,
+        66735
+      ],
+      "busy": [
+        29049,
+        37632,
+        43463,
+        37944,
+        45762,
+        32694
+      ],
+      "during": [
+        46410,
+        46413,
+        59109
+      ]
+    },
+    "timing": {
+      "missed": [
+        0,
+        0,
+        0
+      ],
+      "gaps": [
+        100072,
+        66743,
+        66710
+      ],
+      "busy": [
+        44381,
+        38382,
+        29614,
+        46068,
+        38957,
+        35881
+      ],
+      "during": [
+        44517,
+        29693,
+        65834
+      ],
+      "dialMax": [
+        262,
+        371,
+        268
+      ],
+      "busy_decided": [
+        287,
+        287,
+        287,
+        9988,
+        291,
+        1355
+      ],
+      "busy_last": [
+        29954,
+        29541,
+        29749,
+        38828,
+        30064,
+        30358
+      ],
+      "during_decided": [
+        581,
+        281,
+        581
+      ],
+      "during_last": [
+        29527,
+        29140,
+        31358
+      ],
+      "editorMax": [
+        52537,
+        52623,
+        52649,
+        50824,
+        50950,
+        50826,
+        53311,
+        50948,
+        50823,
+        53441,
+        50826,
+        50827
+      ]
+    }
+  }
+}

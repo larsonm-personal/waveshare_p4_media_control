@@ -198,6 +198,22 @@ try {
     const current = await sample("", secondary);
     assert.equal(current.status, 200);
     show(current.content);
+    // Even a valid action cannot carry another action, a simulated device
+    // response or a code reserved for a local menu. Denials consume no input.
+    for (const bad of [
+        { page: "settings", delivery: "sent" },
+        { page: "settings", guide: true },
+        { page: "choices" },
+        { usage: 40.9 },
+        { usage: 4, modifier: "ctrl" },
+        { remote: "receiver", key: "up" },
+        { gesture: "touch 1 2 3 466" },
+        { gesture: "turn 1", readings: {} },
+    ])
+        await room.api("input", { version: frame.version, ...bad }, 400);
+    await room.api("input", { version: "0" + frame.version, page: "settings" }, 409);
+    await room.api("input", { version: frame.version, handset: "tv", x: 1, y: 2 }, 409);
+    assert.equal((await sample(current.headers.etag, secondary)).status, 304);
     console.log(
         "Dashboard and public dial bytes",
         bytes(state),
@@ -283,9 +299,51 @@ try {
     await room.http("/api/logout", {}, { Cookie: primary });
     assert.equal((await sample(takeover.headers.etag, primary)).status, 401);
     assert.equal((await sample(current.headers.etag, secondary)).status, 401);
-    await login();
+    const reopened = await login();
     assert.equal((await room.api("dial")).dial.page, "handset");
     await dashboardTest(room);
+
+    // Every login has its own validator. Six readers share the same picture.
+    // Retiring the setup owner on the seventh login must invalidate old input
+    // without changing pages or granting any of the other logins setup access.
+    const beforeGrant = await sample("", reopened);
+    await room.advance(1050);
+    const owner = await room.api("allow-pairing", { allow: true, password });
+    assert.equal(owner.pairing, true);
+    assert.equal(owner.dial.paint, beforeGrant.content.dial.paint);
+    await room.api("input", { version: beforeGrant.content.dial.version, page: "home" }, 409);
+    const viewers = [reopened];
+    for (let i = 1; i < 6; ++i) {
+        await room.advance(1050);
+        viewers.push(await login());
+    }
+    const tags = new Set();
+    for (const cookie of viewers) {
+        const image = await sample("", cookie);
+        assert.equal(image.status, 200);
+        assert.equal(image.content.pairing, cookie === reopened);
+        assert.equal(image.content.dial.paint, owner.dial.paint);
+        tags.add(image.headers.etag);
+        assert.equal((await sample(image.headers.etag, cookie)).status, 304);
+    }
+    assert.equal(tags.size, 6);
+    await room.advance(1050);
+    const latest = await login();
+    assert.equal((await sample("", reopened)).status, 401);
+    for (const cookie of [...viewers.slice(1), latest]) {
+        const image = await sample("", cookie);
+        assert.equal(image.status, 200);
+        assert.equal(image.content.pairing, false);
+        assert.equal(image.content.dial.page, owner.dial.page);
+        assert.equal(image.content.dial.paint, owner.dial.paint);
+        assert.notEqual(image.content.dial.version, owner.dial.version);
+    }
+    await room.api("input", { version: owner.dial.version, page: "home" }, 409);
+    await room.advance(1050);
+    await room.api("login", { password });
+    assert.equal((await sample("", latest)).status, 401);
+    assert.equal((await sample("", viewers[1])).status, 200);
+    console.log("Six scoped readers, oldest-session eviction and in-place replacement passed.");
     console.log(
         "Webmin face, bezel, reversal, held shortcut, 65 + 60 px, handset and ordered receipts passed.",
     );

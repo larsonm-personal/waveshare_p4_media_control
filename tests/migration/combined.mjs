@@ -169,4 +169,70 @@ export async function exercise(room, tv, ha, receiver, press, commands) {
     console.log(
         "Four active clients, held HA read, local swipe, two viewers and three LG reconnects passed.",
     );
+    await handsetDelivery(room, receiver, ha);
+}
+
+// Run after the last measured checkpoint so installation and recovery
+// cannot affect the stable combined workload or its command totals.
+async function handsetDelivery(room, receiver, ha) {
+    const { api, advance, until } = room;
+    await advance(1100);
+    await api("allow-pairing", { allow: true, password });
+    const { selected: previous } = await api("remote-settings", {});
+    const selected = structuredClone(previous);
+    selected.remotes.receiver.mode = "ip_first";
+    selected.remotes.receiver.ir = {
+        destination: "infrared.wardrobe",
+        device: "AVR",
+        commands: { select: "ReceiverFallback" },
+    };
+    selected.remotes.disc = {
+        profile: "panasonic-n2qaya000217",
+        revision: 1,
+        mode: "ir_only",
+        ir: {
+            destination: "infrared.wardrobe",
+            device: "Player",
+            commands: { select: "DiscSelect", power: "ForbiddenPower" },
+        },
+    };
+    const update = await api("remote-settings", { previous, selected });
+    const revision = update.dial.handsets.revision;
+    assert.ok(update.dial.handsets.roles.includes("disc"));
+    const projected = await api("remote-view", {});
+    assert.equal(projected.revision, revision);
+    assert.doesNotMatch(
+        JSON.stringify(projected),
+        /ReceiverFallback|DiscSelect|ForbiddenPower|infrared.wardrobe/,
+    );
+    const key = async (handset, x, y) => {
+        const { dial } = await api("dial");
+        return api("input", { handset, x, y, revision, version: dial.version });
+    };
+    // The native receiver has accepted the key when the HTTP reply is lost.
+    // An uncertain receipt must not issue another key through HA.
+    receiver.state.dropReply = true;
+    try {
+        await key("receiver", 240, 1168);
+        await until(() => receiver.state.writes.length, "Denon Enter", 2600);
+        await advance(2400);
+    } finally {
+        receiver.state.dropReply = false;
+    }
+    assert.deepEqual(receiver.state.writes, ["/goform/formiPhoneAppDirect.xml?MNENT"]);
+    assert.deepEqual(ha.writes, []);
+    await key("disc", 370, 129);
+    await advance(450);
+    assert.deepEqual(ha.writes, [], "Disabled power reached the emitter");
+    await key("disc", 240, 912);
+    await until(() => ha.writes.length, "Disc Select", 2400);
+    await advance(650);
+    assert.deepEqual(ha.writes, [
+        {
+            path: "/api/services/puck_ir/send_command",
+            data: { entity_id: "infrared.wardrobe", device: "Player", command: "DiscSelect" },
+        },
+    ]);
+    assert.equal(receiver.state.writes.length, 1);
+    console.log("Lost Denon reply, protected power and a single Disc IR selection passed.");
 }

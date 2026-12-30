@@ -4,7 +4,7 @@
 
 Trace the pinned sources before changing a setting. The
 [Waveshare helper](../hardware/CMakeLists.txt) receives a null configuration
-in [main.cpp](../hardware/main/main.cpp). Its `knob_board_display_start`
+in [lib.rs](../rust/app/product/src/lib.rs). Its `knob_board_display_start`
 chooses zero rotation and triple partial refresh. The generated board table
 sets RGB565, 466 x 466, three MIPI-DSI frame buffers and `use_dma2d`. Board
 Manager calls the [IDF 6.1 DMA2D bitmap copy hook](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32p4/api-reference/peripherals/lcd/dsi_lcd.html).
@@ -72,10 +72,13 @@ the normal build without the option explicitly sets `PUCK_GRAPHICS=off`.
 The CMake option is rejected in ESP-EMU. The emulator cannot establish
 physical PPA or DMA throughput.
 
-[The instrumented build](../hardware/main/physical/graphics.c) intercepts
+[The C adapter](../hardware/main/physical/graphics.c) intercepts
 the public registration call using the linker's wrap option. All four
 signatures are checked against the SDK headers. It does not edit installed
-libraries. A low-priority task prints a line every five seconds of activity.
+libraries. The [Rust collector](../rust/app/product/src/device/graphics.rs)
+accumulates complete refreshes. A low-priority task snapshots the totals,
+then queries heap use and prints a line every five seconds of activity.
+The board build selects the `panel-stats` feature only for these trials.
 Check the startup line for `reporting=1`. Exclude boot, setup and idle time.
 Compare identical user interactions and repeat with zero, one and two
 Webmin viewers.
@@ -84,6 +87,7 @@ Webmin viewers.
 | --- | --- |
 | us, frames, bands, px | Window duration, nonempty refreshes, flush callbacks and summed callback areas. |
 | refresh, max | Sum and maximum elapsed microseconds per nonempty refresh, including scheduling. |
+| over60, over30 | Refreshes longer than 16,666 us and 33,333 us, respectively. Each threshold is counted independently. |
 | flush, wait | Time inside flush callbacks and LVGL flush waits. Intervals can overlap the refresh duration. |
 | dma, fill, blend | Successful public driver submissions / requested pixels. DMA counts the IDF color-convert path, including adapter repair copies. |
 | errors | Rejected calls through the three monitored entry points. |
@@ -108,6 +112,15 @@ build directory and check for the four `__wrap_` names declared in
 [graphics.c](../hardware/main/physical/graphics.c). This checks that
 the probes are present. It does not show which calls the board will make.
 Keep the normal release on the original settings until physical tests.
+
+## Rust collector check on 29 December 2026
+
+A 96-ppa build linked all four wrappers and five generated `media_gfx_*`
+callbacks. Reconfiguring the same build directory to `off` removed all nine
+symbols. Tests covered empty refreshes, multiple bands per frame, threshold
+rounding, rejected submissions and taking successive samples. The thresholds
+refer to elapsed LVGL refresh time. Neither count measures panel scanout,
+queueing before a refresh or touch latency.
 
 ## Subsequent experiments
 

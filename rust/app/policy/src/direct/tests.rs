@@ -103,34 +103,33 @@ fn an_old_lighting_receipt_cannot_confirm_a_changed_account() {
     use crate::assistant::Intent;
     for (time, source) in [(2, 4), (1 + MAX_AGE, 3)] {
         let mut d = Direct::default();
-        let op = d.advance(input(1, Event::Light, 0)).light;
+        let op = d.turn(1, turn(Choice::Light)).light;
         assert_eq!(d.assignment(op, 3, 1), Some(Intent::Activate));
         assert_eq!(d.assignment(op, source, time), None);
-        let r = d.advance(Input {
-            source,
-            ..input(time, Event::Accepted, op)
-        });
-        assert_eq!(r.outcome, Outcome::Lost);
+        let receipt = Turn {
+            assistant: source,
+            lighting: Some(Reply::new(op, LightingResult::Accepted)),
+            ..turn(Choice::None)
+        };
+        let r = d.turn(time, receipt);
+        assert_eq!(r.light_outcome, Some(LightingResult::Uncertain));
         assert_eq!(r.light, 0);
-        assert_eq!(
-            d.advance(input(time + 1, Event::Accepted, op)).outcome,
-            Outcome::Ignored
-        );
+        assert_eq!(d.turn(time + 1, receipt).light_outcome, None);
     }
 }
 #[test]
 fn lost_completions_expire_without_retransmission() {
     let mut d = Direct::default();
     let c = d.advance(input(10, LAMP, 0));
-    let light = d.advance(input(12, Event::Light, 0));
+    let light = d.turn(12, turn(Choice::Light));
     assert_eq!(light.wait, Some(MAX_AGE - 2));
     let gone = d.advance(input(10 + MAX_AGE, Event::Retry, 0));
     assert_eq!(gone.outcome, Outcome::Unavailable);
     assert_eq!(gone.wait, Some(2));
     assert_eq!(gone.effect, Effect::None);
     assert_eq!(
-        d.advance(input(12 + MAX_AGE, Event::LightTick, 0)).outcome,
-        Outcome::Lost
+        d.turn(12 + MAX_AGE, turn(Choice::None)).light_outcome,
+        Some(LightingResult::Uncertain)
     );
     assert_eq!(
         d.advance(input(13 + MAX_AGE, Event::Checked, c.operation))
@@ -198,24 +197,177 @@ fn fresh_readback_only_and_source_cancellation() {
 #[test]
 fn one_shot_lighting_has_an_independent_receipt() {
     let mut d = Direct::default();
-    let first = d.advance(input(1, Event::Light, 0));
-    let second = d.advance(input(2, Event::Light, 0));
+    let first = d.turn(1, turn(Choice::Light));
+    let second = d.turn(2, turn(Choice::Light));
     assert_eq!(first.effect, Effect::Activate);
     assert_eq!(second.effect, Effect::None);
     let g = d.advance(input(3, LAMP, 0));
     assert_eq!(
-        d.advance(input(4, Event::Lost, first.light)).lights_notice,
+        d.turn(
+            4,
+            Turn {
+                lighting: Some(Reply::new(first.light, LightingResult::Uncertain)),
+                ..turn(Choice::None)
+            }
+        )
+        .notice,
         2500
     );
     let later = d.advance(input(5000, Event::Retry, 0));
-    assert_eq!(later.lights_notice, 0);
+    assert_eq!(later.notice, 0);
     assert_eq!(later.effect, Effect::None);
     assert_eq!(later.operation, g.operation);
     d.advance(input(5001, Event::Reset, 0));
-    let other = d.advance(input(5002, Event::Light, 0));
+    let other = d.turn(5002, turn(Choice::Light));
     assert_ne!(first.light, other.light);
     assert_eq!(
-        d.advance(input(5003, Event::Accepted, first.light)).light,
+        d.turn(
+            5003,
+            Turn {
+                lighting: Some(Reply::new(first.light, LightingResult::Accepted)),
+                ..turn(Choice::None)
+            }
+        )
+        .light,
         other.light
     );
+}
+
+#[test]
+fn lighting_message_masks_compression_without_renewing_its_lease() {
+    let mut d = Direct::default();
+    let operation = d.turn(10, turn(Choice::Light)).light;
+    let lights = d.turn(
+        20,
+        Turn {
+            lighting: Some(Reply::new(operation, LightingResult::Accepted)),
+            ..turn(Choice::None)
+        },
+    );
+    assert!(lights.lighting && !lights.satisfied);
+    let mut drc = input(1000, DRC, 0);
+    drc.sample = Sample::Matches;
+    let r = d.advance(drc);
+    assert!(r.lighting && r.satisfied);
+    assert_eq!(r.notice, 1520);
+    let revealed = d.advance(input(2520, Event::Observe, 0));
+    assert!(!revealed.lighting && !revealed.satisfied);
+    assert_eq!(revealed.notice, 980);
+    assert_eq!(d.advance(input(3500, Event::Observe, 0)).notice, 0);
+}
+
+fn turn(choice: Choice) -> Turn {
+    let observation = Observation {
+        source: 3,
+        started: 10,
+        sample: Sample::Different,
+    };
+    Turn {
+        choice,
+        assistant: 3,
+        available: true,
+        current: observation,
+        candidate: observation,
+        limit: 2,
+        timeout: 100,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn completed_check_has_priority_over_a_new_target_and_timer() {
+    let mut d = Direct::default();
+    let lamp = Choice::Button(Target::Outlet { slot: 4, on: true });
+    let check = d.turn(10, turn(lamp));
+    assert_eq!(check.effect, Effect::Check);
+    let pressure = Turn {
+        direct: Some(Reply::new(check.operation, Answer::Checked)),
+        trigger: Trigger::Retry,
+        ..turn(Choice::Light)
+    };
+    let write = d.turn(11, pressure);
+    assert_eq!(write.effect, Effect::Write);
+    assert_eq!(write.light, 0);
+    assert_eq!(write.answer, Some(Answer::Checked));
+    assert_eq!(write.attempt, 1);
+    assert!(!write.replaced && !write.selected);
+    assert_eq!(
+        d.assignment(write.operation, 3, 11),
+        Some(crate::assistant::Intent::Set(4, true))
+    );
+    let stale = d.turn(12, pressure);
+    assert_eq!(stale.effect, Effect::Activate);
+    assert_eq!(stale.operation, write.operation);
+    assert_eq!(stale.answer, None);
+    let busy = d.turn(
+        13,
+        Turn {
+            available: false,
+            ..turn(lamp)
+        },
+    );
+    assert_eq!(busy.effect, Effect::None);
+    assert_eq!(busy.light, stale.light);
+}
+
+#[test]
+fn preserve_both_results_even_if_the_next_press_finishes_immediately() {
+    let mut d = Direct::default();
+    let first = d.turn(10, turn(Choice::Button(Target::Compression(1))));
+    let light = d.turn(11, turn(Choice::Light));
+    let matched = Observation {
+        started: 12,
+        source: 3,
+        sample: Sample::Matches,
+    };
+    let both = d.turn(
+        12,
+        Turn {
+            direct: Some(Reply::new(first.operation, Answer::Uncertain)),
+            lighting: Some(Reply::new(light.light, LightingResult::Refused)),
+            candidate: matched,
+            current: matched,
+            ..turn(Choice::Button(Target::Compression(2)))
+        },
+    );
+    assert_eq!(both.answer, Some(Answer::Uncertain));
+    assert_eq!(both.light_outcome, Some(LightingResult::Refused));
+    assert_eq!(both.previous, Outcome::Confirmed);
+    assert_eq!(both.outcome, Outcome::Already);
+    assert!(both.selected && both.satisfied && !both.replaced && both.lighting);
+    assert_eq!(both.effect, Effect::None);
+    assert_eq!(d.operations(), (0, 0));
+}
+
+#[test]
+fn reusing_the_observation_never_restarts_a_duplicate_or_loses_a_retry() {
+    let mut d = Direct::default();
+    let press = turn(Choice::Button(Target::Compression(2)));
+    let write = d.turn(10, press);
+    let follow = d.turn(
+        110,
+        Turn {
+            direct: Some(Reply::new(write.operation, Answer::Sent)),
+            trigger: Trigger::Retry,
+            ..press
+        },
+    );
+    assert_eq!(follow.effect, Effect::Write);
+    assert!(!follow.selected && !follow.replaced);
+    assert_eq!(follow.attempt, 2);
+    assert_ne!(follow.operation, write.operation);
+    let stale = d.turn(
+        111,
+        Turn {
+            direct: Some(Reply::new(write.operation, Answer::Sent)),
+            ..press
+        },
+    );
+    assert_eq!(stale.answer, None);
+    assert_eq!(stale.effect, Effect::None);
+    assert_eq!(stale.operation, follow.operation);
+    let replacement = d.turn(112, turn(Choice::Button(Target::Compression(1))));
+    assert!(replacement.replaced && replacement.selected);
+    assert_eq!(replacement.attempt, 1);
+    assert_eq!(replacement.effect, Effect::Write);
 }

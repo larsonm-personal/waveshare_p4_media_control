@@ -1,24 +1,18 @@
 //! Touch and keyboard editing share one draft. Only indices into the owner's
 //! immutable catalogue cross this interface. No path can execute an action.
-use crate::documents::{KEY_GROUPS, Trigger};
+mod keys;
+mod menu;
+pub use keys::{KEY_GROUPS, Modifiers, Trigger, key_name};
+pub use menu::{Item, Part, layout};
+use menu::{Pick, picked};
 
-pub const CAPACITY: usize = 4 * 98;
 pub const LISTEN_MS: u64 = 10_000;
 const GUIDE_MS: u64 = 400;
 
-impl Trigger {
-    pub fn chord(self) -> u16 {
-        u16::from(self.usage) | (u16::from(self.ctrl) << 8) | (u16::from(self.shift) << 9)
-    }
-
-    pub fn from_chord(value: u16) -> Option<Self> {
-        let usage = value as u8;
-        (value < 1024 && (4..=101).contains(&usage)).then_some(Self {
-            usage,
-            ctrl: value & 256 != 0,
-            shift: value & 512 != 0,
-        })
-    }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shortcut<T> {
+    pub trigger: Trigger,
+    pub bind: T,
 }
 
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,11 +56,11 @@ pub struct Context {
     pub rows: usize,
 }
 
-// Replace before erasing. Writing at the current length appends a binding.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Write {
-    pub put: Option<usize>,
-    pub erase: Option<usize>,
+/// A conflict overwrites the target before removing the previous row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Write {
+    Put { slot: usize, remove: Option<usize> },
+    Remove(usize),
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -85,6 +79,7 @@ pub struct Editor {
     edit: Option<usize>,
     duplicate: Option<usize>,
     trigger: Option<Trigger>,
+    modifiers: Option<Modifiers>,
     group: usize,
     selected: Option<usize>,
     due: u64,
@@ -123,13 +118,13 @@ impl Editor {
         Change::Paint
     }
 
-    fn review(&mut self, saved: &[u16]) -> Change {
+    fn review<T>(&mut self, saved: &[Shortcut<T>]) -> Change {
         let Some(trigger) = self.trigger else {
             return Change::None;
         };
         self.duplicate = saved
             .iter()
-            .position(|&id| id == trigger.chord())
+            .position(|item| item.trigger == trigger)
             .filter(|&i| self.edit != Some(i));
         self.show(if self.duplicate.is_some() {
             Stage::Conflict
@@ -138,7 +133,7 @@ impl Editor {
         })
     }
 
-    fn keys(&mut self, trigger: Trigger, saved: &[u16]) -> Change {
+    fn keys<T>(&mut self, trigger: Trigger, saved: &[Shortcut<T>]) -> Change {
         self.trigger = Some(trigger);
         if self.edit.is_some() {
             self.review(saved)
@@ -147,72 +142,83 @@ impl Editor {
         }
     }
 
-    fn choose(&mut self, row: usize, ctx: Context, now: u64, saved: &[u16]) -> Change {
+    fn choose<T>(&mut self, row: usize, ctx: Context, now: u64, saved: &[Shortcut<T>]) -> Change {
         use Stage::*;
         if row >= ctx.rows {
             return Change::None;
         }
-        match (self.stage, row) {
-            (List, 0) => self.show(Trigger),
-            (List, i) if i <= saved.len() => {
-                let Some(key) = crate::documents::Trigger::from_chord(saved[i - 1]) else {
-                    return Change::None;
-                };
-                self.edit = Some(i - 1);
-                self.trigger = Some(key);
+        let count = if self.stage == Stage::List {
+            saved.len()
+        } else {
+            ctx.rows
+        };
+        let (choice, index) = picked(self.stage, ctx.listen, row, count);
+        match (choice, index) {
+            (Pick::Add, _) => self.show(Trigger),
+            (Pick::Edit, i) if i < saved.len() => {
+                self.edit = Some(i);
+                self.trigger = Some(saved[i].trigger);
                 self.show(Edit)
             }
-            (Edit, 1) => self.show(Device),
-            (Edit, 2) => self.show(Trigger),
-            (Edit, 3) => self.show(Remove),
-            (Trigger, 0) if ctx.listen => {
+            (Pick::Action, _) => self.show(Device),
+            (Pick::Trigger, _) => self.show(Trigger),
+            (Pick::Remove, _) => self.show(Remove),
+            (Pick::Listen, _) => {
                 let result = self.show(Listen);
                 self.due = now.saturating_add(LISTEN_MS);
                 result
             }
-            (Trigger, i) if i == usize::from(ctx.listen) => self.show(Modifier),
-            (Modifier, 0..=3) => {
-                self.trigger = Some(crate::documents::Trigger {
-                    usage: 0,
-                    ctrl: row & 1 == 0,
-                    shift: row >= 2,
-                });
+            (Pick::Manual, _) => self.show(Modifier),
+            (Pick::Modifier, i) => {
+                let Some(&modifiers) = Modifiers::ALL.get(i) else {
+                    return Change::None;
+                };
+                self.modifiers = Some(modifiers);
                 self.show(Group)
             }
-            (Group, i) if i < KEY_GROUPS.len() => {
+            (Pick::Group, i) if i < KEY_GROUPS.len() => {
                 self.group = i;
                 self.show(Key)
             }
-            (Key, i) => {
-                let (first, last) = KEY_GROUPS[self.group];
-                let Some(mut trigger) = self.trigger else {
+            (Pick::Key, i) => {
+                let (_, first, last) = KEY_GROUPS[self.group];
+                let Some(modifiers) = self.modifiers else {
                     return Change::None;
                 };
                 if i > usize::from(last - first) {
                     return Change::None;
                 }
-                trigger.usage = first + i as u8;
+                let Some(trigger) = keys::Trigger::new(first + i as u8, modifiers) else {
+                    return Change::None;
+                };
                 self.keys(trigger, saved)
             }
-            (Device, i) => {
+            (Pick::Device, i) => {
                 self.group = i;
                 self.show(Action)
             }
-            (Action, i) => {
+            (Pick::Assign, i) => {
                 self.selected = Some(i);
                 self.review(saved)
             }
-            (Conflict, 2) | (Review | Remove, 1) => self.show(List),
-            (Conflict, 3) => self.show(Review),
-            (Review | Remove, 2) => {
+            (Pick::Cancel, _) => self.show(List),
+            (Pick::Replace, _) => self.show(Review),
+            (Pick::Confirm, _) => {
+                let write = match self.stage {
+                    Review => Write::Put {
+                        slot: self.duplicate.or(self.edit).unwrap_or(saved.len()),
+                        remove: self.duplicate.and(self.edit),
+                    },
+                    Remove => {
+                        let Some(slot) = self.edit else {
+                            return Change::None;
+                        };
+                        Write::Remove(slot)
+                    }
+                    _ => return Change::None,
+                };
                 self.pending = true;
-                Change::Save(Write {
-                    put: (self.stage == Review)
-                        .then_some(self.duplicate.or(self.edit).unwrap_or(saved.len())),
-                    erase: self
-                        .edit
-                        .filter(|_| self.stage == Remove || self.duplicate.is_some()),
-                })
+                Change::Save(write)
             }
             _ => Change::None,
         }
@@ -220,12 +226,12 @@ impl Editor {
 
     /// Never treat an action key used for capture as a device command. A
     /// held-Ctrl guide, however, dismisses itself and lets that key through.
-    pub fn advance(
+    pub fn advance<T>(
         &mut self,
         input: Input,
         ctx: Context,
         now: u64,
-        saved: &[u16],
+        saved: &[Shortcut<T>],
     ) -> (Change, bool) {
         use Stage::*;
         if matches!(input, Input::Close) {
@@ -262,7 +268,7 @@ impl Editor {
                     self.due = 0;
                     Change::None
                 }
-                Listen if (4..=101).contains(&key.usage) => self.keys(key, saved),
+                Listen => self.keys(key, saved),
                 _ => Change::None,
             },
             Input::Control(true) if self.stage == Closed && !ctx.choices => {
@@ -303,6 +309,12 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn saved() -> [Shortcut<()>; 2] {
+        [4, 5].map(|usage| Shortcut {
+            trigger: Trigger::new(usage, Modifiers::Ctrl).unwrap(),
+            bind: (),
+        })
+    }
     fn screen() -> Context {
         Context {
             awake: true,
@@ -313,7 +325,7 @@ mod tests {
         }
     }
     fn press(editor: &mut Editor, input: Input) -> Change {
-        editor.advance(input, screen(), 100, &[260, 261]).0
+        editor.advance(input, screen(), 100, &saved()).0
     }
     fn row(editor: &mut Editor, value: usize) -> Change {
         press(editor, Input::Select(value))
@@ -327,16 +339,16 @@ mod tests {
             for n in [source + 1, 2, 0] {
                 row(&mut e, n);
             }
-            let key = Trigger::from_chord(260 + target as u16).unwrap();
-            let (change, consumed) = e.advance(Input::Capture(key), screen(), 300, &[260, 261]);
+            let key = saved()[target].trigger;
+            let (change, consumed) = e.advance(Input::Capture(key), screen(), 300, &saved());
             assert!(consumed);
             assert_eq!(change, Change::Paint);
             assert_eq!(e.duplicate(), Some(target));
             assert_eq!(e.stage(), Stage::Conflict);
             assert_eq!(row(&mut e, 3), Change::Paint);
-            let replace = Change::Save(Write {
-                put: Some(target),
-                erase: Some(source),
+            let replace = Change::Save(Write::Put {
+                slot: target,
+                remove: Some(source),
             });
             assert_eq!(row(&mut e, 2), replace);
             assert_eq!(row(&mut e, 2), Change::None);
@@ -359,24 +371,17 @@ mod tests {
         press(&mut e, Input::Open);
         for i in [0, 0, 3, 1, 25, 2, 4] {
             assert_eq!(
-                e.advance(Input::Select(i), c, 100, &[260, 261]).0,
+                e.advance(Input::Select(i), c, 100, &saved()).0,
                 Change::Paint
             );
         }
-        assert_eq!(
-            e.trigger(),
-            Some(Trigger {
-                usage: 29,
-                ctrl: false,
-                shift: true
-            })
-        );
+        assert_eq!(e.trigger(), Trigger::new(29, Modifiers::AltShift));
         assert_eq!((e.group(), e.selected()), (2, Some(4)));
         assert_eq!(
             row(&mut e, 2),
-            Change::Save(Write {
-                put: Some(2),
-                erase: None
+            Change::Save(Write::Put {
+                slot: 2,
+                remove: None
             })
         );
         press(&mut e, Input::Saved(true));
@@ -385,21 +390,15 @@ mod tests {
         }
         assert_eq!(
             row(&mut e, 2),
-            Change::Save(Write {
-                put: Some(0),
-                erase: None
+            Change::Save(Write::Put {
+                slot: 0,
+                remove: None
             })
         );
         press(&mut e, Input::Saved(true));
         row(&mut e, 2);
         row(&mut e, 3);
-        assert_eq!(
-            row(&mut e, 2),
-            Change::Save(Write {
-                put: None,
-                erase: Some(1)
-            })
-        );
+        assert_eq!(row(&mut e, 2), Change::Save(Write::Remove(1)));
     }
 
     #[test]
@@ -410,21 +409,14 @@ mod tests {
         row(&mut e, 0);
         row(&mut e, 0);
         assert_eq!(e.deadline(), 10_100);
-        let bad = Trigger {
-            usage: 0,
-            ctrl: true,
-            shift: false,
-        };
+        assert!(Trigger::new(0, Modifiers::Ctrl).is_none());
+        assert_eq!(e.trigger(), None);
         assert_eq!(
-            e.advance(Input::Capture(bad), screen(), 130, &[]),
-            (Change::None, true)
-        );
-        assert_eq!(
-            e.advance(Input::Tick, screen(), 10_099, &[]).0,
+            e.advance(Input::Tick, screen(), 10_099, &saved()).0,
             Change::None
         );
         assert_eq!(
-            e.advance(Input::Tick, screen(), 10_100, &[]).0,
+            e.advance(Input::Tick, screen(), 10_100, &saved()).0,
             Change::Expired
         );
         assert_eq!(e.deadline(), 0);
@@ -448,25 +440,23 @@ mod tests {
     #[test]
     fn held_control_yields_to_the_real_key_and_sleep() {
         let mut e = Editor::default();
-        let key = Trigger::from_chord(260).unwrap();
+        let key = saved()[0].trigger;
         press(&mut e, Input::Control(true));
         assert_eq!(e.deadline(), 500);
-        assert!(!e.advance(Input::Capture(key), screen(), 220, &[]).1);
+        assert!(!e.advance(Input::Capture(key), screen(), 220, &saved()).1);
         assert_eq!(e.deadline(), 0);
         press(&mut e, Input::Control(true));
-        e.advance(Input::Tick, screen(), 499, &[]);
+        e.advance(Input::Tick, screen(), 499, &saved());
         assert_eq!(e.stage(), Stage::Closed);
-        e.advance(Input::Tick, screen(), 500, &[]);
+        e.advance(Input::Tick, screen(), 500, &saved());
         assert_eq!(e.stage(), Stage::Guide);
         assert_eq!(
-            e.advance(Input::Capture(key), screen(), 501, &[]),
+            e.advance(Input::Capture(key), screen(), 501, &saved()),
             (Change::Paint, false)
         );
         assert_eq!(e.stage(), Stage::Closed);
         press(&mut e, Input::Guide(true));
-        e.advance(Input::Tick, Context::default(), 503, &[]);
+        e.advance(Input::Tick, Context::default(), 503, &saved());
         assert_eq!(e.stage(), Stage::Closed);
-        assert!(Trigger::from_chord(0x404).is_none());
-        assert!(Trigger::from_chord(0x166).is_none());
     }
 }

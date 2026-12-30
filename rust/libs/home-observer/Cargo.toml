@@ -1,0 +1,8 @@
+[package]
+name = "home-observer"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+description = "Home Assistant state, media feedback and independent entity poll scheduling"
+include = ["Cargo.toml", "README.md", "src/**", "examples/**", "tests/**"]

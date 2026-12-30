@@ -1,0 +1,8 @@
+[package]
+name = "player-wire"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+description = "Bounded Android TV Remote and Cast packets for local media clients"
+include = ["Cargo.toml", "README.md", "src/**", "examples/**", "tests/**"]

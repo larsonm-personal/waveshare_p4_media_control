@@ -24,17 +24,21 @@ The RAM fixture supplies its own [browser controls](browser/) and [worker](worke
 
 The browser passes pointer coordinates and signed detents to an ESP-IDF test application in [ESP-EMU 1.5.0](https://github.com/espressif/esp-emulator/releases/tag/v1.5.0). The application runs on the emulated P4. LVGL reads a pointer device and the shared `FaceView` draws into one 466 x 466 RGB565 buffer. The worker reads that buffer from emulated RAM. JavaScript converts it for the canvas. All page layout, hit testing, scrolling and wake decisions stay in C++.
 
-The [hardware build](../../../hardware/README.md) shares the [demo controller](../../../modules/room_sim/demo_dial.h) and compiled defaults with this test. Its LVGL adapter handles touch and rendering on the panel. Only the test host needs the RAM surface and serial input commands.
+The [hardware build](../../../hardware/README.md) shares the [demo controller](../../../rust/app/product/src/sim/dial.rs) and compiled defaults with this test. Its LVGL adapter handles touch and rendering on the panel. Only the test host needs the RAM surface and serial input commands.
 
-The host supplies the framebuffer to `dial_test::Surface` and owns it for the lifetime of the display. This standalone test keeps the frame internally. The same browser host can read pixels from an external frame when a different firmware allocates one in PSRAM.
+The host supplies the framebuffer to the [RAM display](../../../rust/app/product/src/samples/) and owns it for the lifetime of the display. This standalone test keeps the frame internally. The same browser host can read pixels from an external frame when a different firmware allocates one in PSRAM.
 
-The build watches the [factory JSON files](../../defaults/README.md). The host [dial compiler](../../../desktop/config/dial_defaults.cpp) uses the desktop parsers to generate C++ for the switch plan, pages, display, audio settings and simulated room. Both the native trace and ESP-IDF compile this source. The firmware needs no filesystem or JSON parser.
+The [build script](../../../rust/app/product/build.rs) embeds the
+[factory JSON inputs](../../defaults/README.md) in the order specified by
+the [file catalog](../../../rust/app/policy/src/documents/files.rs).
+Both native traces and ESP-IDF initialize the room through the same
+[Rust reader](../../../rust/app/product/src/config/files.rs).
 
-The browser sends clock ticks while the [scene controller](../../../modules/room_sim/README.md), a player poll or the [volume dial](../../../modules/ui_volume/README.md) has work pending. Each tick advances simulated time by 125 ms. The firmware checks the equipment and sends at most one command before returning control. The browser skips busy ticks, so a slow host can take longer than the displayed time. The emulated chip pauses between commands. The six display choices are in memory and timeout values are editable. Use `b` for immediate blanking, or advance the fixture clock through the configured timeout. The fixture supplies synthetic levels, playback, formats and scene changes. It runs silently and has no radio, network clients or hardware drivers. The merged image is for emulation only. Real display timing, touch calibration, wheel pulses and power draw need a Waveshare board.
+The browser sends clock ticks while the [scene controller](../../../modules/room_sim/README.md), a player poll or the [volume dial](../../../rust/libs/confirmed-volume/README.md) has work pending. Each tick advances simulated time by 125 ms. The firmware checks the equipment and sends at most one command before returning control. The browser skips busy ticks, so a slow host can take longer than the displayed time. The emulated chip pauses between commands. The six display choices are in memory and timeout values are editable. Use `b` for immediate blanking, or advance the fixture clock through the configured timeout. The fixture supplies synthetic levels, playback, formats and scene changes. It runs silently and has no radio, network clients or hardware drivers. The merged image is for emulation only. Real display timing, touch calibration, wheel pulses and power draw need a Waveshare board.
 
 ## Rebuild the HTML
 
-Use a shell with ESP-IDF 5.5.4 activated, CMake 3.24 or later and Node.js 24. Install [the pinned Rust toolchain](../../../rust/README.md#prepare-once). Keep `src`, `rust`, `desktop/firmware/shared`, `modules/room_sim`, `modules/ui_volume`, `modules/sequencer`, `modules/switch_plan` and `modules/denon` in their repository layout. Use the [pinned ESP-EMU package](../../../third_party/README.md) from the repository root.
+Use a shell with ESP-IDF 5.5.4 activated, CMake 3.24 or later and Node.js 24. Install [the pinned Rust toolchain](../../../rust/README.md#prepare-once). Keep `src`, `rust`, `desktop/firmware/shared`, `modules/room_sim`, `modules/sequencer`, `modules/switch_plan` and `modules/denon` in their repository layout. Use the [pinned ESP-EMU package](../../../third_party/README.md) from the repository root.
 
 ```powershell
 # The compiler runs on the host. An existing full desktop build also provides it.
@@ -60,7 +64,7 @@ The [IDF component registry](https://components.espressif.com/components/lvgl/lv
 
 ## Compare with the native dial
 
-The Windows build runs [ir_preview](../../../tests/desktop/ir_preview.cpp) against the compiled IR example. `dial_trace` records commands, states, pixels and output from the native firmware fixture. [scene_hosts](../../../tests/desktop/scene_hosts.cpp) compares the Windows room with that fixture after each tap and tick. All three run offline without the emulator. After generating the P4 image, run the following commands from that root using the same `$emu` as above.
+The Windows build runs [ir_preview](../../../rust/desktop/src/bin/puck_tests/infrared.rs) against the compiled IR example. `dial_trace` records commands, states, pixels and output from the native firmware fixture. [scene_hosts](../../../rust/app/product/tests/sequence/feedback.rs) compares the Windows room with that fixture after each tap and tick. All three run offline without the emulator. After generating the P4 image, run the following commands from that root using the same `$emu` as above.
 
 ```powershell
 cmake --build build --config Release --target dial_trace scene_hosts
@@ -97,6 +101,6 @@ Send one ASCII command per line to the emulated UART. Coordinates start at the t
 
 At boot the firmware emits one `SWITCH slot default label` line per switch before the first frame. A default flag of 1 identifies the initial selection. The label is the rest of the line and may contain spaces. The browser disables the test when there are no switches or a scene or volume adjustment is in progress.
 
-Each command can emit zero or more `OUTPUT ` lines before its `DIAL` reply. The [serial logger](../../output_log.cpp) writes the same timestamped messages used in the simulator. For example, `OUTPUT [128 ms] SIM  Sent Denon volume -0.5 dB to -34.5 dB via room model`. The clock counts simulated milliseconds. Capture the UART stream on the host for a longer history. Firmware does not write logs to flash.
+Each command can emit zero or more `OUTPUT ` lines before its `DIAL` reply. The [serial logger](../../../rust/app/product/src/room/mod.rs) writes the same timestamped messages used in the simulator. For example, `OUTPUT [128 ms] SIM  Sent Denon volume -0.5 dB to -34.5 dB via room model`. The clock counts simulated milliseconds. Capture the UART stream on the host for a longer history. Firmware does not write logs to flash.
 
 On boot and after each line the app replies with `DIAL address byteCount revision page source dB playing muted firstRow phase navigation`. The last field is 1 when the active player accepts navigation. The source is `Offline` when the dial is disconnected, `Receiver` for a powered receiver with no confirmed player and `Unknown` for missing room state. The `reading` phase waits for a fresh player sample or an earlier request to finish. The `volume` phase keeps the clock running for a batch, a wake read or confirmation when the scene worker is idle. Send `w` at 125 ms intervals while `phase` is anything except `ready` or `failed`. Allow input between ticks. Read the 434,312 bytes at that address before sending more input. The revision advances on redraw. An unchanged value still acknowledges a command. See `emulator.mjs` for a small host adapter shared by the browser and verifier.

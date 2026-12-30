@@ -1,0 +1,268 @@
+//! List windows, row selection and keyboard navigation. Choice lists hold
+//! all entries. Fixed menu slots are filled by the page owner.
+use super::{DisplaySave, Face, Key, ListLayout, MenuBindings, ROW_KEYS, Restore, Screen, View};
+use crate::gestures::UNITS;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MenuSource {
+    Switches,
+    #[default]
+    Ir,
+    Compression,
+    Shortcuts,
+    Pairing,
+    Bluetooth,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ListWindow {
+    pub first: i32,
+    pub count: i32,
+    pub offset: i32,
+}
+impl ListWindow {
+    pub const VISIBLE: i32 = 4;
+    pub fn new(count: usize) -> Self {
+        Self {
+            count: i32::try_from(count).unwrap_or(i32::MAX),
+            ..Default::default()
+        }
+    }
+    pub fn pixel_offset(self, height: i32) -> i32 {
+        self.offset * height / UNITS
+    }
+    pub fn pixel_position(self, height: i32) -> i32 {
+        self.first
+            .saturating_mul(height)
+            .saturating_add(self.pixel_offset(height))
+    }
+    pub fn last(self) -> i32 {
+        self.count.saturating_sub(Self::VISIBLE).max(0)
+    }
+    pub fn position(self) -> i32 {
+        self.first * UNITS + self.offset
+    }
+    /// Keep scrolling in the addressable row range, even for a host list.
+    pub fn limit(self) -> i32 {
+        self.last().min(i32::from(u16::MAX)) * UNITS
+    }
+    pub fn set(&mut self, position: i32) {
+        let top = position.clamp(0, self.limit());
+        self.first = top / UNITS;
+        self.offset = top % UNITS;
+    }
+    pub fn pixels(&mut self, delta: i32) {
+        self.set(self.position().saturating_add(delta));
+    }
+    pub fn scroll(&mut self, rows: i32) {
+        self.pixels(rows.saturating_mul(UNITS));
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Row {
+    pub title: String,
+    pub note: String,
+    pub opens: bool,
+    pub local_only: bool,
+    pub id: String,
+}
+impl Row {
+    pub fn new(title: impl Into<String>, note: impl Into<String>, opens: bool) -> Self {
+        Self {
+            title: title.into(),
+            note: note.into(),
+            opens,
+            ..Default::default()
+        }
+    }
+}
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Menu {
+    pub title: String,
+    pub rows: [Row; 4],
+    pub source: MenuSource,
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choices {
+    pub title: String,
+    pub rows: Vec<Row>,
+    pub current: i32,
+    pub previous: ListWindow,
+    pub cursor: i32,
+    pub back: String,
+    pub origin: View,
+}
+impl Default for Choices {
+    fn default() -> Self {
+        Self {
+            title: Default::default(),
+            rows: Default::default(),
+            current: -1,
+            previous: Default::default(),
+            cursor: -1,
+            back: "Back".into(),
+            origin: Default::default(),
+        }
+    }
+}
+
+impl Face {
+    pub fn menu_source(&self) -> MenuSource {
+        match self.view {
+            View::Choices => MenuSource::Compression,
+            View::Pairing => MenuSource::Pairing,
+            View::Shortcuts => MenuSource::Shortcuts,
+            View::Switches => MenuSource::Switches,
+            _ => self.menu.source,
+        }
+    }
+    pub fn menu_bindings(&self) -> MenuBindings {
+        self.pages.menus[self.menu_source() as usize]
+    }
+    pub fn list_layout(&self) -> &ListLayout {
+        let layout = &self.pages.layout;
+        if self.view == View::Settings {
+            &layout.settings.list
+        } else {
+            &layout.menus[self.menu_source() as usize]
+        }
+    }
+    pub fn choice_list(&self) -> bool {
+        matches!(self.view, View::Choices | View::Shortcuts | View::Pairing)
+    }
+    pub fn smooth_list(&self) -> bool {
+        self.view == View::Settings || self.choice_list()
+    }
+    pub fn scrolling(&self) -> bool {
+        self.smooth_list() || matches!(self.view, View::Browser | View::Switches)
+    }
+    pub fn close_choices(&mut self) {
+        if self.view == View::Choices {
+            self.list = self.choices.previous;
+            self.view = self.choices.origin;
+            self.choices = Choices::default();
+        }
+    }
+    pub fn visible_row(&self, slot: usize) -> Option<&Row> {
+        if slot >= ListWindow::VISIBLE as usize + usize::from(self.list.offset != 0) {
+            return None;
+        }
+        if self.choice_list() {
+            self.choices.rows.get(self.list.first as usize + slot)
+        } else {
+            self.menu.rows.get(slot)
+        }
+    }
+    pub fn selected_row(&self, key: Key) -> Option<usize> {
+        let slot = key.row_slot()?;
+        (self.visible_row(slot)?.opens && self.menu_bindings().select)
+            .then_some(self.list.first as usize + slot)
+    }
+    pub fn keyboard(&mut self, usage: u32) -> Key {
+        if self.screen != Screen::Awake
+            || self.restore == Restore::Confirm
+            || u16::try_from(usage).is_err()
+        {
+            return Key::None;
+        }
+        let mut cursor = crate::dial::Cursor {
+            index: self.choices.cursor,
+            current: self.choices.current,
+            rows: self.list.count,
+            position: self.list.position(),
+            selectable: 0,
+        };
+        if self.choice_list() {
+            for (slot, key) in ROW_KEYS.into_iter().enumerate() {
+                if self.selected_row(key).is_some() {
+                    cursor.selectable |= 1 << slot;
+                }
+            }
+        }
+        let back = match self.view {
+            View::Favorites => self.pages.favorites.center,
+            View::Network => self.pages.network.back,
+            _ => self.menu_bindings().back,
+        };
+        let key = cursor.keyboard(
+            self.view,
+            usage,
+            self.pages.follow_player,
+            self.controls.navigation,
+            back,
+        );
+        self.choices.cursor = cursor.index;
+        if self.list.position() != cursor.position {
+            self.list.set(cursor.position);
+        }
+        key
+    }
+    pub fn settings_list(&self) -> SettingList {
+        let mut result = SettingList::default();
+        let active = |k| match k {
+            Key::Switches => self.has_switches,
+            Key::Remotes => self.has_remotes,
+            Key::Shortcuts => self.has_shortcuts,
+            Key::PairEquipment => self.has_pairing,
+            Key::NetworkInfo => self.network.is_some(),
+            Key::SaveDisplay => self.display_save != DisplaySave::Hidden,
+            Key::RestoreDefaults => self.restore != Restore::Hidden,
+            _ => false,
+        };
+        for section in self.pages.settings.sections {
+            if section == Key::DisplayRows {
+                for row in self.pages.settings.rows {
+                    if row != Key::None {
+                        result.push(row);
+                    }
+                }
+            } else if active(section) {
+                result.push(section);
+            }
+        }
+        result
+    }
+    pub fn sync_settings(&mut self) {
+        self.list.count = self.settings_list().len as i32;
+        self.list.pixels(0);
+    }
+}
+
+#[derive(Default)]
+pub struct SettingList {
+    rows: [Key; 13],
+    len: usize,
+}
+impl SettingList {
+    pub fn rows(&self) -> &[Key] {
+        &self.rows[..self.len]
+    }
+
+    pub(crate) fn visible(&self, list: ListWindow) -> &[Key] {
+        let first = (list.first.max(0) as usize).min(self.len);
+        let end =
+            (first + ListWindow::VISIBLE as usize + usize::from(list.offset != 0)).min(self.len);
+        &self.rows[first..end]
+    }
+
+    fn push(&mut self, key: Key) {
+        if self.len < self.rows.len() {
+            self.rows[self.len] = key;
+            self.len += 1;
+        }
+    }
+    /// Keep confirmation away from the press that opened the dialog.
+    pub(crate) fn confirm_row(&self, list: ListWindow) -> i32 {
+        let index = self
+            .rows()
+            .iter()
+            .position(|&k| k == Key::RestoreDefaults)
+            .unwrap_or(self.len);
+        let start = index as i32 * UNITS - list.position();
+        [2, 3, 0]
+            .into_iter()
+            .find(|&i| (start - i * UNITS).abs() >= UNITS)
+            .unwrap_or(0)
+    }
+}

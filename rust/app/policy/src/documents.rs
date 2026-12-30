@@ -1,41 +1,77 @@
 //! Public settings. Never accepts a credential store, a device session
 //! or a storage callback. The owner supplies all scratch memory.
-pub use bounded_json::{Error, Kind, Problem, Slot, Value, record};
-use bounded_json::{Options, parse};
+use bounded_json::Options;
+pub use bounded_json::{Error, Kind, Problem, Scratch, Slot, Value, record};
 use core::fmt::{self, Write};
 mod actions;
 pub mod assets;
 mod content;
 mod controls;
+mod files;
 mod geometry;
-pub use geometry::GEOMETRY_WORDS;
+pub use actions::{Binding, COMMANDS, Catalog, DEST, HOME, LEVELS, Role};
+pub use content::{ContentField, visit};
+pub use controls::{Control, FIELDS, HomeActions, PageActions, ROWS, SECTIONS};
 pub mod preview;
 pub mod profile;
 mod properties;
+pub use properties::{CodecCondition, PropertyEdits, SceneProperties, SwitchAlias};
 mod render;
 mod replacement;
 mod settings;
 pub mod setup;
 mod shortcuts;
-pub use shortcuts::Trigger;
 mod switches;
+pub use targets::Goal;
 mod targets;
-pub use render::FILE_COUNT;
+pub use files::{FILE_COUNT, FILES, File, Location};
+pub use render::Export;
+pub use replacement::{EDITABLE, Publication};
 
-struct File {
-    key: &'static str,
-    name: &'static str,
-    help: &'static str,
-}
-include!(concat!(env!("OUT_DIR"), "/documents.rs"));
-
+pub const ROOM: &[&str] = &[
+    "version",
+    "properties",
+    "switches",
+    "lighting_scenes",
+    "subscenes",
+    "receiver_guard",
+    "new_scene_defaults",
+    "all_off",
+    "scene_worker",
+    "volume_ceiling_db",
+    "remotes",
+    "roku_ir",
+    "demo",
+];
+pub const PLAN: &[&str] = &[
+    "version",
+    "switches",
+    "lighting_scenes",
+    "subscenes",
+    "receiver_guard",
+    "new_scene_defaults",
+    "all_off",
+    "scenes",
+];
+pub const COLORS: &[&str] = &[
+    "text",
+    "secondary",
+    "accent",
+    "warning",
+    "background",
+    "button",
+    "highlight",
+    "track",
+    "on_accent",
+    "border",
+];
+pub const MENUS: &[&str] = &crate::model::MENU_NAMES;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Value,
     Wheel,
     Display,
     Pages,
-    PageEditor,
     Scenes,
     Room,
     Theme,
@@ -46,7 +82,6 @@ pub enum Section {
     Fields,
     Limits,
     Timers,
-    Actions,
     Content,
 }
 impl Section {
@@ -55,10 +90,9 @@ impl Section {
             Self::Properties
             | Self::Fields
             | Self::Switches
-            | Self::Wheel
             | Self::Content
+            | Self::Wheel
             | Self::Scenes
-            | Self::Actions
             | Self::Pages
             | Self::Value => MAX_RECORD,
             _ => MAX_FILE,
@@ -126,19 +160,17 @@ impl<'a> Writer<'a> {
                 self.display(obj, false)?;
                 self.timers(obj)
             }
-            Section::Switches => self.switches(obj),
-            Section::Properties | Section::Fields => self.properties(obj, part == Section::Fields),
+            Section::Switches => self.switch_plan(obj).map(drop),
+            Section::Properties => self.scene_properties(obj).map(drop),
+            Section::Fields => self.scene_fields(obj).map(drop),
             Section::Wheel => self.room(obj, true),
             Section::Room => self.room(obj, false),
             Section::Display | Section::Options => self.display(obj, part == Section::Display),
             Section::Theme => self.theme(obj),
-            Section::Shortcuts => self.shortcuts(obj),
-            Section::Pages => self.controls(obj),
-            Section::Actions => self.actions(obj),
             Section::Content => self.content(obj),
-            Section::PageEditor if obj.kind() == Kind::Null => self.page_editor(),
-            Section::Scenes => self.scene_targets(obj),
-            Section::PageEditor => Err(self.invalid(format_args!("Unsupported section."))),
+            Section::Shortcuts => self.shortcuts(obj, Catalog::default()).map(drop),
+            Section::Pages => Err(self.invalid(format_args!("Missing page defaults."))),
+            Section::Scenes => self.scene_targets(obj).map(drop),
         }
     }
 }
@@ -165,16 +197,30 @@ pub fn read<'a>(
     decoded: &'a mut [u8],
     index: &'a mut [Slot],
 ) -> Result<Value<'a>, Error> {
+    read_in(
+        text,
+        comments,
+        Scratch {
+            data: decoded,
+            slots: index,
+        },
+    )
+    .map(|(value, _)| value)
+}
+
+pub fn read_in<'a>(
+    text: &[u8],
+    comments: bool,
+    scratch: Scratch<'a>,
+) -> Result<(Value<'a>, Scratch<'a>), Error> {
     if text.len() > MAX_RECORD {
         return Err(Error {
             at: MAX_RECORD,
             problem: Problem::TooLong,
         });
     }
-    parse(
+    scratch.parse(
         text,
-        decoded,
-        index,
         Options {
             comments,
             max_depth: 16,

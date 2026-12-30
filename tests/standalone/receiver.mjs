@@ -4,9 +4,11 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 
 // Share the Denon parser fixtures. Only the adjustable main zone is generated.
-const source = readFileSync(new URL("../../modules/denon/tests/sample.h", import.meta.url), "utf8");
 const samples = Object.fromEntries(
-    [...source.matchAll(/constexpr char (\w+)\[\] = R"\(([\s\S]*?)\)";/g)].map(([, id, body]) => [id, body]),
+    ["sources", "info", "labels"].map((name) => [
+        name,
+        readFileSync(new URL(`../../rust/runtime/fixtures/denon/${name}.xml`, import.meta.url), "utf8"),
+    ]),
 );
 export async function receiver() {
     const state = {

@@ -1,56 +1,39 @@
 //! Cross-page geometry validation. Validate the resolved layout, including
 //! defaults, hidden controls and each scene's changes to the Home ring.
-use super::{Kind, MENUS, ResultDoc, Value, Writer, controls::key};
+mod input;
+use super::{ResultDoc, Writer};
+use crate::model::{Bindings, Circle, ListGeometry as List, RingRegions};
 use crate::{
     gestures::RADIUS,
-    pages::{At, Key, Rect, Sector},
+    model::{At, Key, Rect, Sector},
 };
-use core::{array, fmt};
+use core::fmt;
+pub(super) use input::Layout;
 
-struct Geometry<'a>(&'a [i32; GEOMETRY_WORDS]);
-include!(concat!(env!("OUT_DIR"), "/geometry.rs"));
-
+const DIRECTIONS: [&str; 4] = crate::model::HOME_SLOTS;
+const TILES: [&str; 4] = crate::model::TILE_SLOTS;
+const CIRCLES: [&str; 9] = crate::model::KEYPAD_SLOTS;
 #[derive(Clone, Copy)]
 struct Ring {
     hub: i32,
     sectors: [Sector; 4],
-    keys: [i32; 4],
+    keys: [Key; 4],
 }
-struct Pad {
-    circles: [Circle; 9],
-    keys: [i32; 9],
-}
-struct Circle(i32, i32, i32);
-struct List {
-    y: i32,
-    width: i32,
-    height: i32,
-    exit: Rect,
-}
-
-fn square(n: i32) -> i32 {
-    n * n
-}
-fn valid_key(k: i32) -> bool {
-    Key::read(k) as i32 == k
-}
-
 impl Ring {
-    fn read(v: &[i32]) -> Self {
+    fn new(r: RingRegions, keys: [Key; 4]) -> Self {
         Self {
-            hub: v[0],
-            sectors: array::from_fn(|i| {
-                let s = &v[1 + 4 * i..];
-                Sector(s[0], s[1], s[2], s[3])
-            }),
-            keys: array::from_fn(|i| v[17 + i]),
+            hub: r.center,
+            sectors: r.sectors,
+            keys,
         }
     }
     fn shown(&self, i: usize) -> bool {
-        self.keys[i] != Key::None as i32
+        self.keys[i] != Key::None
     }
 }
-
+fn square(n: i32) -> i32 {
+    n * n
+}
 impl Sector {
     fn covers(self, a: i32) -> bool {
         if self.2 <= self.3 {
@@ -63,33 +46,7 @@ impl Sector {
         self.0 < other.1 && self.1 > other.0 && (self.covers(other.2) || other.covers(self.2))
     }
 }
-impl Pad {
-    fn read(v: &[i32]) -> Self {
-        Self {
-            circles: array::from_fn(|i| Circle(v[3 * i], v[3 * i + 1], v[3 * i + 2])),
-            keys: array::from_fn(|i| v[27 + i]),
-        }
-    }
-}
-impl At {
-    fn read(v: &[i32]) -> Self {
-        Self(v[0], v[1], v[2])
-    }
-}
-impl List {
-    fn read(v: &[i32]) -> Self {
-        Self {
-            y: v[0],
-            width: v[1],
-            height: v[2],
-            exit: Rect::read(&v[3..]),
-        }
-    }
-}
 impl Rect {
-    fn read(v: &[i32]) -> Self {
-        Self(v[0], v[1], v[2], v[3])
-    }
     fn overlaps(self, other: Self) -> bool {
         2 * (self.0 - other.0).abs() < self.2 + other.2
             && 2 * (self.1 - other.1).abs() < self.3 + other.3
@@ -143,7 +100,6 @@ impl Writer<'_> {
                 || s.1 > RADIUS
                 || !(0..360).contains(&s.2)
                 || !(0..360).contains(&s.3)
-                || !valid_key(r.keys[i])
             {
                 return Err(self.invalid(format_args!("Sector too small at {path}.regions.{name}")));
             }
@@ -167,7 +123,7 @@ impl Writer<'_> {
         Ok(())
     }
     fn home_ring(&mut self, r: &Ring, path: fmt::Arguments<'_>) -> ResultDoc {
-        if !r.keys.contains(&(Key::Scenes as i32)) {
+        if !r.keys.contains(&Key::Scenes) {
             return Err(self.invalid(format_args!(
                 "Keep a scenes button on the Home ring at {path}"
             )));
@@ -183,18 +139,23 @@ impl Writer<'_> {
         }
         Ok(())
     }
-    fn scene_tiles(&mut self, g: &Geometry<'_>) -> ResultDoc {
-        let r = g.scenes();
+    fn scene_tiles(&mut self, g: &Bindings) -> ResultDoc {
+        let r = Ring::new(g.scenes.regions, g.scenes.tiles);
         self.ring(&r, format_args!("pages.scenes"), true, false)?;
-        self.nav(g.top(), r.hub, true, "pages.scenes.regions.top")?;
-        self.nav(g.bottom(), r.hub, false, "pages.scenes.regions.bottom")?;
+        self.nav(g.scenes.top_bar, r.hub, true, "pages.scenes.regions.top")?;
+        self.nav(
+            g.scenes.bottom_bar,
+            r.hub,
+            false,
+            "pages.scenes.regions.bottom",
+        )?;
         for (i, name) in TILES.iter().enumerate() {
             if !r.shown(i) {
                 continue;
             }
             let p = r.sectors[i].tile_label();
             let icon = Circle(p.x, p.y, 32);
-            if g.top().touches(&icon) || g.bottom().touches(&icon) {
+            if g.scenes.top_bar.touches(&icon) || g.scenes.bottom_bar.touches(&icon) {
                 return Err(self.invalid(format_args!(
                     "Tile under navigation at pages.scenes.regions.{name}"
                 )));
@@ -202,33 +163,30 @@ impl Writer<'_> {
         }
         Ok(())
     }
-    fn keypad(&mut self, g: &Geometry<'_>) -> ResultDoc {
+    fn keypad(&mut self, g: &Bindings) -> ResultDoc {
         let path = "pages.keypad.regions";
-        let (done, transport) = (g.done(), g.transport());
+        let (done, transport) = (g.keypad.regions.done, g.keypad.regions.transport);
         self.bar(done, 144, format_args!("{path}.done"))?;
         self.bar(transport, 144, format_args!("{path}.transport"))?;
         if done.overlaps(transport) {
             return Err(self.invalid(format_args!("Overlapping bars at {path}")));
         }
-        let pad = g.pad();
-        for (i, c) in pad.circles.iter().enumerate() {
+        let pad = &g.keypad;
+        for (i, c) in pad.regions.circles.iter().enumerate() {
             let name = CIRCLES[i];
-            if !(30..=RADIUS).contains(&c.2)
-                || square(c.0) + square(c.1) > square(RADIUS - c.2)
-                || !valid_key(pad.keys[i])
-            {
+            if !(30..=RADIUS).contains(&c.2) || square(c.0) + square(c.1) > square(RADIUS - c.2) {
                 return Err(
                     self.invalid(format_args!("Circle outside the display at {path}.{name}"))
                 );
             }
-            if pad.keys[i] == Key::None as i32 {
+            if pad.keys[i] == Key::None {
                 continue;
             }
             if done.touches(c) || transport.touches(c) {
                 return Err(self.invalid(format_args!("Circle overlaps a bar at {path}.{name}")));
             }
-            for (j, p) in pad.circles[..i].iter().enumerate() {
-                if pad.keys[j] != Key::None as i32
+            for (j, p) in pad.regions.circles[..i].iter().enumerate() {
+                if pad.keys[j] != Key::None
                     && square(c.0 - p.0) + square(c.1 - p.1) <= square(c.2 + p.2)
                 {
                     return Err(self.invalid(format_args!(
@@ -241,15 +199,20 @@ impl Writer<'_> {
         Ok(())
     }
 
-    fn viewer(&mut self, g: &Geometry<'_>) -> ResultDoc {
+    fn viewer(&mut self, g: &Bindings) -> ResultDoc {
         let path = "pages.handset.regions";
-        let (l, r, t, f) = (g.left(), g.right(), g.track(), g.feedback());
+        let (l, r, t, f) = (
+            g.layout.handset.left,
+            g.layout.handset.right,
+            g.layout.handset.track,
+            g.layout.handset.feedback,
+        );
         self.bar(l, 88, format_args!("{path}.left"))?;
         self.bar(r, 88, format_args!("{path}.right"))?;
         self.bar(f, 144, format_args!("{path}.feedback"))?;
         self.bar(t, 4, format_args!("{path}.track"))?;
-        let edge = g.header() - RADIUS;
-        if !(44..=RADIUS).contains(&g.header())
+        let edge = g.layout.handset.header_height - RADIUS;
+        if !(44..=RADIUS).contains(&g.layout.handset.header_height)
             || l.bottom() > edge
             || r.bottom() > edge
             || l.overlaps(r)
@@ -258,7 +221,7 @@ impl Writer<'_> {
                 "Keep both buttons separate and inside the header at {path}"
             )));
         }
-        let At(x, y, w) = g.title();
+        let At(x, y, w) = g.layout.handset.title;
         let title = Rect(x, y, w, 22);
         if w != 0
             && (w < 0
@@ -299,75 +262,89 @@ impl Writer<'_> {
         }
         Ok(())
     }
-    pub fn geometry(&mut self, doc: Value<'_>, words: &[i32; GEOMETRY_WORDS]) -> ResultDoc {
-        self.used = 0;
-        // Bound arithmetic even for corrupt, non-product callers.
-        if words
-            .iter()
-            .any(|n| !(-2 * RADIUS..=2 * RADIUS).contains(n))
-            || doc.kind() != Kind::Object
-        {
-            return Err(self.invalid(format_args!("Invalid layout data")));
-        }
-        let g = Geometry(words);
-        self.viewer(&g)?;
-        self.list_layout(g.settings(), format_args!("pages.settings"))?;
-        let Some(menus) = doc
-            .get("menus")
-            .filter(|v| v.kind() == Kind::Array && v.count() <= MENUS.len())
-        else {
-            return Err(self.invalid(format_args!("Invalid menu order")));
-        };
-        let mut seen = 0u32;
-        for (row, n) in menus.elements().enumerate() {
-            let Some(i) = n
-                .integer()
-                .and_then(|v| usize::try_from(v).ok())
-                .filter(|&v| v < MENUS.len() && seen & (1 << v) == 0)
-            else {
-                return Err(self.invalid(format_args!("Invalid menu order")));
-            };
-            seen |= 1 << i;
-            self.list_layout(g.menu(i), format_args!("pages.menus[{row}]"))?;
+    pub(super) fn geometry(&mut self, layout: &Layout, scenes: &[&str]) -> ResultDoc {
+        let g = &*layout.bindings;
+        self.viewer(g)?;
+        self.list_layout(
+            g.layout.settings.list.geometry,
+            format_args!("pages.settings"),
+        )?;
+        for (row, &i) in layout.menus.iter().flatten().enumerate() {
+            self.list_layout(
+                g.layout.menus[i].geometry,
+                format_args!("pages.menus[{row}]"),
+            )?;
         }
         self.bar(
-            g.launcher(),
+            g.remote_button,
             88,
             format_args!("pages.home.regions.full_remote"),
         )?;
-        self.home_ring(&g.home(), format_args!("pages.home"))?;
+        self.home_ring(
+            &Ring::new(g.home.regions, g.home.ring),
+            format_args!("pages.home"),
+        )?;
         self.ring(
-            &g.favorites(),
+            &Ring::new(g.favorites.regions, g.favorites.ring),
             format_args!("pages.favorites"),
             false,
             false,
         )?;
-        self.scene_tiles(&g)?;
-        self.ring(&g.handsets(), format_args!("pages.handsets"), true, false)?;
-        self.keypad(&g)?;
-        self.ring(&g.receiver(), format_args!("pages.receiver"), false, false)?;
-        self.ring(&g.remote(), format_args!("pages.remote"), false, false)?;
-        self.ring(&g.step(), format_args!("pages.step"), false, true)?;
-        self.bar(g.back(), 88, format_args!("pages.network.regions.back"))?;
-        self.nav(g.observer(), 137, false, "pages.observer.regions.bottom")?;
-        if let Some(overrides) = doc.get("overrides") {
-            if overrides.kind() != Kind::Object {
-                return Err(self.invalid(format_args!("Invalid Home overrides")));
+        self.scene_tiles(g)?;
+        self.ring(
+            &Ring::new(g.handsets.regions, g.handsets.tiles),
+            format_args!("pages.handsets"),
+            true,
+            false,
+        )?;
+        self.keypad(g)?;
+        self.ring(
+            &Ring::new(g.receiver.regions, g.receiver.ring),
+            format_args!("pages.receiver"),
+            false,
+            false,
+        )?;
+        self.ring(
+            &Ring::new(
+                g.remote.regions,
+                [
+                    Key::ControlShield,
+                    g.remote.right,
+                    g.remote.bottom,
+                    g.remote.left,
+                ],
+            ),
+            format_args!("pages.remote"),
+            false,
+            false,
+        )?;
+        self.ring(
+            &Ring::new(
+                g.step.regions,
+                [g.step.cancel, Key::None, g.step.bottom, Key::None],
+            ),
+            format_args!("pages.step"),
+            false,
+            true,
+        )?;
+        self.bar(
+            g.network.bar,
+            88,
+            format_args!("pages.network.regions.back"),
+        )?;
+        self.nav(g.observer.bar, 137, false, "pages.observer.regions.bottom")?;
+        for edits in &layout.actions.by_scene {
+            if edits.ring.iter().all(Option::is_none) {
+                continue;
             }
-            for (id, buttons) in overrides.members() {
-                if buttons.kind() != Kind::Array || buttons.count() != 4 {
-                    return Err(self.invalid(format_args!(
-                        "Invalid Home ring at pages.home.by_scene.{id}"
-                    )));
+            let id = scenes[edits.scene];
+            let mut home = Ring::new(g.home.regions, g.home.ring);
+            for (i, change) in edits.ring.iter().enumerate() {
+                if let Some(binding) = change {
+                    home.keys[i] = binding.key(i);
                 }
-                let mut home = g.home();
-                for (slot, n) in home.keys.iter_mut().zip(buttons.elements()) {
-                    *slot = key(n).ok_or_else(|| {
-                        self.invalid(format_args!("Invalid key at pages.home.by_scene.{id}"))
-                    })? as i32;
-                }
-                self.home_ring(&home, format_args!("pages.home.by_scene.{id}"))?;
             }
+            self.home_ring(&home, format_args!("pages.home.by_scene.{id}"))?;
         }
         Ok(())
     }
@@ -402,15 +379,10 @@ mod tests {
                 Sector(137, 233, 135, 225),
                 Sector(137, 233, 225, 315),
             ],
-            keys: [
-                Key::None as i32,
-                Key::Scenes as i32,
-                Key::Previous as i32,
-                Key::Next as i32,
-            ],
+            keys: [Key::None, Key::Scenes, Key::Previous, Key::Next],
         };
         assert!(w.home_ring(&ring, format_args!("pages.home")).is_ok());
-        ring.keys[0] = Key::Settings as i32;
+        ring.keys[0] = Key::Settings;
         assert!(
             w.home_ring(&ring, format_args!("pages.home.by_scene.tv"))
                 .is_err()
@@ -419,7 +391,7 @@ mod tests {
             w.written(),
             b"Sector overlaps top at pages.home.by_scene.tv.regions.right"
         );
-        ring.keys[1] = Key::None as i32;
+        ring.keys[1] = Key::None;
         assert!(
             w.home_ring(&ring, format_args!("pages.home.by_scene.tv"))
                 .is_err()

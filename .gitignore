@@ -16,4 +16,6 @@ home_assistant.jsonc
 *.local.sqlite3*
 *.local.h
 *.local.h.tmp
+*.local.rs
+*.local.rs.tmp
 node_modules/

@@ -196,30 +196,33 @@ The private `trials.local.sqlite3` journal lives beside the client. It stores th
 
 ## Build a private manual button pack
 
-Use the [pack exporter](ir_pack.py) to carry a few observed buttons in a C++17 project. The exporter uses Python 3.11+ and the standard library. For a named pack it needs the saved command library and journal. To include the [Home positions](#bind-home-positions-to-a-manual-pack), also supply your layout and a cached archive for any catalog keys. The resulting header contains the selected signals and has no runtime dependency on Python, a catalog, a network or a PC.
+Use the [pack exporter](ir_pack.py) to carry a few observed buttons in a Rust project. The exporter uses Python 3.11+ and the standard library. For a named pack it needs the saved command library and journal. To include the [Home positions](#bind-home-positions-to-a-manual-pack), also supply your layout and a cached archive for any catalog keys. The resulting module contains the selected signals and has no runtime dependency on Python, a catalog, a network or a PC.
 
 From the repository root, review the journal and choose the **trial numbers** for the buttons you want. For example, if trials 2 and 5 worked on the intended appliances, run
 
 ```powershell
 python -B -m modules.closet_ir.ir_trial list
 python -B -m modules.closet_ir.ir_pack 2 5
-python -B -m modules.closet_ir.ir_pack 2 5 --write modules\closet_ir\buttons.local.h
+python -B -m modules.closet_ir.ir_pack 2 5 --write modules\closet_ir\buttons.local.rs
 ```
 
-The preview shows the target, remote mode, command, source warnings and timing bytes in selection order. It omits the raw timings. Use `--library PATH` and `--journal PATH` to select other input files. **Keep the header and firmware private.** The header includes waveforms and local button names. It omits the node name, device descriptions, observations and credentials.
+The preview shows the target, remote mode, command, source warnings and timing bytes in selection order. It omits the raw timings. Use `--library PATH` and `--journal PATH` to select other input files. **Keep the module and firmware private.** The module includes waveforms and local button names. It omits the node name, device descriptions, observations and credentials.
 
 - Each selected trial needs a `worked` observation and an unchanged normalized signal, carrier and saved origin. Choose one trial per local button name. A later failed or unresolved attempt for that name, target, mode and node blocks the previous result. The journal records the order in which attempts start. An untried plan or cancellation has no effect.
 - Older journals gain the ordering field on the next attempt. Previewing or packing leaves them unchanged. If an old success and failure share a timestamp and their order is unknown, use a fresh successful trial.
-- Repeating `--write` replaces the entire selection. Omit a number to remove a button. The exporter stages the new header beside the destination and replaces it only after the complete selection passes. A rejected command or failed replacement leaves the previous file in place. Rebuild after changing the selection. Check [saved imports](#review-saved-imports) separately before adopting a new catalog revision.
+- Repeating `--write` replaces the entire selection. Omit a number to remove a button. The exporter stages the new module beside the destination and replaces it only after the complete selection passes. A rejected command or failed replacement leaves the previous file in place. Rebuild after changing the selection. Check [saved imports](#review-saved-imports) separately before adopting a new catalog revision.
 - These are **manual buttons**. A successful trial says what happened once. The exporter has no transmitter, scene assignment, automatic retry or power authorization. Check warnings even for a working button. A toggle can work from just one starting state.
 
-Include your private header directly. Look up the local name exactly. The result points at constant data for the lifetime of the program. A missing name returns `nullptr`.
+Put `buttons.local.rs` next to the consuming Rust source. The lookup uses the exact local name and returns a reference to immutable data. A missing name returns `None`.
 
-```cpp
-#include "buttons.local.h"
+```rust
+#[path = "buttons.local.rs"]
+mod ir_pack;
 
-const ir_pack::ManualButton* info = ir_pack::find("denon.info");
-// A match supplies info->carrierHz and info->count signed values at info->timingsUs.
+fn info() -> Option<(u32, &'static [i32])> {
+    let button = ir_pack::find("denon.info")?;
+    Some((button.carrier_hz, button.timings_us))
+}
 ```
 
 The table retains the local trial ID and the catalog source, revision, profile, key, license, warning and aliases when available. A local capture uses its signal fingerprint as the revision. Signed 32-bit microseconds preserve gaps longer than 65,535 microseconds. The normal build and tests never include your private pack.
@@ -232,26 +235,27 @@ After [linking buttons on the dial](../../docs/ir-catalog.md#link-an-ir-button-t
 $layout = '.\config.local.json'
 .\build\Release\puck_config.exe check $layout
 python -B -m modules.closet_ir.ir_pack 2 5 --layout $layout
-python -B -m modules.closet_ir.ir_pack 2 5 --layout $layout --write modules\closet_ir\buttons.local.h
+python -B -m modules.closet_ir.ir_pack 2 5 --layout $layout --write modules\closet_ir\buttons.local.rs
 ```
 
-`puck_config.exe` checks the whole configuration. The pack preview checks only Home IR positions. Review `home` in its output for each position's label, local command and trial number. Only `--write` replaces the header.
+`puck_config.exe` checks the whole configuration. The pack preview checks only Home IR positions. Review `home` in its output for each position's label, local command and trial number. Only `--write` replaces the module.
 
 - Every Home IR button must match exactly one selected trial. The display label can change. Several positions may point to one button. If two selected names qualify, choose one trial and run the preview again.
 - Each catalog reference must resolve in the pinned ZIP. Use `--archive PATH` for another local cache. The database, revision, profile, case-sensitive key, carrier and signed timings must all match. Two keys that send identical signals remain distinct.
 - An embedded frame needs a learned or custom trial with the same carrier and timings. The usual trailing idle gap is ignored. A layout containing only captures needs no catalog.
-- A mismatch stops the build before replacing the header. The layout and editor keep untested choices. To make a named pack without any Home positions, omit `--layout`.
+- A mismatch stops the build before replacing the module. The layout and editor keep untested choices. To make a named pack without any Home positions, omit `--layout`.
 
-The generated header exposes `ir_pack::findHome(slot)` for the four positions clockwise from the top. It returns `nullptr` for ordinary actions and out-of-range indices. The binding stores a label and a pointer into the existing button table. Load the regular page actions independently, then apply the IR positions to the same layout on your [dial face](../../src/README.md).
+Use `home(slot)` for the four positions clockwise from the top. Ordinary actions and out-of-range indices return `None`. Apply the selected labels to the regular [dial face](../../src/README.md) after loading the page actions.
 
-```cpp
-for (std::size_t i = 0; i < puck::irKeys.size(); ++i) {
-    if (const auto* entry = ir_pack::findHome(i))
-        face.setIrButton(i, entry->label);
+```rust
+for slot in 0..ir_pack::HOME.len() {
+    if let Some(entry) = ir_pack::home(slot) {
+        face.set_ir(slot, entry.label);
+    }
 }
 ```
 
-For an IR tap, look up `ir_pack::findHome(puck::irSlot(key))`. Its `button` points to the selected `ManualButton`. Keep the header private. The normal firmware build does not load it automatically.
+On a manual tap, the binding's `button` refers to the same `ManualButton` as a lookup by name. The regular firmware never loads the private module automatically. See the [fixture and tap checks](../../rust/probes/src/ir.rs) for a complete example.
 
 ### Check the pack without an IR node
 
@@ -260,21 +264,21 @@ From the checkout root, compare an existing export against the [current manual t
 For a pictured handset, [preview the button assignments](../image_remote/README.md#check-ir-candidates-and-prepare-assignments) before checking the export. Replace `X:/` below with the mounted volume or a private export of the puck files.
 
 ```powershell
-python -B -m tools.ir_verify 2 5 --header buttons.local.h
+python -B -m tools.ir_verify 2 5 --module modules/closet_ir/buttons.local.rs
 python -B -m tools.ir_verify 2 5 --home-assistant modules/closet_ir/closet.local.json
 python -B -m tools.ir_verify 2 5 --home-assistant modules/closet_ir/closet.local.json --room X:/room.jsonc --profiles X:/remotes --emitter infrared.closet
 ```
 
-For a header use the original order and the same `--layout` and `--archive` options, if any. The verifier rebuilds the expected header in memory, including source, revision, warnings, aliases and Home positions. The entire file must match. For the [Home Assistant export](home_assistant/README.md) it checks every device, command, carrier and timing against the selected trials from one node. JSON order and spacing can differ. The file contains no trial or physical emitter identity.
+For a module use the original order and the same `--layout` and `--archive` options, if any. The verifier rebuilds the expected module in memory, including source, revision, warnings, aliases and Home positions. The entire file must match. For the [Home Assistant export](home_assistant/README.md) it checks every device, command, carrier and timing against the selected trials from one node. JSON order and spacing can differ. The file contains no trial or physical emitter identity.
 
 The last command also uses `puck_remote_check` to check the handset revisions, artwork and button IDs for one `infrared.*` emitter. It compares the exact device and command names for IR-enabled handsets and any [Roku navigation keys](../../docs/player-navigation.md#roku-navigation-over-ir) mapped to this emitter. It skips IP-only selections and other destinations. A match establishes file consistency only. The live path still checks button availability and equipment guards. Check the actual emitter, permission and effect separately. All three commands leave the files alone and print no waveforms. Keep the output private.
 
-From `modules/closet_ir`, CMake generates three synthetic buttons in the build tree and compiles the lookup test. It also checks selection, a changed command and interrupted replacement.
+From the checkout root, compile the three synthetic signals and run the lookup, selection and replacement tests.
 
 ```powershell
-cmake -S . -B build
-cmake --build build --config Release --target closet_ir_pack_test
-ctest --test-dir build -C Release -R closet_ir_pack --output-on-failure
+cargo +1.99.1 run --manifest-path rust/Cargo.toml --locked -p puck-probes --features ir-pack --bin ir_pack_tests
+python -B -m unittest discover -s modules/closet_ir/tests -p test_pack.py
+python -B -m unittest discover -s tests/tools -p test_ir_verify.py
 ```
 
 In an ESP-IDF shell, start in `modules/closet_ir/tests/esp_idf` and run
@@ -285,7 +289,7 @@ idf.py build
 idf.py merge-bin -o ir-pack-merged.bin
 ```
 
-Load the merged image in [ESP-EMU](https://espressif.github.io/esp-emulator/) with ESP32-P4 selected. Expect **IR pack checks passed**. Windows and ESP-IDF 5.5.4 generated identical fixture headers. On the emulated P4, 233 timing values occupied 932 bytes, three button entries occupied 132 bytes and the four Home positions used 32 bytes, plus strings and alignment. All three tables were in flash. Free heap was 604,500 bytes both before and after lookup. These figures exclude a transmitter, display and networking. In the full repo, the [Home tap test](../../tests/desktop/ir_home.cpp) also checks the Menu, Back and Scenes positions using LVGL.
+Load the merged image in [ESP-EMU](https://espressif.github.io/esp-emulator/) with ESP32-P4 selected. Expect **IR pack checks passed**. The [P4 probe](../../rust/probes/src/ir.rs) checks placement of the button entries, labels and timing arrays in flash. Run the full project tests to include Home tap checks with LVGL. Flash placement and lookup do not exercise a transmitter.
 
 ## Preview or replay a capture from RAM
 

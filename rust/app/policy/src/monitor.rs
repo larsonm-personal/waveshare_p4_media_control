@@ -52,6 +52,10 @@ pub struct Diagnostics {
 }
 
 impl Diagnostics {
+    pub(crate) fn stop_watching(&mut self) {
+        self.cast = None;
+    }
+
     /// A Cast status is meaningful only on its original live route. A
     /// disconnected observer never reconnects itself or substitutes a player.
     pub fn advance(&mut self, now: u64, event: Event) -> Report {
@@ -75,7 +79,7 @@ impl Diagnostics {
                     self.cast = None;
                 }
             }
-            Stop => self.cast = None,
+            Stop => self.stop_watching(),
             Watch(_) => {}
             _ => self.capture(now, event),
         }

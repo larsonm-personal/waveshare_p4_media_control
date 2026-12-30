@@ -52,19 +52,6 @@ def candidate(source, name, current, pins):
         if not re.fullmatch("[a-f0-9]{40}", head):
             raise ValueError("Invalid repository head")
         return head
-    if name == "esp_idf_ram":
-        # The RAM fixtures deliberately track a separate SDK maintenance line.
-        series = current.rsplit(".", 1)[0] + "."
-        return max(
-            (
-                release["tag_name"]
-                for release in metadata(url + "/releases?per_page=100")
-                if release["tag_name"].startswith(series)
-                and not release["prerelease"]
-                and not release["draft"]
-            ),
-            key=version_key,
-        )
     return metadata(url + "/releases/latest")["tag_name"]
 
 

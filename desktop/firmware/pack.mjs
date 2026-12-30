@@ -61,21 +61,8 @@ for (const folder of readdirSync(components, { withFileTypes: true })) {
     if (!licenses.has(license)) licenses.set(license, []);
     licenses.get(license).push(folder.name.replace("__", "/"));
 }
-const jsonInclude = cache.match(/^PUCK_JSON_INCLUDE:PATH=(.+)$/m)?.[1];
 const notices = [
     `ESP-EMU ${pins.github.esp_emu.ref}, ESP-IDF ${pins.github.esp_idf.ref}, Waveshare knob_board and knob_wireless`,
-    ...(hid || ota ? ["hid-report-parser", text(app, "hid-parser.LICENSE.txt")] : []),
-    ...(receiver || step || ota
-        ? [`TinyXML-2 ${pins.github.tinyxml2.ref}`, text(app, "tinyxml2.LICENSE.txt")]
-        : []),
-    ...(ota
-        ? [
-              `https://github.com/esp-cpp/espp/tree/v${pins.idf["espp/ota"]}`,
-              local("../../modules/firmware_update/espp-LICENSE.txt"),
-              "JSON for Modern C++",
-              text(jsonInclude, "../LICENSE.MIT"),
-          ]
-        : []),
     "https://github.com/espressif/esp-emulator",
     "https://github.com/espressif/esp-idf",
     "https://github.com/waveshareteam/ESP32-P4-Knob-Touch-AMOLED-1.75",

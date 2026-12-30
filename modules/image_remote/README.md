@@ -13,7 +13,7 @@ cmake --build build --config Release --target remote_gallery
 Start-Process .\build\remotes.html
 ```
 
-The [native build](../../README.md) or `PUCK_PLAN_ONLY` needs C++17, the project's pinned nlohmann/json and Python 3.11+. With `puck_remote_check` already built, run `python -B -m desktop.remotes check` for a text inventory or `python -B -m desktop.remotes preview` to refresh the HTML. Use `--checker PATH` before the command for a different build. The generated file contains every picture and can be opened without a server.
+The [native build](../../README.md) or `PUCK_PLAN_ONLY` uses [Rust](../../rust/README.md) and Python 3.11+. With `puck_remote_check` already built, run `python -B -m desktop.remotes check` for a text inventory or `python -B -m desktop.remotes preview` to refresh the HTML. Use `--checker PATH` before the command for a different build. The generated file contains every picture and can be opened without a server.
 
 Choose a handset and scroll. Tap a key to highlight its outline and read its action. Choose an entry in **Button map** to jump to the key. **Fit width** cycles through 1x, 1.5x and 2x. **Show outlines** marks assignments in green and gaps in amber. On a narrow screen the menu is above the picture and the button map is below it.
 
@@ -27,7 +27,7 @@ A completely hidden row closes up automatically. Overlapping vertical button spa
 
 Mark the background with ID `case` to fit the shorter shell. A plain text group with ID `footer` closes up below the last row even with all buttons visible. At width 480, leave 36 units above the first line, 12 between line boxes and 48 below the last. Each line reserves one font size above its baseline and a fifth below. Gaps scale with width. Graphic footers keep their internal spacing. Keep artwork together in drawing order. For complex keys, wrap all artwork in a single SVG group with ID `key-<button-id>`. A simple polygon with that ID may have a single adjacent text caption. The packer checks the source digest before filtering and records the digest of the installed drawing.
 
-To build an offline partition file, build `puck_remote_check`. Packing uses the Python standard library and this native reader. Run `python -B -m desktop.remotes pack` to write the three defaults to `build/remotes.bin`. To try room choices downloaded from **USB settings**, add `--room PATH_TO_ROOM_JSONC`. The tool uses the stock profiles by default. For private or modified layouts, add `--profiles PATH_TO_REMOTES` pointing to the exported directory of handset folders. Set `--out PATH` to choose the destination. The binary includes artwork and resolved buttons. Keep private packs local.
+To build an offline partition file, build `puck_remote_check`. Packing uses the Python standard library and the same profile reader as the P4. Run `python -B -m desktop.remotes pack` to write the three defaults to `build/remotes.bin`. To try room choices downloaded from **USB settings**, add `--room PATH_TO_ROOM_JSONC`. The tool uses the stock profiles by default. For private or modified layouts, add `--profiles PATH_TO_REMOTES` pointing to the exported directory of handset folders. Set `--out PATH` to choose the destination. The binary includes artwork and resolved buttons. Keep private packs local.
 
 ## Reference layouts
 
@@ -54,7 +54,7 @@ Each folder under [profiles](profiles/) has one `profile.jsonc` and `face.svg`. 
 
 - `device` identifies the role (`receiver`, `tv`, `disc` or `shield`). The library never chooses a scene, host or transport.
 - `image` records the local filename, width, height, source, optional reference and lowercase SHA-256 of the exact bytes. The [desktop loader](../../desktop/remotes/catalog.py) checks the digest and dimensions. Use a self-contained SVG with a viewBox of `0 0 width height`, matching integer width and height, and at most 128 KiB. The [artwork checker](../../desktop/remotes/artwork.py) accepts paths, basic shapes, local gradients and text. Keep bitmaps, scripts, external stylesheets and links out of the drawing. After intentional artwork changes check the crop, update the digest with `(Get-FileHash .\face.svg).Hash.ToLowerInvariant()` and check every outline.
-- Keep a stable button `id` even when changing the `label`. IDs use 1 to 64 lowercase ASCII letters, digits, underscores or hyphens. Each `polygon` is one simple outline in image pixels, starting at the upper left with y increasing downwards. The last edge closes automatically. Keep the interior clear of other buttons. Shared boundaries and gaps are inert in the C++ hit test.
+- Keep a stable button `id` even when changing the `label`. IDs use 1 to 64 lowercase ASCII letters, digits, underscores or hyphens. Each `polygon` is one simple outline in image pixels, starting at the upper left with y increasing downwards. The last edge closes automatically. Keep the interior clear of other buttons. Shared boundaries and gaps are inert in the hit test.
 - The reader accepts 1 to 128 keys, 3 to 64 vertices each and integer coordinates from zero through the matching dimension, up to 8192. Concave shapes are allowed. Give each physical press a distinct region, including the halves of a rocker and each direction on a navigation ring.
 - Give each key one `ip` command, one typed `action`, or an `unavailable` explanation. Any key can also carry an `ir` reference, including a disabled or IP-only key. Keep equipment addresses, credentials, routing, verification results and emitter names in the room or private journal.
 
@@ -79,7 +79,7 @@ The [LG MR23GN layout](profiles/lg-mr23gn-us/profile.jsonc) contains these field
 }
 ```
 
-Only the declared device protocol can supply an IP command. The [reader](bindings.cpp) translates each command into a checked action before installation. Changing the command changes the operation. Runtime clients still enforce availability, device state and limits. The dial never interprets a URL or script from a profile.
+Only the declared device protocol can supply an IP command. The [reader](../../rust/app/policy/src/bindings.rs) translates each command into a checked action before installation. Changing the command changes the operation. Runtime clients still enforce availability, device state and limits. The dial never interprets a URL or script from a profile.
 
 | Layout | IP protocol and example | Default OpenInfrared profile |
 | --- | --- | --- |
@@ -100,7 +100,7 @@ Each `ir.button` names one exact, case-sensitive label in a pinned OpenInfrared 
 ]
 ```
 
-The gallery shows **IR reference only** for both of these buttons. Their receiver inputs require IP feedback. The [routing guard](bindings.cpp) also protects level, mute, power and Quick Select. The reader computes `ir_allowed` for previews and rejects that field in a source file. A room override removes the original candidate. The installed pack contains the resolved actions without the source command or catalog fields. The dial uses only the approved room assignments for IR.
+The gallery shows **IR reference only** for both of these buttons. Their receiver inputs require IP feedback. The [routing guard](../../rust/app/policy/src/bindings.rs) also protects level, mute, power and Quick Select. The reader computes `ir_allowed` for previews and rejects that field in a source file. A room override removes the original candidate. The installed pack contains the resolved actions without the source command or catalog fields. The dial uses only the approved room assignments for IR.
 
 ### Check IR candidates and prepare assignments
 
@@ -120,7 +120,7 @@ Use a typed `action` for a guarded operation, a logical key without a supported 
 
 | Action | Parameter | Applies to |
 | --- | --- | --- |
-| `remote.key` | `key` from the [role-specific list](bindings.cpp) | The handset's own equipment |
+| `remote.key` | `key` from the [role-specific list](../../rust/app/policy/src/bindings.rs) | The handset's own equipment |
 | [`tv.input`](../../docs/full-remotes.md#select-an-lg-tv-input) | Case-sensitive external port ID in `value` | LG TV from any handset, over IP |
 | [`receiver.input`](../../docs/full-remotes.md#select-a-denon-input) | Main-zone source code such as `BD` in `value` | Denon from any handset, over IP |
 | [`receiver.volume`](../../docs/full-remotes.md#use-the-denon-for-volume) | `volume_up`, `volume_down` or `mute` in `key` | Denon from any handset, over IP |
@@ -154,20 +154,31 @@ python -B -m desktop.remotes preview --profiles build/private-remotes --out buil
 
 3. With `--like`, matching button IDs inherit the selected profile's labels and assignments for the same device role. The importer draws a new `face.svg` with the traced polygons and their labels. The PNG stays in the tracing folder. Check the labels on narrow and concave keys. You can refine the vector drawing and update the digest without retracing the buttons. Omit `--like` to start with all keys unassigned. The importer refuses to overwrite an existing profile. Inspect the result and edit the new JSONC file. Treat the resulting HTML as private too.
 
-## Use the C++ reader
+## Use the profile reader
 
-Link `image_remote` and include [image_remote.h](image_remote.h) and `<nlohmann/json.hpp>`. Supply the nlohmann/json CMake target. The reader has no LVGL or equipment dependencies.
+The [Rust reader](../../rust/app/policy/src/documents/profile/packed.rs) accepts two kinds of input. Use an editable source to validate the complete set of buttons, resolve IP commands and retain catalog provenance during a preview. An installed map has no protocol declarations, visibility tags or private assignments. A malformed installed map cannot fall back to the editable reader.
 
-```cpp
-auto profile = image_remote::parse(image_remote::readDocument(input));
-// The caller checks the actual image against profile.image before use.
-const auto* button = profile.hit(imageX, imageY);
-```
+The [product reader](../../rust/app/product/src/config/handsets.rs)
+accepts a JSON value through `handsets::parse` or the bytes of an installed
+map through `handsets::installed`. Check the actual image against the
+reported metadata before use.
 
-The returned pointer belongs to the profile. The result can be null or a key with an unavailability reason. The Webmin editor uses the same SVG and button map. The P4 loads the selected SVG into LVGL. See [Full remotes](../../docs/full-remotes.md#scene-remote-picker) for the on-dial viewer.
+For hit testing alone, copy [touch-regions](../../rust/libs/touch-regions/).
+It needs integer vertices, region IDs and end offsets. The default
+borrowed layout works without heap storage. Select the `alloc` feature
+for an owned `IndexedLayout` with a bounding box per polygon. The product's
+`Profile::hit` returns an optional zero-based index. A gap or an exact
+edge returns `None`. Check that the current action is available before
+sending a command.
 
-To apply room bindings, call `validateSelections(remotes)` before looking up folders. For each role, read its original document and call `bindSelection(document, role, remotes.at(role))`. This checks the profile, equipment, revision and assigned button IDs and applies overrides in place. Do this before filtering hidden keys. The caller checks the actual drawing separately.
+Use `handsets::bind` for a role's equipment, revision and button
+overrides. Keep its visibility decisions aligned with the original
+button order. After checking the input digest, pass the original
+document, SVG and selection to [artwork::selected_art](../../rust/app/product/src/config/artwork.rs).
+It validates the SVG structure and dimensions with roxmltree and filters
+the drawing and keys together. Update the image digest if the bytes
+changed. A gallery can use `artwork::prepare` with its hidden tags.
 
-The optional `image_remote_artwork` target requires C++20 and `tinyxml2::tinyxml2`. After checking the input digest, call `prepareArtwork(document, svg, hideTags)` on the resolved map and SVG. It checks the SVG structure and matching dimensions and filters the artwork and keys together. If it returns true, replace the document's image digest with the SHA-256 of the modified bytes. The base library has no XML dependency.
-
-Run `ctest --test-dir build -C Release -R "^remote_" --output-on-failure` after building the test executable and checker. The tests compare every shipped SVG key to its JSON polygon, hit each illustrated button, exercise a concave pad and shared edges and import an inert private trace.
+Run `ctest --test-dir build -C Release -R "^(remote_|regions_compare)" --output-on-failure`
+after building the tests and checker. The full build compares projected
+outlines and hits to independent calculations for the supplied layouts.

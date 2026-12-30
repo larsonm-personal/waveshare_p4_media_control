@@ -1,6 +1,10 @@
 //! One physical contact. A browser gesture is always complete and cannot
 //! replace a finger. Wake fires on down. Other actions need a matching up.
+use crate::model::Key;
 use crate::regions::{Point, controls::Zone};
+
+mod queue;
+pub use queue::{ContactQueue, ContactSample, MAX_CONTACTS, bounded};
 
 pub const RADIUS: i32 = 233;
 pub const UNITS: i32 = 60;
@@ -17,45 +21,55 @@ pub fn inside(p: Point) -> bool {
     .contains(p)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Activation {
+    #[default]
+    Release,
+    LocalOnly,
+    Immediate,
+}
+
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Button {
-    pub key: u32,
-    pub local: bool,
-    pub immediate: bool,
+    pub key: Key,
+    pub activation: Activation,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scroll {
+    pub height: i32,
+    pub smooth: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Surface {
     pub page: u64,
     pub bindings: u64,
-    pub height: i32,
-    pub list: bool,
-    pub smooth: bool,
+    pub scroll: Option<Scroll>,
     pub inert: bool,
 }
-#[derive(Clone, Copy, Debug)]
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
-    Probe,
     Down,
     Move,
     Up,
     Lost,
-    Browser,
-    Turn,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Motion {
     pub accepted: bool,
-    pub key: u32,
+    pub key: Key,
     pub pixels: i32,
     pub rows: i32,
     pub steps: i32,
-    pub pressed: u32,
+    pub pressed: Key,
 }
 #[derive(Clone, Copy, Debug)]
 struct Hold {
     page: u64,
     bindings: u64,
-    key: u32,
+    key: Key,
     start: Point,
     anchor: i32,
     remainder: i32,
@@ -69,128 +83,139 @@ pub fn moved(a: Point, b: Point) -> bool {
 }
 
 impl Contact {
-    pub fn handle(
+    /// A detent during a list drag changes the selection and cancels the tap.
+    pub fn turn(&mut self, surface: Surface, steps: i32) -> Motion {
+        if surface.inert {
+            return Motion::default();
+        }
+        let mut result = Motion::accepted();
+        if surface.scroll.is_some() {
+            result.pixels = steps.saturating_mul(-UNITS / 3);
+            if steps != 0
+                && let Some(hold) = &mut self.0
+            {
+                hold.key = Key::None;
+            }
+        } else {
+            result.steps = steps;
+        }
+        result
+    }
+
+    /// A complete browser gesture can never start, end or steal a local hold.
+    pub fn browser(
+        &self,
+        surface: Surface,
+        start: Point,
+        end: Point,
+        pick: impl Fn(Point) -> Button,
+    ) -> Motion {
+        if self.0.is_some() || !inside(start) {
+            return Motion::default();
+        }
+        let mut result = Motion::accepted();
+        if moved(start, end) {
+            let Some(scroll) = surface.scroll else {
+                return Motion::default();
+            };
+            Hold::new(surface, start, Key::None).scroll(scroll, end, &mut result);
+        } else {
+            let button = pick(start);
+            if button.key == Key::None
+                || button.activation == Activation::LocalOnly
+                || !inside(end)
+                || pick(end) != button
+            {
+                return Motion::default();
+            }
+            result.key = button.key;
+        }
+        result
+    }
+
+    pub fn pointer(
         &mut self,
         surface: Surface,
         edge: Edge,
-        p: Point,
-        end: Point,
-        steps: i32,
+        point: Point,
         pick: impl Fn(Point) -> Button,
     ) -> Motion {
         let mut result = Motion::default();
-        let button = |p| {
-            if inside(p) {
-                pick(p)
-            } else {
-                Button::default()
-            }
-        };
         match edge {
-            Edge::Probe => {
-                result.key = button(p).key;
-                return result;
-            }
             Edge::Lost => {
                 self.0 = None;
                 return result;
             }
-            Edge::Turn => {
-                if surface.inert {
-                    return result;
-                }
-                result.accepted = true;
-                if surface.list {
-                    result.pixels = steps.saturating_mul(-UNITS / 3);
-                    if steps != 0
-                        && let Some(h) = self.0.as_mut()
-                    {
-                        h.key = 0;
-                    }
-                } else {
-                    result.steps = steps;
-                }
-                return result;
-            }
             Edge::Down => {
                 self.0 = None;
-                if !inside(p) {
+                if !inside(point) {
                     return result;
                 }
-                let b = button(p);
+                let button = pick(point);
                 result.accepted = true;
-                result.pressed = b.key;
-                if b.immediate {
-                    result.key = b.key;
-                    return result;
-                }
-                self.0 = Some(Hold {
-                    page: surface.page,
-                    bindings: surface.bindings,
-                    key: b.key,
-                    start: p,
-                    anchor: p.y,
-                    remainder: 0,
-                    dragging: false,
-                });
-                return result;
-            }
-            Edge::Browser => {
-                if self.0.is_some() || !inside(p) {
-                    return result;
-                }
-                if !moved(p, end) {
-                    let b = button(p);
-                    if b.key == 0 || b.local || button(end) != b {
-                        return result;
-                    }
-                    result.key = b.key;
-                } else if surface.list {
-                    let mut drag = Hold {
-                        page: surface.page,
-                        bindings: surface.bindings,
-                        key: 0,
-                        start: p,
-                        anchor: p.y,
-                        remainder: 0,
-                        dragging: false,
-                    };
-                    drag.scroll(surface, end, &mut result);
+                result.pressed = button.key;
+                if button.activation == Activation::Immediate {
+                    result.key = button.key;
                 } else {
-                    return result;
+                    self.0 = Some(Hold::new(surface, point, button.key));
                 }
-                result.accepted = true;
                 return result;
             }
-            Edge::Move | Edge::Up => (),
+            Edge::Move | Edge::Up => {}
         }
-        let Some(mut h) = self.0.take() else {
+
+        let Some(mut hold) = self.0.take() else {
             return result;
         };
-        if h.page != surface.page {
+        if hold.page != surface.page {
             return result;
         }
-        if h.bindings != surface.bindings || moved(p, h.start) {
-            h.key = 0;
+        if hold.bindings != surface.bindings || moved(point, hold.start) {
+            hold.key = Key::None;
         }
         result.accepted = true;
-        if matches!(edge, Edge::Up) && h.key != 0 && button(p).key == h.key {
-            result.key = h.key;
+        if matches!(edge, Edge::Up)
+            && hold.key != Key::None
+            && inside(point)
+            && pick(point).key == hold.key
+        {
+            result.key = hold.key;
             return result;
         }
-        if surface.list {
-            h.scroll(surface, p, &mut result);
+        if let Some(scroll) = surface.scroll {
+            hold.scroll(scroll, point, &mut result);
         }
         if matches!(edge, Edge::Move) {
-            result.pressed = h.key;
-            self.0 = Some(h);
+            result.pressed = hold.key;
+            self.0 = Some(hold);
         }
         result
     }
 }
 
+impl Motion {
+    fn accepted() -> Self {
+        Self {
+            accepted: true,
+            ..Self::default()
+        }
+    }
+}
+
 impl Hold {
-    fn scroll(&mut self, s: Surface, p: Point, r: &mut Motion) {
+    fn new(surface: Surface, start: Point, key: Key) -> Self {
+        Self {
+            page: surface.page,
+            bindings: surface.bindings,
+            key,
+            start,
+            anchor: start.y,
+            remainder: 0,
+            dragging: false,
+        }
+    }
+
+    fn scroll(&mut self, s: Scroll, p: Point, r: &mut Motion) {
         // Preserve signed fractional travel even on reversal or a partial row.
         let dy = p.y.saturating_sub(self.anchor);
         if s.smooth {

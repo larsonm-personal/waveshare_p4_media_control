@@ -1,5 +1,0 @@
-# Generated from third_party/versions.json by third_party/deps.py
-dependencies:
-  lvgl/lvgl:
-    version: "==9.5.0"
-    public: true

@@ -1,10 +1,139 @@
 //! Public page content shared by USB, Webmin and local settings. The
-//! generated field groups are also the native layout reader and writer.
+//! field list also supplies the typed layout reader and writer.
 use super::{Kind, ResultDoc, Value, Writer};
 use crate::gestures::RADIUS;
 use core::fmt;
 
-include!(concat!(env!("OUT_DIR"), "/content.rs"));
+use super::assets::ROLES;
+use crate::model::{At, PageContent};
+pub enum ContentField<'a> {
+    Readout(At),
+    Caption(&'a str),
+}
+
+fn readouts(slot: &mut At, value: Value<'_>) {
+    if value.kind() == Kind::False {
+        slot.2 = 0;
+    } else {
+        let mut raw = value.elements();
+        let [x, y, w] =
+            std::array::from_fn(|_| raw.next().and_then(Value::integer).unwrap_or_default() as i32);
+        *slot = At(x, y, w);
+    }
+}
+
+fn captions(slot: &mut String, value: Value<'_>) {
+    *slot = value.text().unwrap_or_default().into();
+}
+
+fn replace_fields<T>(
+    fields: Value<'_>,
+    slots: &mut [(&str, &mut T)],
+    update: fn(&mut T, Value<'_>),
+) {
+    for (name, slot) in slots {
+        if let Some(value) = fields.get(name) {
+            update(slot, value);
+        }
+    }
+}
+
+macro_rules! field {
+    (readouts, $value:expr) => {
+        ContentField::Readout($value)
+    };
+    (captions, $value:expr) => {
+        ContentField::Caption(&$value)
+    };
+}
+
+// Validation, group edits and read-only export share these field names.
+// An optional bracketed component keeps nested layout names off the wire.
+macro_rules! schema {
+    ($( $page:ident $group:ident { $($( [$part:ident] )? $name:ident),* } )*) => {
+        const CONTENT: &[(&str, &str, &[&str])] = &[
+            $((stringify!($page), stringify!($group), &[$(stringify!($name)),*])),*
+        ];
+
+        pub fn visit(
+            content: &PageContent,
+            mut emit: impl FnMut(&'static str, &'static str, &'static str, ContentField<'_>),
+        ) {
+            $($(emit(
+                stringify!($page), stringify!($group), stringify!($name),
+                field!($group, content.$page.$($part.)?$name),
+            );)*)*
+        }
+
+        fn apply_group(content: &mut PageContent, page: &str, group: &str, fields: Value<'_>) {
+            match (page, group) {
+                $((stringify!($page), stringify!($group)) => {
+                    replace_fields(fields, &mut [
+                        $((stringify!($name), &mut content.$page.$($part.)?$name)),*
+                    ], $group);
+                })*
+                _ => {}
+            }
+        }
+    };
+}
+
+schema! {
+    home readouts { source, volume, progress, percent, time, audio, video, notice }
+    home captions { muted, play, pause }
+    settings captions { screen, sleep, playback, volume, audio, video, pairing, network, shortcuts, switches, ir, browse, save, restore }
+    network readouts { heading, wifi, signal, checking, ssid, ip, top_rule, off, hint, instructions, webmin, login, bottom_rule, build }
+    network captions { title, wireless, waiting, disconnected, no_address, address, disabled, open, sign_in, back }
+    favorites readouts { heading, notice }
+    favorites captions { title, back }
+    receiver readouts { source, volume, progress, percent, time, audio, detail, notice, video, badge }
+    receiver captions { muted, status }
+    observer readouts { [readout] source, [readout] volume, [readout] progress, [readout] percent, [readout] time, [readout] audio, [readout] detail, [readout] notice, [readout] video, [readout] badge, observer, format, header, mode }
+    observer captions { [readout] muted, [readout] status }
+    playback readouts { observer, source, percent, time, detail, audio, video, badge }
+    playback captions { status, unavailable }
+    step readouts { source, volume, audio, detail, zone }
+    step captions { muted, status }
+    remote readouts { heading, source, notice }
+    remote captions { title }
+    handset readouts { title }
+    handset captions { back }
+    handsets captions { back, missing }
+}
+
+pub(super) fn apply(c: &mut PageContent, page: &str, group: &str, fields: Value<'_>) {
+    match (page, group) {
+        ("handsets", "roles") => {
+            for (i, &role) in ROLES.iter().enumerate() {
+                if let Some(v) = fields.get(role) {
+                    c.handsets.roles[i].label = v
+                        .get("label")
+                        .and_then(Value::text)
+                        .unwrap_or_default()
+                        .into();
+                    c.handsets.roles[i].icon = v
+                        .get("icon")
+                        .and_then(Value::text)
+                        .unwrap_or_default()
+                        .into();
+                }
+            }
+        }
+        ("settings", "screen_seconds" | "sleep_minutes") => {
+            let choices = fields
+                .elements()
+                .filter_map(Value::integer)
+                .map(|n| n as i32)
+                .collect();
+            if group == "screen_seconds" {
+                c.settings.screen_seconds = choices;
+            } else {
+                c.settings.sleep_minutes = choices;
+            }
+        }
+        _ => apply_group(c, page, group, fields),
+    }
+}
 
 impl Writer<'_> {
     fn caption(&mut self, value: Value<'_>, path: fmt::Arguments<'_>) -> ResultDoc {
@@ -106,42 +235,49 @@ impl Writer<'_> {
                 return Err(self.invalid(format_args!("Expected an object at pages.{page}")));
             }
             for (group, fields) in values.members() {
-                match (page, group) {
-                    ("handsets", "roles") => self.role_labels(fields)?,
-                    ("settings", "screen_seconds") => self.timeouts(fields, group, 3600)?,
-                    ("settings", "sleep_minutes") => self.timeouts(fields, group, 1440)?,
-                    ("settings", "list") => {
-                        self.list_labels(fields, format_args!("pages.settings"))?
-                    }
-                    (_, "captions" | "readouts") => {
-                        let names = CONTENT
-                            .iter()
-                            .find(|(p, g, _)| page == *p && group == *g)
-                            .map_or(&[][..], |(_, _, names)| *names);
-                        if fields.kind() != Kind::Object
-                            || fields.members().any(|(name, _)| !names.contains(&name))
-                        {
-                            return Err(self.invalid(format_args!(
-                                "Unexpected field at pages.{page}.{group}"
-                            )));
-                        }
-                        for (name, value) in fields.members() {
-                            let path = format_args!("pages.{page}.{group}.{name}");
-                            if group == "readouts" {
-                                self.readout(value, path)?
-                            } else {
-                                self.caption(value, path)?
-                            }
-                        }
-                    }
-                    _ => {
-                        return Err(
-                            self.invalid(format_args!("Unexpected field at pages.{page}.{group}"))
-                        );
-                    }
+                if !self.content_field(page, group, fields)? {
+                    return Err(
+                        self.invalid(format_args!("Unexpected field at pages.{page}.{group}"))
+                    );
                 }
             }
         }
         Ok(())
+    }
+    pub(super) fn content_field(
+        &mut self,
+        page: &str,
+        group: &str,
+        fields: Value<'_>,
+    ) -> ResultDoc<bool> {
+        match (page, group) {
+            ("handsets", "roles") => self.role_labels(fields)?,
+            ("settings", "screen_seconds") => self.timeouts(fields, group, 3600)?,
+            ("settings", "sleep_minutes") => self.timeouts(fields, group, 1440)?,
+            ("settings", "list") => self.list_labels(fields, format_args!("pages.settings"))?,
+            (_, "captions" | "readouts") => {
+                let names = CONTENT
+                    .iter()
+                    .find(|(p, g, _)| page == *p && group == *g)
+                    .map_or(&[][..], |(_, _, names)| *names);
+                if fields.kind() != Kind::Object
+                    || fields.members().any(|(name, _)| !names.contains(&name))
+                {
+                    return Err(
+                        self.invalid(format_args!("Unexpected field at pages.{page}.{group}"))
+                    );
+                }
+                for (name, value) in fields.members() {
+                    let path = format_args!("pages.{page}.{group}.{name}");
+                    if group == "readouts" {
+                        self.readout(value, path)?
+                    } else {
+                        self.caption(value, path)?
+                    }
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 }

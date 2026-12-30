@@ -2,14 +2,19 @@
 //! one-shot channel. Neither a timer nor a receipt counts as an observation.
 use crate::scene::MAX_AGE;
 
+mod goal;
+mod turn;
+pub use turn::{Answer, Choice, LightingResult, Observation, Reply, Trigger, Turn};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
     Compression(u32),
     Outlet { slot: u32, on: bool },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sample {
+    #[default]
     Missing,
     Changed,
     Blocked,
@@ -18,7 +23,7 @@ pub enum Sample {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Event {
+enum Event {
     Select(Target),
     Observe,
     Retry,
@@ -27,16 +32,11 @@ pub enum Event {
     Uncertain,
     Refused,
     Cancel,
-    Light,
-    LightTick,
-    Accepted,
-    Denied,
-    Lost,
     Reset,
 }
 
 #[derive(Clone, Copy)]
-pub struct Input {
+struct Input {
     pub now: u64,
     pub event: Event,
     pub source: u64,
@@ -69,9 +69,6 @@ pub enum Outcome {
     Refused,
     Timeout,
     Cancelled,
-    Accepted,
-    Denied,
-    Lost,
     Ignored,
 }
 
@@ -81,12 +78,16 @@ pub struct Report {
     pub light: u64,
     pub wait: Option<u64>,
     pub notice: u64,
-    pub lights_notice: u64,
+    pub lighting: bool,
+    pub satisfied: bool,
     pub attempt: u32,
     pub replaced: bool,
     pub selected: bool,
     pub effect: Effect,
     pub outcome: Outcome,
+    pub previous: Outcome,
+    pub light_outcome: Option<LightingResult>,
+    pub answer: Option<Answer>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,86 +107,151 @@ struct Goal {
     phase: Phase,
 }
 
+#[derive(Clone, Copy)]
+struct Light {
+    operation: u64,
+    source: u64,
+    until: u64,
+}
+impl Light {
+    fn valid(self, source: u64, now: u64) -> bool {
+        now < self.until && self.source == source
+    }
+}
+
+fn issue(next: &mut u64) -> u64 {
+    *next = next.wrapping_add(1).max(1);
+    *next
+}
+
 #[derive(Default)]
 pub struct Direct {
     goal: Option<Goal>,
     next: u64,
-    light: u64,
-    light_until: u64,
-    light_source: u64,
+    light: Option<Light>,
     notice: u64,
     lights_notice: u64,
 }
 
-const NOTICE: u64 = 2500;
+pub const NOTICE: u64 = 2500;
 
 impl Direct {
-    pub fn advance(&mut self, i: Input) -> Report {
-        let mut report = Report::default();
-        let now = i.now;
-        report.outcome = match i.event {
-            Event::Reset => {
-                self.goal = None;
-                self.notice = 0;
-                self.light = 0;
-                self.lights_notice = 0;
-                Outcome::None
-            }
-            Event::Light if self.light == 0 && i.available && i.source != 0 => {
-                self.light_source = i.source;
-                self.light = self.issue();
-                self.light_until = now.saturating_add(MAX_AGE);
-                self.lights_notice = 0;
-                report.effect = Effect::Activate;
-                Outcome::None
-            }
-            Event::Light => Outcome::Ignored,
-            Event::LightTick
-                if self.light != 0
-                    && (now >= self.light_until || i.source != self.light_source) =>
-            {
-                self.light = 0;
-                self.lights_notice = now.saturating_add(NOTICE);
-                Outcome::Lost
-            }
-            Event::LightTick => Outcome::Ignored,
-            Event::Accepted | Event::Denied | Event::Lost => {
-                if i.operation == 0 || i.operation != self.light {
-                    Outcome::Ignored
-                } else {
-                    self.light = 0;
-                    self.lights_notice = now.saturating_add(NOTICE);
-                    match i.event {
-                        _ if i.source != self.light_source || now >= self.light_until => {
-                            Outcome::Lost
-                        }
-                        Event::Accepted => Outcome::Accepted,
-                        Event::Denied => Outcome::Denied,
-                        _ => Outcome::Lost,
-                    }
-                }
-            }
-            _ => self.absolute(i, &mut report),
+    /// Only an in-flight check or setter may reach a worker.
+    pub(crate) fn issuing(&self) -> Option<(Target, Effect, u64)> {
+        let g = self.goal.as_ref()?;
+        let effect = match g.phase {
+            Phase::Waiting => return None,
+            Phase::Checking => Effect::Check,
+            Phase::Sending => Effect::Write,
         };
-        if let Some(g) = &self.goal {
-            report.operation = g.operation;
-            report.attempt = g.attempts;
-            // A worker can be retired during a read, without a completion.
-            // Drop the binding when its evidence expires. Never resend on silence.
-            let deadline = if g.phase == Phase::Waiting {
+        Some((g.target, effect, g.started.saturating_add(MAX_AGE)))
+    }
+
+    pub(crate) fn light_deadline(&self) -> u64 {
+        self.light.map_or(0, |light| light.until)
+    }
+
+    pub fn operations(&self) -> (u64, u64) {
+        (
+            self.goal.as_ref().map_or(0, |g| g.operation),
+            self.light.map_or(0, |l| l.operation),
+        )
+    }
+
+    // The scheduler and the standalone adapter use the same absolute
+    // deadline. Repainting a notice never grants the worker another retry.
+    pub fn deadline(&self) -> Option<u64> {
+        let next = self.goal.as_ref().map(|g| {
+            if g.phase == Phase::Waiting {
                 g.due
             } else {
                 g.started.saturating_add(MAX_AGE)
-            };
-            report.wait = Some(deadline.saturating_sub(now));
+            }
+        });
+        if let Some(light) = self.light {
+            Some(next.map_or(light.until, |t| t.min(light.until)))
+        } else {
+            next
         }
-        if self.light != 0 {
-            let wait = self.light_until.saturating_sub(now);
-            report.wait = Some(report.wait.unwrap_or(wait).min(wait));
+    }
+
+    fn advance(&mut self, i: Input) -> Report {
+        let mut r = Report::default();
+        r.outcome = self.apply(i, &mut r);
+        self.finish(i.now, r)
+    }
+
+    fn apply(&mut self, input: Input, report: &mut Report) -> Outcome {
+        match input.event {
+            Event::Reset => {
+                self.goal = None;
+                self.notice = 0;
+                self.light = None;
+                self.lights_notice = 0;
+                Outcome::None
+            }
+            Event::Cancel => {
+                self.notice = 0;
+                if self.goal.take().is_some() {
+                    Outcome::Cancelled
+                } else {
+                    Outcome::None
+                }
+            }
+            _ => self.absolute(input, report),
         }
-        report.light = self.light;
-        report.notice = self.notice.saturating_sub(now);
-        report.lights_notice = self.lights_notice.saturating_sub(now);
+    }
+
+    fn start_light(&mut self, now: u64, source: u64) -> bool {
+        if self.light.is_some() || source == 0 {
+            return false;
+        }
+        self.light = Some(Light {
+            operation: issue(&mut self.next),
+            source,
+            until: now.saturating_add(MAX_AGE),
+        });
+        self.lights_notice = 0;
+        true
+    }
+
+    /// A lighting activation has no readback. Resolve it exactly once.
+    /// A reply for a different operation never finishes the current one.
+    fn observe_light(
+        &mut self,
+        now: u64,
+        source: u64,
+        reply: Option<Reply<LightingResult>>,
+    ) -> Option<LightingResult> {
+        let light = self.light?;
+        if reply.is_some_and(|r| r.operation != light.operation) {
+            return None;
+        }
+        let result = if light.valid(source, now) {
+            reply?.result
+        } else {
+            LightingResult::Uncertain
+        };
+        self.light = None;
+        self.lights_notice = now.saturating_add(NOTICE);
+        Some(result)
+    }
+
+    fn finish(&self, now: u64, mut report: Report) -> Report {
+        if let Some(g) = &self.goal {
+            report.operation = g.operation;
+            report.attempt = g.attempts;
+        }
+        report.wait = self.deadline().map(|at| at.saturating_sub(now));
+        report.light = self.light.map_or(0, |l| l.operation);
+        report.lighting = self.lights_notice > now;
+        // Lighting has priority. Never restart a hidden receiver message.
+        report.notice = if report.lighting {
+            self.lights_notice
+        } else {
+            self.notice
+        }
+        .saturating_sub(now);
         report
     }
 
@@ -201,9 +267,10 @@ impl Direct {
         if operation == 0 || source == 0 {
             return None;
         }
-        if self.light == operation {
-            return (now < self.light_until && source == self.light_source)
-                .then_some(Intent::Activate);
+        if let Some(light) = self.light
+            && light.operation == operation
+        {
+            return light.valid(source, now).then_some(Intent::Activate);
         }
         let goal = self.goal.as_ref()?;
         if goal.operation != operation
@@ -218,152 +285,6 @@ impl Direct {
             (Target::Outlet { slot, on }, Phase::Sending) => Some(Intent::Set(slot, on)),
             _ => None,
         }
-    }
-
-    fn issue(&mut self) -> u64 {
-        self.next = self.next.wrapping_add(1).max(1);
-        self.next
-    }
-
-    fn absolute(&mut self, i: Input, r: &mut Report) -> Outcome {
-        let now = i.now;
-        if i.event == Event::Cancel {
-            self.notice = 0;
-            return if self.goal.take().is_some() {
-                Outcome::Cancelled
-            } else {
-                Outcome::None
-            };
-        }
-        let fresh = i.started <= now && now - i.started < MAX_AGE;
-        if let Event::Select(target) = i.event {
-            if !i.available
-                || !fresh
-                || i.source == 0
-                || !matches!(i.sample, Sample::Different | Sample::Matches)
-            {
-                return Outcome::Ignored;
-            }
-            if self
-                .goal
-                .as_ref()
-                .is_some_and(|g| g.target == target && g.source == i.source)
-            {
-                // The regular observation immediately after the press can settle
-                // the old goal. Never restart the budget or issue a second job.
-                return Outcome::Ignored;
-            }
-            r.selected = true;
-            r.replaced = self.goal.is_some();
-            self.notice = 0;
-            self.goal = Some(Goal {
-                target,
-                source: i.source,
-                operation: 0,
-                started: now,
-                due: now,
-                attempts: 0,
-                phase: Phase::Waiting,
-            });
-        }
-        let Some(g) = self.goal.as_mut() else {
-            return if matches!(i.event, Event::Observe | Event::Retry) {
-                Outcome::None
-            } else {
-                Outcome::Ignored
-            };
-        };
-        let compression = matches!(g.target, Target::Compression(_));
-        let receipt = matches!(
-            i.event,
-            Event::Checked | Event::Sent | Event::Uncertain | Event::Refused
-        );
-        if receipt
-            && (g.operation == 0
-                || g.operation != i.operation
-                || !matches!(
-                    (g.phase, i.event),
-                    (
-                        Phase::Checking,
-                        Event::Checked | Event::Refused | Event::Uncertain
-                    ) | (
-                        Phase::Sending,
-                        Event::Sent | Event::Uncertain | Event::Refused
-                    )
-                ))
-        {
-            return Outcome::Ignored;
-        }
-        let checked = i.event == Event::Checked;
-        let readback = fresh && i.started >= g.started;
-        let done = if i.event == Event::Refused
-            || (g.phase == Phase::Checking && i.event == Event::Uncertain)
-        {
-            Outcome::Refused
-        } else if g.source != i.source || i.sample == Sample::Changed {
-            Outcome::Changed
-        } else if i.sample == Sample::Blocked {
-            Outcome::Blocked
-        } else if (g.phase != Phase::Waiting && now.saturating_sub(g.started) >= MAX_AGE)
-            || (compression || checked) && (!fresh || i.sample == Sample::Missing)
-            || (checked && !readback)
-        {
-            // A poll already in flight at the start of a check grants no write.
-            Outcome::Unavailable
-        } else if i.sample == Sample::Matches
-            && ((compression && g.attempts == 0) || (readback && (checked || g.attempts > 0)))
-        {
-            if g.attempts == 0 {
-                Outcome::Already
-            } else {
-                Outcome::Confirmed
-            }
-        } else if (checked || (compression && g.phase == Phase::Waiting && now >= g.due))
-            && g.attempts >= i.limit
-        {
-            Outcome::Timeout
-        } else {
-            if receipt {
-                g.phase = Phase::Waiting;
-            }
-            let eligible = g.phase == Phase::Waiting
-                && now >= g.due
-                && i.available
-                && (r.selected || checked || i.event == Event::Retry);
-            if !eligible {
-                return Outcome::None;
-            }
-            if compression && g.attempts > 0 && !readback {
-                // Never base a retry on the observation preceding the last write.
-                Outcome::Unavailable
-            } else {
-                let check = !compression && !checked;
-                g.phase = if check {
-                    Phase::Checking
-                } else {
-                    Phase::Sending
-                };
-                g.started = now;
-                if !check {
-                    g.attempts += 1;
-                    g.due = now.saturating_add(i.timeout);
-                }
-                self.next = self.next.wrapping_add(1).max(1);
-                g.operation = self.next;
-                r.effect = if check { Effect::Check } else { Effect::Write };
-                return Outcome::None;
-            }
-        };
-        if compression
-            && matches!(
-                done,
-                Outcome::Already | Outcome::Confirmed | Outcome::Timeout
-            )
-        {
-            self.notice = now.saturating_add(NOTICE);
-        }
-        self.goal = None;
-        done
     }
 }
 

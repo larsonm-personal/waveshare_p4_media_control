@@ -107,6 +107,10 @@ impl Window {
     pub fn running(&self) -> bool {
         self.active
     }
+    /// The absolute end of this run, including any inherited write.
+    pub fn deadline(&self) -> Option<u64> {
+        self.active.then_some(self.stop_at)
+    }
     pub fn expired(&self, now: u64) -> bool {
         now >= self.stop_at
     }

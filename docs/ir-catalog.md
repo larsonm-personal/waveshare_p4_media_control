@@ -104,7 +104,7 @@ The Flipper index includes 20 Denon, 52 LG, 48 Panasonic and one Roku profile ac
 
 ### Compare guided and four-press results
 
-For IR-14, the [standalone picker test](../modules/ir_picker/tests/picker_test.cpp) can answer the real picker from one generated handset. It takes the first matching label for each question. If a key is missing or the picker suggests a transmission, it opens the candidate list. It sends nothing. After building the room index above and `ir_picker_tests`, run from the checkout root on Windows.
+For IR-14, the [standalone picker test](../rust/libs/ir-picker/src/bin/ir_picker_tests.rs) can answer the real picker from one generated handset. It takes the first matching label for each question. If a key is missing or the picker suggests a transmission, it opens the candidate list. It sends nothing. After building the room index above and `ir_picker_tests`, run from the checkout root on Windows.
 
 ```powershell
 $picker = ".\build\modules\ir_picker\Release\ir_picker_tests.exe"

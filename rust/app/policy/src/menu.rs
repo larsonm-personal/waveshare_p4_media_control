@@ -1,6 +1,9 @@
-//! Navigation and settings edit state. The owner provides a consistent
-//! visible model and its approved timer choices, and persists accepted edits.
-use crate::{gestures::UNITS, pages::Key};
+//! Navigation and settings edit state. Edit the visible dial in place.
+//! Only history and the two original timer values belong to the session.
+use crate::{
+    gestures::UNITS,
+    model::{Face, Key},
+};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -34,22 +37,21 @@ pub enum Save {
     Saved,
     Failed,
 }
+/// Only an explicit confirmation may request a reset. Cancel and ignored
+/// keys inside the dialog are consumed so they never reach equipment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Model {
-    pub view: Tab,
-    pub restore: Restore,
-    pub save: Save,
-    pub position: i32,
-    pub rows: u32,
-    pub dark: u64,
-    pub sleep: u64,
-    pub navigation: bool,
-    pub network: bool,
-    pub elapsed: bool,
-    pub volume: bool,
-    pub audio: bool,
-    pub video: bool,
+pub enum Outcome {
+    Ignored,
+    Handled,
+    RestoreDefaults,
 }
+
+impl Outcome {
+    pub fn consumed(self) -> bool {
+        self != Self::Ignored
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Request {
     Reset,
@@ -93,22 +95,34 @@ fn cycle(
     changed
 }
 
-impl Model {
-    fn scroll(&mut self, delta: i32) {
-        if self.restore != Restore::Confirm {
-            let limit = self.rows.saturating_sub(4).min(u16::MAX.into()) as i32 * UNITS;
-            self.position = self.position.saturating_add(delta).clamp(0, limit);
+impl Face {
+    pub fn edit(&mut self, session: &mut Session, request: Request) -> Outcome {
+        match request {
+            Request::Reset => *session = Session::default(),
+            Request::Open(next) => session.open(self, next),
+            Request::Scroll(amount) => {
+                if self.restore != Restore::Confirm {
+                    self.list.pixels(amount);
+                }
+            }
+            Request::Press(key) => return session.press(self, key),
         }
+        Outcome::Handled
+    }
+
+    pub fn turn_list(&mut self, session: &mut Session, steps: i32) {
+        let delta = -steps.clamp(-200_000, 200_000) * (UNITS / 3);
+        self.edit(session, Request::Scroll(delta));
     }
 }
 
 impl Session {
-    fn open(&mut self, s: &mut Model, next: Tab) {
+    fn open(&mut self, face: &mut Face, next: Tab) {
         use Tab::*;
-        if s.view == Home || next == Home {
+        if face.view == Home || next == Home {
             self.used = 0;
         }
-        if next == s.view {
+        if next == face.view {
             return;
         }
         if next == Settings {
@@ -118,119 +132,138 @@ impl Session {
         if let Some(i) = self.history[..self.used].iter().position(|&v| v == next) {
             self.used = i;
         } else if next != Home
-            && matches!(s.view, Favorites | Scenes | Settings | Keypad)
-            && self.used < 4
+            && matches!(face.view, Favorites | Scenes | Settings | Keypad)
+            && self.used < self.history.len()
         {
-            self.history[self.used] = s.view;
+            self.history[self.used] = face.view;
             self.used += 1;
         }
-        s.view = next;
+        face.view = next;
     }
 
-    pub fn edit(
-        &mut self,
-        s: &mut Model,
-        request: Request,
-        screen: &[i32],
-        sleep: &[i32],
-    ) -> (bool, bool) {
-        let key = match request {
-            Request::Reset => {
-                *self = Self::default();
-                return (true, false);
-            }
-            Request::Open(next) => {
-                self.open(s, next);
-                return (true, false);
-            }
-            Request::Scroll(amount) => {
-                s.scroll(amount);
-                return (true, false);
-            }
-            Request::Press(key) => key,
-        };
-        if s.view == Tab::Settings && key == Key::RestoreDefaults && s.restore != Restore::Hidden {
-            s.restore = Restore::Confirm;
-            return (true, false);
-        }
-        if s.restore == Restore::Confirm {
+    fn press(&mut self, face: &mut Face, key: Key) -> Outcome {
+        use Outcome::{Handled, Ignored, RestoreDefaults};
+
+        if face.restore == Restore::Confirm {
             if matches!(key, Key::ConfirmDefaults | Key::CancelDefaults | Key::Back) {
-                s.restore = Restore::Ready;
+                face.restore = Restore::Ready;
             }
-            return (true, key == Key::ConfirmDefaults);
+            return if key == Key::ConfirmDefaults {
+                RestoreDefaults
+            } else {
+                Handled
+            };
         }
+
         match key {
-            Key::Home => self.open(s, Tab::Home),
-            Key::Scenes => self.open(s, Tab::Scenes),
-            Key::Settings => self.open(s, Tab::Settings),
-            Key::Favorites => self.open(s, Tab::Favorites),
-            Key::NetworkInfo if s.view == Tab::Settings && s.network => self.open(s, Tab::Network),
+            Key::Home => self.open(face, Tab::Home),
+            Key::Scenes => self.open(face, Tab::Scenes),
+            Key::Settings => self.open(face, Tab::Settings),
+            Key::Favorites => self.open(face, Tab::Favorites),
             Key::PlayerKeypad => {
-                if s.navigation {
-                    self.open(s, Tab::Keypad)
+                if face.controls.navigation {
+                    self.open(face, Tab::Keypad);
                 }
             }
             Key::PageBack => {
-                let previous = self.history[..self.used]
+                let mut previous = self.history[..self.used]
                     .last()
                     .copied()
                     .unwrap_or_default();
-                self.open(
-                    s,
-                    if previous == Tab::Keypad && !s.navigation {
-                        Tab::Home
-                    } else {
-                        previous
-                    },
-                );
-            }
-            _ if s.view != Tab::Settings => return (false, false),
-            Key::ScrollUp => s.scroll(-UNITS),
-            Key::ScrollDown => s.scroll(UNITS),
-            _ => {
-                match key {
-                    Key::ScreenTimeout => {
-                        if !cycle(
-                            &mut s.dark,
-                            &mut self.screen_start,
-                            screen,
-                            1000,
-                            0,
-                            s.sleep,
-                        ) {
-                            return (false, false);
-                        }
-                    }
-                    Key::SleepTimeout => {
-                        if !cycle(
-                            &mut s.sleep,
-                            &mut self.sleep_start,
-                            sleep,
-                            60000,
-                            s.dark,
-                            86400000,
-                        ) {
-                            return (false, false);
-                        }
-                    }
-                    Key::TimeDisplay => s.elapsed = !s.elapsed,
-                    Key::VolumeTicks => s.volume = !s.volume,
-                    Key::AudioInfo => s.audio = !s.audio,
-                    Key::VideoInfo => s.video = !s.video,
-                    _ => return (false, false),
+                if previous == Tab::Keypad && !face.controls.navigation {
+                    previous = Tab::Home;
                 }
-                if s.save != Save::Hidden {
-                    s.save = Save::Ready;
+                self.open(face, previous);
+            }
+            _ if face.view != Tab::Settings => return Ignored,
+            Key::RestoreDefaults if face.restore != Restore::Hidden => {
+                face.restore = Restore::Confirm
+            }
+            Key::NetworkInfo if face.network.is_some() => self.open(face, Tab::Network),
+            Key::ScrollUp => face.list.scroll(-1),
+            Key::ScrollDown => face.list.scroll(1),
+            _ => {
+                if !self.change_setting(face, key) {
+                    return Ignored;
+                }
+                if face.display_save != Save::Hidden {
+                    face.display_save = Save::Ready;
                 }
             }
         }
-        (true, false)
+        Handled
     }
+
+    fn change_setting(&mut self, face: &mut Face, key: Key) -> bool {
+        let choices = &face.pages.layout.settings;
+        let settings = &mut face.settings;
+        match key {
+            Key::ScreenTimeout => {
+                return cycle(
+                    &mut settings.dark_after,
+                    &mut self.screen_start,
+                    &choices.screen_seconds,
+                    1_000,
+                    0,
+                    settings.sleep_after,
+                );
+            }
+            Key::SleepTimeout => {
+                return cycle(
+                    &mut settings.sleep_after,
+                    &mut self.sleep_start,
+                    &choices.sleep_minutes,
+                    60_000,
+                    settings.dark_after,
+                    86_400_000,
+                );
+            }
+            Key::TimeDisplay => settings.elapsed = !settings.elapsed,
+            Key::VolumeTicks => settings.volume_ring = !settings.volume_ring,
+            Key::AudioInfo => settings.show_audio = !settings.show_audio,
+            Key::VideoInfo => settings.show_video = !settings.show_video,
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// A template may have one section whose height is known only at run time
+/// (saved shortcuts, installed keys or discovery results). Keep a following
+/// fixed entry selectable even when the expanded section is empty.
+pub(crate) fn entry<T: Copy>(
+    actions: &[T],
+    block: Option<usize>,
+    row: usize,
+    items: usize,
+) -> Option<(T, usize)> {
+    let (slot, index) = match block {
+        Some(start) if row >= start && row - start < items => (start, row - start),
+        Some(start) if row >= start => (row.checked_sub(items)?.checked_add(1)?, 0),
+        _ => (row, 0),
+    };
+    actions.get(slot).map(|&action| (action, index))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fixed_ends_survive_empty_single_and_long_expansions() {
+        let actions = [1, 2, 3];
+        for n in [0, 1, 42, 65535] {
+            let get = |i| entry(&actions, Some(1), i, n);
+            assert_eq!(get(0), Some((1, 0)));
+            if n != 0 {
+                assert_eq!(get(n), Some((2, n - 1)));
+            }
+            assert_eq!(get(n + 1), Some((3, 0)));
+            assert_eq!(get(n + 2), None);
+            assert_eq!(get(usize::MAX), None);
+        }
+        assert_eq!(entry(&actions, None, 1, 0), Some((2, 0)));
+    }
+
     #[test]
     fn preserve_initial_timer_without_mutating_choices() {
         let mut start = 0;

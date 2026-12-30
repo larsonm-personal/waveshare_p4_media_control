@@ -5,7 +5,10 @@ edition = "2024"
 publish = false
 
 [dependencies]
+itoa = "1"
+serde = { version = "1", features = ["derive"], optional = true }
 confirmed-volume = { path = "../../libs/confirmed-volume" }
 guarded-sequence = { path = "../../libs/guarded-sequence" }
-touch-regions = { path = "../../libs/touch-regions" }
+media-keys = { path = "../../libs/media-keys" }
+touch-regions = { path = "../../libs/touch-regions", features = ["alloc"] }
 bounded-json = { path = "../../libs/bounded-json" }

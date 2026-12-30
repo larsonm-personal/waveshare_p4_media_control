@@ -1,0 +1,19 @@
+[package]
+name = "puck-checks"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[features]
+graphics = ["puck-product/graphics"]
+
+[dependencies]
+puck-product = { path = "../app/product", features = ["fixtures"] }
+puck-policy = { path = "../app/policy" }
+media-clients = { path = "../runtime", features = ["fixtures"] }
+serde_json = "1"
+hid-input = { path = "../hid", features = ["fixtures"] }
+
+[[bin]]
+name = "puck_bench"
+required-features = ["graphics"]

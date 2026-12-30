@@ -1,6 +1,6 @@
 # Media Puck with live equipment
 
-The physical board and ESP-EMU run the [same room controller](../hardware/main/room/room.cpp).
+The physical board and ESP-EMU run the [same room controller](../rust/app/product/src/board/controller.rs).
 It owns the dial, Webmin, JSON settings, device clients and credentials. On a physical
 puck the phone talks directly to the puck. There is no room service to install.
 
@@ -169,7 +169,7 @@ upload route yet. Physical USB and recovery checks are tracked in the
 
 ## Code layout
 
-- The [board](../hardware/main/physical/board.cpp) supplies Wi-Fi, flash and USB.
+- The [board](../rust/app/product/src/board/mod.rs) supplies Wi-Fi, flash and USB.
   The [virtual peripherals](../hardware/main/virtual) supply a virtual station,
   entropy and storage to the same controller.
 - The [emulator host](../desktop/firmware/host) runs ESP-EMU, connects the display,

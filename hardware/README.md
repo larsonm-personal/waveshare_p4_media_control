@@ -1,18 +1,18 @@
 # Waveshare P4 hardware build
 
-Live and release builds include the [Rust controller](../rust/README.md). Prepare the pinned RV32 target and host compiler before building. ESP-IDF still controls the final link and packaging.
+All profiles build the [Rust application](../rust/README.md). Install both pinned compilers and nightly rust-src before building. ESP-IDF still controls the final link and packaging.
 
-This target is for the **ESP32-P4-Knob-Touch-AMOLED-1.75**. It starts the Waveshare display and touch drivers and mounts the same [LVGL pages](../src/README.md) and [demo controller](../modules/room_sim/demo_dial.h) as the emulated dial. The panel uses the vendor LVGL task. The standard build has no browser command parser or test framebuffer.
+This target is for the **ESP32-P4-Knob-Touch-AMOLED-1.75**. It starts the Waveshare display and touch drivers and mounts the same [LVGL pages](../src/README.md) and [demo controller](../rust/app/product/src/sim/dial.rs) as the emulated dial. The panel uses the vendor LVGL task. The standard build has no browser command parser or test framebuffer.
 
-**The room is simulated.** Tap the middle to pause, select a scene or drag through Settings. The [knob driver](main/knob.cpp) collects direction pulses for volume and scrolling. The [factory JSON files](../src/defaults/README.md) are compiled in. The UART log labels equipment actions `SIM`. The board initializes the wireless coprocessor link after starting the display. It has no network credentials, starts no scan or pairing, and sends no room commands. Physical pulse measurements, sleep and a power-cycle check still need the board.
+**The room is simulated.** Tap the middle to pause, select a scene or drag through Settings. The [knob driver](../rust/app/product/src/platform/controls.rs) collects direction pulses for volume and scrolling. The [factory JSON files](../src/defaults/README.md) are compiled in. The UART log labels equipment actions `SIM`. The board initializes the wireless coprocessor link after starting the display. It has no network credentials, starts no scan or pairing, and sends no room commands. Physical pulse measurements, sleep and a power-cycle check still need the board.
 
 The standard image accepts `cec independent`, `cec standby` and `cec both` on the mock room UART. The [monitor](../desktop/firmware/README.md#try-hdmi-cec) reads the last two fields of each `ROOM` report for the current mode and whether it can change. Restart resets the mode. These commands affect only the mock TV and receiver.
 
-At boot, `SWITCH` lines give the slot, selection flag and public label for each simulated switch. [BoardRoom](main/board_room.h) sends `READINGS` at boot and whenever an observed value changes. The tab-separated fields after the prefix are the Denon input or power state, TV power, player, receiver audio summary and one reading per switch in slot order. Keep empty fields. An empty audio summary is valid. Custom input names appear as `custom input`. These lines are visible in **Serial**. The **Equipment** log uses `OUTPUT` lines.
+At boot, `SWITCH` lines give the slot, selection flag and public label for each simulated switch. [The demo room](../rust/app/product/src/demo/room.rs) sends `READINGS` at boot and whenever an observed value changes. The tab-separated fields after the prefix are the Denon input or power state, TV power, player, receiver audio summary and one reading per switch in slot order. Keep empty fields. An empty audio summary is valid. Custom input names appear as `custom input`. These lines are visible in **Serial**. The **Equipment** log uses `OUTPUT` lines.
 
 **Review draft > Save draft JSON** sends a single line starting with `DRAFT` and a space on UART. The JSON that follows is a [scene object](../docs/switch-subscenes.md#save-a-scene-object) with public route names and switch group IDs. The browser monitor offers that object as a file. The board leaves flash and equipment alone.
 
-In the basic display demo, **Save display** writes one [ESP-IDF NVS record](main/storage/display_nvs.cpp) named `puck/display_v1`. It contains the screen timeout in seconds, sleep timeout in minutes and four switches. Boot reads it over the built-in settings. A missing record leaves the compiled values intact. A failed read logs a warning and uses those same defaults. Confirming **Restore defaults** erases only this key. A failed save or erase leaves the current display in place for retry.
+In the basic display demo, **Save display** writes one [ESP-IDF NVS record](../rust/app/product/src/device/wheel.rs) named `puck/display_v1`. It contains the screen timeout in seconds, sleep timeout in minutes and four switches. Boot reads it over the built-in settings. A missing record leaves the compiled values intact. Confirming **Restore defaults** saves the factory display policy. A failed save or erase leaves the current display in place for retry.
 
 Run this exact application on Windows with the [board simulator](../desktop/firmware/README.md). The browser models the CST9217, GPIO inputs and panel around the ESP32-P4. The hardware project stays independent of the emulator.
 
@@ -20,7 +20,7 @@ The optional [Denon loopback test](../desktop/firmware/README.md#read-only-denon
 
 The separate [step rehearsal](../desktop/firmware/README.md#one-denon-step) sets `PUCK_DENON_STEP_DEMO=ON` in `build-step`. One worker uses the ESP-IDF Denon client against `127.0.0.1`. The simulated main zone accepts one specific absolute volume command. The browser can select receiver behavior. Only the dial can arm or request the step. The wireless link remains off.
 
-The [Bluetooth simulation](../desktop/firmware/README.md#bluetooth-media-keys) uses `PUCK_HID_DEMO=ON` and `build-hid`. The panel, knob and scene worker operate normally. A [test adapter](../tests/hid_display/board_hid.h) supplies simulated peer events on UART. It skips radio initialization and saves no bonds. Select only one optional build at a time.
+The [Bluetooth simulation](../desktop/firmware/README.md#bluetooth-media-keys) uses `PUCK_HID_DEMO=ON` and `build-hid`. The panel, knob and scene worker operate normally. A [test adapter](../rust/app/product/src/demo/hid.rs) supplies simulated peer events on UART. It skips radio initialization and saves no bonds. Select only one optional build at a time.
 
 ## Build without connecting a device
 
@@ -39,7 +39,7 @@ In an activated IDF 6.1 shell at the repository root, install the pinned board t
 .\third_party\setup.ps1 -Board
 ```
 
-Set `WAVESHARE_KNOB_DIR` again in a fresh shell. Select the board before the first build or after changing the board package. The [manifest](main/idf_component.yml) and [lockfile](dependencies.lock) pin the managed drivers. The generator creates ignored files in `components/gen_bmgr_codes`. Unsigned demo builds also use [sdkconfig.demo](sdkconfig.demo) to enable checked C++ presentation and keep their SDK settings in the selected build directory.
+Set `WAVESHARE_KNOB_DIR` again in a fresh shell. Select the board before the first build or after changing the board package. The [manifest](main/idf_component.yml) and [lockfile](dependencies.lock) pin the managed drivers. The generator creates ignored files in `components/gen_bmgr_codes`. Unsigned demo builds also use [sdkconfig.demo](sdkconfig.demo) and keep their SDK settings in the selected build directory.
 
 ```powershell
 Set-Location hardware
@@ -60,7 +60,7 @@ Builds with setup and recovery compile the [setup page files](../src/defaults/pa
 
 On the board profile, **Restore defaults** requires a separate local confirmation. It clears the saved display preferences, setup layouts and public wheel, then restarts so the startup task rebuilds the dial. Wi-Fi and equipment links stay in place. The [release test](../desktop/firmware/tests/updates/check_release.mjs) verifies that the reset starts on its own and the factory display settings return.
 
-Follow the [release instructions](release/README.md) for an independently verifiable app and a serial recovery ZIP. Run `python -B -m hardware.release.tests.check_release` from the repository root in the activated build environment for a disposable rehearsal. It uses the same project, display drivers, factory JSON and NVS. The [board controller](main/physical/board.cpp) starts local setup on an unconfigured puck. The [startup checks](main/updates/signed_app.cpp) run on both signed profiles. Only the simulator includes the test upload services.
+Follow the [release instructions](release/README.md) for an independently verifiable app and a serial recovery ZIP. Run `python -B -m hardware.release.tests.check_release` from the repository root in the activated build environment for a disposable rehearsal. It uses the same project, display drivers, factory JSON and NVS. The [board controller](../rust/app/product/src/board/mod.rs) starts local setup on an unconfigured puck. The [startup checks](../rust/app/product/src/device/update/mod.rs) run on both signed profiles. Only the simulator includes the test upload services.
 
 The release build has its own defaults and configuration under `build-release`. The tool signs the application after IDF finishes. Ignore the generic flashing suggestion from IDF. Its intermediate `media_puck.bin` is unsigned. The [serial package](release/README.md#inspect-the-serial-package) uses the final signed file.
 
@@ -80,4 +80,4 @@ The board and [update rehearsal](../desktop/firmware/README.md#signed-firmware-u
 
 The combined board image measured 4,194,304 bytes before signing. Allow space for the signature sector in each 6,291,456-byte slot. Recheck sizes in the release build log when changing the firmware or SDK.
 
-The bootloader includes [ESP-IDF rollback support](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32p4/api-reference/system/ota.html). The ordinary board build has no uploader or first-boot confirmation for an OTA candidate. Do not deploy it as an OTA update. The [isolated experiment](../tests/ota_probe/README.md) uses this partition table to test espp/ota on virtual flash. See the [LAN and USB study](../docs/firmware-updates.md) and [remaining board checks](../docs/backlog.md#firmware-updates) before enabling updates.
+The bootloader includes [ESP-IDF rollback support](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32p4/api-reference/system/ota.html). The ordinary board build has no uploader or first-boot confirmation for an OTA candidate. Do not deploy it as an OTA update. The [signed update tests](../tests/ota_probe/README.md) exercise the production Rust writer, validation and rollback on virtual flash. See the [LAN and USB study](../docs/firmware-updates.md) and [remaining board checks](../docs/backlog.md#firmware-updates) before enabling updates.

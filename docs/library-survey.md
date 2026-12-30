@@ -1,14 +1,17 @@
 # Reusing projects in the media puck
 
+> Historical checkpoint. For current source paths, diagrams and verification,
+> see [the application port](rust-cutover.md). Paths shown as code refer to this checkpoint.
+
 **Keep the direct Denon module.** Windows uses WinHTTP and the [P4 adapter](../modules/denon/README.md#read-from-esp-idf) uses ESP-IDF's `esp_http_client`. They share Denon queries, response parsers, the command encoder and the final zone comparison. Both have passed a [guarded volume step](../modules/denon/README.md#guarded-commands-on-esp-idf) against a simulated receiver, including a lost reply.
 
 The [physical puck backlog](backlog.md#physical-puck) tracks [the Waveshare build](../hardware/README.md) (BOARD-01a), the emulated Denon write (BOARD-03d) and checks over real Wi-Fi (BOARD-03).
 
-Choose a dependency by the work it removes. A good fit owns a whole responsibility, can be called without its original UI or device inventory, and leaves the puck in charge of retries and scenes. For example, [Beamhound](../modules/ir_picker/CMakeLists.txt) supplies the picker's index and matching algorithm through a pinned set of C++ files. We can update it without carrying a fork. Prefer an upstream package when it covers the same work.
+Choose a dependency by the work it removes. A good fit owns a whole responsibility, can be called without its original UI or device inventory, and leaves the puck in charge of retries and scenes. For example, Beamhound (`modules/ir_picker/CMakeLists.txt`) supplies the picker's index and matching algorithm through a pinned set of C++ files. We can update it without carrying a fork. Prefer an upstream package when it covers the same work.
 
 ## Denon comparison
 
-The portable part is small. [controls.cpp](../modules/denon/src/controls.cpp) and [avr.cpp](../modules/denon/src/avr.cpp) total 307 lines at review time. They already use TinyXML-2. [windows.cpp](../modules/denon/src/windows.cpp) handles WinHTTP. The useful comparison is whether an upstream client can remove receiver code while preserving the following behavior.
+The portable part is small. controls.cpp and avr.cpp total 307 lines at review time. They already use TinyXML-2. windows.cpp handles WinHTTP. The useful comparison is whether an upstream client can remove receiver code while preserving the following behavior.
 
 - One main-zone interface for power, mute, absolute half-dB level, input and sound mode. Dynamic Compression, Audyssey Dynamic Volume, Loudness Management and Dynamic EQ must remain distinct.
 - Separate incoming audio format and sample rate, listening mode, HDMI input and output. Recheck the source before associating delayed diagnostics with it. Treat an unavailable setting as unknown.
@@ -72,7 +75,7 @@ See the [hardware and receiver trials](backlog.md#direct-receiver) for what rema
 
 ### Uploads over LAN and USB
 
-The [signed P4 simulator](../desktop/firmware/README.md#signed-firmware-updates) installs one app format with [embedded release details](firmware-updates.md#what-the-install-offer-shows) through loopback HTTPS, espp frames and a [virtual FAT drive](firmware-updates.md#usb-drive-mode). The [physical adapter](../hardware/main/usb/device.cpp) uses espp/usb_device for both vendor uploads and mass storage. Keep USB-to-UART for recovery. The [isolated probe](../tests/ota_probe/README.md) exercises the stock engine and USB message service with simulated flash. The [installer](../modules/firmware_update/README.md) handles release eligibility, exact byte counts and the activation decision.
+The [signed P4 simulator](../desktop/firmware/README.md#signed-firmware-updates) installs one app format with [embedded release details](firmware-updates.md#what-the-install-offer-shows) through loopback HTTPS, espp frames and a [virtual FAT drive](firmware-updates.md#usb-drive-mode). The physical adapter (`hardware/main/usb/device.cpp`) uses espp/usb_device for both vendor uploads and mass storage. Keep USB-to-UART for recovery. The [isolated probe](../tests/ota_probe/README.md) exercises the stock engine and USB message service with simulated flash. The [installer](../modules/firmware_update/README.md) handles release eligibility, exact byte counts and the activation decision.
 
 1. Check the actual image target, size and version [before erasing the inactive slot](https://github.com/muness/roon-knob/blob/4e2a6270136a0ab2969cc1ec0de67a206dad2e45/common/ota_update.c#L357-L410). Use [ESP-IDF signature verification](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32p4/security/secure-boot-v2.html#signed-app-verification-without-hardware-secure-boot) before selecting it for boot. This option requires signing the initial USB installation too.
 2. HiPhi [confirms after 45 seconds](https://github.com/muness/roon-knob/blob/4e2a6270136a0ab2969cc1ec0de67a206dad2e45/common/ota_update.c#L603-L633) independently of the LAN. The project [has yet to verify rollback on hardware](https://github.com/muness/roon-knob/blob/4e2a6270136a0ab2969cc1ec0de67a206dad2e45/docs/usage/OTA_UPDATES.md). For the puck, run a short [local self-test](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32p4/api-reference/system/ota.html) covering configuration load, display refresh and input processing. Keep deep sleep and equipment writes paused until confirmation. An unavailable network should never fail the self-test.

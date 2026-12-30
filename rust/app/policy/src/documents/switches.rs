@@ -1,55 +1,9 @@
-//! Resolve public outlet roles once, before any scene can run. All row
-//! indices refer to the caller's sorted document for this invocation.
-//! Output storage doubles as scratch for guard and phase expansion.
+//! Resolve a public switch document directly into the plan the room uses.
+//! The public parser owns validation. Account links stay in the product.
 use super::*;
-use core::ops::Range;
-
-const ROW: usize = core::mem::size_of::<[u32; 5]>();
-
-#[derive(Clone, Copy, Default)]
-struct Step {
-    kind: u32,
-    slot: u32,
-    group: u32,
-    delay: u32,
-    flags: u32,
-}
-
-impl Step {
-    fn new(kind: u32, slot: usize) -> Self {
-        Self {
-            kind,
-            slot: slot as u32,
-            ..Default::default()
-        }
-    }
-    fn encode(self, dest: &mut [u8]) {
-        let fields = [self.kind, self.slot, self.group, self.delay, self.flags];
-        for (value, bytes) in fields.into_iter().zip(dest.as_chunks_mut::<4>().0) {
-            bytes.copy_from_slice(&value.to_ne_bytes());
-        }
-    }
-    fn decode(bytes: &[u8]) -> Self {
-        let mut fields = [0; 5];
-        for (field, bytes) in fields.iter_mut().zip(bytes.as_chunks::<4>().0) {
-            *field = u32::from_ne_bytes(*bytes);
-        }
-        let [kind, slot, group, delay, flags] = fields;
-        Self {
-            kind,
-            slot,
-            group,
-            delay,
-            flags,
-        }
-    }
-    fn on(self) -> bool {
-        self.flags & TASK_ON != 0
-    }
-    fn required(self) -> bool {
-        self.flags & TASK_REQUIRED != 0
-    }
-}
+use crate::switches::{
+    Group, GroupRefs, Phase, PhaseError, Phases, Plan, Resolved, Roles, Scene, Switch, Target,
+};
 
 pub(super) fn id(text: &str) -> bool {
     !text.is_empty()
@@ -69,25 +23,17 @@ fn named<'a>(map: Option<Value<'a>>) -> impl Iterator<Item = (&'a str, Value<'a>
     map.into_iter().flat_map(Value::members)
 }
 
-impl Writer<'_> {
-    fn entries(&self) -> usize {
-        self.used / ROW
-    }
-    fn at(&self, i: usize) -> Step {
-        Step::decode(&self.buf[i * ROW..(i + 1) * ROW])
-    }
-    fn update(&mut self, i: usize, step: Step) {
-        step.encode(&mut self.buf[i * ROW..(i + 1) * ROW]);
-    }
-    fn push(&mut self, step: Step) -> ResultDoc {
-        if self.buf.len() - self.used < ROW {
-            self.used = 0;
-            return Err(Failure::Capacity);
-        }
-        self.update(self.entries(), step);
-        self.used += ROW;
+/// Bound the expanded plan as well as the size of the input. A compact
+/// file can reference the same large group from several scenes.
+struct Budget(usize);
+impl Budget {
+    fn charge(&mut self, entries: usize) -> ResultDoc {
+        self.0 = self.0.checked_sub(entries).ok_or(Failure::Capacity)?;
         Ok(())
     }
+}
+
+impl Writer<'_> {
     fn object_fields(
         &mut self,
         obj: Value<'_>,
@@ -120,14 +66,15 @@ impl Writer<'_> {
         }
         Ok(item)
     }
-    fn label(&mut self, field: Value<'_>, kind: &str, name: &str) -> ResultDoc {
+    fn label<'a>(&mut self, field: Value<'a>, kind: &str, name: &str) -> ResultDoc<&'a str> {
         if !id(name) {
             return Err(self.invalid(format_args!("Invalid ID at {kind}")));
         }
-        if !field.get("label").and_then(Value::text).is_some_and(title) {
-            return Err(self.invalid(format_args!("Invalid label at {kind}.{name}")));
-        }
-        Ok(())
+        field
+            .get("label")
+            .and_then(Value::text)
+            .filter(|value| title(value))
+            .ok_or_else(|| self.invalid(format_args!("Invalid label at {kind}.{name}")))
     }
     fn delay(&mut self, v: Value<'_>, path: fmt::Arguments<'_>) -> ResultDoc<u32> {
         v.integer()
@@ -135,8 +82,10 @@ impl Writer<'_> {
             .map(|n| n as u32)
             .ok_or_else(|| self.invalid(format_args!("Expected 0 to 60000 ms at {path}")))
     }
-    fn roles(&mut self, doc: Value<'_>, switches: Option<Value<'_>>) -> ResultDoc {
-        for (i, (key, item)) in named(switches).enumerate() {
+    fn roles(&mut self, doc: Value<'_>, budget: &mut Budget) -> ResultDoc<Roles> {
+        let mut roles = Roles::default();
+        let switches = self.map(doc, "switches")?;
+        for (key, item) in named(switches) {
             self.object_fields(
                 item,
                 format_args!("switches.{key}"),
@@ -153,28 +102,30 @@ impl Writer<'_> {
             {
                 return Err(self.invalid(format_args!("Expected state at switches.{key}.feedback")));
             }
-            self.label(item, "switches", key)?;
-            self.push(Step::new(STEP_SWITCH, i))?;
+            let label = self.label(item, "switches", key)?;
+            budget.charge(1)?;
+            roles.switches.push(Switch {
+                id: key.into(),
+                label: label.into(),
+                guarded: false,
+            });
         }
-        for (i, (key, item)) in named(self.map(doc, "lighting_scenes")?).enumerate() {
+        for (key, item) in named(self.map(doc, "lighting_scenes")?) {
             self.object_fields(item, format_args!("lighting_scenes.{key}"), &["label"])?;
             if switches.and_then(|v| v.get(key)).is_some() {
                 return Err(self.invalid(format_args!(
                     "Role also used by a switch at lighting_scenes.{key}"
                 )));
             }
-            self.label(item, "lighting_scenes", key)?;
-            self.push(Step::new(STEP_LIGHT, i))?;
+            let label = self.label(item, "lighting_scenes", key)?;
+            budget.charge(1)?;
+            roles.lighting.insert(key.into(), label.into());
         }
-        Ok(())
+        Ok(roles)
     }
-    fn protect(&mut self, slot: u32) {
-        let mut role = self.at(slot as usize);
-        role.flags |= TASK_GUARDED;
-        self.update(slot as usize, role);
-    }
-    fn groups(&mut self, defs: &Definitions<'_>) -> ResultDoc {
-        for (group, (key, item)) in named(defs.groups).enumerate() {
+
+    fn groups(&mut self, doc: Value<'_>, plan: &mut Plan, budget: &mut Budget) -> ResultDoc {
+        for (key, item) in named(self.map(doc, "subscenes")?) {
             self.object_fields(
                 item,
                 format_args!("subscenes.{key}"),
@@ -198,12 +149,15 @@ impl Writer<'_> {
                 None => 0,
                 Some(v) => self.delay(v, format_args!("subscenes.{key}.receiver_on_ms"))?,
             };
-            self.label(item, "subscenes", key)?;
-            self.push(Step::new(STEP_GROUP, group))?;
-            let mut any_on = false;
+            let label = self.label(item, "subscenes", key)?;
+            budget.charge(1 + values.count())?;
+            let mut targets = Vec::with_capacity(values.count());
             for (name, state) in values.members() {
-                let slot = named(defs.switches)
-                    .position(|(k, _)| k == name)
+                let slot = plan
+                    .roles
+                    .switches
+                    .iter()
+                    .position(|s| s.id == name)
                     .ok_or_else(|| {
                         self.invalid(format_args!("Unknown switch {name} in subscenes.{key}"))
                     })?;
@@ -216,32 +170,35 @@ impl Writer<'_> {
                         )));
                     }
                 };
-                any_on |= on;
-                let mut step = Step::new(STEP_OUTLET, slot);
-                step.group = group as u32;
-                if required {
-                    step.flags |= TASK_REQUIRED;
+                let receiver_on_ms = if on { delay } else { 0 };
+                if receiver_on_ms > 0 {
+                    plan.roles.switches[slot].guarded = true;
                 }
-                if on {
-                    step.flags |= TASK_ON;
-                    step.delay = delay;
-                }
-                if step.delay != 0 {
-                    self.protect(step.slot);
-                }
-                self.push(step)?;
+                targets.push(Target {
+                    slot,
+                    group: plan.groups.len(),
+                    on,
+                    required,
+                    receiver_on_ms,
+                });
             }
-            if delay != 0 && !any_on {
+            if delay != 0 && !targets.iter().any(|t| t.on) {
                 return Err(self.invalid(format_args!(
                     "receiver_on_ms needs an on target in subscenes.{key}"
                 )));
             }
+            plan.groups.push(Group {
+                id: key.into(),
+                label: label.into(),
+                targets,
+            });
         }
         Ok(())
     }
+
     fn lookup(
         &mut self,
-        defs: &Definitions<'_>,
+        plan: &Plan,
         reference: Value<'_>,
         path: fmt::Arguments<'_>,
     ) -> ResultDoc<usize> {
@@ -249,11 +206,13 @@ impl Writer<'_> {
             .text()
             .filter(|key| id(key))
             .ok_or_else(|| self.invalid(format_args!("Invalid ID at {path}")))?;
-        named(defs.groups)
-            .position(|(name, _)| name == key)
+        plan.groups
+            .iter()
+            .position(|group| group.id == key)
             .ok_or_else(|| self.invalid(format_args!("Unknown sub-scene {key} in {path}")))
     }
-    fn guard(&mut self, defs: &Definitions<'_>, item: Value<'_>) -> ResultDoc {
+
+    fn guard(&mut self, plan: &mut Plan, item: Value<'_>, budget: &mut Budget) -> ResultDoc {
         self.object_fields(
             item,
             format_args!("receiver_guard"),
@@ -264,213 +223,182 @@ impl Writer<'_> {
         else {
             return Err(self.invalid(format_args!("Incomplete receiver_guard")));
         };
-        let group = self.lookup(defs, reference, format_args!("receiver_guard"))?;
-        let delay = self.delay(lead, format_args!("receiver_guard.off_lead_ms"))?;
-        self.push(Step {
-            kind: STEP_LEAD,
-            delay,
-            ..Default::default()
-        })?;
-        for i in defs.targets.clone() {
-            let mut task = self.at(i);
-            if task.kind != STEP_OUTLET || task.group as usize != group {
-                continue;
-            }
-            if task.on() || !task.required() {
+        let group = self.lookup(plan, reference, format_args!("receiver_guard"))?;
+        plan.off_lead_ms = self.delay(lead, format_args!("receiver_guard.off_lead_ms"))?;
+        let targets = &plan.groups[group].targets;
+        budget.charge(1 + targets.len())?;
+        for task in targets {
+            if task.on || !task.required {
                 return Err(
                     self.invalid(format_args!("receiver_guard needs required off targets."))
                 );
             }
-            self.protect(task.slot);
-            task.kind = STEP_GUARD;
-            self.push(task)?;
+            plan.roles.switches[task.slot].guarded = true;
         }
+        plan.before_power_change.clone_from(targets);
         Ok(())
     }
-    fn phase(
+
+    fn references(
         &mut self,
-        defs: &Definitions<'_>,
+        plan: &Plan,
         refs: Option<Value<'_>>,
         path: fmt::Arguments<'_>,
-        before: bool,
-        keep: bool,
-    ) -> ResultDoc<Range<usize>> {
-        let start = self.entries();
+    ) -> ResultDoc<Vec<usize>> {
+        let mut ids = Vec::new();
         let Some(refs) = refs else {
-            return Ok(start..start);
+            return Ok(ids);
         };
         if refs.kind() != Kind::Array {
             return Err(self.invalid(format_args!("Expected a list at {path}")));
         }
-        let kind = if before { STEP_BEFORE } else { STEP_AFTER };
-        for (position, reference) in refs.elements().enumerate() {
-            if refs
-                .elements()
-                .take(position)
-                .any(|r| r.text() == reference.text())
-            {
-                continue;
-            }
-            let group = self.lookup(defs, reference, path)?;
-            if keep {
-                self.push(Step::new(
-                    if before {
-                        STEP_REF_BEFORE
-                    } else {
-                        STEP_REF_AFTER
-                    },
-                    group,
-                ))?;
-            }
-            for i in defs.targets.clone() {
-                let mut task = self.at(i);
-                if task.kind != STEP_OUTLET || task.group as usize != group {
-                    continue;
-                }
-                if before && task.delay != 0 {
-                    return Err(self.invalid(format_args!(
-                        "receiver_on_ms requires after_route in {path}"
-                    )));
-                }
-                if before && task.on() && defs.guard.clone().any(|j| self.at(j).slot == task.slot) {
-                    let role = defs.name(task.slot);
-                    return Err(self.invalid(format_args!(
-                        "Guarded switch {role} cannot turn on in {path}"
-                    )));
-                }
-                task.kind = kind;
-                if let Some(j) = (start..self.entries()).find(|j| {
-                    let other = self.at(*j);
-                    other.kind == kind && other.slot == task.slot
-                }) {
-                    let mut prev = self.at(j);
-                    if prev.on() != task.on() {
-                        let role = defs.name(task.slot);
-                        return Err(
-                            self.invalid(format_args!("Conflicting states for {role} in {path}"))
-                        );
-                    }
-                    prev.flags |= task.flags;
-                    prev.delay = prev.delay.max(task.delay);
-                    self.update(j, prev);
-                } else {
-                    self.push(task)?;
-                }
+        for reference in refs.elements() {
+            let group = self.lookup(plan, reference, path)?;
+            if !ids.contains(&group) {
+                ids.push(group);
             }
         }
-        Ok(start..self.entries())
+        Ok(ids)
+    }
+
+    fn phase(
+        &mut self,
+        plan: &Plan,
+        groups: &[usize],
+        phase: Phase,
+        path: fmt::Arguments<'_>,
+    ) -> ResultDoc<Vec<Target>> {
+        plan.expand(groups, phase).map_err(|error| match error {
+            PhaseError::Delayed(_) => self.invalid(format_args!(
+                "receiver_on_ms requires after_route in {path}"
+            )),
+            PhaseError::Guarded(slot) => self.invalid(format_args!(
+                "Guarded switch {} cannot turn on in {path}",
+                plan.roles.switches[slot].id
+            )),
+            PhaseError::Conflict(slot) => self.invalid(format_args!(
+                "Conflicting states for {} in {path}",
+                plan.roles.switches[slot].id
+            )),
+            PhaseError::Unknown(_) => self.invalid(format_args!("Unknown sub-scene in {path}")),
+        })
     }
 
     fn phases(
         &mut self,
-        defs: &Definitions<'_>,
+        plan: &Plan,
         item: Option<Value<'_>>,
         path: fmt::Arguments<'_>,
         receiver: &str,
-        keep: bool,
-    ) -> ResultDoc {
+        budget: &mut Budget,
+    ) -> ResultDoc<(Phases, GroupRefs)> {
+        let refs = GroupRefs {
+            before: self.references(
+                plan,
+                item.and_then(|x| x.get("before")),
+                format_args!("{path}.before"),
+            )?,
+            after_route: self.references(
+                plan,
+                item.and_then(|x| x.get("after_route")),
+                format_args!("{path}.after_route"),
+            )?,
+        };
         let before = self.phase(
-            defs,
-            item.and_then(|x| x.get("before")),
+            plan,
+            &refs.before,
+            Phase::Before,
             format_args!("{path}.before"),
-            true,
-            keep,
         )?;
-        let after = self.phase(
-            defs,
-            item.and_then(|x| x.get("after_route")),
+        let after_route = self.phase(
+            plan,
+            &refs.after_route,
+            Phase::AfterRoute,
             format_args!("{path}.after_route"),
-            false,
-            keep,
         )?;
-        if receiver != "on" && after.clone().any(|i| self.at(i).delay != 0) {
+        budget.charge(1 + before.len() + after_route.len())?;
+        if receiver != "on" && after_route.iter().any(|t| t.receiver_on_ms != 0) {
             return Err(self.invalid(format_args!(
                 "receiver_on_ms requires receiver on in {path}"
             )));
         }
-        for i in defs.guard.clone() {
-            let slot = self.at(i).slot;
-            if receiver == "off"
-                && !before
-                    .clone()
-                    .map(|j| self.at(j))
-                    .any(|t| t.kind == STEP_BEFORE && t.slot == slot && t.required())
-            {
-                let role = defs.name(slot);
+        for guard in &plan.before_power_change {
+            let slot = guard.slot;
+            let role = &plan.roles.switches[slot].id;
+            if receiver == "off" && !before.iter().any(|t| t.slot == slot && t.required) {
                 return Err(self.invalid(format_args!(
                     "Missing required off for {role} in {path}.before"
                 )));
             }
-            if receiver != "on"
-                && after
-                    .clone()
-                    .map(|j| self.at(j))
-                    .any(|t| t.kind == STEP_AFTER && t.slot == slot && t.on())
-            {
-                let role = defs.name(slot);
+            if receiver != "on" && after_route.iter().any(|t| t.slot == slot && t.on) {
                 return Err(self.invalid(format_args!(
                     "Guarded switch {role} requires receiver on in {path}"
                 )));
             }
         }
-        Ok(())
+        Ok((
+            Phases {
+                before,
+                after_route,
+            },
+            refs,
+        ))
     }
 
-    pub(super) fn switches(&mut self, doc: Value<'_>) -> ResultDoc {
+    fn template<'a>(&mut self, doc: Value<'a>, section: &str) -> ResultDoc<Option<Value<'a>>> {
+        let item = self.map(doc, section)?;
+        if let Some(obj) = item {
+            self.object_fields(obj, format_args!("{section}"), &["before", "after_route"])?;
+        }
+        Ok(item)
+    }
+
+    pub fn switch_plan(&mut self, doc: Value<'_>) -> ResultDoc<Resolved> {
+        self.used = 0;
         self.version(doc)?;
         self.object_fields(doc, format_args!("wheel"), PLAN)?;
-        let switches = self.map(doc, "switches")?;
-        self.roles(doc, switches)?;
-        let mut defs = Definitions {
-            switches,
-            groups: self.map(doc, "subscenes")?,
-            targets: 0..0,
-            guard: 0..0,
+        let mut budget = Budget(4096);
+        let mut plan = Plan {
+            roles: self.roles(doc, &mut budget)?,
+            ..Default::default()
         };
-        let start = self.entries();
-        self.groups(&defs)?;
-        defs.targets = start..self.entries();
+        self.groups(doc, &mut plan, &mut budget)?;
         if let Some(item) = doc.get("receiver_guard") {
-            let start = self.entries();
-            self.guard(&defs, item)?;
-            // The first entry carries the minimum off lead.
-            defs.guard = start + 1..self.entries();
+            self.guard(&mut plan, item, &mut budget)?;
         }
-        for (section, receiver, kind) in [
-            ("new_scene_defaults", "on", STEP_DEFAULTS),
-            ("all_off", "off", STEP_SCENE),
-        ] {
-            let item = self.map(doc, section)?;
-            if let Some(obj) = item {
-                self.object_fields(obj, format_args!("{section}"), &["before", "after_route"])?;
-            }
-            self.push(Step::new(kind, 0))?;
-            self.phases(
-                &defs,
-                item,
-                format_args!("{section}"),
-                receiver,
-                kind == STEP_DEFAULTS,
-            )?;
-        }
+        let template = self.template(doc, "new_scene_defaults")?;
+        let (defaults, groups) = self.phases(
+            &plan,
+            template,
+            format_args!("new_scene_defaults"),
+            "on",
+            &mut budget,
+        )?;
+        budget.charge(groups.before.len() + groups.after_route.len())?;
+        plan.new_scene_defaults = defaults;
+        plan.new_scene_groups = groups;
+
+        let off = self.template(doc, "all_off")?;
+        let (phases, _) = self.phases(&plan, off, format_args!("all_off"), "off", &mut budget)?;
+        let mut resolved = vec![Scene {
+            id: "off".into(),
+            label: "Off".into(),
+            phases,
+        }];
+
         let scenes = doc
             .get("scenes")
             .ok_or_else(|| self.invalid(format_args!("Missing scenes.")))?;
         if scenes.kind() != Kind::Array || !(1..=4).contains(&scenes.count()) {
             return Err(self.invalid(format_args!("Expected one to four scenes.")));
         }
-        for (i, scene) in scenes.elements().enumerate() {
+        for scene in scenes.elements() {
             let key = scene
                 .get("id")
                 .and_then(Value::text)
                 .filter(|k| id(k))
                 .ok_or_else(|| self.invalid(format_args!("Invalid ID at scenes")))?;
-            if key == "off"
-                || scenes
-                    .elements()
-                    .take(i)
-                    .any(|x| x.get("id").and_then(Value::text) == Some(key))
-            {
+            if resolved.iter().any(|s| s.id == key) {
                 return Err(self.invalid(format_args!("Duplicate or reserved scene ID {key}")));
             }
             self.object_fields(
@@ -493,30 +421,23 @@ impl Writer<'_> {
                 .and_then(Value::text)
                 .filter(|s| matches!(*s, "on" | "off" | "leave"))
                 .ok_or_else(|| self.invalid(format_args!("Invalid receiver at scenes.{key}")))?;
-            self.label(scene, "scenes", key)?;
-            self.push(Step::new(STEP_SCENE, i + 1))?;
-            self.phases(
-                &defs,
+            let label = self.label(scene, "scenes", key)?;
+            let (phases, _) = self.phases(
+                &plan,
                 Some(scene),
                 format_args!("scenes.{key}"),
                 receiver,
-                false,
+                &mut budget,
             )?;
+            resolved.push(Scene {
+                id: key.into(),
+                label: label.into(),
+                phases,
+            });
         }
-        Ok(())
-    }
-}
-
-struct Definitions<'a> {
-    switches: Option<Value<'a>>,
-    groups: Option<Value<'a>>,
-    targets: Range<usize>,
-    guard: Range<usize>,
-}
-impl Definitions<'_> {
-    fn name(&self, slot: u32) -> &str {
-        named(self.switches)
-            .nth(slot as usize)
-            .map_or("", |(k, _)| k)
+        Ok(Resolved {
+            plan,
+            scenes: resolved,
+        })
     }
 }

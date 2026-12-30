@@ -1,100 +1,66 @@
-//! Validate resolved controls together, in the order of the generated
-//! adapter. No private IR waveforms, device handles or native addresses.
-use super::{Kind, MENUS, ResultDoc, Value, Writer};
-use crate::pages::Key;
-use core::fmt::{self, Write};
+//! Validate a page document against a private copy of the layout.
+//! Return both the dial keys and any actions that need product data.
+mod catalog;
+use super::{Kind, MENUS, ResultDoc, Value, Writer, actions::*, geometry::Layout};
+use crate::model::{Bindings, HOME_SLOTS, Key, MenuBindings, SECTION_KEYS, SETTING_KEYS};
+use crate::shortcuts::Shortcut;
+use catalog::field_at;
+pub use catalog::{Control, FIELDS};
+use core::fmt;
 
-struct Control {
-    page: &'static str,
-    name: &'static str,
-    choices: &'static [Key],
-    ring: bool,
-    index: usize,
-}
-include!(concat!(env!("OUT_DIR"), "/controls.rs"));
+pub const ROWS: &[Key] = &SETTING_KEYS;
+pub const SECTIONS: &[Key] = &SECTION_KEYS;
 
-pub(super) fn key(value: Value<'_>) -> Option<Key> {
-    let n = i32::try_from(value.integer()?).ok()?;
-    let item = Key::read(n);
-    (item as i32 == n).then_some(item)
-}
-
-impl Control {
-    fn accepts(&self, action: Key) -> bool {
-        if self.choices.contains(&action) {
-            return true;
-        }
-        self.ring
-            && (matches!(
-                action,
-                Key::Scene1 | Key::Scene2 | Key::Scene3 | Key::Scene4
-            ) || action as usize == Key::IrTop as usize + self.index
-                || action as usize == Key::EquipmentTop as usize + self.index)
-    }
+/// An omitted slot inherits Home. An explicit Key::None hides the button.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct HomeActions {
+    pub scene: usize,
+    pub ring: [Option<Binding>; 4],
+    pub center: Option<Key>,
+    pub full_remote: Option<Key>,
 }
 
-fn choices(writer: &mut Writer<'_>, keys: &[Key]) -> fmt::Result {
-    writer.write_char('[')?;
-    for (i, k) in keys.iter().enumerate() {
-        if i != 0 {
-            writer.write_char(',')?;
-        }
-        write!(writer, "{}", *k as u32)?;
-    }
-    writer.write_char(']')
+/// Ordinary controls are already installed in Bindings. Keep the catalog
+/// references needed to recover labels, IR data and stable scene IDs.
+#[derive(Default, Debug, PartialEq, Eq)]
+pub struct PageActions {
+    pub home: [Option<Binding>; 4],
+    pub favorites: [Option<Binding>; 4],
+    pub tiles: [Option<usize>; 4],
+    pub by_scene: Vec<HomeActions>,
+    pub shortcuts: Vec<Shortcut<Binding>>,
 }
 
 impl Writer<'_> {
-    pub(super) fn page_editor(&mut self) -> ResultDoc {
-        self.write_str(r#"{"keys":["#)?;
-        for (i, field) in FIELDS.iter().enumerate() {
-            if i != 0 {
-                self.write_char(',')?;
-            }
-            choices(self, field.choices)?;
-        }
-        self.write_str(r#"],"rows":"#)?;
-        choices(self, ROWS)?;
-        self.write_str(r#","sections":"#)?;
-        choices(self, SECTIONS)?;
-        self.write_str(r#","keyboard":["follow player","off"],"menus":{"source":["#)?;
-        for (i, source) in MENUS.iter().enumerate() {
-            if i != 0 {
-                self.write_char(',')?;
-            }
-            bounded_json::quoted(self, source)?;
-        }
-        self.write_str(r#"],"row":["menu.select","none"],"back":["menu.back","menu.close"]}}"#)?;
-        Ok(())
-    }
-    fn order(&mut self, doc: Value<'_>, name: &str, allowed: &[Key]) -> ResultDoc {
-        let Some(list) = doc.get(name) else {
-            return Ok(());
-        };
+    fn order(
+        &mut self,
+        list: Value<'_>,
+        name: &str,
+        allowed: &[Key],
+        out: &mut [Key],
+    ) -> ResultDoc {
+        out.fill(Key::None);
         if list.kind() != Kind::Array || !(1..=allowed.len()).contains(&list.count()) {
             let max = allowed.len();
             return Err(self.invalid(format_args!(
                 "Expected one to {max} entries at pages.settings.{name}"
             )));
         }
-        for (pos, value) in list.elements().enumerate() {
-            let action = key(value);
-            if !action.is_some_and(|k| allowed.contains(&k))
-                || list.elements().take(pos).any(|v| key(v) == action)
-            {
+        for (i, value) in list.elements().enumerate() {
+            let action = self.action_key(value, format_args!("pages.settings.{name}[{i}]"))?;
+            if !allowed.contains(&action) || out[..i].contains(&action) {
                 return Err(self.invalid(format_args!(
-                    "Invalid or repeated setting at pages.settings.{name}[{pos}]"
+                    "Invalid or repeated setting at pages.settings.{name}[{i}]"
                 )));
             }
+            out[i] = action;
         }
         Ok(())
     }
-    fn menus(&mut self, doc: Value<'_>) -> ResultDoc {
-        let Some(rows) = doc.get("menus").filter(|v| v.kind() == Kind::Array) else {
+    fn menus(&mut self, layout: &mut Layout, rows: Value<'_>) -> ResultDoc {
+        if rows.kind() != Kind::Array {
             return Err(self.invalid(format_args!("Expected a list at pages.menus")));
-        };
-        let mut seen = 0u32;
-        self.write_str(r#"{"menus":["#)?;
+        }
         for (i, row) in rows.elements().enumerate() {
             if row.kind() != Kind::Object
                 || row.count() != 3 + usize::from(row.get("list").is_some())
@@ -106,20 +72,20 @@ impl Writer<'_> {
                     "Expected source, row and back at pages.menus[{i}]"
                 )));
             }
-            if let Some(list) = row.get("list") {
-                self.list_labels(list, format_args!("pages.menus[{i}]"))?;
-            }
             let source = row.get("source").and_then(Value::text);
             let slot = MENUS
                 .iter()
                 .position(|k| Some(*k) == source)
-                .filter(|s| seen & (1 << s) == 0)
+                .filter(|s| !layout.menus.contains(&Some(*s)))
                 .ok_or_else(|| {
                     self.invalid(format_args!(
                         "Unknown or repeated menu at pages.menus[{i}].source"
                     ))
                 })?;
-            seen |= 1 << slot;
+            layout.menus[i] = Some(slot);
+            if let Some(list) = row.get("list") {
+                self.list_edits(layout, Some(slot), list, format_args!("pages.menus[{i}]"))?;
+            }
             let select = match row.get("row").and_then(Value::text) {
                 Some("menu.select") => true,
                 Some("none") => false,
@@ -136,81 +102,228 @@ impl Writer<'_> {
                     return Err(self.invalid(format_args!("Keep an exit at pages.menus[{i}].back")));
                 }
             };
-            if i > 0 {
-                self.write_char(',')?;
-            }
-            write!(self, "[{slot},{select},{}]", back as u32)?;
+            layout.bindings.menus[slot] = MenuBindings { select, back };
         }
-        let follow = match doc.get("keyboard") {
-            None => true,
-            Some(v) => match v.text() {
-                Some("follow player") => true,
-                Some("off") => false,
-                _ => {
-                    return Err(self.invalid(format_args!(
-                        "Expected follow player or off at pages.keypad.keyboard"
-                    )));
-                }
-            },
+        Ok(())
+    }
+    fn bound(
+        &mut self,
+        catalog: Catalog<'_>,
+        field: &Control,
+        path: fmt::Arguments<'_>,
+        raw: Value<'_>,
+    ) -> ResultDoc<(Binding, Key)> {
+        let binding = match (field.page, field.name, raw.text()) {
+            // Compact player names in older keypad files are not page destinations.
+            (
+                "keypad",
+                "top_left" | "top_right" | "bottom_left" | "bottom_right",
+                Some(k @ ("home" | "back")),
+            ) => Binding::Key(if k == "home" {
+                Key::NavHome
+            } else {
+                Key::NavBack
+            }),
+            _ => self.resolve_action(catalog, field.site, path, raw)?,
         };
-        write!(self, "],\"follow\":{follow}}}")?;
+        let action = binding.key(field.index);
+        if !field.accepts(action) {
+            return Err(self.invalid(format_args!("Action not available at {path}")));
+        }
+        Ok((binding, action))
+    }
+
+    fn scene_homes(
+        &mut self,
+        layout: &mut Layout,
+        entries: Value<'_>,
+        catalog: Catalog<'_>,
+    ) -> ResultDoc {
+        if entries.kind() != Kind::Object {
+            return Err(self.invalid(format_args!("Expected an object at pages.home.by_scene")));
+        }
+        for (id, page) in entries.members() {
+            let scene = catalog
+                .scenes
+                .iter()
+                .position(|name| *name == id)
+                .ok_or_else(|| {
+                    self.invalid(format_args!("Unknown scene at pages.home.by_scene.{id}"))
+                })?;
+            if page.kind() != Kind::Object {
+                return Err(self.invalid(format_args!(
+                    "Expected Home actions at pages.home.by_scene.{id}"
+                )));
+            }
+            // An empty override is meaningful. It keeps scene identity even
+            // when every displayed binding is inherited from ordinary Home.
+            let mut overrides = HomeActions {
+                scene,
+                ..Default::default()
+            };
+            for (name, raw) in page.members() {
+                let path = format_args!("pages.home.by_scene.{id}.{name}");
+                let field = field_at("home", name)
+                    .ok_or_else(|| self.invalid(format_args!("Unknown Home position at {path}")))?;
+                let (binding, key) = self.bound(catalog, field, path, raw)?;
+                if field.ring() {
+                    overrides.ring[field.index] = Some(binding);
+                } else if name == "center" {
+                    overrides.center = Some(key);
+                } else {
+                    overrides.full_remote = Some(key);
+                }
+            }
+            layout.actions.by_scene.push(overrides);
+        }
         Ok(())
     }
 
-    pub(super) fn controls(&mut self, doc: Value<'_>) -> ResultDoc {
-        self.fields(
-            doc,
-            &["keys", "menus", "keyboard", "rows", "sections", "overrides"],
-        )?;
-        let Some(list) = doc
-            .get("keys")
-            .filter(|v| v.kind() == Kind::Array && v.count() == FIELDS.len())
-        else {
-            return Err(self.invalid(format_args!("Missing page controls.")));
-        };
-        let mut resolved = [Key::None; FIELDS.len()];
-        for (i, (field, value)) in FIELDS.iter().zip(list.elements()).enumerate() {
-            let Some(k) = key(value).filter(|k| field.accepts(*k)) else {
-                return Err(self.invalid(format_args!(
-                    "Action not available at pages.{}.{}",
-                    field.page, field.name
-                )));
-            };
-            resolved[i] = k;
+    fn favorite(
+        &mut self,
+        layout: &mut Layout,
+        name: &str,
+        value: Value<'_>,
+        catalog: Catalog<'_>,
+    ) -> ResultDoc {
+        let index = HOME_SLOTS
+            .iter()
+            .position(|&slot| slot == name)
+            .ok_or_else(|| {
+                self.invalid(format_args!("Unknown button position in pages.favorites"))
+            })?;
+        let path = format_args!("pages.favorites.{name}");
+        let binding = self.resolve_action(catalog, Site::Favorite, path, value)?;
+        layout.bindings.favorites.ring[index] = binding.key(index);
+        if !matches!(binding, Binding::Key(_)) {
+            layout.actions.favorites[index] = Some(binding);
         }
-        if let Some(extras) = doc.get("overrides") {
-            if extras.kind() != Kind::Object {
-                return Err(self.invalid(format_args!("Expected Home overrides.")));
+        Ok(())
+    }
+
+    fn page_field(
+        &mut self,
+        layout: &mut Layout,
+        catalog: Catalog<'_>,
+        page: &str,
+        name: &str,
+        value: Value<'_>,
+    ) -> ResultDoc {
+        if (page, name) == ("settings", "list") {
+            return self.list_edits(layout, None, value, format_args!("pages.settings"));
+        }
+        if self.content_field(page, name, value)? {
+            super::content::apply(&mut layout.bindings.layout, page, name, value);
+            return Ok(());
+        }
+
+        match (page, name) {
+            ("settings", "rows") => {
+                self.order(value, name, ROWS, &mut layout.bindings.settings.rows)
             }
-            for (id, values) in extras.members() {
-                for (slot, raw) in values.members() {
-                    let ok = FIELDS.iter().any(|s| {
-                        s.page == "home"
-                            && !s.ring
-                            && s.name == slot
-                            && key(raw).is_some_and(|k| s.accepts(k))
-                    });
-                    if !ok {
+            ("settings", "sections") => self.order(
+                value,
+                name,
+                SECTIONS,
+                &mut layout.bindings.settings.sections,
+            ),
+            ("keypad", "keyboard") => {
+                layout.bindings.follow_player = match value.text() {
+                    Some("follow player") => true,
+                    Some("off") => false,
+                    _ => {
                         return Err(self.invalid(format_args!(
-                            "Action not available at pages.home.by_scene.{id}.{slot}"
+                            "Expected follow player or off at pages.keypad.keyboard"
                         )));
                     }
+                };
+                Ok(())
+            }
+            ("playback", "buttons") if value.kind() == Kind::Array && value.count() == 0 => Ok(()),
+            ("playback", _) => Err(self.invalid(format_args!(
+                "Expected no controls at pages.playback.buttons"
+            ))),
+            ("home", "by_scene") => self.scene_homes(layout, value, catalog),
+            ("favorites", key) if !matches!(key, "center" | "regions") => {
+                self.favorite(layout, key, value, catalog)
+            }
+            (_, "regions") if page != "settings" => self.regions(layout, page, value),
+            _ => {
+                let field = field_at(page, name).ok_or_else(|| {
+                    self.invalid(format_args!("Unknown button position in pages.{page}"))
+                })?;
+                let path = format_args!("pages.{page}.{name}");
+                let (binding, action) = self.bound(catalog, field, path, value)?;
+                field.set(&mut layout.bindings, action);
+                if field.ring() && !matches!(binding, Binding::Key(_)) {
+                    layout.actions.home[field.index] = Some(binding);
+                } else if field.tile()
+                    && let Binding::Scene(scene) = binding
+                {
+                    layout.actions.tiles[field.index] = Some(scene);
                 }
+                Ok(())
             }
         }
-        if resolved.iter().filter(|k| **k == Key::ScreenOff).count() != 1 {
+    }
+
+    fn page(
+        &mut self,
+        layout: &mut Layout,
+        catalog: Catalog<'_>,
+        page: &str,
+        entries: Value<'_>,
+    ) -> ResultDoc {
+        match page {
+            "menus" => return self.menus(layout, entries),
+            "shortcuts" => {
+                layout.actions.shortcuts = self.shortcuts(entries, catalog)?;
+                return Ok(());
+            }
+            "playback" => {}
+            _ if !FIELDS.iter().any(|s| s.page == page) => {
+                return Err(self.invalid(format_args!("Unknown page in pages")));
+            }
+            _ => {}
+        }
+        if entries.kind() != Kind::Object {
+            return Err(self.invalid(format_args!("Expected an object at pages.{page}")));
+        }
+        if page == "favorites" && entries.get("center").is_none() {
+            return Err(self.invalid(format_args!("Keep page.back at pages.favorites.center")));
+        }
+        if page == "handset" && (entries.get("left").is_none() || entries.get("right").is_none()) {
+            return Err(self.invalid(format_args!("Keep both controls at pages.handset")));
+        }
+        for (name, value) in entries.members() {
+            self.page_field(layout, catalog, page, name, value)?;
+        }
+        Ok(())
+    }
+
+    fn unique_controls(&mut self, bindings: &Bindings) -> ResultDoc {
+        if bindings
+            .receiver
+            .ring
+            .iter()
+            .filter(|&&k| k == Key::ScreenOff)
+            .count()
+            != 1
+        {
             return Err(self.invalid(format_args!("Keep one screen off button on pages.receiver")));
         }
         for (i, field) in FIELDS.iter().enumerate() {
-            let k = resolved[i];
-            if k == Key::None {
+            let action = field.key(bindings);
+            if action == Key::None {
                 continue;
             }
-            let Some(prior) = FIELDS[..i].iter().enumerate().find_map(|(j, prev)| {
-                (prev.page == field.page && resolved[j] == k).then_some(prev.name)
-            }) else {
+            let Some(previous) = FIELDS[..i]
+                .iter()
+                .find(|prev| prev.page == field.page && prev.key(bindings) == action)
+            else {
                 continue;
             };
+            let prior = previous.name;
             let msg = match field.page {
                 "handset" => "Keep one Back and one zoom action at pages.handset",
                 "handsets" => "Repeated handset role in pages.handsets",
@@ -234,8 +347,27 @@ impl Writer<'_> {
             };
             return Err(self.invalid(format_args!("{msg}")));
         }
-        self.order(doc, "rows", ROWS)?;
-        self.order(doc, "sections", SECTIONS)?;
-        self.menus(doc)
+        Ok(())
+    }
+
+    pub fn project_pages(
+        &mut self,
+        doc: Value<'_>,
+        catalog: Catalog<'_>,
+    ) -> ResultDoc<(Box<Bindings>, PageActions)> {
+        self.used = 0;
+        if doc.kind() != Kind::Object {
+            return Err(self.invalid(format_args!("Expected an object at pages")));
+        }
+        if catalog.scenes.len() > 4 {
+            return Err(self.invalid(format_args!("Invalid page defaults.")));
+        }
+        let mut layout = Layout::default();
+        for (page, entries) in doc.members() {
+            self.page(&mut layout, catalog, page, entries)?;
+        }
+        self.unique_controls(&layout.bindings)?;
+        self.geometry(&layout, catalog.scenes)?;
+        Ok((layout.bindings, layout.actions))
     }
 }

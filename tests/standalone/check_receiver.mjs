@@ -75,11 +75,20 @@ try {
     assert.deepEqual(levels(), [-45.5, -47.5, -48]);
     console.log("The second turn waited for a fresh readback.");
     await s.advance(300);
-    const home = Buffer.from(board.pixels);
+    // The local press cue can change pixels while the release is still
+    // queued. Require a change away from the cue and a consumed release.
+    const stride = 466 * 2;
+    const middle = () => board.pixels.subarray(233 * stride, 234 * stride);
+    const home = Buffer.from(middle());
     await holdGuard();
     board.pointer({ x: 233, y: 411 });
     board.pointer(null);
-    await s.until(() => board.pixels.some((v, i) => v !== home[i]), "touch while HTTP pending", 750);
+    await s.until(
+        () => !board.queue.length && !board.touch.unread && !home.equals(middle()),
+        "page change while HTTP pending",
+        750,
+    );
+    assert.equal((await s.api("dial")).dial.page, "scenes");
     state.db = -49;
     release();
     await log("Denon changed or unavailable");

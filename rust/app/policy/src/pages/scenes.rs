@@ -1,104 +1,108 @@
 use super::*;
-use Key as K;
 
-impl Data<'_> {
+impl Page<'_> {
     pub(super) fn favorites_page(&self, p: &mut Paint<'_>, only: bool) {
-        self.ring_targets(p);
+        let ring = &self.face.pages.favorites;
+        let layout = &self.face.pages.layout.favorites;
+        self.ring_targets(p, ring, ring.center);
         if only {
             return;
         }
-        self.ring(p, false);
+        self.ring(p, ring, false);
         p.circle(
-            self.center() - 5,
-            self.background().unwrap_or(0x0d171f),
-            Some(self.border().unwrap_or(0x273944)),
+            ring.regions.center - 5,
+            self.theme.background.unwrap_or(0x0d171f),
+            Some(self.theme.border.unwrap_or(0x273944)),
         );
         p.text(
-            self.at_heading(),
-            &[self.word_title()],
-            font(20, self.text()),
+            layout.heading,
+            &[&layout.title],
+            Font::new(20, self.theme.text),
         );
         p.text(
             At(0, 0, 220),
-            &[self.icon_left(), "   ", self.word_back()],
-            font(24, self.accent()),
+            &[glyphs::LEFT, "   ", &layout.back],
+            Font::new(24, self.theme.accent),
         );
         p.text(
-            self.at_notice(),
-            &[self.notice()],
-            font(
+            layout.notice,
+            &[&self.face.notice],
+            Font::new(
                 16,
-                if self.is_warning() {
-                    self.warning()
+                if self.face.warning {
+                    self.theme.warning
                 } else {
-                    self.secondary()
+                    self.theme.secondary
                 },
             ),
         );
     }
 
-    fn tile(&self, p: &mut Paint<'_>, s: Sector, i: usize) {
-        let (icon, color) = match self.scene_icon(i) {
-            1 => (self.icon_video(), 0x8fc9ff),
-            2 => (self.icon_play(), self.accent()),
-            3 => (self.icon_image(), 0xd1b0ff),
-            4 => (self.icon_bluetooth(), 0xffc886),
-            _ => (self.icon_list(), self.secondary()),
+    fn tile(&self, p: &mut Paint<'_>, s: Sector, tile: &model::SceneTile) {
+        use model::Scene;
+        let (icon, color) = match tile.icon {
+            Scene::Disc => (glyphs::VIDEO, 0x8fc9ff),
+            Scene::Shield => (glyphs::PLAY, self.theme.accent),
+            Scene::Roku => (glyphs::IMAGE, 0xd1b0ff),
+            Scene::Phone => (glyphs::BLUETOOTH, 0xffc886),
+            Scene::Off => (glyphs::LIST, self.theme.secondary),
         };
-        let selected = self.chosen(i);
+        let selected = tile.selected;
         let fill = if selected {
-            self.highlight().unwrap_or(0x20373e)
+            self.theme.highlight.unwrap_or(0x20373e)
         } else {
-            self.button().unwrap_or(0x16212b)
+            self.theme.button.unwrap_or(0x16212b)
         };
         let edge = s.tile_edge();
         p.arc(edge, edge - s.0 - 4, s.start(), s.end(), fill);
         p.arc(edge, 4, s.start(), s.end(), color);
         let Point { x, y } = s.tile_label();
-        p.text(At(x, y - 18, 90), &[icon], font(36, color));
+        p.text(At(x, y - 18, 90), &[icon], Font::new(36, color));
         p.text(
             At(x, y + 28, 130),
-            &[self.scene(i)],
-            self.caption(self.text()),
+            &[&tile.label],
+            self.caption(self.theme.text),
         );
         if selected {
-            p.text(At(x + 40, y - 18, 32), &[self.icon_ok()], font(16, color));
+            p.text(At(x + 40, y - 18, 32), &[glyphs::OK], Font::new(16, color));
         }
     }
 
-    fn scene_hub(&self) -> K {
-        if self.scene_pending() {
-            self.action_cancel()
-        } else if self.hub() != K::Off {
-            K::None
-        } else if self.can_retry_off() {
-            self.action_retry()
-        } else if self.can_turn_off() {
-            K::Off
+    fn scene_hub(&self, actions: &model::SceneBindings) -> Key {
+        if self.face.scene_pending {
+            actions.cancel
+        } else if actions.center != Key::Off {
+            Key::None
+        } else if self.face.can_retry_off {
+            actions.retry
+        } else if self.face.can_turn_off {
+            Key::Off
         } else {
-            K::None
+            Key::None
         }
     }
 
     pub(super) fn scenes_page(&self, p: &mut Paint<'_>, only: bool) {
+        let actions = &self.face.pages.scenes;
         let bars = [
-            (self.top_bar(), self.action_top()),
-            (self.bottom_bar(), self.action_bottom()),
+            (actions.top_bar, actions.top),
+            (actions.bottom_bar, actions.bottom),
         ];
         // Navigation is above the tiles. Reserve even disabled bars and hub.
         for (r, k) in bars {
             p.hit(k, r.zone())
         }
-        let hub = self.scene_hub();
-        p.hub(hub, self.center());
-        for pos in 0..4 {
-            let k = self.key(pos);
-            let i = (k as usize).wrapping_sub(K::Scene1 as usize);
-            if i < 4 && !self.scene(i).is_empty() {
-                let s = self.sector(pos);
-                p.hit(k, s.zone());
+        let hub = self.scene_hub(actions);
+        p.hub(hub, actions.regions.center);
+        for (&key, &sector) in actions.tiles.iter().zip(&actions.regions.sectors) {
+            let Some(index) = key.scene_slot() else {
+                continue;
+            };
+            let tile = &self.face.scene_tiles[index];
+            if !tile.label.is_empty() {
+                p.hit(key, sector.zone());
                 if !only {
-                    self.tile(p, s, i)
+                    self.tile(p, sector, tile);
                 }
             }
         }
@@ -106,54 +110,66 @@ impl Data<'_> {
             return;
         }
         for (r, k) in bars {
-            let parts = if k == K::Home {
-                [self.icon_home(), "   Home"]
+            let parts = if k == Key::Home {
+                [glyphs::HOME, "   Home"]
             } else {
-                [self.icon_settings(), "   Settings"]
+                [glyphs::SETTINGS, "   Settings"]
             };
             self.navigation_bar(p, r, &parts);
         }
         p.circle(
-            self.center(),
-            self.background().unwrap_or(0x0b1117),
-            Some(self.border().unwrap_or(0x293743)),
+            actions.regions.center,
+            self.theme.background.unwrap_or(0x0b1117),
+            Some(self.theme.border.unwrap_or(0x293743)),
         );
-        if matches!(hub, K::CancelScene | K::RetryOff) {
-            p.text(At(0, -31, 121), &[self.notice()], self.label(self.text()));
-            p.text(At(0, -6, 128), &[self.detail()], font(16, self.warning()));
+        if matches!(hub, Key::CancelScene | Key::RetryOff) {
+            p.text(
+                At(0, -31, 121),
+                &[&self.face.notice],
+                self.label(self.theme.text),
+            );
+            p.text(
+                At(0, -6, 128),
+                &[&self.face.detail],
+                Font::new(16, self.theme.warning),
+            );
             p.box_at(
                 Rect(-57, 13, 114, 36),
                 self.corner(18),
-                self.highlight().unwrap_or(0x143c38),
+                self.theme.highlight.unwrap_or(0x143c38),
                 None,
             );
-            let label = if hub == K::CancelScene {
+            let label = if hub == Key::CancelScene {
                 ["", "Cancel"]
             } else {
-                [self.icon_refresh(), "  Retry off"]
+                [glyphs::REFRESH, "  Retry off"]
             };
-            p.text(At(0, 31, 108), &label, font(16, self.accent()));
-        } else if hub != K::Off && !self.notice().is_empty() {
-            let icon = if self.is_warning() {
-                self.icon_warning()
+            p.text(At(0, 31, 108), &label, Font::new(16, self.theme.accent));
+        } else if hub != Key::Off && !self.face.notice.is_empty() {
+            let icon = if self.face.warning {
+                glyphs::WARNING
             } else {
-                self.icon_refresh()
+                glyphs::REFRESH
             };
-            p.text(At(0, -30, 80), &[icon], font(22, self.status_ink()));
-            p.text(At(0, 3, 132), &[self.notice()], self.label(self.text()));
+            p.text(At(0, -30, 80), &[icon], Font::new(22, self.status_ink()));
+            p.text(
+                At(0, 3, 132),
+                &[&self.face.notice],
+                self.label(self.theme.text),
+            );
             p.text(
                 At(0, 29, 118),
-                &[self.detail()],
-                font(16, self.status_ink()),
+                &[&self.face.detail],
+                Font::new(16, self.status_ink()),
             );
         } else {
-            let (icon, label, ink) = if hub == K::Off {
-                (self.icon_power(), "All off", self.warning())
+            let (icon, label, ink) = if hub == Key::Off {
+                (glyphs::POWER, "All off", self.theme.warning)
             } else {
-                (self.icon_list(), "Scenes", self.accent())
+                (glyphs::LIST, "Scenes", self.theme.accent)
             };
-            p.text(At(0, -17, 80), &[icon], font(28, ink));
-            p.text(At(0, 21, 120), &[label], self.label(self.text()));
+            p.text(At(0, -17, 80), &[icon], Font::new(28, ink));
+            p.text(At(0, 21, 120), &[label], self.label(self.theme.text));
         }
     }
 }

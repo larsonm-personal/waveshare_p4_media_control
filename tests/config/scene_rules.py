@@ -48,10 +48,9 @@ with TemporaryDirectory() as tmp:
     disc["rules"] = [rule]
     save(doc)
     assert json.loads(run(tool, "export", path)) == doc
-    compiled = run(tool, "compile-dial", path)
-    assert compiled.count("t.codecRule =") == 1 and 'CodecRule{"DTS-HD MA"' in compiled
-    assert "UnknownCodec::skip" in compiled and "drc" in compiled
-
+    compiled = json.loads(run(tool, "compile-dial", path))["wheel"]
+    assert compiled == doc
+    assert next(s for s in compiled["scenes"] if s["id"] == "disc")["rules"] == [rule]
     current = rehearse("--goals", "disc", "disc")
     assert "observed DTS-HD MA  [match]  then -> compression High" in current
     waiting = rehearse("--goals", "shield", "disc")

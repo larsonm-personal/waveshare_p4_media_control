@@ -84,8 +84,15 @@ def check_board_inputs(out):
         sources = {Path(name) for component in components for name in component["sources"]}
     except (KeyError, TypeError, AttributeError) as error:
         raise ValueError("Missing ESP-IDF component sources") from error
-    if board / "main/main.cpp" not in sources:
-        raise ValueError("Missing board entry point in ESP-IDF sources")
+    bridge = board.parent / "rust/bridge"
+    required = {"controls.c", "station.c", "ota.c", "usb.c", "web.c", "storage.c"}
+    if any(bridge / name not in sources for name in required):
+        raise ValueError("Missing board SDK adapter in ESP-IDF sources")
+    if bridge / "cable.c" in sources:
+        raise ValueError("Emulator UART adapter in board release")
+    features = (generated / "puck-features.txt").read_text().strip().split(",")
+    if sorted(features) != ["board", "graphics"]:
+        raise ValueError("Unexpected Rust features for board release")
     trial = board.parent / "tests/board"
     # IDF lists EMBED_TXTFILES as generated assembly, including the SDK
     # example files selected by tests/board/board.cmake.

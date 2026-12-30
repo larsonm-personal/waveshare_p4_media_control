@@ -24,7 +24,11 @@ try {
     const player = /Denon on, MPLAY, -43\.0 dB, muted/;
     const signal = /Denon signal PCM 48 kHz, HDMI in 2160p, out 1080p/;
     const missing = /Denon signal unavailable/;
-    expectLog(disc);
+    // Capture the first zone before the following diagnostics poll. A
+    // fixed 175 ms settle can miss this frame on a faster build.
+    for (let i = 0; i < 550 && !disc.test(board.serial); ++i) wait(10);
+    assert.match(board.serial, disc);
+    wait(70);
     assert.doesNotMatch(board.serial, signal);
     sample("zone");
     expectLog(signal);

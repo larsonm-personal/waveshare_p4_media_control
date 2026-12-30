@@ -66,24 +66,27 @@ function check(port) {
 try {
     assert.equal(subnet(station).allowed("192.0.2.131"), true);
     assert.equal(subnet(station).allowed("192.0.3.1"), false);
-    assert.ok(source("main/room/app.cpp"));
     for (const name of [
-        "app/ffi/build.rs",
+        "app/product/build.rs",
+        "app/product/src/live/dial.rs",
+        "app/policy/src/routing.rs",
         "libs/item/src/lib.rs",
         "Cargo.toml",
         "Cargo.lock",
         "rust-toolchain.toml",
-        "bindings/session.hpp.in",
-        "bindings/contract.py",
+        "bridge/graphics.c",
+        "bridge/generate.py",
+        "bridge/cargo.cmake",
+        "build_info.cmake",
     ])
         assert.ok(source(name), name);
     for (const name of [
         "target/release/build/header.h",
         "libs/item/target/generated.rs",
-        "app/ffi/tests/bad.rs",
+        "app/product/tests/bad.rs",
     ])
         assert.ok(!source(name), name);
-    assert.ok(!source("build-live/room.cpp"));
+    assert.ok(!source("build-live/room.rs"));
     const testImage = join(path, "test.bin");
     let boots = 0;
     writeFileSync(testImage, "first");

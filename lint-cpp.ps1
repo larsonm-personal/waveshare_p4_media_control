@@ -20,34 +20,24 @@ try {
 
     # Analyze headers through their translation units, so types and build macros are in scope.
     $units = @($files | Where-Object { $_ -match '\.(c|cc|cpp|cxx)$' })
-    $includes = @(
-        'src', 'desktop', 'adapters', 'hardware/main', 'desktop/config', 'src/tests',
-        'src/tests/esp_idf', 'modules/denon/include', 'modules/denon/tests',
-        'modules/denon/tests/esp_idf', 'modules/device_secret', 'modules/firmware_update',
-        'modules/ha_discovery', 'modules/ha_enrollment', 'modules/ha_observer', 'modules/hid_remote',
-        'modules/hid_remote/hid_input', 'modules/hid_remote/hid_player', 'modules/hid_sim',
-        'modules/image_remote', 'modules/ir_picker', 'modules/live_room', 'modules/local_admin', 'modules/page_config',
-        'modules/room_config', 'modules/room_sim', 'modules/sequencer', 'modules/switch_plan', 'modules/ui_volume',
-        'modules/wheel_files', 'modules/wifi_settings', 'tests/denon_display',
-        'tests/denon_display/step', 'tests/hid_display', 'tests/board'
-    ) | ForEach-Object { "-I$_" }
     $checks = @(
         '--quiet','--std=c++20','--std=c11','--include=tools/lint/cppcheck.h','--inline-suppr',
         '--check-level=exhaustive','--enable=warning,style,performance,portability','--inconclusive',
         '--error-exitcode=1','--template=gcc','-j','6'
     )
-    # These two translation units intentionally reject the wrong target.
-    # Match their actual CMake profiles and keep both guards in the build.
+    # Probe sources reject builds without their board-specific options.
     $profiles = @{
         'hardware/main/physical/graphics.c' = @('-DPUCK_BOARD_RELEASE=1')
-        'tests/migration/timing.cpp' = @('-DPUCK_EMULATOR=1', '-DPUCK_TIMING=1')
+        'modules/hid_remote/tests/extconn/main/check.c' = @(
+            '-DCONFIG_ESP_EXT_CONN_BT_ENABLE=1', '-DCONFIG_ESP_EXT_CONN_WIFI_ENABLE=1'
+        )
     }
     $common = @($units | Where-Object { -not $profiles.ContainsKey($_) })
-    & $analyzer @checks @includes @common
+    & $analyzer @checks @common
     $failed = $LASTEXITCODE -ne 0
     foreach ($file in $profiles.Keys) {
         $flags = $profiles[$file]
-        & $analyzer @checks @includes @flags $file
+        & $analyzer @checks @flags $file
         if ($LASTEXITCODE) { $failed = $true }
     }
     if ($failed -or $formatFailed) { throw 'C/C++ checks failed.' }

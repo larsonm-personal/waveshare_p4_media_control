@@ -1,70 +1,105 @@
 use super::*;
 
+use crate::model::Scene;
+
 #[test]
 fn shared_inputs_and_explicit_ports() {
     let a = Entry {
-        input: 1,
-        port: 2,
-        player: Player::Shield,
+        input: "BD",
+        port: "HDMI 1",
+        player: Scene::Shield,
     };
-    let b = Entry { port: 3, ..a };
+    let b = Entry {
+        port: "HDMI 2",
+        ..a
+    };
     let r = Reading {
-        input: 1,
-        port: 3,
+        input: "BD",
+        port: "HDMI 2",
         awake: true,
         foreground: true,
         ..Default::default()
     };
-    let view = resolve([a, b].into_iter(), r);
+    let shared = Routes::new([a, b]);
+    let view = shared.resolve(r);
     assert_eq!(view.unique, None);
-    assert_eq!(view.active, Player::Shield);
+    assert_eq!(view.active, Scene::Shield);
     assert!(view.cast && view.check_tv);
-    let explicit = Reading {
-        selected: Some(a),
-        ..r
-    };
-    assert!(resolve([a, b].into_iter(), explicit).mismatch);
     assert!(
-        !resolve(
-            [a, b].into_iter(),
-            Reading {
-                selected: Some(Entry { port: 0, ..a }),
+        shared
+            .resolve(Reading {
+                selected: Some(a),
                 ..r
-            }
-        )
-        .check_tv
+            })
+            .mismatch
+    );
+    let no_port = Entry { port: "", ..a };
+    assert!(
+        !shared
+            .resolve(Reading {
+                selected: Some(no_port),
+                ..r
+            })
+            .check_tv
     );
     let c = Entry {
-        player: Player::Roku,
+        player: Scene::Roku,
         ..b
     };
-    assert_eq!(resolve([a, c].into_iter(), r).active, Player::Off);
-    let unique = resolve(
-        [b].into_iter(),
-        Reading {
-            foreground: false,
-            ..r
-        },
-    );
+    assert_eq!(Routes::new([a, c]).resolve(r).active, Scene::Off);
+    let single = Routes::new([b]);
+    let unique = single.resolve(Reading {
+        foreground: false,
+        ..r
+    });
     assert_eq!(unique.unique, Some(0));
     assert_eq!(unique.commands, ARROWS);
     assert!(!unique.cast);
     assert_eq!(
-        resolve(
-            [b].into_iter(),
-            Reading {
+        single
+            .resolve(Reading {
                 changing: true,
                 ..r
-            }
-        )
-        .commands,
+            })
+            .commands,
         0
     );
-    assert_eq!(
-        resolve([b].into_iter(), Reading { tv_off: true, ..r }).commands,
-        0
-    );
-    assert!(!resolve([b].into_iter(), Reading { expired: true, ..r }).cast);
+    assert_eq!(single.resolve(Reading { tv_off: true, ..r }).commands, 0);
+    assert!(!single.resolve(Reading { expired: true, ..r }).cast);
+}
+
+#[test]
+fn empty_and_repeated_inputs_preserve_indices_and_rotation_order() {
+    let off = Entry::default();
+    let tv = Entry {
+        port: "HDMI 1",
+        ..off
+    };
+    let disc = Entry {
+        input: "BD",
+        player: Scene::Disc,
+        ..off
+    };
+    let roku = Entry {
+        input: "DVD",
+        player: Scene::Roku,
+        ..off
+    };
+    let routes = Routes::new([off, disc, roku, disc, tv]);
+    assert_eq!(routes.unique("BD"), None);
+    assert_eq!(routes.unique("DVD"), Some(2));
+    assert_eq!(routes.unique(""), None);
+    assert_eq!(routes.next("missing"), "BD");
+    assert_eq!(routes.next("BD"), "DVD");
+    assert_eq!(routes.next("DVD"), "BD");
+    let mut reading = Reading {
+        input: "DVD",
+        selected: Some(tv),
+        ..Default::default()
+    };
+    assert!(routes.resolve(reading).mismatch);
+    reading.port = "HDMI 1";
+    assert_eq!(routes.resolve(reading).active, Scene::Roku);
 }
 
 #[test]
@@ -142,10 +177,25 @@ fn handsets_use_only_explicitly_allowed_transports() {
 
 #[test]
 fn keyboard_and_home_lookup_are_exact() {
-    let keys = [0x152, 0x252, 0x352];
-    assert_eq!(shortcut(0x52, &keys, true), None);
-    assert_eq!(shortcut(0x252, &keys, true), Some(1));
-    assert_eq!(shortcut(0x152, &keys, false), None);
+    use crate::shortcuts::{Modifiers, Shortcut, Trigger};
+    let key = |modifiers| Trigger::new(0x52, modifiers).unwrap();
+    let keys = [
+        Shortcut {
+            trigger: key(Modifiers::Ctrl),
+            bind: 0,
+        },
+        Shortcut {
+            trigger: key(Modifiers::AltShift),
+            bind: 1,
+        },
+        Shortcut {
+            trigger: key(Modifiers::CtrlShift),
+            bind: 2,
+        },
+    ];
+    assert_eq!(shortcut(key(Modifiers::Alt), &keys, true), None);
+    assert_eq!(shortcut(key(Modifiers::AltShift), &keys, true), Some(&1));
+    assert_eq!(shortcut(key(Modifiers::Ctrl), &keys, false), None);
     assert_eq!(binding(1, 15, false, 3), Scope::Scene);
     assert_eq!(binding(3, 15, false, 3), Scope::Home);
     assert_eq!(binding(1, 15, true, 3), Scope::Favorite);

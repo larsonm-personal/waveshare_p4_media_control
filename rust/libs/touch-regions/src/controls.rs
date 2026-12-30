@@ -66,7 +66,7 @@ fn at_least(p: Point, degrees: i32) -> bool {
     sine(degrees) * i64::from(p.y) + sine(degrees + 90) * i64::from(p.x) >= 0
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Zone {
     /// Radius excluded. Also used for a round viewport.
     Disc(Point, i32),

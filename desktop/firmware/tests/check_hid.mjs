@@ -347,6 +347,9 @@ try {
     assert.match(board.serial.slice(startSwitch), /Sent Play\/Pause to Shield.*Released key on Shield/s);
     assert.doesNotMatch(board.serial, /Guru Meditation|assert failed|abort\(\)/);
     checkShieldSubscription();
+    const remaining = [...board.serial.matchAll(/Keyboard stack (\d+)/g)].map((m) => Number(m[1]));
+    assert.ok(remaining.length && Math.min(...remaining) >= 1024, "Low keyboard task stack");
+    console.log("Keyboard task had at least %d bytes free.", Math.min(...remaining));
     checkDirectShield();
     checkNavigation();
     peer("receiver");
@@ -370,7 +373,8 @@ try {
         "Bluetooth simulation passed keyboard, pairing, clicker, Shield routing, repeats, disconnect and restart checks.",
     );
 } catch (error) {
-    console.error(board.serial.slice(-1600));
+    // Keep the fault and registers ahead of the IDF stack dump.
+    console.error(board.serial.slice(-9000));
     throw error;
 } finally {
     chip.free();

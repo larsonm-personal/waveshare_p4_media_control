@@ -10,47 +10,70 @@ pub fn parse<'a>(
     slots: &'a mut [Slot],
     options: Options,
 ) -> Result<Value<'a>, Error> {
-    if options.max_depth > MAX_DEPTH {
-        return Err(Error {
-            at: 0,
-            problem: Depth,
-        });
+    Scratch { data, slots }
+        .parse(input, options)
+        .map(|(value, _)| value)
+}
+
+/// Caller-owned storage for one or more simultaneously borrowed documents.
+pub struct Scratch<'a> {
+    pub data: &'a mut [u8],
+    pub slots: &'a mut [Slot],
+}
+
+impl<'a> Scratch<'a> {
+    /// Decode one complete input and return exclusive use of the unused
+    /// suffixes. A later parse cannot modify an earlier value. An error
+    /// consumes this scratch but leaves earlier values intact.
+    pub fn parse(self, input: &[u8], options: Options) -> Result<(Value<'a>, Self), Error> {
+        let Self { data, slots } = self;
+        if options.max_depth > MAX_DEPTH {
+            return Err(Error {
+                at: 0,
+                problem: Depth,
+            });
+        }
+        if input.len() >= u32::MAX as usize {
+            return Err(Error {
+                at: 0,
+                problem: TooLong,
+            });
+        }
+        core::str::from_utf8(input).map_err(|e| Error {
+            at: e.valid_up_to(),
+            problem: Encoding,
+        })?;
+        if let Some(at) = input.iter().position(|b| *b == 0) {
+            return Err(Error {
+                at,
+                problem: Syntax,
+            });
+        }
+        let mut r = Reader {
+            input,
+            data,
+            slots,
+            pos: if input.starts_with(b"\xef\xbb\xbf") {
+                3
+            } else {
+                0
+            },
+            options,
+            bytes: 0,
+            n: 0,
+        };
+        r.tree()?;
+        let (decoded, data) = r.data.split_at_mut(r.bytes);
+        let (index, slots) = r.slots.split_at_mut(r.n);
+        Ok((
+            Value {
+                data: decoded,
+                slots: index,
+                index: 0,
+            },
+            Self { data, slots },
+        ))
     }
-    if input.len() >= u32::MAX as usize {
-        return Err(Error {
-            at: 0,
-            problem: TooLong,
-        });
-    }
-    core::str::from_utf8(input).map_err(|e| Error {
-        at: e.valid_up_to(),
-        problem: Encoding,
-    })?;
-    if let Some(at) = input.iter().position(|b| *b == 0) {
-        return Err(Error {
-            at,
-            problem: Syntax,
-        });
-    }
-    let mut r = Reader {
-        input,
-        data,
-        slots,
-        pos: if input.starts_with(b"\xef\xbb\xbf") {
-            3
-        } else {
-            0
-        },
-        options,
-        bytes: 0,
-        n: 0,
-    };
-    r.tree()?;
-    Ok(Value {
-        data: &r.data[..r.bytes],
-        slots: &r.slots[..r.n],
-        index: 0,
-    })
 }
 
 struct Reader<'s, 'a> {

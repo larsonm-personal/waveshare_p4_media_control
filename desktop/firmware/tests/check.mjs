@@ -378,7 +378,12 @@ function testRoomEvents() {
     const wake = board.serial.length;
     change("cec both");
     assert.match(board.serial.slice(wake), /^ROOM .* both 1$/m);
-    tap(336, 130, 32);
+    // The Shield clock restarts after standby. Include the board's
+    // 400 ms touch settling time in the four seconds replayed natively.
+    board.pointer({ x: 336, y: 130 });
+    board.pointer(null);
+    wait(4000);
+    sample("t 336 130", ...Array(32).fill("w"));
     assert.match(
         board.serial.slice(wake),
         /Sent TV on.*Observed Denon on via HDMI-CEC.*Sent Plug A on.*Shield ready/s,

@@ -35,7 +35,7 @@ Merge this section into a complete simulator config. From the repo root, check a
 
 ## Editing on the emulated P4
 
-The [simulator](../../desktop/firmware/README.md#edit-buttons-in-webmin) and [live Webmin](../../docs/live-room.md#use-the-dial) share one [Edit buttons form](../local_admin/web/pages_editor.js). The [parser](page_config.cpp) supplies the choices for each position. The [firmware editor](../wheel_files/button_editor.cpp) adds scene labels, defaults and public device status. Moving a button preserves its complete definition, including a custom label or OpenInfrared catalog reference. Both clients validate the draft with the USB file reader.
+The [simulator](../../desktop/firmware/README.md#edit-buttons-in-webmin) and [live Webmin](../../docs/live-room.md#use-the-dial) share one [Edit buttons form](../local_admin/web/pages_editor.js). The [parser](../../rust/app/product/src/config/pages.rs) supplies the choices for each position. The [firmware editor](../../rust/app/product/src/config/editor.rs) adds scene labels, defaults and public device status. Moving a button preserves its complete definition, including a custom label or OpenInfrared catalog reference. Both clients validate the draft with the USB file reader.
 
 ## Home buttons by scene
 
@@ -43,7 +43,7 @@ Use [`by_scene` in the Home file](../../docs/json-controls.md#change-home-button
 
 - Omit a position to inherit future changes to the default. Set it to `"none"` to hide it in this scene. Webmin marks changed positions with an asterisk. Select a position to restore just that button. Select **By device > Use default Home** to clear the selected scene's changes.
 - Keep a route to Scenes and avoid overlapping active sectors on every resulting Home. The wheel validator also checks switch guards and scene references. Remove the matching override before removing a scene, or edit both files together on USB.
-- Opening the page runs no action. A press that spans a change of layout is canceled, even when both positions have the same equipment key. [The button dispatcher](../room_sim/home/buttons.cpp) replaces the visible labels, equipment targets and IR references together.
+- Opening the page runs no action. A press that spans a change of layout is canceled, even when both positions have the same equipment key. [The button dispatcher](../../rust/app/product/src/room/buttons.rs) replaces the visible labels, equipment targets and IR references together.
 
 ## Favorites
 
@@ -85,7 +85,7 @@ Edit `regions` in `pages/home.jsonc` or choose **Edit buttons > Edit JSON** in W
 - Omitted fields use the [factory geometry](../../src/defaults/pages/home.json). Gaps do nothing. Set a ring button to `"none"` to let a neighbor use its space. Keep the remaining buttons clear of each other and the center readout. Its radius must be at least 137 pixels.
 - Each sector needs at least 30 degrees and 44 pixels of painted thickness. The face reserves three pixels at the inner edge and stops the paint at radius 212 for the volume meter. The touch area can extend through the meter. Check long labels in the preview.
 
-The same [typed regions](../../src/ui/radial.h) control [painting](../../rust/app/policy/src/pages/home.rs) and [taps](../../rust/app/policy/src/gestures.rs). The scene picker and the special modes below reuse the same shapes. See the [screen inventory and next steps](../../docs/json-controls.md) for the other pages.
+The same [typed regions](../../rust/app/policy/src/gestures.rs) control [painting](../../rust/app/policy/src/pages/home.rs) and [taps](../../rust/app/policy/src/gestures.rs). The scene picker and the special modes below reuse the same shapes. See the [screen inventory and next steps](../../docs/json-controls.md) for the other pages.
 
 ## Scene picker
 
@@ -126,7 +126,7 @@ Use **Edit JSON** or `pages/scenes.jsonc` to move a tile. For example, replace j
 
 [handset.json](../../src/defaults/pages/handset.json) applies to every installed profile. Use `page.back` and `handset.zoom` once each. Swap `left` and `right` to exchange the two actions without moving either rectangle. The title shows the role label from [handsets.json](../../src/defaults/pages/handsets.json).
 
-The [layout reader](regions_json.cpp) checks each rectangle against the round display. Use even dimensions. Both buttons must be at least 88 by 44 pixels and fit beside the optional title within `header_height` (44-233 pixels from the top). Below the header, keep the feedback box at least 144 by 44 and separate from the track. The track is 4-16 pixels wide, at least 44 pixels tall and runs along either side. Keep its inner edge at least 151 pixels from the vertical centerline. The [viewer](../live_room/remote_panel.cpp) computes pan limits from this layout and the installed key polygons. Webmin uses the limits and thumb travel from each frame.
+The [layout reader](../../rust/app/policy/src/documents/geometry.rs) checks each rectangle against the round display. Use even dimensions. Both buttons must be at least 88 by 44 pixels and fit beside the optional title within `header_height` (44-233 pixels from the top). Below the header, keep the feedback box at least 144 by 44 and separate from the track. The track is 4-16 pixels wide, at least 44 pixels tall and runs along either side. Keep its inner edge at least 151 pixels from the vertical centerline. The [viewer](../../rust/app/product/src/live/panel.rs) computes pan limits from this layout and the installed key polygons. Webmin uses the limits and thumb travel from each frame.
 
 ## Readouts and list layout
 
@@ -169,7 +169,7 @@ Use `y` from -16 to 16 for the center of the four rows. Use even row widths from
 | `observer` | The optional `bottom` rectangle opens Settings only on an observer that allows it. Use `none` to hide it. Keep its inner edge at least 137 pixels below the origin. |
 | `playback` | `"buttons": []` declares a read-only page. The validator rejects actions here. |
 
-Each of these modes has a [page file](../../src/defaults/pages/). The size limit is 8 KiB per USB file and 16 KiB for the combined Webmin page draft. The complete compact wheel, including scenes, room and display settings, must also fit in 16 KiB. The [P4 layout test](../../tests/board/layouts.cpp) checks the emitted captions and icons against the tap map, without dispatching commands.
+Each of these modes has a [page file](../../src/defaults/pages/). The size limit is 8 KiB per USB file and 16 KiB for the combined Webmin page draft. The complete compact wheel, including scenes, room and display settings, must also fit in 16 KiB. The [P4 layout test](../../rust/app/product/tests/setup_build.rs) checks the emitted captions and icons against the tap map, without dispatching commands.
 
 ## Links
 
@@ -186,13 +186,13 @@ Each of these modes has a [page file](../../src/defaults/pages/). The size limit
 | `{"action":"player.back"}` | Send Back to the current player. |
 | `{"action":"scene.select","scene":"shield"}` | Select the scene whose ID is `shield` regardless of its position or label. |
 
-The [parser](action_json.cpp) resolves links on load. Keep a link to Scenes on the Home ring. The picker always has Home and Settings exits. Done and the Settings exit work without a player. A page opened twice stays open. Returning Home clears the history. The history is local to the running dial.
+The [parser](../../rust/app/policy/src/documents/actions.rs) resolves links on load. Keep a link to Scenes on the Home ring. The picker always has Home and Settings exits. Done and the Settings exit work without a player. A page opened twice stays open. Returning Home clears the history. The history is local to the running dial.
 
 Use **Home > By device > Scene shortcuts** for a fixed destination. The editor displays the scene label and shows its ID in the detail text. Renaming the label or moving a scene does not retarget a button or shortcut. Before removing a scene or changing its ID, reassign its links or update `scenes.jsonc` and the affected files under `pages/` together on USB. An unresolved ID rejects the edit.
 
 ## Buttons
 
-The wheel ships with [these bindings](../../src/defaults/pages/). Omitted pages and positions use the [portable defaults](../../src/ui/actions.h). The names below are exact lowercase strings. `none` removes a tap. Each action supplies its own text or icon.
+The wheel ships with [these bindings](../../src/defaults/pages/). Omitted pages and positions use the [portable defaults](../../rust/app/policy/src/dial.rs). The names below are exact lowercase strings. `none` removes a tap. Each action supplies its own text or icon.
 
 | Page | Position | Supported actions |
 | --- | --- | --- |
@@ -217,7 +217,7 @@ The wheel ships with [these bindings](../../src/defaults/pages/). Omitted pages 
 | `menus` | `source`, `row`, `back` | [Generated lists](#settings-and-generated-menus) with a row action and an exit |
 | `settings` | `bottom` | Open Scenes, open Home or go back one page |
 
-The `pages/shortcuts.jsonc` file contains a single array. In Webmin this is the optional `shortcuts` field beside `home`, `favorites`, `scenes`, `keypad` and `settings`. Each row contains `mods`, `key` and `bind`. The [shortcut parser](shortcut_json.cpp) calls the same action parser as the ring. See [examples and supported keys](../../docs/keyboard-shortcuts.md#store-the-trigger-beside-the-action). Factory pages contain an empty list. **Settings > Shortcuts** edits just this array. The [editor](../room_sim/keyboard/shortcut_menu.cpp) uses the same [physical key names](key_names.h) as JSON.
+The `pages/shortcuts.jsonc` file contains a single array. In Webmin this is the optional `shortcuts` field beside `home`, `favorites`, `scenes`, `keypad` and `settings`. Each row contains `mods`, `key` and `bind`. The [shortcut parser](../../rust/app/policy/src/documents/shortcuts.rs) calls the same action parser as the ring. See [examples and supported keys](../../docs/keyboard-shortcuts.md#store-the-trigger-beside-the-action). Factory pages contain an empty list. **Settings > Shortcuts** edits just this array. The [editor](../../rust/app/product/src/sim/keyboard.rs) uses the same [physical key names](../../rust/app/policy/src/pages/keys.rs) as JSON.
 
 A numbered tile with no corresponding list entry is blank and inert. A fixed tile requires an existing scene ID. Home and keyboard scene shortcuts always use IDs.
 
@@ -283,7 +283,7 @@ Use **Edit buttons > Menus** to change one list at a time. Each `source` can app
 
 - `menu.select` selects the displayed item. `none` leaves rows visible and disables taps and Enter. A controller can still mark an individual row inactive or local only.
 - `menu.back` goes up one level. `menu.close` leaves the menu even from a nested page. Every list keeps its exit, including an empty list.
-- The controller supplies labels, IDs and available actions at runtime. A changed list or item cancels a held tap. [Equipment pairing](../live_room/pairing_menu.cpp) confirms the selected search ID. Device addresses, approvals and search results stay out of the layout.
+- The controller supplies labels, IDs and available actions at runtime. A changed list or item cancels a held tap. [Equipment pairing](../../rust/app/product/src/live/pairing.rs) confirms the selected search ID. Device addresses, approvals and search results stay out of the layout.
 
 ## Equipment buttons
 
@@ -320,7 +320,7 @@ The dial dims an unavailable button and shows a short reason.
 - Use `off`, `low`, `medium`, `high` or `auto`. These values apply to Dynamic Compression. Audyssey Dynamic Volume is separate.
 - An optional `label` overrides the caption. Use 1-16 printable ASCII characters with at least one non-space character. Short labels fit the side positions best.
 - Keep `scenes` on one ring position. The center retains its playback choices. To remove a button, use `"none"`.
-- For compression use the role `denon`. The [parser](equipment_json.cpp) rejects addresses, extra fields and mixed IR and equipment definitions. The [typed button](equipment_button.h) holds the setting and any label override independently of pairing.
+- For compression use the role `denon`. The [parser](../../rust/app/product/src/config/buttons.rs) rejects addresses, extra fields and mixed IR and equipment definitions. The [typed button](../../rust/app/product/src/config/buttons.rs) holds the setting and any label override independently of pairing.
 
 ## Player keypad
 
@@ -417,31 +417,21 @@ The renderer uses the Montserrat fonts compiled into both LVGL builds. `label` c
 
 ## Reuse
 
-The `page_config` CMake target needs C++17, [ui/keypad.h](../../src/ui/keypad.h), [ui/radial.h](../../src/ui/radial.h), [ui/actions.h](../../src/ui/actions.h), [ui/action_names.h](../../src/ui/action_names.h), [ui/theme.h](../../src/ui/theme.h) and nlohmann/json. The page and theme parsers accept their respective JSON objects independently. The host owns file I/O, scene lookup, device connections and error reporting.
+The [page reader](../../rust/app/product/src/config/pages.rs) compiles
+the JSON into typed [bindings and geometry](../../rust/app/policy/src/model/layout.rs).
+Use `Config::read_pages` on an installed room to reuse its scene IDs and
+switch roles. For a separate document, `Pages::read` takes the page object,
+the ordered scene IDs and optional role definitions. Call `Pages::write`
+to produce the normalized page object.
 
-```cpp
-// Pass the IDs in the same order as the scene list.
-page_config::SceneIds ids;
-for (const auto& scene : document.at("scenes"))
-    ids.push_back(scene.at("id").get<std::string>());
-auto pages = page_config::read(document.at("pages"), ids);
-auto normalized = page_config::write(pages);
-face.pages = pages.bindings;
-face.list = {0, pages.bindings.settings.count()};
-for (size_t i = 0; i < pages.buttons.size(); ++i)
-    if (const auto* ir = std::get_if<ir_button::Button>(&pages.buttons[i]))
-        face.pages.home.labels[i] = ir->label;
-```
+Install the active scene with `pages.install(&mut face, scene_id)`.
+Use `pages.button(slot, scene_id)` for the action at that position.
+The [display settings reader](../../rust/app/product/src/config/settings.rs)
+also works independently, with `display` for input and `write` for output.
 
-Read once when loading settings. The portable UI receives typed keys and display labels. The example shows default Home. For a scene-specific tap, look up the active [binding](home_bindings.h) using `pages.buttonAt(slot, pages.findHome(sceneId))`. For IR, `puck::irSlot(key)` gives the slot. The portable UI does no JSON parsing. For a new button, add a named action in [ui/action_names.h](../../src/ui/action_names.h) and its allowed position in [page_config.cpp](page_config.cpp), supply its drawing and tap behavior, and handle the resulting key in the host. Exercise it through [the headless dial test](../../tests/desktop/page_bindings.cpp).
-
-For a theme alone, include [theme_config.h](theme_config.h) and compile [theme_config.cpp](theme_config.cpp). The adapter has no LVGL or equipment dependencies.
-
-```cpp
-const auto& display = document.at("display");
-if (display.contains("theme"))
-    face.settings.theme = page_config::readTheme(display.at("theme"));
-auto normalizedTheme = page_config::writeTheme(face.settings.theme);
-```
-
-The parser supplies typed actions, layout geometry and menu bindings. Hosts supply the rows and handle selection. Only `pages.home` assigns ring positions. The action `scenes` opens the scene chooser.
+For a new button, add the [key](../../rust/app/policy/src/pages/keys.rs)
+and allowed position in the page reader. Supply its drawing and tap
+behavior and handle the resulting key in the host. Exercise it in
+[the headless dial test](../../rust/desktop/src/bin/puck_tests/bindings.rs).
+Only `pages.home` assigns ring positions. The action `scenes` opens
+the scene chooser.

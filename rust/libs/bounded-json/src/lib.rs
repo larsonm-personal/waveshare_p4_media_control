@@ -5,7 +5,7 @@
 //! in the original UTF-8 input, including an optional leading BOM.
 mod reader;
 mod writer;
-pub use reader::parse;
+pub use reader::{Scratch, parse};
 pub use writer::quoted;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,6 +49,18 @@ pub const MAX_DEPTH: usize = 32;
 /// valid, so the owner can lend ordinary word-aligned memory. Scratch
 /// contents are unspecified after an error. No input data is modified.
 pub type Slot = [u32; 4];
+
+/// A safe allocation bound for a valid JSON or JSONC input. A non-root
+/// key or value always follows an opener, comma or colon. Punctuation
+/// inside strings and comments can only overestimate the count. Also
+/// cap the bound using the shortest encodings, nested arrays of one digit.
+pub fn slot_capacity(input: &[u8]) -> usize {
+    let separators = input
+        .iter()
+        .filter(|c| matches!(c, b'[' | b'{' | b',' | b':'))
+        .count();
+    1 + separators.min(input.len() / 2)
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {

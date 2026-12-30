@@ -1,0 +1,30 @@
+#[cfg(feature = "board")]
+unsafe extern "C" {
+    pub fn bootloader_random_enable();
+    pub fn esp_wifi_connect() -> i32;
+    pub fn media_wifi_start(ssid: *const u8, sn: usize, pass: *const u8, pn: usize) -> bool;
+}
+#[cfg(feature = "board")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn media_wifi_lost() {
+    super::wireless::lost();
+}
+#[cfg(feature = "emulator")]
+unsafe extern "C" {
+    pub fn esp_flash_read(chip: *mut std::ffi::c_void, buf: *mut u8, offset: u32, len: u32) -> i32;
+    pub fn media_emu_seed(seed: *const u8, len: usize) -> bool;
+    pub fn media_emu_start(
+        address: *const u8,
+        mask: *const u8,
+        gateway: *const u8,
+        epoch: u64,
+    ) -> bool;
+    pub fn media_emu_uart(buf: *mut u8, size: usize) -> i32;
+    pub fn media_emu_receive(data: *mut u8, size: usize);
+    pub fn printf(fmt: *const std::ffi::c_char, ...) -> i32;
+}
+#[cfg(feature = "emulator")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn media_emu_packet(buf: *const u8, n: usize) -> bool {
+    super::cable::transmit(unsafe { std::slice::from_raw_parts(buf, n) })
+}

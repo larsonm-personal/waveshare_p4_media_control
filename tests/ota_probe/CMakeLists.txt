@@ -1,7 +1,0 @@
-cmake_minimum_required(VERSION 3.24)
-set(IDF_TARGET esp32p4)
-set(PROJECT_VER "probe")
-set(CMAKE_NINJA_FORCE_RESPONSE_FILE ON)
-include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-idf_build_set_property(MINIMAL_BUILD ON)
-project(puck_otatest)

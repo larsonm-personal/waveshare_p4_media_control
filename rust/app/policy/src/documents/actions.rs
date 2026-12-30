@@ -1,10 +1,90 @@
 //! One pass over the page actions. The result is a kind and, where
 //! applicable, a verified slot in a catalog owned by the caller.
-use super::{Failure, Kind, ResultDoc, Value, Writer, content::ROLES};
-use crate::{bindings::identifier, pages::Key};
-include!(concat!(env!("OUT_DIR"), "/actions.rs"));
+use super::{Kind, ResultDoc, Value, Writer, assets::ROLES};
+use crate::{bindings::identifier, model::Key};
+pub const DEST: &[(&str, Key)] = &[
+    ("home", Key::Home),
+    ("favorites", Key::Favorites),
+    ("scenes", Key::Scenes),
+    ("settings", Key::Settings),
+    ("handsets", Key::FullRemote),
+    ("keypad", Key::PlayerKeypad),
+];
+pub const COMMANDS: &[(&str, Key)] = &[
+    ("page.back", Key::PageBack),
+    ("player.home", Key::NavHome),
+    ("player.back", Key::NavBack),
+    ("player.up", Key::NavUp),
+    ("player.down", Key::NavDown),
+    ("player.left", Key::NavLeft),
+    ("player.right", Key::NavRight),
+    ("player.select", Key::Select),
+    ("handset.zoom", Key::HandsetZoom),
+];
+pub const HOME: &[Key] = &[
+    Key::None,
+    Key::Favorites,
+    Key::Scenes,
+    Key::Settings,
+    Key::PlayerKeypad,
+    Key::Mute,
+    Key::Previous,
+    Key::Next,
+    Key::Play,
+    Key::PlayOnly,
+    Key::PauseOnly,
+    Key::NavHome,
+    Key::NavBack,
+];
+use crate::model::HANDSET_KEYS;
+pub const LEVELS: &[&str] = &["off", "low", "medium", "high", "auto"];
+/// The same action can be legal on a Home ring but invalid on a tile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Site {
+    Simple,
+    Tile,
+    Ring,
+    Shortcut,
+    Favorite,
+}
 
-type Binding = (u32, u32);
+/// A standalone editor can check syntax without a room. A bound room
+/// must resolve every switch and lighting reference at its original site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Switch,
+    Protected,
+    Lighting,
+}
+pub type RoleLookup<'a> = dyn Fn(&str) -> Option<Role> + 'a;
+#[derive(Default, Clone, Copy)]
+pub struct Catalog<'a> {
+    pub scenes: &'a [&'a str],
+    pub role: Option<&'a RoleLookup<'a>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Binding {
+    Key(Key),
+    Scene(usize),
+    Handset(usize),
+    Light,
+    Switch(bool),
+    Compression(usize),
+    Choose,
+    Ir,
+}
+impl Binding {
+    pub fn key(self, index: usize) -> Key {
+        use crate::model::{EQUIPMENT_KEYS, IR_KEYS, SCENE_KEYS};
+        match self {
+            Self::Key(k) => k,
+            Self::Scene(n) => SCENE_KEYS[n],
+            Self::Ir => IR_KEYS[index],
+            _ => EQUIPMENT_KEYS[index],
+        }
+    }
+}
 fn text<'a>(obj: Value<'a>, k: &str) -> Option<&'a str> {
     obj.get(k)?.text()
 }
@@ -15,18 +95,24 @@ fn named(set: &[(&str, Key)], s: Option<&str>) -> Option<Key> {
 }
 
 impl Writer<'_> {
-    fn role_slot(&mut self, v: Value<'_>, path: &str) -> ResultDoc<usize> {
+    fn role_slot(&mut self, v: Value<'_>, path: core::fmt::Arguments<'_>) -> ResultDoc<usize> {
         ROLES
             .iter()
             .position(|s| Some(*s) == text(v, "role"))
             .ok_or_else(|| self.invalid(format_args!("Expected a handset role at {path}.role")))
     }
-    fn action_key(&mut self, v: Value<'_>, path: &str) -> ResultDoc<Key> {
-        if let Some(key) = named(WORDS, v.text()) {
+    pub(super) fn action_key(
+        &mut self,
+        v: Value<'_>,
+        path: core::fmt::Arguments<'_>,
+    ) -> ResultDoc<Key> {
+        if let Some(key) = v.text().and_then(Key::named) {
             return Ok(key);
         }
         match text(v, "action") {
-            Some("handset.open") if v.count() == 2 => return Ok(HANDSETS[self.role_slot(v, path)?]),
+            Some("handset.open") if v.count() == 2 => {
+                return Ok(HANDSET_KEYS[self.role_slot(v, path)?]);
+            }
             Some("page.open") => {
                 if v.count() == 2
                     && let Some(k) = named(DEST, text(v, "page"))
@@ -44,20 +130,30 @@ impl Writer<'_> {
         }
         Err(self.invalid(format_args!("Unknown button action at {path}")))
     }
-    fn scene_link(&mut self, ids: Value<'_>, v: Value<'_>, path: &str) -> ResultDoc<Binding> {
+    fn scene_link(
+        &mut self,
+        catalog: Catalog<'_>,
+        v: Value<'_>,
+        path: core::fmt::Arguments<'_>,
+    ) -> ResultDoc<Binding> {
         if text(v, "action") != Some("scene.select") {
             return Err(self.invalid(format_args!("Expected scene.select at {path}.action")));
         }
         let Some(id) = text(v, "scene").filter(|_| v.count() == 2) else {
             return Err(self.invalid(format_args!("Expected a scene ID at {path}.scene")));
         };
-        let pos = ids
-            .elements()
-            .position(|s| s.text() == Some(id))
+        let pos = catalog
+            .scenes
+            .iter()
+            .position(|s| *s == id)
             .ok_or_else(|| self.invalid(format_args!("Unknown scene ID at {path}.scene")))?;
-        Ok((BIND_SCENE, pos as u32))
+        Ok(Binding::Scene(pos))
     }
-    fn equipment_action(&mut self, v: Value<'_>, path: &str) -> ResultDoc<Binding> {
+    fn equipment_action(
+        &mut self,
+        v: Value<'_>,
+        path: core::fmt::Arguments<'_>,
+    ) -> ResultDoc<Binding> {
         let ha = text(v, "device") == Some("home_assistant");
         let field = if ha { "target" } else { "choose" };
         for (name, _) in v.members() {
@@ -94,11 +190,11 @@ impl Writer<'_> {
                         "Lighting scenes take no value at {path}.value"
                     )));
                 }
-                return Ok((BIND_LIGHT, 0));
+                return Ok(Binding::Light);
             }
             match text(v, "value") {
-                Some("on") => Ok((BIND_SWITCH, 1)),
-                Some("off") => Ok((BIND_SWITCH, 0)),
+                Some("on") => Ok(Binding::Switch(true)),
+                Some("off") => Ok(Binding::Switch(false)),
                 _ => Err(self.invalid(format_args!("Expected on or off at {path}.value"))),
             }
         } else if let Some(choose) = v.get("choose") {
@@ -107,32 +203,35 @@ impl Writer<'_> {
                     "Set true without a fixed value at {path}.choose"
                 )));
             }
-            Ok((BIND_CHOOSE, 0))
+            Ok(Binding::Choose)
         } else {
             LEVELS
                 .iter()
                 .position(|s| Some(*s) == text(v, "value"))
-                .map(|i| (BIND_COMPRESS, i as u32))
+                .map(Binding::Compression)
                 .ok_or_else(|| {
                     self.invalid(format_args!("Invalid compression level at {path}.value"))
                 })
         }
     }
-    fn resolve_action(
+    pub(super) fn resolve_action(
         &mut self,
-        ids: Value<'_>,
-        site: u32,
-        path: &str,
+        catalog: Catalog<'_>,
+        site: Site,
+        path: core::fmt::Arguments<'_>,
         v: Value<'_>,
     ) -> ResultDoc<Binding> {
-        if site == SITE_SCENE && v.kind() == Kind::Object {
-            return self.scene_link(ids, v, path);
+        match site {
+            Site::Tile if v.kind() == Kind::Object => return self.scene_link(catalog, v, path),
+            Site::Simple | Site::Tile => return self.action_key(v, path).map(Binding::Key),
+            Site::Ring | Site::Favorite | Site::Shortcut => {}
         }
-        if matches!(site, SITE_SIMPLE | SITE_SCENE) {
-            return Ok((BIND_KEY, self.action_key(v, path)? as u32));
-        }
-        if !matches!(site, SITE_SHORTCUT | SITE_RING | SITE_FAVORITE) {
-            return Err(self.invalid(format_args!("Unknown action site")));
+        if let Some(ir) = v.get("ir") {
+            if site != Site::Ring && ir.get("timings_us").is_some() {
+                return Err(self.invalid(format_args!("Use a public IR reference at {path}")));
+            }
+            // The product checks the catalog revision and the signal itself.
+            return Ok(Binding::Ir);
         }
         if text(v, "action") == Some("handset.press") {
             let role = self.role_slot(v, path)?;
@@ -144,59 +243,45 @@ impl Writer<'_> {
             if !identifier(id) {
                 return Err(self.invalid(format_args!("Invalid button ID at {path}.button")));
             }
-            return Ok((BIND_HANDSET, role as u32));
+            return Ok(Binding::Handset(role));
         }
         if v.get("device").is_some() {
-            return self.equipment_action(v, path);
+            let binding = self.equipment_action(v, path)?;
+            if let Some(role) = catalog.role
+                && let Some(name) = text(v, "target")
+            {
+                let error = match binding {
+                    Binding::Light if role(name) != Some(Role::Lighting) => {
+                        Some("Unknown lighting scene")
+                    }
+                    Binding::Switch(_) if role(name) != Some(Role::Switch) => {
+                        Some("Unknown or protected switch")
+                    }
+                    _ => None,
+                };
+                if let Some(reason) = error {
+                    return Err(self.invalid(format_args!("{reason} at {path}.target")));
+                }
+            }
+            return Ok(binding);
         }
         if text(v, "action") == Some("scene.select") {
-            return self.scene_link(ids, v, path);
+            return self.scene_link(catalog, v, path);
         }
         let key = self.action_key(v, path)?;
-        let extra =
-            matches!(key, Key::PageBack | Key::Home | Key::FullRemote) || HANDSETS.contains(&key);
-        if !HOME.contains(&key) && !(site == SITE_SHORTCUT && extra) {
+        let extra = matches!(key, Key::PageBack | Key::Home | Key::FullRemote)
+            || HANDSET_KEYS.contains(&key);
+        if !HOME.contains(&key) && !(site == Site::Shortcut && extra) {
             return Err(self.invalid(format_args!("Action not available at {path}")));
         }
-        if site == SITE_FAVORITE && key == Key::Favorites {
+        if site == Site::Favorite && key == Key::Favorites {
             return Err(self.invalid(format_args!("Favorites cannot open itself at {path}")));
         }
-        if site == SITE_SHORTCUT && key == Key::None {
+        if site == Site::Shortcut && key == Key::None {
             return Err(self.invalid(format_args!(
                 "Use a Home action or public catalog reference at {path}"
             )));
         }
-        Ok((BIND_KEY, key as u32))
-    }
-    pub(super) fn actions(&mut self, doc: Value<'_>) -> ResultDoc {
-        self.fields(doc, &["ids", "actions"])?;
-        let (Some(ids), Some(entries)) = (doc.get("ids"), doc.get("actions")) else {
-            return Err(self.invalid(format_args!("Missing action list")));
-        };
-        if ids.kind() != Kind::Array || ids.count() > 4 || entries.kind() != Kind::Array {
-            return Err(self.invalid(format_args!("Invalid action list")));
-        }
-        if self.buf.len() < entries.count() * 8 {
-            return Err(Failure::Capacity);
-        }
-        for entry in entries.elements() {
-            let mut args = entry.elements();
-            let (Some(site), Some(path), Some(value), None) = (
-                args.next()
-                    .and_then(Value::integer)
-                    .and_then(|n| u32::try_from(n).ok()),
-                args.next().and_then(Value::text),
-                args.next(),
-                args.next(),
-            ) else {
-                return Err(self.invalid(format_args!("Invalid action row")));
-            };
-            let (kind, operand) = self.resolve_action(ids, site, path, value)?;
-            for word in [kind, operand] {
-                self.buf[self.used..self.used + 4].copy_from_slice(&word.to_ne_bytes());
-                self.used += 4;
-            }
-        }
-        Ok(())
+        Ok(Binding::Key(key))
     }
 }

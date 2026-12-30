@@ -1,4 +1,4 @@
-// The mock equipment runs in C++. Keep its last complete record outside
+// The mock equipment runs in Rust. Keep its last complete record outside
 // the P4 between boots. The host never interprets fields or issues actions.
 export class RoomMemory {
     saved = "";

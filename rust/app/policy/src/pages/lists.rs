@@ -1,206 +1,213 @@
+//! Scrolling lists share geometry for hit-testing, row clips and scrollbars.
+//! Browser rows arrive one window at a time. Choices and settings scroll
+//! over a complete retained list.
 use super::*;
+use model::{ListGeometry, ListWindow, Restore};
 
-impl Data<'_> {
+impl ListGeometry {
+    pub(super) fn row_zone(self, slot: i32, offset: i32) -> Option<Zone> {
+        let half = self.width / 2;
+        let y = self.top() + slot * self.height - offset;
+        let top = y.max(self.top());
+        let bottom = (y + self.height).min(self.bottom());
+        (top < bottom).then_some(Zone::Row(
+            Point { x: -half, y: top },
+            Point { x: half, y: bottom },
+        ))
+    }
+}
+
+impl Page<'_> {
+    pub(super) fn list_frame(&self, p: &mut Paint<'_>, title: &str, back: &str) {
+        self.backdrop(p);
+        let layout = self.face.list_layout();
+        let geometry = layout.geometry;
+        let confirm = self.face.restore == Restore::Confirm;
+        let heading = if confirm || layout.title.is_empty() {
+            title
+        } else {
+            &layout.title
+        };
+        let caption = if confirm || layout.exit_label.is_empty() {
+            back
+        } else {
+            &layout.exit_label
+        };
+        let (icon, spacing) = if self.face.view == View::Settings && !confirm {
+            (glyphs::SETTINGS, "   ")
+        } else {
+            ("", "")
+        };
+        p.text(
+            At(0, -175, 246),
+            &[icon, spacing, heading],
+            Font::new(24, self.theme.accent),
+        );
+        let list = self.face.list;
+        if !confirm && list.last() > 0 {
+            let track = ListWindow::VISIBLE * geometry.height - 36;
+            let thumb = (track * ListWindow::VISIBLE / list.count).max(10);
+            let y = geometry.y - track / 2;
+            let top = y + (track - thumb) * list.position() / list.limit();
+            p.box_at(
+                Rect(178, y, 5, track),
+                2,
+                self.theme.track.unwrap_or(0x2c414c),
+                None,
+            );
+            p.0.put(Draw::Thumb(
+                Rect(178, top, 5, thumb),
+                track - thumb,
+                self.theme.accent,
+            ));
+        }
+        self.navigation_bar(p, geometry.exit, &[glyphs::LEFT, "   ", caption]);
+    }
+
+    pub(super) fn open_list(&self, p: &mut Paint<'_>) {
+        let geometry = self.face.list_layout().geometry;
+        let list = self.face.list;
+        p.0.put(Draw::List(
+            Rect(
+                -geometry.width / 2,
+                geometry.top(),
+                geometry.width,
+                ListWindow::VISIBLE * geometry.height,
+            ),
+            list.pixel_position(geometry.height),
+            list.last() * geometry.height,
+        ));
+    }
+
+    pub(super) fn row_center(&self, p: &mut Paint<'_>, i: usize) -> i32 {
+        p.0.put(Draw::Row(i + 1));
+        let geometry = self.face.list_layout().geometry;
+        let y = geometry.top() + i as i32 * geometry.height
+            - self.face.list.pixel_position(geometry.height);
+        if i != 0 && y != geometry.top() {
+            self.divider(p, geometry.width, y);
+        }
+        y + geometry.height / 2
+    }
+
+    fn divider(&self, p: &mut Paint<'_>, width: i32, y: i32) {
+        p.box_at(
+            Rect(-width / 2, y, width, 1),
+            0,
+            self.theme.border.unwrap_or(0x2b3b46),
+            None,
+        );
+    }
+
     pub(super) fn menu(&self, p: &mut Paint<'_>, only: bool) {
-        let smooth = self.kind == Kind::Choices;
-        let h = self.list_height();
-        let first = (self.position() / 60) as usize;
-        let offset = self.position() % 60 * h / 60;
-        p.0.list_mode(h, smooth && !self.confirm(), self.confirm());
-        p.hit(self.bottom(), self.exit().zone());
-        let row_at = |i: usize| self.rows.item(if smooth { first + i } else { i });
-        for i in 0..5 {
-            let Some(row) = row_at(i) else { continue };
-            if self.select()
-                && row.opens
-                && let Some(zone) = self.row_zone(i as i32, offset)
-            {
-                p.0.target(Key::read(Key::Row1 as i32 + i as i32), zone, row.local);
+        let geometry = self.face.list_layout().geometry;
+        let actions = self.face.menu_bindings();
+        let list = self.face.list;
+        let confirm = self.face.restore == Restore::Confirm;
+        let smooth = self.face.choice_list();
+        p.0.list_mode(geometry.height, smooth && !confirm, confirm);
+        p.hit(actions.back, geometry.exit.zone());
+        if actions.select {
+            let offset = list.pixel_offset(geometry.height);
+            for (slot, key) in model::ROW_KEYS.into_iter().enumerate() {
+                if let Some(row) = self.face.visible_row(slot)
+                    && row.opens
+                    && let Some(zone) = geometry.row_zone(slot as i32, offset)
+                {
+                    p.0.target(key, zone, row.local_only);
+                }
             }
         }
         if only {
             return;
         }
-        let back = if self.bottom() == Key::CloseMenu {
-            "Close"
-        } else if smooth {
-            self.back()
+        let (title, back) = if smooth {
+            (&self.face.choices.title, self.face.choices.back.as_str())
         } else {
-            "Back"
+            (&self.face.menu.title, "Back")
         };
-        self.list_frame(p, self.title(), back, false, self.confirm());
+        let back = if actions.back == Key::CloseMenu {
+            "Close"
+        } else {
+            back
+        };
+        self.list_frame(p, title, back);
         if smooth {
-            self.open_list(p, self.count());
-            for i in 0..self.rows.count() {
+            self.open_list(p);
+            for (i, row) in self.face.choices.rows.iter().enumerate() {
                 let y = self.row_center(p, i);
-                if let Some(row) = self.rows.item(i) {
-                    self.choice(p, i as i32, y, row);
-                }
+                self.choice(p, i as i32, y, row);
             }
             p.0.put(Draw::Row(0));
         } else {
-            let w = self.list_width();
-            for i in 0..4 {
-                let top = self.list_top() + i * h;
-                if i != 0 && first as i32 + i < self.count() {
-                    p.box_at(
-                        Rect(-w / 2, top, w, 1),
-                        0,
-                        self.border().unwrap_or(0x2b3b46),
-                        None,
-                    );
+            for (i, row) in self.face.menu.rows.iter().enumerate() {
+                let slot = i as i32;
+                if slot != 0 && list.first + slot < list.count {
+                    self.divider(p, geometry.width, geometry.top() + slot * geometry.height);
                 }
-                let y = top + h / 2;
-                let row = row_at(i as usize).unwrap_or_default();
+                let y = geometry.center(slot);
                 p.text(
                     At(-10, y - 10, 286),
-                    &[row.title],
-                    self.label(self.text()).left(),
+                    &[&row.title],
+                    self.label(self.theme.text).left(),
                 );
                 p.text(
                     At(-10, y + 13, 286),
-                    &[row.note],
-                    font(14, self.secondary()).left(),
+                    &[&row.note],
+                    Font::new(14, self.theme.secondary).left(),
                 );
-                if row.opens && self.select() {
+                if row.opens && actions.select {
                     p.text(
                         At(142, y, 24),
-                        &[self.icon_right()],
-                        font(16, self.accent()),
+                        &[glyphs::RIGHT],
+                        Font::new(16, self.theme.accent),
                     );
                 }
             }
         }
     }
 
-    fn choice(&self, p: &mut Paint<'_>, index: i32, y: i32, row: MenuRow<'_>) {
-        if index == self.cursor() {
+    fn choice(&self, p: &mut Paint<'_>, index: i32, y: i32, row: &model::Row) {
+        if index == self.face.choices.cursor {
             p.box_at(
                 Rect(-155, y - 26, 310, 52),
                 self.corner(12),
-                self.highlight().unwrap_or(0x102c2d),
-                Some(self.accent()),
+                self.theme.highlight.unwrap_or(0x102c2d),
+                Some(self.theme.accent),
             );
         }
-        if !self.settings_choices() {
+        if self.face.view != View::Choices {
             p.text(
                 At(0, y - if row.note.is_empty() { 0 } else { 11 }, 292),
-                &[row.title],
-                self.label(self.text()),
+                &[&row.title],
+                self.label(self.theme.text),
             );
             if !row.note.is_empty() {
-                p.text(At(0, y + 12, 292), &[row.note], font(16, self.accent()));
+                p.text(
+                    At(0, y + 12, 292),
+                    &[&row.note],
+                    Font::new(16, self.theme.accent),
+                );
             }
         } else {
-            let current = index == self.current();
+            let current = index == self.face.choices.current;
             p.text(
                 At(-47, y, 202),
-                &[row.title],
-                self.label(if current { self.accent() } else { self.text() })
-                    .left(),
+                &[&row.title],
+                self.label(if current {
+                    self.theme.accent
+                } else {
+                    self.theme.text
+                })
+                .left(),
             );
             if current {
                 p.text(
                     At(101, y, 94),
                     &["Current"],
-                    font(16, self.accent()).right(),
+                    Font::new(16, self.theme.accent).right(),
                 );
             }
         }
-    }
-
-    pub(super) fn network_page(&self, p: &mut Paint<'_>, only: bool) {
-        p.0.inert();
-        p.hit(self.bottom(), self.exit().zone());
-        if only {
-            return;
-        }
-        p.circle(
-            227,
-            self.background().unwrap_or(0x0d171f),
-            Some(self.border().unwrap_or(0x273944)),
-        );
-        p.text(
-            self.at_heading(),
-            &[self.word_title()],
-            font(24, self.accent()),
-        );
-        p.text(
-            self.at_wifi(),
-            &[self.word_wireless()],
-            font(16, self.secondary()),
-        );
-        let At(x, y, w) = self.at_signal();
-        if w > 0 && self.bars() >= 0 {
-            let step = (w + 2) / 4;
-            let left = x - (4 * step - 2) / 2;
-            for i in 0..4 {
-                let h = 6 + 4 * i;
-                let ink = if i < self.bars() {
-                    self.accent()
-                } else {
-                    self.track().unwrap_or(0x425864)
-                };
-                p.box_at(Rect(left + step * i, y + 9 - h, step - 2, h), 1, ink, None);
-            }
-        }
-        let body = font(20, self.text());
-        if self.info_ssid().is_empty() && self.info_hint().is_empty() {
-            p.text(self.at_checking(), &[self.word_waiting()], body);
-        } else {
-            let ssid = if self.info_ssid().is_empty() {
-                self.word_disconnected()
-            } else {
-                self.info_ssid()
-            };
-            p.text(self.at_ssid(), &[ssid], body);
-            if self.info_ip().is_empty() {
-                p.text(self.at_ip(), &[self.word_no_address()], body);
-            } else {
-                p.text(
-                    self.at_ip(),
-                    &[self.word_address(), "  ", self.info_ip()],
-                    body,
-                );
-            }
-        }
-        let divider = |p: &mut Paint<'_>, At(x, y, w): At| {
-            if w != 0 {
-                p.box_at(
-                    Rect(x - w / 2, y, w, 1),
-                    0,
-                    self.border().unwrap_or(0x2b3b46),
-                    None,
-                );
-            }
-        };
-        divider(p, self.at_top_rule());
-        if !self.info_hint().is_empty() {
-            p.text(
-                self.at_off(),
-                &[self.word_disabled()],
-                font(20, self.secondary()),
-            );
-            p.text(self.at_hint(), &[self.info_hint()], font(16, self.text()));
-        } else if !self.info_webmin().is_empty() {
-            p.text(
-                self.at_instructions(),
-                &[self.word_open()],
-                font(16, self.secondary()),
-            );
-            p.text(
-                self.at_webmin(),
-                &[self.info_webmin()],
-                font(20, self.accent()),
-            );
-            p.text(
-                self.at_login(),
-                &[self.word_sign_in()],
-                font(16, self.text()),
-            );
-        }
-        divider(p, self.at_bottom_rule());
-        p.text(self.at_build(), &[self.stamp()], font(16, self.secondary()));
-        self.exit_button(p, self.word_back());
     }
 }

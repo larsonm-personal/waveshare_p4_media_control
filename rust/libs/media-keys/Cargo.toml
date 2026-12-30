@@ -1,0 +1,8 @@
+[package]
+name = "media-keys"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+description = "Consumer control, navigation pulses and keyboard edges for HID remotes"
+include = ["Cargo.toml", "README.md", "src/**", "examples/**", "tests/**"]

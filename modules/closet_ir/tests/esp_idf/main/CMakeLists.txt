@@ -1,3 +1,3 @@
-idf_component_register(SRCS "../../pack_check.cpp" PRIV_REQUIRES esp_hw_support heap)
-include(../../pack_fixture.cmake)
-add_ir_fixture(${COMPONENT_LIB} "${PYTHON}")
+idf_component_register(SRCS "memory.c" PRIV_REQUIRES esp_hw_support esp_system)
+include("${CMAKE_CURRENT_LIST_DIR}/../../../../../rust/bridge/cargo.cmake")
+puck_link_rust(puck-probes ir-pack)

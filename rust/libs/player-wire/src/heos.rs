@@ -1,0 +1,189 @@
+//! Read-only HEOS discovery and progress. Only accept a single player
+//! matching the requested address. Discard all titles and library data.
+use super::{Error, Json, Result, Writer};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Ignore,
+    Report,
+    Discover,
+    Subscribe,
+    Refresh,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum State {
+    #[default]
+    Discovering,
+    Unmatched,
+    Unknown,
+    Playing,
+    Paused,
+    Stopped,
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct HeosPlayer {
+    state: State,
+    revision: u32,
+    source: Option<i64>,
+    position: Option<u32>,
+    duration: Option<u32>,
+    // Preserve the exact decimal spelling when matching event messages.
+    pid: [u8; 20],
+    size: u8,
+}
+
+pub struct Progress {
+    pub state: &'static str,
+    pub revision: u32,
+    pub source: Option<i64>,
+    pub position: Option<u32>,
+    pub duration: Option<u32>,
+    pub matched: bool,
+}
+
+fn field<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+    query
+        .split('&')
+        .filter_map(|p| p.split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v)
+}
+
+fn milliseconds(query: &str, name: &str) -> Option<u32> {
+    let value = field(query, name)?;
+    if !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
+}
+
+impl HeosPlayer {
+    pub fn progress(&self) -> Option<Progress> {
+        let state = match self.state {
+            State::Unmatched => "NO_MATCH",
+            State::Playing => "PLAYING",
+            State::Paused => "PAUSED",
+            State::Stopped => "STOPPED",
+            State::Unknown => "UNKNOWN",
+            State::Discovering => return None,
+        };
+        Some(Progress {
+            state,
+            revision: self.revision,
+            matched: self.state != State::Unmatched,
+            position: self.position,
+            duration: self.duration,
+            source: self.source,
+        })
+    }
+    fn select<'a>(&mut self, host: &str, packet: impl Json<'a>) -> Result<Change> {
+        let mut matches = packet
+            .get("payload")
+            .ok_or(Error::Invalid)?
+            .items()
+            .filter(|v| v.string("ip") == Some(host))
+            .filter_map(|v| v.decimal("pid"))
+            .filter(|s| s.parse::<i64>().is_ok() || s.parse::<u64>().is_ok());
+        if let Some(pid) = matches.next() {
+            if matches.next().is_none()
+                && self.state == State::Discovering
+                && pid.len() <= self.pid.len()
+            {
+                self.pid[..pid.len()].copy_from_slice(pid.as_bytes());
+                self.size = pid.len() as u8;
+                self.state = State::Unknown;
+                return Ok(Change::Subscribe);
+            }
+        }
+        *self = Self {
+            state: State::Unmatched,
+            ..Default::default()
+        };
+        Ok(Change::Report)
+    }
+    pub fn accept<'a>(&mut self, host: &str, packet: impl Json<'a>) -> Result<Change> {
+        let header = packet.get("heos").ok_or(Error::Invalid)?;
+        let cmd = header.string("command").ok_or(Error::Invalid)?;
+        if header
+            .get("result")
+            .is_some_and(|v| v.text() != Some("success"))
+        {
+            return Ok(Change::Ignore);
+        }
+        if cmd == "player/get_players" {
+            return self.select(host, packet);
+        }
+        let query = header.string("message").unwrap_or("");
+        if self.size == 0
+            || field(query, "pid").map(str::as_bytes) != self.pid.get(..self.size as usize)
+        {
+            return Ok(Change::Ignore);
+        }
+        match cmd {
+            "player/get_play_state" | "event/player_state_changed" => {
+                self.state = match field(query, "state") {
+                    Some("play") => State::Playing,
+                    Some("pause") => State::Paused,
+                    Some("stop") => State::Stopped,
+                    _ => State::Unknown,
+                };
+            }
+            "event/player_now_playing_progress" => {
+                if let Some(n) = milliseconds(query, "cur_pos") {
+                    self.position = Some(n);
+                }
+                if let Some(n) = milliseconds(query, "duration") {
+                    self.duration = Some(n);
+                }
+            }
+            "event/player_now_playing_changed" => {
+                self.revision = self.revision.wrapping_add(1);
+                self.position = None;
+                self.duration = None;
+                self.source = None;
+                return Ok(Change::Refresh);
+            }
+            "player/get_now_playing_media" => {
+                if let Some(id) = packet
+                    .get("payload")
+                    .and_then(|v| v.decimal("sid"))
+                    .and_then(|n| n.parse().ok())
+                {
+                    self.source = Some(id);
+                }
+            }
+            _ => return Ok(Change::Ignore),
+        }
+        Ok(Change::Report)
+    }
+
+    /// Render complete CRLF-delimited queries for one transport write.
+    pub fn requests(&self, change: Change, out: &mut [u8]) -> Result<usize> {
+        let mut w = Writer {
+            output: out,
+            len: 0,
+        };
+        match change {
+            Change::Discover => w.write(b"heos://player/get_players\r\n")?,
+            Change::Subscribe | Change::Refresh => {
+                let pid = self
+                    .pid
+                    .get(..self.size as usize)
+                    .filter(|p| !p.is_empty())
+                    .ok_or(Error::Invalid)?;
+                if change == Change::Subscribe {
+                    w.write(b"heos://system/register_for_change_events?enable=on\r\nheos://player/get_play_state?pid=")?;
+                    w.write(pid)?;
+                    w.write(b"\r\n")?;
+                }
+                w.write(b"heos://player/get_now_playing_media?pid=")?;
+                w.write(pid)?;
+                w.write(b"\r\n")?;
+            }
+            _ => {}
+        }
+        Ok(w.len)
+    }
+}

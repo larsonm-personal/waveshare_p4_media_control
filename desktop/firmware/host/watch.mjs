@@ -12,7 +12,7 @@ export function metadata(path) {
 }
 export function source(name) {
     return (
-        !/(^|[\\/])(build(?!\.rs$)[^\\/]*|target|tests?|\.\w+|node_modules|managed_components|gen_bmgr_codes|__pycache__)([\\/]|$)/.test(
+        !/(^|[\\/])(build(?!\.rs$|_info\.cmake$)[^\\/]*|target|tests?|\.\w+|node_modules|managed_components|gen_bmgr_codes|__pycache__)([\\/]|$)/.test(
             name,
         ) &&
         !name.includes(".local.") &&
@@ -108,7 +108,6 @@ export function watchFirmware(root, runtime, status, reload) {
     for (const directory of [
         "src",
         "rust",
-        "adapters",
         "modules",
         "hardware",
         "third_party/cmake",

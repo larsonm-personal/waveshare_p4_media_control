@@ -1,5 +1,8 @@
 # Rust migration record
 
+> Historical checkpoint. For current source paths, diagrams and verification,
+> see [the application port](rust-cutover.md). Paths shown as code refer to this checkpoint.
+
 Start with [combined firmware qualification](#combined-firmware-qualification), [quick comparisons](benchmarks.md) and [runtime ownership and diagrams](rust-ownership.md). Each section below describes a checkpoint. Later switches supersede the interim owners and image sizes.
 
 ## Reference and first switch
@@ -34,7 +37,7 @@ duplicate `settings.cpp` basename by its referencing symbol. Retain the
 Run [the Windows and Rust checks](../rust/README.md) using the
 [same 42-event fixture](../tests/migration/level.txt). The original C++
 wrapper was tested before the switch. To reproduce it separately, compile
-[the replay](../tests/migration/level.cpp) against a copy of the original
+the replay (`tests/migration/level.cpp`) against a copy of the original
 `live_room` target. Run the executable with the fixture path. Both tests
 use clock origins 0 and 5,000,000,000 ms. Relative times, effects, displayed
 evidence, retry order and terminal reasons are deterministic. Host duration,
@@ -51,7 +54,7 @@ poll order are not golden values.
 | 2500 | Duplicate ignored, zero effects | Duplicate ignored, zero effects |
 
 The original wrapper consumes completion and observation together at 190.
-The [C11/C++ session test](../tests/migration/session.cpp) supplies separate
+The C11/C++ session test (`tests/migration/session.cpp`) supplies separate
 timestamps, a stale operation, overwritten dashboard reading, zero output
 capacity, a retry, expiry, reset, duplicate completion and destruction.
 [Rust policy cases](../rust/app/policy/tests/level.rs) reject old evidence and
@@ -62,7 +65,7 @@ checks a limit change during preflight, followed by receiver artwork taps for vo
 [scenes](../tests/standalone/check_scenes.mjs) for replacement and restart,
 [editor](../tests/standalone/check_editor.mjs) for dry edits,
 [host](../tests/standalone/check_host.mjs) for storage and recovery, and
-[live display](../tests/desktop/live_display.cpp) for no-op frames, picker,
+live display (`tests/desktop/live_display.cpp`) for no-op frames, picker,
 direct opening and Back.
 
 ### Cost
@@ -97,7 +100,7 @@ software event. Measure touch-to-photon latency on a board separately.
 
 ### Private interface and decision
 
-The first [contract](../rust/bindings/contract.py) produces four calls,
+The first contract (`rust/bindings/contract.py`) produces four calls,
 four layouts and 23 named fields. PkLimits is 16 bytes, PkTicket 16,
 PkBatch 72 and PkReply 32 on both targets. One level submission and reply
 address 104 bytes including the inline ticket. No arrays or pointer-bearing
@@ -151,11 +154,11 @@ the supported operations. No extra device entitlement follows from linkage.
 On 2026-12-28 the live owner also took over scene sequencing, replacement,
 guard timing and per-setting retry budgets. Run the commands in
 [the workspace guide](../rust/README.md). The full Windows suite at this
-checkpoint passed 66 cases. [Sequence comparison](../tests/migration/sequence_compare.h)
+checkpoint passed 66 cases. Sequence comparison (`tests/migration/sequence_compare.h`)
 uses the existing native corpus and compares every decision. In addition,
-[1,500 seeded variations](../tests/migration/sequence_variations.cpp)
+1,500 seeded variations (`tests/migration/sequence_variations.cpp`)
 matched across 12,989 decisions, including interrupted waits and changing
-observations. [The room comparison](../tests/migration/room_compare.h)
+observations. The room comparison (`tests/migration/room_compare.h`)
 uses the existing headless workers. The reference planner is confined to
 the test, demo and simulation targets.
 
@@ -204,16 +207,16 @@ require a binding edit.
 | Retained hook | Why it belongs there | Evidence |
 | --- | --- | --- |
 | Receiver task, `sameSignalSource` and `sendIfUnchanged` | Keep a connection identity, check the last live precondition and revoke a pending write | [Level](../tests/standalone/check_level.mjs), [receiver](../tests/standalone/check_receiver.mjs) |
-| `Room::collect` and `Worker::run` | Copy exact receipts before coalescing polls. Compare all source generations after all devices report | [Session](../tests/migration/session.cpp), [Shield](../tests/standalone/check_shield.mjs) |
-| `SwitchFeedback` | Bind by public role, including fresh identical readings, independently of a suppressed dashboard update | [Display](../tests/desktop/live_display.cpp), [assistant](../tests/standalone/check_assistant.mjs) |
-| Native receiver rule library | Own aliases, option matching, static literals and exception containment | [All ten families](../tests/migration/receiver.cpp) |
+| `Room::collect` and `Worker::run` | Copy exact receipts before coalescing polls. Compare all source generations after all devices report | Session (`tests/migration/session.cpp`), [Shield](../tests/standalone/check_shield.mjs) |
+| `SwitchFeedback` | Bind by public role, including fresh identical readings, independently of a suppressed dashboard update | Display (`tests/desktop/live_display.cpp`), [assistant](../tests/standalone/check_assistant.mjs) |
+| Native receiver rule library | Own aliases, option matching, static literals and exception containment | All ten families (`tests/migration/receiver.cpp`) |
 | Display lock and task lifetime | Keep LVGL, driver callbacks and sockets under their native owners | [Room](../tests/standalone/check_room.mjs), [scenes](../tests/standalone/check_scenes.mjs) |
 
 No mutable client handle, socket, private account, SDK callback or device
 approval is part of the generated interface. The generator rejects unknown
 units, missing variants, ambiguous ownership, padding and unreviewed
 overloads. [Negative compiler cases](../tests/migration/drift.py) passed
-on x64 and RV32. [The incremental build test](../tests/migration/incremental.py)
+on x64 and RV32. The incremental build test (`tests/migration/incremental.py`)
 checks a real consumer through a lockfile edit, a schema-only field,
 changed file inventory, wrong target, corrupt header, failed compilation
 and recovery. It also verifies a second unchanged build leaves published
@@ -248,7 +251,7 @@ are excluded from the measured firmware images.
 | Minimum free external | 31315784 | 31315784 | 31315784 |
 | Maximum allocated external / live blocks | 1833052 / 4404 | 1833888 / 4404 | 1839652 / 4410 |
 
-Use [the slot probe](../tests/migration/footprint.py) inside the SDK
+Use the slot probe (`tests/migration/footprint.py`) inside the SDK
 environment with a fresh live build. The original RV32 job, response,
 completion, observation and worker were 96, 96, 192, 56 and 400 bytes.
 The first migrated version used 144, 224, 368, 96 and 680. Keeping a
@@ -261,7 +264,7 @@ the existing JSON snapshots, strings and vectors are separate. One HA
 read copies a 32-byte aligned record per linked slot into the borrowed
 transfer buffer. The receiver no longer allocates strings for evidence.
 
-[The worker test](../tests/migration/worker.cpp) compiled the firmware's
+The worker test (`tests/migration/worker.cpp`) compiled the firmware's
 own equipment.cpp with only a clock and task notification substitute.
 Thirty runs on two independent host threads passed delayed receipt,
 busy slot, expiry, revocation, disconnection and source A to B to A.
@@ -293,7 +296,7 @@ I also tried geo 0.31.0 and 0.34.0 without default features. Both handled
 the host examples. Their dependency graphs required std on the P4
 target (robust and sif-itree). Neither is in the build.
 
-Keep one fit calculation in [artwork.cpp](../modules/image_remote/artwork.cpp).
+Keep one fit calculation in artwork.cpp.
 Profile preparation already needs the XML, hidden groups, footer rows
 and the final SVG viewBox together. Preparing it again in the controller
 would duplicate that work. The installed revision binds the prepared
@@ -305,7 +308,7 @@ authoring tools. The editor, Webmin handset and local control share the
 prepared profile. USB changes become active through the existing reload
 path. A browser highlight confers no delivery permission.
 
-The native profile corpus and [differential checks](../tests/migration/regions.h)
+The native profile corpus and differential checks (`tests/migration/regions.h`)
 covered 97 layouts, 74,038 hits, 9,036 projected outlines across 1x, 1.5x
 and 2x, and 12 malformed integer profiles. Visible order, reapplying the
 same filter, fitted bounds, viewport and the existing footer and scrolling
@@ -338,9 +341,9 @@ for rendering work. Device display latency needs a separate measurement.
 [Generated bindings](../rust/README.md#drawing-and-revisions) now expose
 five forward calls, including `pk_frame`, and the same single reverse
 receiver query. At this point the recorder still walked native page layouts.
-[RUST-12](#all-display-consumers) replaced that recorder. [Rust](../rust/app/ffi/src/project.rs) rejects
+[RUST-12](#all-display-consumers) replaced that recorder. [Rust](../rust/app/policy/src/picture.rs) rejects
 ambiguous plans, removes hidden rows from the panel and packs the two
-projections. The [presenter](../src/ui/presenter.cpp) measures
+projections. The presenter (`src/ui/presenter.cpp`) measures
 labels, retains the matching raster callback and skips draw calls outside
 a band. It invalidates old and new extents. A list restores the outer clip
 and retains all rows in Webmin for immediate movement. A changing source
@@ -371,7 +374,7 @@ slow client creates a queue of pictures.
 
 ### Checks and timing
 
-All 72 native tests passed. [Picture comparison](../tests/migration/pictures.cpp)
+All 72 native tests passed. Picture comparison (`tests/migration/pictures.cpp`)
 matched every RGB565 pixel for 316 frames each with 50, 96, 128 and
 466-line buffers. It covered the 23 study fixtures and extra states,
 including every half-dB level, reverse steps, stale art, clipping, a
@@ -599,10 +602,10 @@ equipment. A page preview consumes feedback without creating a worker.
   dispatch deadline still applies. Revocation can stop a queued or
   preflight operation. It cannot undo a request already sent.
 
-[Native comparison](../tests/migration/direct.cpp) checks the same
+Native comparison (`tests/migration/direct.cpp`) checks the same
 setting, lost reply, retry, confirmation, notice and output text as the
 headless implementation. It also changes listening mode, codec, source
-generation, input and capability. The [worker test](../tests/migration/worker.cpp)
+generation, input and capability. The worker test (`tests/migration/worker.cpp`)
 pauses preflight before cancelling a direct operation and a scene.
 The [compression peer](../tests/standalone/check_compression.mjs) saw
 exactly one Low command after dropping the reply. Asking for Low again
@@ -618,7 +621,7 @@ recorded command and pixel comparisons. The staged live image went from
 
 The live [router](../rust/app/policy/src/routing.rs) selects shared player
 controls, exact shortcut modifiers, scene bindings and the permitted
-transport for a handset button. The [adapter](../modules/live_room/routing.cpp)
+transport for a handset button. The adapter (`modules/live_room/routing.cpp`)
 interns public input and TV port names when the scene table changes. A row
 is 12 bytes. On RV32 the route and lookup requests are each 32 bytes and
 the navigation reply is 24. A press (40 bytes) and permit (24) use the
@@ -643,7 +646,7 @@ independent HID router keeps its original output until key-up. IR and
 lighting remain one-shot. A stale browser write, logout or local takeover
 can stop queued work but cannot retract a key already on the wire.
 
-* [Native comparison](../tests/migration/routing.cpp) matched 18,432
+* Native comparison (`tests/migration/routing.cpp`) matched 18,432
   shared routes and 672 transport choices. Duplicate admission, expired
   work and late replies also run through the generated ABI. All 74 host
   tests, the standalone kiosk consumer and the command and pixel trace
@@ -675,7 +678,7 @@ The host comparison found two differences before switching. The picker
 needed the panel's installed roles and the empty editor preview needed the
 thumb at its initial position. Both have explicit coverage.
 
-* The [input comparison](../tests/migration/page_inputs.cpp) checked 673
+* The input comparison (`tests/migration/page_inputs.cpp`) checked 673
   raw plans and 639,517 targets. The geometry suite checked 2,190,240
   individual positions. All 76 native tests passed including 317 pictures
   through four paths. Native and RV32 builds rejected deliberate key,
@@ -707,10 +710,10 @@ passed with synthetic peers and temporary flash.
 
 The storage owner still approves and activates RMT2 banks. The public
 reader binds and filters the original layout, fits the SVG with TinyXML-2
-and records its new digest. The generated [command catalog](../rust/bindings/handsets.py)
-feeds the standalone native reader and Rust. Its C++ output can ship
-independently. Run `python -B rust/bindings/handsets.py --write` after a
-vocabulary edit. The generator test checks the checked-in header.
+and records its new digest. The generated command catalog (`rust/bindings/handsets.py`)
+originally fed the standalone C++ reader and Rust. After the library
+port both paths use Rust. Edit the shared vocabulary there and rebuild.
+There is no longer a separate C++ catalog to regenerate.
 
 The dial now prepares one immutable profile and region index per selected
 role. Rust checks role, family, identifier, revision, slot order, unique
@@ -723,10 +726,10 @@ record. A change away and back still revokes old opens. The display
 holds a separate serial for each drawing and pins the previous one
 through publication. Neither native handle crosses the ABI.
 
-* [Contact tests](../tests/migration/contacts.cpp) counted one map load
+* Contact tests (`tests/migration/contacts.cpp`) counted one map load
   for repeated opens, no SVG for a key lookup and no dispatch after
   revocation. They cancel inside an opener, test missing art and reject
-  duplicate, unknown or stale bindings. [Renderer tests](../tests/migration/pictures.cpp)
+  duplicate, unknown or stale bindings. Renderer tests (`tests/migration/pictures.cpp`)
   tracked the last reference across replacement and close.
 * [The standalone remote test](../tests/standalone/check_remotes.mjs)
   repaired a pair, changed TV and disc filters and verified every vertex
@@ -751,10 +754,10 @@ helpers. Scenes, Favorites, the keypad, direct remote, Settings, pairing,
 shortcuts, browser lists, Network, the Home ring and both handset views
 use the same controller in the room, previews and demos. The public
 Network plan contains the login instructions. The physical
-[password card](../hardware/main/room/password_card.h) retains its own
+password card (`hardware/main/room/password_card.h`) retains its own
 LVGL target and lifetime above the shared display.
 
-* [Generated inputs](../rust/bindings/pages.py) carry the active view's
+* Generated inputs (`rust/bindings/pages.py`) carry the active view's
   typed columns and optional row spans. Check every span before the
   sizing pass. A short destination reports requirements without
   overwriting the previous frame. A controls-only pass does no fitting.
@@ -762,13 +765,13 @@ LVGL target and lifetime above the shared display.
   does not change. Disabled circles and navigation bars can mask lower
   targets. A demo that scrolls by row changes the event mode without
   mutating the published hit map.
-* [Presenter](../src/ui/presenter.cpp) runs both replays and owns the
-  pinned artwork. The room supplies its session. A standalone [FaceView](../src/face.cpp)
+* Presenter (`src/ui/presenter.cpp`) runs both replays and owns the
+  pinned artwork. The room supplies its session. A standalone FaceView (`src/face.cpp`)
   creates a private owner on first use. A preview uses its own owner
-  and clock. Browser JSON lives in [dial_vectors.cpp](../adapters/display/dial_vectors.cpp).
+  and clock. Browser JSON lives in dial_vectors.cpp.
   The old recorder, 13 native page sources, overlay painter and duplicate
   touch handler were removed. The independent floating-point hit oracle
-  is confined to [tests](../src/tests/tap_reference.h).
+  is confined to tests (`src/tests/tap_reference.h`).
 * The display-only archive takes the same PLAN, MENU, TOUCH, SNAPSHOT and
   frame events without any equipment imports. Run
   `python -B tests/module_reuse/export.py --face` after a native Release
@@ -777,8 +780,8 @@ LVGL target and lifetime above the shared display.
   Deliberately broken contract probes failed on MSVC and RV32. Clean
   probes and the isolated display example passed on their intended targets.
 * Before deleting the original renderer we compared **771 raw plans and
-  4,395,179 sampled targets**. The [layout suite](../tests/migration/page_inputs.cpp)
-  retains the resulting checksums. The [pixel suite](../tests/migration/pictures.cpp)
+  4,395,179 sampled targets**. The layout suite (`tests/migration/page_inputs.cpp`)
+  retains the resulting checksums. The pixel suite (`tests/migration/pictures.cpp`)
   matched 317 frames at each of 50, 96, 128 and 466 rows per band,
   including the public projection, clipping, partial repaints and
   unchanged frames. It checks the original pixel and command checksums
@@ -821,7 +824,7 @@ with their default and custom filters. It tests 1x, 1.5x and 2x, forward
 motion, reversals, sideways and diagonal pans, a physical pointer event
 in the emulator, release and close. Pressure and failure of the third
 canvas use a shorter path of four positions before the button check.
-The [trial modes](../tests/migration/cache_trial.h) run synchronously
+The trial modes (`tests/migration/cache_trial.h`) run synchronously
 under the display lock only in a timing build. The production path
 retains its five 466 x 128 strips and direct fallback.
 
@@ -866,7 +869,7 @@ timings.
 The [Rust gate](../rust/app/policy/src/approval.rs) issues a single-use
 approval bound to an open setup window (or the dial), the settings
 generation and the request. A newly opened window retires the previous one.
-[The pairing owner](../hardware/main/room/remotes.cpp) checks the actual
+The pairing owner (`hardware/main/room/remotes.cpp`) checks the actual
 browser, candidate, selected device and generation again before saving.
 Only the native side sees addresses used for replacement, the code,
 password, token, certificate, session cookies and device keys.
@@ -883,9 +886,9 @@ password, token, certificate, session cookies and device keys.
   failure, cancel, logout, ownership transfer and a settings change while a
   TV prompt was pending. Reboot retained a saved link. A failed replacement
   left the receiver intact and a confirmed replacement cleared its limit.
-- [Worker order](../tests/migration/worker.cpp) held a request inside the
+- Worker order (`tests/migration/worker.cpp`) held a request inside the
   preflight read while applying the cancellation and epoch changes from
-  [the station hook](../hardware/main/physical/board.cpp). It rejected the
+  the station hook (`hardware/main/physical/board.cpp`). It rejected the
   displaced approval before and after reopening, allowed a fresh ticket and
   delivered only the new receiver job. Actual AP loss and recovery remain
   part of the installed test.
@@ -952,7 +955,7 @@ the later integrated image.
 ## Public document comparison
 
 The internal document protocol is version 1. The public wheel is version 4.
-[The file table](../rust/bindings/documents.json) supplies the exact 23
+The file table (`rust/bindings/documents.json`) supplies the exact 23
 names, live and template paths, help, menu order and 98 keyboard usages.
 One isolated session borrows text and scratch for one request at a time.
 It has no receiver, queue, private account, bank writer or clock connected
@@ -974,7 +977,7 @@ Each action returns two 32-bit words. A shortcut trigger uses three.
 Per-key visibility and override decisions take one byte each. The native
 emitter owner validates learned destinations and commands and substitutes
 a presence bit for the profile operation. The source drawing stays native.
-Change [the control table](../rust/bindings/controls.py) to add an action
+Change the control table (`rust/bindings/controls.py`) to add an action
 and run `python -B rust/bindings/controls.py --write`. The binding test
 compares that standalone header and the corresponding handset header to
 fresh generation. A new caption or readout normally follows the existing
@@ -982,7 +985,7 @@ page planner's field table.
 
 ### Results before switching the file reader
 
-* [Decoder](../tests/config/decoder.cpp) ran 38 cases against the
+* Decoder (`tests/config/decoder.cpp`) ran 38 cases against the
   existing stream reader and Rust. The bounded reader accepts comments
   only when requested. It preserves a leading BOM, checks UTF-8 across
   the whole input, rejects duplicate decoded keys and applies the same
@@ -990,7 +993,7 @@ page planner's field table.
   Escaped Unicode zero remains a JSON string value. Numbers preserve
   signed, unsigned and real categories. A scalar or positional array
   accepted as JSON still has to satisfy its section schema.
-* [Wheel fixtures](../tests/config/wheel_files.cpp) compared all 46
+* Wheel fixtures (`tests/config/wheel_files.cpp`) compared all 46
   factory strings byte for byte and checked the normalized result,
   including large compact pages. The file maximum is 8,192 bytes.
   The combined record and a complete Pages draft can use 16,384 bytes.
@@ -1018,7 +1021,7 @@ page planner's field table.
 ## Isolated editing and rehearsal
 
 All nine [document operations](rust-migration.md#document-service) use
-one generated request and report. The [generated facade source](../rust/bindings/documents.hpp.in)
+one generated request and report. The generated facade source (`rust/bindings/documents.hpp.in`)
 decodes typed results and keeps native storage alive until the end of a
 call. The private environment accepts document requests and isolated page
 preparation. Device events and document events reject the wrong owner.
@@ -1062,7 +1065,7 @@ previewed a different button layout while the first HA write was pending.
 The original cancel was still valid. No subsequent action was issued.
 These are disposable emulator runs with synthetic peers.
 
-The [scene adapter](../modules/room_sim/scenes/scene_planner.cpp) now
+The scene adapter (`modules/room_sim/scenes/scene_planner.cpp`) now
 uses the same [sequence](../rust/app/policy/src/scene.rs) for the device,
 headless simulation and the board demo. A dry run has a separate monotonic
 clock and no delivery capability. Native Denon comparisons happen against
@@ -1091,7 +1094,7 @@ build spans midnight or comes from a different checkout.
 The same Rust [document service](../rust/app/policy/src/documents)
 now reads the factory sources, public USB files, maintenance sections,
 Webmin edits and the public part of the desktop configuration. Its
-[generated list](../rust/bindings/documents.py) also supplies the
+generated list (`rust/bindings/documents.py`) also supplies the
 projection used by the switch planner. The CLI checks 8,192 bytes per
 source before parsing. The factory export matched the 19,702-byte
 pre-switch output. Tests cover exactly 8,192 and 8,193, duplicate keys,
@@ -1117,7 +1120,7 @@ No PC application transfers credentials or imports an earlier profile.
    to the proposed asset directory. The host verifies the actual
    decompressed assets. Each approval binds the generation, active bank,
    old record, installed pack, proposed record and proposed pack.
-2. [WheelStore](../hardware/main/storage/wheel_store.cpp) checks that
+2. WheelStore (`hardware/main/storage/wheel_store.cpp`) checks that
    base again before staging and before activation. A change of bank
    first protects the current selector in `wheel_good`. Ordinary timeout
    and shortcut edits keep the existing bank. A repair while running
@@ -1139,7 +1142,7 @@ No PC application transfers credentials or imports an earlier profile.
 
 | Evidence | What was exercised |
 | --- | --- |
-| [Native fault injection](../tests/migration/flash/activation.cpp) | Production store and Rust policy with simulated flash. Stale token, source or pack changed, stage, backup, activation, readback and interrupted repair. A reappearing selector cancels a proposed repair. |
+| Native fault injection (`tests/migration/flash/activation.cpp`) | Production store and Rust policy with simulated flash. Stale token, source or pack changed, stage, backup, activation, readback and interrupted repair. A reappearing selector cancels a proposed repair. |
 | [Live image](../tests/standalone/check_activation.mjs) | Boot with zero, 4,096 and all 131,072 staged bytes before activation. After activation try a missing, corrupt and well-formed wrong bank with the same role and revision. Check the previous buttons, unchanged files and a successful repair on another reboot. |
 | [Protected host](../tests/standalone/check_host.mjs) | One disposable device identity, a private pair and six stock pairs, edited files, refused stale USB editor, failed repair and late writes. Only the reviewed pair was replaced. |
 | [Signed rehearsal](../desktop/firmware/tests/updates) | Boot both slots, replace and reject images, interrupt USB and drive copies, roll back before confirmation and after failed touch startup, recover after both slots fail. Serial recovery retained Wi-Fi, display settings and FAT. The 60 to 120 second change and first shortcut save left 2,252 bytes minimum task stack on the signed emulator build. |
@@ -1181,7 +1184,7 @@ required the old address and discarded its old volume limit.
 [The rejected-write test](../tests/standalone/check_export.mjs) forces
 the virtual USB drive to refuse a changed shortcut. Before the fix the
 controller had committed the shortcut, reported a failed edit and then
-imported an empty list on reboot. The [virtual media adapter](../hardware/main/virtual/drive.cpp)
+imported an empty list on reboot. The virtual media adapter (`hardware/main/virtual/drive.cpp`)
 now remembers the digests of the exact stale public files on write
 failure. The next boot with those bytes keeps approved flash and retries
 only missing copies. The original files stay intact until the write
@@ -1207,7 +1210,7 @@ on the Release builds of `puck_receiver`, `puck_plan`, `puck_config`
 and `puck_remote_check`. The dependency scan complements the peer
 tests and [firmware link check](../tests/migration/firmware.py).
 
-* [The planner](../desktop/simulator/plan.cpp) owns a document rehearsal
+* The planner (`desktop/simulator/plan.cpp`) owns a document rehearsal
   and independent mock devices. It does not construct a mutable desktop
   Room. The private comparison operation cannot advance the rehearsal
   clock, even with a far-future observation. CLI stdout, stderr and
@@ -1219,7 +1222,7 @@ tests and [firmware link check](../tests/migration/firmware.py).
   from 1,093,120 to 989,184 bytes at that checkpoint. The later full
   build with the shared policy measured 1,046,016 bytes. Use like
   profiles when comparing tool size.
-* [The public receiver reader](../desktop/denon/replay.cpp) accepts
+* The public receiver reader (`desktop/denon/replay.cpp`) accepts
   `--replay` only. Private input, malformed records and removed live
   command arguments cannot start a session. The 168,960-byte executable
   has no Windows receiver transport. Native Denon library comparisons
@@ -1373,7 +1376,7 @@ attributable to a single command cannot be inferred from them.
   observed a targeted GET, POST headers, POST body and targeted
   readback. The four TCP payload sizes were 137, 195, 26 and 137
   bytes in the lamp test. Two forced builds differed in the
-  [IDF client](../modules/ha_enrollment/ha_https.cpp) socket option.
+  IDF client (`modules/ha_enrollment/ha_https.cpp`) socket option.
   With the default, the median / worst firmware header-to-body gap
   was 41.824 / 191.822 ms. With `TCP_NODELAY` it was 0.406 / 0.406 ms.
   The two eight-command groups had median peer body arrivals of
@@ -1420,7 +1423,7 @@ on an inner lock. Do not add nested timings.
 | Same position change | 131.25 / 131.25 | 0.002 / 0.002 | Display acquisition wait, 6 and 1 acquisitions |
 | Stale apply during a 20 ms tap | 9.49 / 9.49 | 9.58 / 9.58 | Tick wait, 4 passes each |
 
-1. In [reports.cpp](../hardware/main/room/reports.cpp) the handler now
+1. In reports.cpp the handler now
    releases the owner during draft processing and complete limit
    validation. It rechecks the wheel, generation, target, setup window
    and maintenance state as applicable. The first change alone left a
@@ -1429,7 +1432,7 @@ on an inner lock. Do not add nested timings.
    flash operation while the independent worker can still be busy.
    An intermediate build stayed on the setup list and consumed the
    next detent there. The integrated path returns to Home.
-2. Rust identifies approved public files. [Settings](../hardware/main/room/settings.cpp)
+2. Rust identifies approved public files. Settings (`hardware/main/room/settings.cpp`)
    can reuse a healthy bank only if the base still matches, no
    replacement artwork is pending and the change needs no reload.
    The same private store owns activation and independent readback.
@@ -1441,7 +1444,7 @@ on an inner lock. Do not add nested timings.
 3. The Rust frame stamp permits the viewer to use an identical panel
    frame directly. A scrolling list can have off-screen rows and
    retains a separate projection. Reuse alone moved the 138 ms wait
-   into an otherwise idle tick. [Display notifications](../hardware/main/room/wake.h)
+   into an otherwise idle tick. Display notifications (`hardware/main/room/wake.h`)
    now let the controller skip that acquisition when the queue is
    empty. The callback and acknowledgement both run under the display
    lock. The password timer remains independent. The following tick
@@ -1502,7 +1505,7 @@ for LG Up, against 20.1 ms on C++. This was a regression even though
 firmware output after the controller received the key was earlier.
 Tracing only port numbers, lengths and times exposed a queued browser
 request behind a 902-byte Denon response and acknowledgements on
-[the virtual link](../hardware/main/virtual/network.cpp). The guest
+the virtual link (`hardware/main/virtual/network.cpp`). The guest
 slept one scheduler tick on an empty FIFO between short fragments.
 The serial link acknowledges each line before receiving the next.
 
@@ -1568,7 +1571,7 @@ response was sent. The screen can keep moving while the browser waits.
 
 The ordinary build's median reconnection got **548 ms longer** in this
 sample. Its worst case was 4,210 ms versus 4,097. The
-[client](../modules/lg_webos/webos.cpp) permits the next request five
+client (`modules/lg_webos/webos.cpp`) permits the next request five
 seconds after the prior request starts. Time remaining depends on where
 the drop lands. An extra pair recorded intervals between actual socket
 replacements of 4,982 and 4,796 ms on A, 4,759 and 5,018 ms on B.
@@ -1614,7 +1617,7 @@ radio interruptions before making a lifetime claim.
 | HA | 14,932 | 14,084 |
 
 The diagnostic image keeps a separate ring of 1,024 records. The
-[compiled object probe](../tests/migration/footprint.py) measured the
+compiled object probe (`tests/migration/footprint.py`) measured the
 same sizes for both live and release RV32 builds. A job is 184 bytes,
 response 144, completion 328, observation 96 and worker 696. These
 are nested layouts. Adding them all would double count member storage.
@@ -1622,9 +1625,9 @@ Variable payloads and driver allocations remain separate. The probe
 uses a GCC response file on Windows after a second clean build exceeded
 the process command-length limit.
 
-The [worker](../hardware/main/room/equipment.h) accepts one outstanding
-explicit job per device. Each [room link](../hardware/main/room/room.h)
-also keeps its last observation. The [HTTPS server](../hardware/main/room/web.cpp)
+The worker (`hardware/main/room/equipment.h`) accepts one outstanding
+explicit job per device. Each room link (`hardware/main/room/room.h`)
+also keeps its last observation. The HTTPS server (`hardware/main/room/web.cpp`)
 sets a 40,960-byte task stack and six open sockets with LRU eviction.
 It tracks at most six login sessions separately, with 15 minutes of
 inactivity allowed. A single server task runs the synchronous handlers.
@@ -1736,7 +1739,7 @@ sample for acquiring the controller includes time spent descheduled.
 An early trace had about 140 ms of wait with only about 19 ms remaining
 in the corresponding critical section.
 
-The selected [change](../hardware/main/room/web.cpp) lowers just the
+The selected change (`hardware/main/room/web.cpp`) lowers just the
 authenticated button preview to the main task's priority through the
 last response write. A scoped object restores the original priority
 on return and on error. Keeping the entire HTTPS server low could delay
@@ -1758,7 +1761,7 @@ An approved flash write can still delay the controller.
 The original Home tap changed only after release. The migrated
 [gesture owner](../rust/app/policy/src/gestures.rs) already returns
 `pressed` while a held key remains eligible. The
-[dial](../modules/live_room/dial.cpp) draws a thin accent ring at
+dial (`modules/live_room/dial.cpp`) draws a thin accent ring at
 the original contact using that value. This needs no new ABI record,
 Webmin command, full picture or new rendering task. The normal one-shot
 wake and the separate remote artwork highlight retain their own paths.
@@ -1773,7 +1776,7 @@ exactly. One capture changed 1,321 pixels. The ordinary live image grew
 704 bytes for this change.
 
 The first implementation requested a redraw for both ends of a tap
-already queued in one controller pass. The native [redraw check](../tests/desktop/live_display.cpp)
+already queued in one controller pass. The native redraw check (`tests/desktop/live_display.cpp`)
 reported three requests for a single transition, even though LVGL
 merged them to one flush. The owner now waits until it has consumed the
 batch before showing the ring. A completed tap requests only its final
