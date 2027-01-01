@@ -360,6 +360,7 @@ impl<'a> Comparison<'a> {
         panel.request(Key::ReceiverHandset);
         panel.update_view(&mut f, None);
         assert!(panel.viewing());
+        assert_eq!(f.pages.layout.handset.back, "Close");
         self.capture("Handset", &f);
         for y in (110..310).step_by(10) {
             panel.pointer(Edge::Down, Point { x: 233, y });
@@ -565,7 +566,7 @@ impl<'a> Comparison<'a> {
         }
         assert_eq!(
             (self.pixels, self.web),
-            (6_948_574_954_282_898_676, 1_378_365_937_365_792_932)
+            (15_869_926_399_978_436_757, 11_140_107_535_932_689_361)
         );
     }
 }

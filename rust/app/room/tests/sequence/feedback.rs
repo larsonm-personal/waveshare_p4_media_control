@@ -744,3 +744,31 @@ fn retries() {
     );
     assert_eq!(worker.step(&s, 6301).phase, Phase::Failed);
 }
+
+#[test]
+fn policy_time_scene_retry_needs_new_evidence() {
+    let mut state = readings();
+    read(&mut state, 0, [On; 4], "AUX");
+    let mut initial = History::new(config(0, 0, 250, 2));
+    initial.start(&video(), 0, 0);
+    assert!(sends(initial.step(&state, 0), Device::Input, Unknown));
+    for now in [249, 250, 251] {
+        let mut seq = initial.branch();
+        let mut fresh = state.clone();
+        read(&mut fresh, now, [On; 4], "AUX");
+        let decision = seq.step(&fresh, now);
+        assert_eq!(sends(decision, Device::Input, Unknown), now >= 250);
+        assert_ne!(seq.step(&fresh, now).phase, Phase::Send);
+    }
+    let day = 86_400_000;
+    for _ in 0..2 {
+        assert_ne!(initial.step(&state, day).phase, Phase::Send);
+    }
+    initial.planner.worker.cancel(day);
+    read(&mut state, day, [On; 4], "AUX");
+    assert_ne!(initial.step(&state, day).phase, Phase::Send);
+    initial.start(&video(), day + 1, 0);
+    assert!(sends(initial.step(&state, day + 1), Device::Input, Unknown));
+    read(&mut state, day + 2, [On; 4], "HDMI1");
+    assert_eq!(initial.step(&state, day + 2).phase, Phase::Ready);
+}

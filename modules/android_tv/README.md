@@ -7,6 +7,12 @@ draining any ready status messages, immediately before encoding the key.
 An obsolete revision, missing capability or withdrawn request emits no
 key. An uncertain send is final for that press.
 
+`Remote::poll` returns `Poll::Receiving` for a partial frame or after
+processing 32 messages in one pass. Keep polling. Leave the last display
+sample at its original age while waiting. A press during that interval
+is refused and never queued, since the rest of the report might change
+the foreground app or power state. Wait for `Poll::Ready` and a fresh tap.
+
 ## Independent ESP-IDF component
 
 Link `android_tv` with `lan`, esp_timer and mbedTLS. Enable the client

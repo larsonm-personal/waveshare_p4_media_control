@@ -74,7 +74,7 @@ impl Trace<'_, Monitor> {
                 true
             }
             _ if line.starts_with('k') => {
-                d.turn(amount(line), self.time);
+                self.view.turn(d, amount(line), self.time);
                 true
             }
             _ => {

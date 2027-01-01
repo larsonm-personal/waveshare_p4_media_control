@@ -31,6 +31,26 @@ if(NOT graphics)
     return()
 endif()
 
+# These tests exercise the same scripts as Webmin and the firmware trials.
+# Node is optional for a host build. The fixtures use Promise.withResolvers.
+find_program(PUCK_NODE NAMES node nodejs)
+if(PUCK_NODE)
+    execute_process(COMMAND "${PUCK_NODE}" --version OUTPUT_VARIABLE node_version)
+    string(REGEX MATCH "[0-9]+" node_major "${node_version}")
+    if(node_major GREATER_EQUAL 22)
+        foreach(name IN ITEMS dashboard feed firmware guide knob pages portal room)
+            add_test(NAME webmin_${name} COMMAND "${PUCK_NODE}"
+                "${PROJECT_SOURCE_DIR}/modules/local_admin/tests/check_${name}.mjs")
+        endforeach()
+        add_test(NAME endurance_interrupt COMMAND "${PUCK_NODE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/standalone/check_interrupt.mjs")
+        add_test(NAME endurance_record COMMAND "${PUCK_NODE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/standalone/trial/check_record.mjs")
+        add_test(NAME endurance_capacity COMMAND "${PUCK_NODE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/standalone/trial/check_capacity.mjs")
+    endif()
+endif()
+
 foreach(name IN ITEMS dial_trace denon_display_trace denon_step_trace hid_display_trace puck_tests)
     add_test(NAME ${name} COMMAND "${bin}/${name}${exe}" WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
 endforeach()

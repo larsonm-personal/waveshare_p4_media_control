@@ -31,20 +31,24 @@ impl Room {
     }
     fn commit_frame(
         &mut self,
-        frame: Publication,
+        mut frame: Publication,
         outcome: &live::Effects,
         t: u64,
         picture: u64,
     ) -> policy::Effects {
+        frame.casting = self.casting && frame.cast_ready;
         let view = policy::Frame {
             picture,
             notice_ms: frame.notice as u32,
             controls_changed: !frame.same_controls(&self.frame),
-            clock_changed: frame.scene.check != self.frame.scene.check,
+            report_changed: frame.scene.check != self.frame.scene.check
+                || frame.feedback != self.frame.feedback
+                || frame.casting != self.frame.casting
+                || frame.playing != self.frame.playing,
             assets_changed: self.displayed_assets != self.settings.revision(),
             moved: outcome.position.is_some(),
         };
-        if view.controls_changed || view.clock_changed {
+        if view.controls_changed || view.report_changed {
             self.snapshots.invalidate_controls();
         }
         let scene = if self.dial.scene.pending() {
@@ -60,6 +64,10 @@ impl Room {
         self.settings
             .revision()
             .clone_into(&mut self.displayed_assets);
+        #[cfg(feature = "hid-trial")]
+        if view.controls_changed || view.assets_changed {
+            hid_trial::invalidate();
+        }
         self.frame = frame;
         self.cursor
             .commit(t, view, scene, outcome.scene_action.is_some())
@@ -110,10 +118,29 @@ impl Room {
         let display_lock = DisplayLock::take();
         self.dial.collect(&self.widget);
         let browser_owner = self.admit(browser, steps, update.reload)?;
+        // A private reveal resets the timer without changing the public
+        // control version or announcing the tap to other browsers.
+        if self.password.pressed(&display_lock) {
+            self.dial.local_activity();
+        }
+        let input = update.input;
+        #[cfg(feature = "hid-trial")]
+        let input =
+            if browser.is_none() && matches!(input, Some(Action::Usage(_) | Action::Shortcut(_))) {
+                // Touch may have arrived between decoding and collecting the panel.
+                if self.dial.local_contact() || controls::pending() {
+                    None
+                } else {
+                    controls::takeover();
+                    input
+                }
+            } else {
+                input
+            };
         let facts = live::Facts {
             now: t,
             received: update.receipts,
-            input: update.input,
+            input,
             pairing: update.pairing.as_ref(),
             restore_failed: update.restore_failed,
             settings_failed: update.settings_failed,
@@ -154,7 +181,11 @@ impl Room {
                 )
                 .map_err(|_| "Unable to render the dial.")?
         };
+        #[cfg(feature = "panel-stats")]
+        let changed = !self.dial.damage.is_empty();
         self.dial.publish(&mut self.widget);
+        #[cfg(feature = "panel-stats")]
+        crate::device::graphics::publish(display_lock.acquired_at(), changed);
         let after = self.operations();
         let (refresh, retired) = self.cursor.finish(self.dial.local_contact(), after);
         if refresh {
@@ -242,6 +273,15 @@ impl Room {
         steps: i32,
         browser: Option<(BrowserId, u32)>,
     ) -> Answer<()> {
+        self.advance_owned(update, steps, browser).map(|_| ())
+    }
+
+    pub(super) fn advance_owned(
+        &mut self,
+        update: Update,
+        steps: i32,
+        browser: Option<(BrowserId, u32)>,
+    ) -> Answer<Option<u32>> {
         let t = now();
         let reload = update.reload;
         let Presentation {
@@ -262,7 +302,7 @@ impl Room {
         }
         self.withdraw(retired);
         if effects.restore && self.restore_defaults(t)? {
-            return Ok(());
+            return Ok(None);
         }
         if effects.pair.effect != puck_policy::dial::pairing::Effect::None {
             self.pairing(mem::take(&mut effects.pair), browser.is_some());
@@ -275,7 +315,7 @@ impl Room {
         if let Some(changes) = effects.settings.as_ref()
             && !self.save_edit(changes)
         {
-            return Ok(());
+            return Ok(None);
         }
         if let Some(order) = effects.action.take() {
             self.send(
@@ -322,7 +362,7 @@ impl Room {
             self.message = effects.feedback;
         }
         timing::mark("present", self.cursor.view().picture as u32);
-        Ok(())
+        Ok(browser_owner)
     }
 
     fn schedule(&mut self, t: u64, consume: bool) -> Schedule {
@@ -339,6 +379,7 @@ impl Room {
                 .and_then(pairing::Attempt::deadline)
                 .unwrap_or(0),
             password: self.password.deadline(),
+            display: self.dial.display_deadline(),
             capture: self.capture.deadline(),
             #[cfg(feature = "board")]
             network: self.settings.media.radio.next_check(),
@@ -353,11 +394,35 @@ impl Room {
         };
         self.cursor.schedule(t, clocks, consume)
     }
-    pub(super) fn tick(&mut self) -> u32 {
+    pub(super) fn tick(&mut self, web: &mut inbox::Listener) -> u32 {
+        // Retire edges during a modal review. They cannot approve it or
+        // open maintenance after the user returns to the room.
+        let power = controls::power();
         let mut span = Span::new("tick");
         span.acquired();
+        #[cfg(feature = "update-trial")]
+        if self.startup.checking() {
+            if self.startup.tick(&DisplayLock::take(), now()).is_some() {
+                crate::platform::task::restart();
+            }
+            if self.startup.checking() {
+                return 20;
+            }
+        }
+        #[cfg(feature = "hid-trial")]
+        if let Some(player) = &mut self.player {
+            player.poll_background();
+        }
+        if self.card_input(web) {
+            #[cfg(feature = "hid-trial")]
+            if !self.bluetooth.active() {
+                hid_trial::suspend(&mut self.hid);
+            }
+            return 20;
+        }
+        let woke = power && !self.in_setup() && self.dial.wake_panel();
         #[cfg(feature = "board")]
-        if self.maintenance_input() {
+        if self.maintenance_input(power && !woke) {
             return 20;
         }
         let before = self.schedule(now(), false).due;
@@ -367,6 +432,7 @@ impl Room {
         self.collect(before.observe);
         let t = now();
         self.capture.tick(t);
+        self.routes.expire(t);
         let due = self.schedule(t, true).due;
         if due.cancel_attempt {
             self.expire_attempt();
@@ -397,20 +463,19 @@ impl Room {
         if steps != 0 {
             timing::mark("turn", steps as u32);
         }
-        if steps == 0 && self.pending.empty() && !due.level {
+        #[cfg(feature = "hid-trial")]
+        hid_trial::poll(self, steps == 0 && !power && !due.display);
+        if steps == 0 && self.pending.empty() && !due.level && !due.display && !woke {
             if !controls::DISPLAY_PENDING.load(Acquire) && !due.password {
                 return self.schedule(now(), false).delay;
             }
             let display_lock = DisplayLock::take();
-            if self.password.due(&display_lock, t) {
-                self.password.update(
-                    &display_lock,
-                    self.dial.login_slot(),
-                    &self.settings.saved,
-                    t,
-                );
-            }
-            if !self.widget.waiting() && !self.dial.has_input() {
+            // Let present() count a private tap before consuming it. Hiding
+            // the password on its own timer is not user activity.
+            if !self.password.due(&display_lock, t)
+                && !self.widget.waiting()
+                && !self.dial.has_input()
+            {
                 controls::DISPLAY_PENDING.store(false, Release);
                 return self.schedule(now(), false).delay;
             }

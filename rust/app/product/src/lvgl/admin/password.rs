@@ -7,6 +7,8 @@ use super::{
 /// No browser gesture can click it or include it in a viewer snapshot.
 pub struct PasswordCard {
     tap: Handle,
+    access: Handle,
+    menu: Clicks,
     click: Clicks,
     deadline: u64,
     slot: Option<puck_dial::model::At>,
@@ -35,18 +37,55 @@ impl PasswordCard {
         unsafe {
             media_lv_visible(tap, false);
         }
+        let menu = Clicks::default();
+        // SAFETY: an independent top-layer target. The display lock and
+        // the retained mailbox have the same lifetime as the password tap.
+        let access = unsafe {
+            let button = media_lv_button(
+                lv_display_get_layer_top(display.raw()),
+                menu.handle(),
+                0,
+                0,
+                126,
+                257,
+                54,
+                27,
+                0x294451,
+                0x579c98,
+            );
+            media_lv_label(
+                button,
+                c"Identity and access".as_ptr(),
+                0,
+                0,
+                20,
+                0x83f4d7,
+                245,
+                0,
+            );
+            media_lv_visible(button, false);
+            button
+        };
         Self {
             tap,
+            menu,
+            access,
             click,
             deadline: 0,
             slot: None,
         }
     }
+    pub fn take_access(&self, _guard: &DisplayLock, now: u64) -> bool {
+        self.menu.take().is_some() && now < self.deadline
+    }
     pub fn deadline(&self) -> u64 {
         self.deadline
     }
-    pub fn due(&self, _guard: &DisplayLock, now: u64) -> bool {
-        self.click.pending() || self.deadline != 0 && now >= self.deadline
+    pub fn pressed(&self, _guard: &DisplayLock) -> bool {
+        self.click.pending()
+    }
+    pub fn due(&self, guard: &DisplayLock, now: u64) -> bool {
+        self.pressed(guard) || self.deadline != 0 && now >= self.deadline
     }
     pub fn update(
         &mut self,
@@ -65,7 +104,11 @@ impl PasswordCard {
         let area = slot.filter(|p| p.2 > 0);
         // SAFETY: the guard covers the button. No handle to a previous
         // password label survives this operation.
-        unsafe { media_lv_clear(self.tap, area.is_none()) };
+        unsafe {
+            media_lv_clear(self.tap, area.is_none());
+            media_lv_visible(self.access, false);
+        }
+        self.menu.take();
         let Some(puck_dial::model::At(x, y, width)) = area else {
             self.deadline = 0;
             return;
@@ -81,6 +124,7 @@ impl PasswordCard {
             // text before the zeroizing temporary goes out of scope.
             unsafe {
                 media_lv_slot(self.tap, 0, 0, 428, 200, true);
+                media_lv_visible(self.access, true);
                 media_lv_label(self.tap, text.as_ptr().cast(), 0, 0, 20, 0x83f4d7, 420, 0);
             }
         } else {
@@ -98,6 +142,7 @@ impl Drop for PasswordCard {
         // SAFETY: remove the button and all callbacks before dropping click.
         unsafe {
             lv_obj_delete(self.tap);
+            lv_obj_delete(self.access);
         }
     }
 }

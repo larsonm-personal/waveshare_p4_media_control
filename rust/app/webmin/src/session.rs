@@ -60,6 +60,7 @@ pub enum Decision<'a> {
     Ready,
     SignedIn(&'a str),
     SignedOut,
+    Image(&'a Ticket),
     Dispatch(&'a Ticket, Work),
 }
 
@@ -132,6 +133,7 @@ impl Sessions {
         let i = existing.ok_or_else(|| Problem::new("Sign in to Webmin.", 401))?;
         self.active[i].expires = expires;
         let work = match request {
+            Signed::Image => return Ok(Decision::Image(&self.active[i].ticket)),
             Signed::Logout => {
                 self.remove(i, auth);
                 return Ok(Decision::SignedOut);

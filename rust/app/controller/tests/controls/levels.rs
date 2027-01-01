@@ -138,6 +138,49 @@ fn volume_and_mute_trace() {
 }
 
 #[test]
+fn a_timed_out_request_retires_a_younger_deferred_turn() {
+    use puck_policy::dial::{Context, Screen};
+    let mut controls = Controls::default();
+    let mut volume = Volume::default();
+    let mut log = Log::default();
+    let shown = Arc::new(receiver());
+    let ctx = Context {
+        screen: Screen::default(),
+        source: 1,
+        limit: Some(-60),
+    };
+    let mut tick = |now, detents| {
+        controls.turn(detents);
+        let input = controls.level(ctx, now, volume.session.ticket().is_some(), false, false);
+        let mut out = Effects::default();
+        volume.handle(
+            volume::Update {
+                now,
+                completion: Outcome::None,
+                receiver: Some(&shown),
+                ceiling: Some(-30.),
+                input,
+            },
+            &mut out,
+            &mut log,
+            &mut controls,
+        );
+        out
+    };
+    assert!(tick(100, -1).action.is_some());
+    assert!(tick(650, -1).action.is_none());
+    assert!(tick(1300, 0).stop_turns);
+    assert!(
+        tick(1310, 0).action.is_none(),
+        "queued detent escaped after timeout"
+    );
+    assert!(matches!(
+        tick(1400, -1).action,
+        Some(Order::Volume { db: -45.5, .. })
+    ));
+}
+
+#[test]
 fn delivery_uses_its_own_readback_even_when_the_next_poll_disagrees() {
     let mut controls = Controls::default();
     let mut v = Volume::default();

@@ -1,4 +1,4 @@
-// Compile and link only. Keep both real HID paths and the board's external transport in the ELF.
+// Link check. Keep both real HID paths and the board's external transport in the ELF.
 #include "esp_extconn.h"
 #include "esp_hidd.h"
 #include "esp_hidh.h"
@@ -8,7 +8,12 @@
 #error "The test requires both services on esp-extconn"
 #endif
 
+#if CONFIG_BT_BLUEDROID_ENABLED
+#include "media_sdk.h"
+void media_blue_link_check(void) {
+#else
 void app_main(void) {
+#endif
     // Volatile function pointers create references without initializing the radio or sending anything.
     __typeof__(&esp_extconn_init) volatile transport = &esp_extconn_init;
     __typeof__(&esp_wifi_init) volatile wifi = &esp_wifi_init;

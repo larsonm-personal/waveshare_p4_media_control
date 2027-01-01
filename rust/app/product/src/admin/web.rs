@@ -1,6 +1,6 @@
 //! Bind Webmin policy to the HTTPS task. The room receives only
 //! authenticated work and explicit session termination notifications.
-use super::sdk::{Request, Server};
+use super::sdk::{Interface, Request, Server};
 use crate::platform::random;
 use crate::prelude::*;
 use puck_controller::view::Payload;
@@ -56,8 +56,9 @@ pub fn start(
     devices: &mut Devices,
     station: &Station,
     dispatch: impl FnMut(BrowserId, Work) -> Answer<Payload> + Send + 'static,
-) -> Result<Server> {
+) -> Result<(Server, String)> {
     let (auth, identity) = devices.webmin(store)?;
+    let fingerprint = super::certificate::fingerprint(&identity.certificate)?;
     let subnet = station.lan(&auth.ssid).ok_or("Network not approved")?;
     let host = format!("{}:{PORT}", station.host());
     let mut dashboard = Dashboard {
@@ -69,12 +70,16 @@ pub fn start(
             dispatch: Box::new(dispatch),
         },
     };
-    Server::start(PORT, false, identity, move |req| {
-        match dashboard.serve(req) {
+    let server = Server::start(
+        PORT,
+        Interface::Station,
+        identity,
+        move |req| match dashboard.serve(req) {
             Ok(sent) => sent,
             Err(problem) => req.json(problem.status, &json!({ "error": problem.message })),
-        }
-    })
+        },
+    )?;
+    Ok((server, fingerprint))
 }
 
 impl Dashboard {
@@ -123,7 +128,11 @@ impl Dashboard {
         let mut header = [0; 128];
         let incoming = if let Some(post) = post {
             let content_type = req.header_into(c"Content-Type", &mut header);
-            post.receive(req.len, content_type, |limit| req.body(limit))?
+            if action == "firmware-image" {
+                Incoming::image(req.len, content_type)?
+            } else {
+                post.receive(req.len, content_type, |limit| req.body(limit))?
+            }
         } else {
             Incoming::get(action, || req.header_into(c"If-None-Match", &mut header))
         };
@@ -150,6 +159,25 @@ impl Dashboard {
                 );
                 Ok(req.json(200, &Json::object()))
             }
+            Decision::Image(ticket) => {
+                let transfer = req.header(c"X-Puck-Transfer");
+                let offset = req
+                    .header(c"X-Puck-Offset")
+                    .parse()
+                    .map_err(|_| "Missing firmware offset.")?;
+                let bytes = req
+                    .body(puck_webmin::IMAGE_BLOCK)
+                    .ok_or("Incomplete firmware block.")?;
+                let result = (self.handler.dispatch)(
+                    ticket.owner(),
+                    Work::Image {
+                        transfer,
+                        offset,
+                        bytes,
+                    },
+                )?;
+                Ok(req.respond(result))
+            }
             Decision::Dispatch(ticket, work) => {
                 let view = match &work {
                     Work::Room(Command::Dial(seen)) => Some((c"ETag", *seen)),
@@ -157,10 +185,15 @@ impl Dashboard {
                     _ => None,
                 };
                 #[cfg(feature = "timing")]
-                let state = matches!(work, Work::Room(Command::State));
+                let drain = matches!(work, Work::Room(Command::State))
+                    && req.header(c"X-Puck-Timing") == "drain";
+                #[cfg(feature = "timing")]
+                if drain {
+                    crate::device::timing::request_room_stack();
+                }
                 let result = (self.handler.dispatch)(ticket.owner(), work)?;
                 #[cfg(feature = "timing")]
-                if state && req.header(c"X-Puck-Timing") == "drain" {
+                if drain {
                     crate::device::timing::next_art(&req.header(c"X-Puck-Artwork"));
                     crate::device::timing::drain();
                 }

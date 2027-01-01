@@ -1,7 +1,7 @@
 /* exported roomFields */
 
 // Bind to the public room document. Never rebuild a switch plan from the form.
-function roomFields(root, { scenes }) {
+function roomFields(root, { scenes }, live = false) {
     const grid = document.createElement("div");
     grid.className = "pageGrid room";
     root.replaceChildren(grid);
@@ -32,20 +32,24 @@ function roomFields(root, { scenes }) {
     }
     return {
         title: "Room settings",
-        guide: "Startup and volume limits apply to the simulator. Use Edit JSON to change switch targets or sub-scenes.",
+        guide: live
+            ? "Use Scenes for inputs and actions, or Edit JSON for groups and switch targets. Set the receiver limit under Volume limit."
+            : "Startup and volume limits apply to the simulator. Use Edit JSON to change switch targets or sub-scenes.",
         jsonGuide:
             "Edit the room object only. Use saved scene IDs or off. Keep private Home Assistant links out of this file.",
         fill({ demo, scene_worker: worker, switches = {}, subscenes = {}, receiver_guard: guard }) {
-            const start = document.createElement("select");
-            start.add(new Option("All off", "off"));
-            for (const scene of scenes) start.add(new Option(scene.label, scene.id));
-            const volume = demo.volume;
             grid.replaceChildren();
             edits = [];
-            field("Simulator startup", demo, "initial_scene", start);
-            heading("Simulator volume");
-            number("Minimum (dB)", volume, "min_db", -80, 0, 0.5);
-            number("Maximum (dB)", volume, "max_db", -80, 0, 0.5);
+            if (!live) {
+                const start = document.createElement("select");
+                start.add(new Option("All off", "off"));
+                for (const scene of scenes) start.add(new Option(scene.label, scene.id));
+                const volume = demo.volume;
+                field("Simulator startup", demo, "initial_scene", start);
+                heading("Simulator volume");
+                number("Minimum (dB)", volume, "min_db", -80, 0, 0.5);
+                number("Maximum (dB)", volume, "max_db", -80, 0, 0.5);
+            }
             heading("Scene changes");
             number("Total attempts", worker, "max_attempts", 1, 20);
             number("Timeout (ms)", worker, "timeout_ms", 125, 60000);
@@ -71,6 +75,7 @@ function roomFields(root, { scenes }) {
             for (const apply of edits) apply();
         },
         problem() {
+            if (live) return "Check the switch groups, attempts and timing. Saved settings are unchanged.";
             return "Check the startup scene, volume range, switch groups and delays. The minimum must be below the maximum. Saved settings are unchanged.";
         },
     };

@@ -1,4 +1,5 @@
 use super::*;
+pub use player_wire::android::{Focus, valid_text};
 use player_wire::{
     Prefix::Varint,
     android::{Pair, Status},
@@ -79,7 +80,9 @@ pub struct Reading {
     pub app: String,
     pub on: Option<bool>,
     pub revision: u32,
+    pub text_revision: u32,
     pub features: u32,
+    pub focus: Focus,
 }
 
 impl Reading {
@@ -89,8 +92,14 @@ impl Reading {
             app: self.app.as_bytes(),
             on: self.on,
             revision: self.revision,
+            text_revision: self.text_revision,
             features: self.features,
+            focus: self.focus,
         }
+    }
+
+    pub fn typing(&self) -> bool {
+        self.status().typing()
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &'static str> {
@@ -105,10 +114,15 @@ pub struct Remote {
     last_message: u64,
 }
 
+/// A bounded pass through the incoming stream. Only a complete,
+/// drained observation may authorize a press.
+pub enum Poll<'a> {
+    Ready(&'a Reading),
+    Receiving,
+    Offline,
+}
+
 impl Remote {
-    pub fn reading(&self) -> &Reading {
-        &self.reading
-    }
     pub fn connected(&self) -> bool {
         self.channel.channel.connected()
     }
@@ -117,7 +131,9 @@ impl Remote {
         self.reading.on = None;
         self.reading.app.clear();
         self.reading.features = 0;
+        self.reading.focus = Focus::default();
         self.reading.revision = self.reading.revision.wrapping_add(1);
+        self.reading.text_revision = self.reading.text_revision.wrapping_add(1);
     }
     pub fn open(&mut self, connection: &mut Connection) -> Result<()> {
         self.close();
@@ -147,7 +163,15 @@ impl Remote {
             self.reading.revision,
             self.reading.features,
             self.reading.on,
-        ) = (next.revision, next.features, next.on);
+            self.reading.focus,
+            self.reading.text_revision,
+        ) = (
+            next.revision,
+            next.features,
+            next.on,
+            next.focus,
+            next.text_revision,
+        );
         if let Some(value) = model {
             self.reading.model = value;
         }
@@ -156,44 +180,75 @@ impl Remote {
         }
         self.channel.write(&out[..size])
     }
-    pub fn poll(&mut self) -> bool {
+    pub fn poll(&mut self) -> Poll<'_> {
         if !self.connected() {
-            return false;
+            return Poll::Offline;
         }
         for _ in 0..32 {
             match self.channel.packet(Varint, 0) {
-                Ok(None) if now().saturating_sub(self.last_message) < 30_000 => return true,
+                Ok(None) if now().saturating_sub(self.last_message) < 30_000 => {
+                    return if self.channel.pending.is_empty() {
+                        Poll::Ready(&self.reading)
+                    } else {
+                        Poll::Receiving
+                    };
+                }
                 Ok(Some(frame)) if self.receive(&frame).is_ok() => {
                     self.last_message = now();
                 }
                 _ => {
                     self.close();
-                    return false;
+                    return Poll::Offline;
                 }
             }
         }
-        true
+        // The frame after the budget may change the app or power state.
+        // Yield to other work and require a fresh key after draining it.
+        Poll::Receiving
     }
+    fn submit(&mut self, bytes: &[u8], cancelled: impl FnOnce() -> bool) -> Delivery {
+        if cancelled() {
+            return Delivery::Unavailable;
+        }
+        if self.channel.write(bytes).is_ok() {
+            Delivery::Submitted
+        } else {
+            Delivery::Uncertain
+        }
+    }
+
+    pub fn insert(
+        &mut self,
+        text: &str,
+        revision: u32,
+        cancelled: impl FnOnce() -> bool,
+    ) -> Delivery {
+        let Poll::Ready(reading) = self.poll() else {
+            return Delivery::Unavailable;
+        };
+        let mut out = zeroize::Zeroizing::new([0; 144]);
+        let Ok(Some(n)) = reading.status().insert(text, revision, &mut out[..]) else {
+            return Delivery::Unavailable;
+        };
+        self.submit(&out[..n], cancelled)
+    }
+
     pub fn press(
         &mut self,
         action: &str,
         revision: u32,
         cancelled: impl FnOnce() -> bool,
     ) -> Delivery {
-        if !self.poll() {
-            return Delivery::Unavailable;
-        }
-        let mut out = [0; 16];
-        let Ok(Some(n)) = self.reading.status().press(action, revision, &mut out) else {
+        let Poll::Ready(reading) = self.poll() else {
             return Delivery::Unavailable;
         };
-        if cancelled() {
+        let mut out = [0; 16];
+        let Ok(Some(n)) = reading.status().press(action, revision, &mut out) else {
             return Delivery::Unavailable;
-        }
-        if self.channel.write(&out[..n]).is_ok() {
-            Delivery::Submitted
-        } else {
-            Delivery::Uncertain
-        }
+        };
+        self.submit(&out[..n], cancelled)
     }
 }
+
+#[cfg(all(test, not(target_os = "espidf")))]
+mod tests;

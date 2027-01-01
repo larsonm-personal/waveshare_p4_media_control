@@ -7,6 +7,13 @@ provides the [ESP-IDF target](../../rust/app/product/src/device/update/esp.rs).
 The optional [PC uploader](../../desktop/firmware/usb/README.md) uses
 the espp Python client. The puck implements the compatible protocol in Rust.
 
+For [live Webmin](../../docs/firmware-updates.md#live-webmin) the
+[room controller](../../rust/app/product/src/board/firmware.rs) grants a
+single transfer and uses this same writer. A browser can supply blocks
+and check status. The puck owns permission, review and installation.
+The [signed live test](../../tests/standalone/check_firmware.mjs) uses
+the real firmware and disposable emulator keys.
+
 ## Integration contract
 
 The [release adapter](../../rust/bridge/ota.c) embeds a 160-byte `PCK1`
@@ -58,12 +65,39 @@ length while receiving and zero while waiting for the first header.
 When it returns `None`, stop reading and consume the session with
 `into_review()`. A rejected session returns its error.
 
+The board and the ESP-EMU cable use the [same receive loop](../../rust/app/update/src/wire/bulk.rs).
+The board allows two minutes for the first byte. The trial cable allows
+five seconds because its host is already attached. Both allow five seconds
+between fragments. Waiting for the next fragment starts after processing
+the previous one, including flash work and queuing the reply. The separate
+panel deadline still applies. Only complete frames advance reported progress.
+
+The loop checks the link before and after each read. Bytes returned at or
+after the deadline cannot reopen the transfer. If the cable disconnects
+during a flash write, the write may finish in the inactive slot. The loop
+checks again before replying and before returning a comparison to the dial.
+On failure it aborts the writer. A retry starts a new transfer from byte zero.
+The [clock and flash tests](../../rust/app/update/tests/update/bulk.rs)
+exercise these boundaries without waiting for real timeouts.
+
 The puck sends its pending comparison as module 1, type 1. FINISH stays
 open during approval. Send `wire::finish_reply` after the local decision
 and verification. The [USB driver](../../rust/app/product/src/device/usb/link.rs)
 owns the connection and the [TinyUSB adapter](../../rust/bridge/usb.c)
-implements enumeration and callbacks. Losing the final reply can leave
-the client uncertain about which build is running.
+implements enumeration and callbacks.
+
+The [board sender](../../rust/app/product/src/device/usb/link/tx.rs)
+counts bytes accepted by the vendor FIFO and bytes TinyUSB reports
+transferred on interface zero. Progress and comparison replies queue
+without a per-packet wait. Before closing a rejected session or returning
+the final decision, the sender waits for all queued bytes, including any
+outstanding comparison. Short writes, a full FIFO and completion share
+one five-second deadline per reply. Detach ends the wait immediately.
+Each new connection starts from the current completion count.
+
+A transfer completion cannot establish whether the host application
+parsed the reply. A lost acknowledgement after slot selection leaves
+the boot choice intact. Check the running build before retrying.
 
 ## Test boundaries
 

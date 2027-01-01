@@ -38,6 +38,18 @@ try {
     const start = await room.api("dial");
     await room.api("input", { page: "settings", version: start.dial.version });
     await room.advance(260);
+    // A turn at the top cannot move the list. The held timeout row must
+    // still lose its feedback before release, without changing the timer.
+    const top = Buffer.from(room.board.pixels);
+    room.board.pointer({ x: 233, y: 143 });
+    await room.advance(180);
+    assert.ok(!top.equals(room.board.pixels), "Missing timeout press feedback");
+    room.board.turn(1);
+    await room.advance(220);
+    assert.ok(top.equals(room.board.pixels), "A turn left the press feedback visible");
+    room.board.pointer(null);
+    await room.advance(220);
+    assert.ok(top.equals(room.board.pixels), "Release after turning changed a setting");
     await tap(233, 143);
     await tap(233, 203);
     checkTimers((await room.api("dial")).dial);

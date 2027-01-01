@@ -5,6 +5,7 @@ import textwrap
 from collections import defaultdict
 
 from modules.closet_ir import ir_catalog as catalog
+from modules.closet_ir.ir_library import replace_file
 
 from .ir_functions import GROUPS, group_for, words
 
@@ -18,9 +19,50 @@ def write_menu(db, page, path):
         "license": "GPL-2.0",
         **page,
     }
+    write_page(menu, path, notice=db.license_bytes())
+
+
+def check_destination(path, source, title):
+    """A private library, trial preview and settings can all end in .local.json."""
+    if not path.exists() and not path.is_symlink():
+        return
+    error = "Choose a separate output file for this IR preview"
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(error)
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ValueError(error) from exc
+    allowed = {"version", "source", "revision", "license", "title", "note", "items"}
+    if (
+        not isinstance(old, dict)
+        or old.keys() - allowed
+        or old.get("version") != 1
+        or old.get("source") != source
+        or old.get("title") != title
+        or not isinstance(old.get("items"), list)
+    ):
+        raise ValueError(error)
+
+
+def check_notice(path, notice):
+    license_path = path.with_name("OpenInfrared-LICENSE.txt")
+    if license_path.resolve() == path.resolve() or license_path.is_symlink():
+        raise ValueError("Choose a separate file for the preview and catalog notice")
+    if license_path.exists() and (not license_path.is_file() or license_path.read_bytes() != notice):
+        raise ValueError("Choose a separate folder for the catalog notice")
+    return license_path
+
+
+def write_page(menu, path, *, notice=None):
+    check_destination(path, menu["source"], menu["title"])
+    data = (json.dumps(menu, ensure_ascii=False) + "\n").encode("utf-8")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.with_name("OpenInfrared-LICENSE.txt").write_bytes(db.license_bytes())
-    path.write_text(json.dumps(menu, ensure_ascii=False) + "\n", encoding="utf-8")
+    if notice is not None:
+        license_path = check_notice(path, notice)
+        if not license_path.exists():
+            replace_file(license_path, notice)
+    replace_file(path, data)
 
 
 def item(title, note="", children=()):

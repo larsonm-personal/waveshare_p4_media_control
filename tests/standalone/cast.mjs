@@ -23,7 +23,17 @@ function packet(source, topic, body) {
 }
 export async function castReceiver(tls) {
     const calls = [];
-    const control = { silent: false, withheld: 0 };
+    const control = {
+        silent: false,
+        session: "private-first-session",
+        mediaRequests: 0,
+        receiverRequests: 0,
+        withheld: 0,
+        state: "PAUSED",
+        position: 42.125,
+        duration: 125,
+        live: false,
+    };
     const root = "urn:x-cast:com.google.cast.";
     const media = root + "media";
     const server = createServer(tls, (socket) => {
@@ -68,6 +78,7 @@ export async function castReceiver(tls) {
                 }
                 if (target === "receiver-0") {
                     assert.equal(topic, root + "receiver");
+                    control.receiverRequests++;
                     socket.write(packet(target, root + "tp.heartbeat", { type: "PING" }));
                     socket.write(
                         packet(target, topic, {
@@ -76,7 +87,13 @@ export async function castReceiver(tls) {
                             status: {
                                 isActiveInput: true,
                                 isStandBy: false,
-                                applications: [{ transportId: "active", namespaces: [{ name: media }] }],
+                                applications: [
+                                    {
+                                        sessionId: control.session,
+                                        transportId: "active",
+                                        namespaces: [{ name: media }],
+                                    },
+                                ],
                             },
                         }),
                     );
@@ -89,10 +106,13 @@ export async function castReceiver(tls) {
                         status: [
                             {
                                 mediaSessionId: 9,
-                                playerState: "PAUSED",
-                                currentTime: 42.125,
+                                playerState: control.state,
+                                currentTime: control.position,
+                                activeTrackIds: control.selection,
                                 media: {
-                                    duration: 125,
+                                    duration: control.duration,
+                                    tracks: control.tracks,
+                                    streamType: control.live ? "LIVE" : "BUFFERED",
                                     contentId: "not-for-display",
                                     contentType: 'video/mp4; codecs="avc1, mp4a"',
                                     metadata: { title: "not-for-display" },
@@ -100,6 +120,12 @@ export async function castReceiver(tls) {
                             },
                         ],
                     });
+                    control.mediaRequests++;
+                    if (control.replaceDuringReply) {
+                        control.replaceDuringReply = false;
+                        control.session = "private-replacement-session";
+                        control.position = 42.125;
+                    }
                     socket.write(reply.subarray(0, 3));
                     socket.write(reply.subarray(3));
                 }

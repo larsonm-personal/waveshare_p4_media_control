@@ -25,6 +25,38 @@ enum Save<'a> {
 }
 
 impl Save<'_> {
+    fn encode(&self, doc: &mut Json, selected: Option<&BankSelection>) -> Result<String> {
+        if doc.contains(SELECTOR) {
+            return Err("Reserved selector".into());
+        }
+        if let Self::Reviewed { text, .. } = self
+            && (text.is_empty() || text.len() > MAX_RECORD)
+        {
+            return Err("Invalid wheel size".into());
+        }
+
+        // The private selector has a separate allowance. A record that
+        // fits the public limit even with the selector needs only one
+        // encoding. Measure the public document alone near the limit.
+        let bytes = if let Some(selection) = selected {
+            doc[SELECTOR] = json!([selection.bank.number(), selection.digest]);
+            let bytes = doc.to_string();
+            remove(doc, SELECTOR);
+            bytes
+        } else if let Self::Reviewed { text, .. } = self {
+            (*text).to_owned()
+        } else {
+            doc.to_string()
+        };
+        if bytes.len() > STORAGE {
+            return Err("Wheel too large".into());
+        }
+        if bytes.len() > MAX_RECORD && (selected.is_none() || doc.to_string().len() > MAX_RECORD) {
+            return Err("Invalid wheel size".into());
+        }
+        Ok(bytes)
+    }
+
     fn pack(&self) -> &[u8] {
         match self {
             Self::Reviewed { pack, .. } | Self::Restore { pack } => pack,
@@ -108,7 +140,8 @@ impl<S: Storage> Wheel<S> {
         if !self.valid() {
             return Err("Settings unavailable".into());
         }
-        self.current()?;
+        // Preparing a local edit does no I/O. persist checks the current
+        // record and selected bank immediately before the single write.
         let mut document = (*installed.wheel).clone();
         self.setup.store(&mut document)?;
         self.persist(document, Save::Local)?;
@@ -152,16 +185,6 @@ impl<S: Storage> Wheel<S> {
 
     fn persist(&mut self, mut doc: Json, save: Save<'_>) -> Result<()> {
         let next_revision = self.next_revision()?;
-        if doc.contains(SELECTOR) {
-            return Err("Reserved selector".into());
-        }
-        let text = match &save {
-            Save::Reviewed { text, .. } => std::borrow::Cow::Borrowed(*text),
-            Save::Local | Save::Restore { .. } => std::borrow::Cow::Owned(doc.to_string()),
-        };
-        if text.is_empty() || text.len() > MAX_RECORD {
-            return Err("Invalid wheel size".into());
-        }
         let pack = save.pack();
         let replacement = if pack.is_empty() {
             None
@@ -171,16 +194,7 @@ impl<S: Storage> Wheel<S> {
                 digest: checksum(pack)?,
             })
         };
-        let bytes = if let Some(selected) = replacement.as_ref().or(self.selection.as_ref()) {
-            drop(text);
-            doc[SELECTOR] = json!([selected.bank.number(), selected.digest]);
-            doc.to_string()
-        } else {
-            text.into_owned()
-        };
-        if bytes.len() > STORAGE {
-            return Err("Wheel too large".into());
-        }
+        let bytes = save.encode(&mut doc, replacement.as_ref().or(self.selection.as_ref()))?;
         let fingerprint = checksum(&bytes)?;
         if let Some(selected) = &replacement {
             self.stage(&save, selected.bank, &doc["remotes"])?;
@@ -196,5 +210,34 @@ impl<S: Storage> Wheel<S> {
         self.repair = false;
         self.revision = next_revision;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selector_space_cannot_be_used_for_the_public_document() {
+        let bank = BankSelection {
+            bank: Bank::First,
+            digest: "a".repeat(64),
+        };
+        let empty = json!({"value": ""}).to_string().len();
+        for size in [MAX_RECORD - 1, MAX_RECORD, MAX_RECORD + 1] {
+            for selected in [None, Some(&bank)] {
+                let mut doc = json!({"value": "x".repeat(size - empty)});
+                let original = doc.clone();
+                let bytes = Save::Local.encode(&mut doc, selected);
+                assert_eq!(doc, original);
+                assert_eq!(bytes.is_ok(), size <= MAX_RECORD);
+                if let Ok(bytes) = bytes {
+                    if let Some(selection) = selected {
+                        doc[SELECTOR] = json!([selection.bank.number(), selection.digest]);
+                    }
+                    assert_eq!(bytes, doc.to_string());
+                }
+            }
+        }
     }
 }

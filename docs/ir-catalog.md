@@ -139,6 +139,16 @@ Counts refer to distinct decoded code sets. Two models sharing the same codes ap
 
 Of 434 brand and device-type lists with at least two decoded sets, 404 had a key that could reduce the list. In 180 lists, at least one pair left fewer sets than either key alone. These counts measure the usefulness of a filter for browsing. Even one remaining set is an unverified candidate. Use the [learned button comparison](#match-two-learned-buttons) when a handset is available.
 
+The [dial test](../rust/desktop/src/bin/puck_tests/infrared.rs) starts both searches on the same candidate page. It scrolls one row per detent, taps each decoded profile, stops reading as soon as it sees both keys or reaches the end and checks the exact row after Back. It scans the whole results list including the controls at the bottom. Raw-only profiles stay out of both comparisons. Every pair below gives **detents / taps**.
+
+| Group and keys | Reach candidate page | Browse and check | Filter and check before | Filter and check now |
+| --- | ---: | ---: | ---: | ---: |
+| Panasonic Menu + Next | 17 / 5 | 258 / 24 | 63 / 10 | 20 / 10 |
+| Denon Menu + Info | 16 / 5 | 91 / 10 | 12 / 6 | 0 / 6 |
+| LG Home + Info | 10 / 5 | 480 / 58 | 90 / 14 | 22 / 14 |
+
+Add the common approach once for a complete path from the picker home page. The first four rows now show the model, the warning and both selected keys before the other models and remaining keys. No scrolling inside the filtered previews was necessary. Each method found the same models and left volume unchanged. These simulated gestures measure travel only. A person still needs to check one-handed reach, wrong taps and time.
+
 Reproduce the survey and the three dial paths after building the [pinned index](#choose-an-index) and the Release test executables.
 
 ```powershell
@@ -148,7 +158,7 @@ Reproduce the survey and the three dial paths after building the [pinned index](
 
 ### Use saved presses or the Athom
 
-Pass the optional second path to read a version 1 local command library. The picker ignores imported entries tagged with `origin`. Use distinct names for newly learned presses. **Refresh presses** adds new recordings without changing previous answers. Newest entries appear first. Back restores the previous choice and list position.
+Pass the optional second path to read a version 1 local command library. The picker ignores imported entries tagged with `origin` and repeats flagged by the receiver. Each time it reads the library, it keeps the first name saved for each pair of boot and capture numbers. The same capture number can appear again after a reboot. Recordings without these numbers remain separate even if their timings match. Use distinct names for newly learned presses. **Refresh presses** replaces the choices with the current recordings, newest first. It picks up a replacement under the same name and drops removed entries. The picker keeps your earlier answers and hides recordings already used for them, even if you rename a recording with a known boot and capture number. Use Back to undo an answer. If the library cannot be read, refresh again once it is available.
 
 ```powershell
 .\build\Release\puck.exe --ir-picker .\build\ir\flipper.bin .\modules\closet_ir\commands.local.json
@@ -162,7 +172,7 @@ To listen during a session, set up the [closet client](../modules/closet_ir/READ
 
 The launcher uses the existing ESPHome key prompt. Supply `--host` if needed. It reads the current history ID before opening the window. **Aim the handset away from equipment that might respond to Power or volume.** Choose **Start with Power**, press the key briefly at the receiver, tap **Refresh presses** and select the new ID. Repeat only if the picker requests another button. No text entry is needed. Noise can appear as another press. If in doubt use Back and try again.
 
-The session file holds at most eight recent frames. The picker keeps selected evidence in memory for Back. Closing the window ends polling and removes the temporary file. A changed boot ID ends the listener. There is no replay, send, assignment or change to the normal command library. The physical Athom trial is still open.
+The session file holds at most eight recent recordings. The listener skips close repeats flagged by the receiver (similar timings within 300 ms). Pause briefly before another deliberate press. The receiver's history is unchanged. A repeat that looks different can still appear as a separate recording. A restart or out-of-order IDs invalidate the whole page being read. The picker keeps selected evidence in memory for Back. Closing the window ends polling and removes the temporary file. A changed boot ID ends the listener. There is no replay, send, assignment or change to the normal command library. The physical Athom trial is still open.
 
 ## Browse without typing
 
@@ -233,7 +243,9 @@ python -B -m desktop.ir.ir_match_menu denon.info_1 denon.info_2 denon.back_1 den
 .\build\Release\puck.exe --ir-catalog .\build\ir\matches.local.json
 ```
 
-The tool reads the local library and creates a separate result menu. Use `--library PATH` or `--archive PATH` to point it at other local files. Omit `--contains` to search all profiles. The tool accepts the matcher's repeat and tolerance options. It does not change the normal room menu. The result contains summaries and catalog labels. The value shown in **us** is the largest timing error in microseconds. The value in **Hz** on a key preview comes from the catalog. The receiver cannot measure the carrier.
+The tool reads the local library and creates a separate result menu. Rebuilding a preview can replace an earlier preview of the same kind. Choose a different path if the destination contains a command library, settings, another menu or an unrelated catalog notice. Use `--library PATH` or `--archive PATH` to point it at other local files. Omit `--contains` to search all profiles. The tool accepts the matcher's repeat and tolerance options. It does not change the normal room menu. The result contains summaries and catalog labels. The value shown in **us** is the largest timing error in microseconds. The value in **Hz** on a key preview comes from the catalog. The receiver cannot measure the carrier.
+
+In **Press details**, check how many capture IDs were available. The matcher refuses reuse of a known boot and capture number or a frame the receiver flagged as a possible repeat. If fewer than four IDs are known, check the original presses. [Compare named keys and later frames](../modules/closet_ir/README.md#compare-with-specific-catalog-keys) to inspect a repeat gap or a length mismatch without changing the shortlist.
 
 A result is a lead for a physical test. Try a third, different button to narrow a tie by rerunning the comparison with one key replaced. Keep learned signals locally if the catalog cannot explain them.
 

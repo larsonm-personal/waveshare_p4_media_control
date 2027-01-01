@@ -166,6 +166,7 @@ impl<'a> Replay<'a> {
         if self.pressed.label.is_empty() {
             received.level = delivery;
         } else {
+            received.key = Some((self.pressed.notice, delivery));
             received.handset_key = std::mem::take(&mut self.pressed);
             received.handset = format!("API {}", delivery.name());
         }

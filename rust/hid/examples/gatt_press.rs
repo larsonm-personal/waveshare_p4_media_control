@@ -1,30 +1,46 @@
-//! Feed one descriptor and three notifications into an offline remote.
-//! In an application, the connected player supplies its ready link ID.
+//! One selected clicker and a synthetic output. An application reads
+//! Peer from its stack on every notification and gets the destination
+//! token from the subscribed player.
 use hid_input::{
-    Clicker, MEDIA_ID, REPORT_MAP,
+    Identity, MEDIA_ID, REPORT_MAP,
+    host::{Event, Host, Mode, Peer},
     media_keys::{LinkId, PLAY_PAUSE, Router, UP},
 };
 
 fn main() {
-    let mut button = Clicker::default();
-    assert!(button.open(REPORT_MAP));
-
+    let selected = Identity {
+        kind: 1,
+        address: [1; 6],
+    };
+    let peer = Peer {
+        token: LinkId::new(1).unwrap(),
+        identity: selected,
+        central: true,
+        encrypted: true,
+        bonded: true,
+    };
+    let mode = Mode::Clicker {
+        button: PLAY_PAUSE,
+        action: PLAY_PAUSE,
+    };
+    let mut input = Host::open(selected, mode, peer, 0, REPORT_MAP).unwrap();
     let mut router = Router::default();
     let destination = LinkId::new(7).unwrap();
     router.route(Some(destination));
-
-    // A GATT report reference provides the ID separately from the payload.
     let mut sent = Vec::new();
-    for bits in [1, 1, 0] {
-        if let Some(usage) = button.input(MEDIA_ID, &[bits])
-            && let Some(report) = router.keypad(usage)
-        {
+    // The report reference is separate. Wait for neutral and ignore repeats.
+    for bits in [0, 1, 1, 0] {
+        let usage = match input.input(peer, 0, MEDIA_ID.into(), &[bits]) {
+            Some(Event::Media(usage)) => usage,
+            Some(Event::Release) => UP,
+            _ => continue,
+        };
+        if let Some(report) = router.keypad(usage) {
             assert_eq!(report.link, destination);
             sent.push(report.usage);
         }
     }
     assert_eq!(sent, [PLAY_PAUSE, UP]);
-    button.close();
-    assert_eq!(button.input(MEDIA_ID, &[1]), None);
+    assert_eq!(input.close(peer.token), None);
     println!("One press and one release, even with a repeated notification.");
 }

@@ -8,6 +8,7 @@ use puck_room::shortcuts::Handsets;
 #[derive(Default, Clone, PartialEq, Eq)]
 pub struct Publication {
     pub page: &'static str,
+    pub dark: bool,
     pub role: &'static str,
     pub player: Scene,
     pub arrows: u32,
@@ -15,16 +16,22 @@ pub struct Publication {
     pub revision: Option<u32>,
     pub shortcuts: bool,
     pub cast_ready: bool,
+    pub casting: bool,
     pub follow: bool,
     pub scene: SceneDisplay,
     pub notice: u64,
+    pub feedback: Option<Notice>,
+    pub playing: Option<Arc<Playing>>,
+    pub transport: u32,
 }
 impl Publication {
     pub fn same_controls(&self, b: &Self) -> bool {
-        self.page == b.page
+        self.dark == b.dark
+            && self.page == b.page
             && self.role == b.role
             && self.player == b.player
             && self.arrows == b.arrows
+            && self.transport == b.transport
             && self.position == b.position
             && self.revision == b.revision
             && self.shortcuts == b.shortcuts
@@ -34,8 +41,18 @@ impl Publication {
     }
     pub fn write(&self, result: &mut Json, browser: bool) {
         if browser {
+            if let Some(n) = &self.feedback {
+                result["feedback"] = json!({"id":n.id, "state":n.stage.name(), "text":n.text});
+            }
+            if let Some(p) = &self.playing {
+                result["nowPlaying"] = p.write(self.transport);
+            }
             result.set("shortcuts", self.shortcuts);
+            if self.dark {
+                result.set("screenDark", true);
+            }
             result.set("castReady", self.cast_ready);
+            result.set("casting", self.casting);
         } else {
             if self.notice != 0 {
                 result.set("notice_ms", self.notice);
@@ -80,6 +97,7 @@ pub fn page(view: View) -> &'static str {
         View::Settings => "settings",
         View::Network => "network",
         View::Scenes => "scenes",
+        View::ScenePreview => "scene-preview",
         View::Shortcuts => "shortcuts",
         View::Favorites => "favorites",
         View::Choices => "choices",
@@ -138,10 +156,14 @@ impl Dial {
         let mut frame = Publication {
             scene,
             notice: self.delay,
+            feedback: self.feedback.notice.clone(),
+            playing: self.players.playing.clone(),
+            transport: self.transport_keys(),
             shortcuts: !self.model.pages.shortcuts.is_empty(),
             cast_ready: nav.cast,
             follow: f.pages.follow_player,
             page: page(f.view),
+            dark: f.screen == Screen::Dark,
             position: f.list.position(),
             revision: f.choice_list().then_some(f.list_revision),
             ..Default::default()

@@ -1,8 +1,8 @@
 use super::*;
-use crate::admin::sdk::{Request, Server};
+use crate::admin::certificate;
+use crate::admin::sdk::{Interface, Request, Server};
 use crate::device::update::Esp;
 use crate::platform::random::ticket;
-use base64::{Engine, engine::general_purpose::STANDARD};
 use editor::{Decision, Snapshot};
 use puck_profiles::Credentials;
 use puck_profiles::account::Enrollment;
@@ -61,24 +61,15 @@ impl Service {
     pub fn open(self: &Arc<Self>) -> Result<Server> {
         network()?;
         let tls = identity();
-        let pem = tls
-            .certificate
-            .lines()
-            .skip(1)
-            .take_while(|s| !s.starts_with("-----"))
-            .collect::<String>();
-        let der = STANDARD
-            .decode(pem)
-            .map_err(|_| "Bad simulated certificate")?;
-        let fingerprint = fingerprint(&der)?;
+        let fingerprint = certificate::fingerprint(&tls.certificate)?;
         self.shared.gate.window.lock().unwrap().open(now());
         let this = self.clone();
-        let server = Server::start(8443, true, tls, move |r| this.request(r))?;
+        let server = Server::start(8443, Interface::Loopback, tls, move |r| this.request(r))?;
         println!("OTA LAN opened on lo0");
         let mut leaf = vec![0; 4096];
         // SAFETY: Copies only the verified peer leaf into the provided buffer.
         let n = unsafe { sdk::media_peer_leaf(leaf.as_mut_ptr(), leaf.len()) };
-        let peer = super::fingerprint(&leaf[..n])?;
+        let peer = certificate::digest(&leaf[..n])?;
         println!("OTA HTTPS certificate {peer}");
         let mut s = self.shared.session.state();
         s.login.endpoint = HOST.into();

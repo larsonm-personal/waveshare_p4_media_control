@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:tls";
 import { password, openRoom } from "./board.mjs";
-import { receiver } from "./receiver.mjs";
+import { receiver, captureActions } from "./receiver.mjs";
 import { player } from "./heos.mjs";
 import { television } from "./tv.mjs";
 import { checkpoint, exercise } from "../migration/combined.mjs";
@@ -33,7 +33,7 @@ async function server(connected) {
         socket.on("error", () => {});
         // All fixture messages are deliberately below 128 bytes.
         const write = (bytes) => socket.write(Buffer.concat([Buffer.of(bytes.length), bytes]));
-        const handle = connected(socket.getPeerCertificate(), write);
+        const handle = connected(socket.getPeerCertificate(), write, (bytes) => socket.write(bytes));
         let queued = Buffer.alloc(0);
         socket.on("data", (data) => {
             queued = Buffer.concat([queued, data]);
@@ -83,9 +83,19 @@ const pairing = await server((peer, write) => {
         }
     };
 });
-let changeApp, trial;
+const edits = [];
+let changeApp, splitApp, focus, trial;
 let original = true;
-const remote = await server((peer, write) => {
+const remote = await server((peer, write, raw) => {
+    // IME counter 37, package org.app, and a positive field counter.
+    focus = (field) =>
+        write(Buffer.concat([hex("a201110a0b082562076f72672e617070120208"), Buffer.of(field)]));
+    splitApp = () => {
+        // Pause the new package name on the other side of a TLS record.
+        const packet = hex("0ea2010b0a0962076f72672e6e6577");
+        raw(packet.subarray(0, 9));
+        return () => raw(packet.subarray(9));
+    };
     changeApp = (original = false) =>
         write(hex(original ? "a2010b0a0962076f72672e617070" : "a2010b0a0962076f72672e6e6577"));
     assert.ok(approved && approved === peer.fingerprint256);
@@ -99,6 +109,8 @@ const remote = await server((peer, write) => {
         } else if (frame[0] === 74) {
             assert.equal(frame.toString("hex"), "4a020823");
             pings++;
+        } else if (frame[0] === 0xaa && frame[1] === 1) {
+            edits.push(frame.toString("hex"));
         } else {
             trial?.seen("key");
             commands.push(frame.toString("hex"));
@@ -153,13 +165,15 @@ async function press(label = "shield-up") {
     // Combined runs compare the same packet capture with the reference
     // image, which predates the individual controller dispatch markers.
     trial = tv ? undefined : await begin(s, label, 6466);
-    await s.api("input", {
+    const receipt = await s.api("input", {
         version: view.dial.version,
         handset: "shield",
         revision: view.dial.handsets.revision,
         x: 240,
         y: 368,
     });
+    assert.equal(receipt.dial.feedback.state, "pending");
+    assert.equal(receipt.receipt, receipt.dial.feedback.id);
     await s.until(() => commands.length > count, "Shield Up");
     assert.equal(commands.at(-1), "520408131003");
     if (trial || tv) await s.advance(130);
@@ -167,12 +181,147 @@ async function press(label = "shield-up") {
     await trial?.finish(commands.length - count);
     trial = undefined;
 }
+async function partialApp() {
+    const before = commands.length;
+    const finish = splitApp();
+    await s.advance(220);
+    const { dial } = await s.api("state");
+    const pending = await s.api("input", {
+        version: dial.version,
+        handset: "shield",
+        revision: dial.handsets.revision,
+        x: 240,
+        y: 368,
+    });
+    await inspect(
+        s,
+        "unfinished packet veto",
+        (v) => v.dial.feedback?.id === pending.receipt && v.dial.feedback.state !== "pending",
+    );
+    assert.equal(commands.length, before, "Shield key went out during an incomplete app change");
+    finish();
+    await inspect(s, "finished new app", (v) => v.readings.shield?.app_id === "org.new");
+    changeApp(true);
+    await inspect(s, "original app", (v) => v.readings.shield?.app_id === "org.app");
+    assert.equal(commands.length, before, "Old key replayed after the app returned");
+    console.log("An incomplete package change withheld the Shield key through both app transitions.");
+}
+async function keyboard() {
+    await s.operation("denon", { host: "192.0.2.10", model: "AVR-X3900H" });
+    const ready = await inspect(s, "routed Shield", (v) => v.dial.castReady);
+    await s.api("input", { version: ready.dial.version, page: "home" });
+    assert.equal(ready.textTarget, undefined);
+    const text = "Blue sky";
+    const send = ({ version, revision }, status = 200) =>
+        s.api("shield-text", { version, revision, text }, status);
+    async function field(id, previous) {
+        focus(id);
+        const { textTarget } = await inspect(
+            s,
+            "new Shield field",
+            (v) => v.textTarget && v.textTarget.revision !== previous?.revision,
+        );
+        assert.equal(textTarget.app, "org.app");
+        return textTarget;
+    }
+    await s.api("cast", { action: "start" });
+    await inspect(s, "active Cast watch", (v) => v.readings.cast?.playback);
+    const first = await field(81);
+    const { textReceipt } = await send(first);
+    assert.deepEqual(textReceipt, { id: first.version, state: "pending" });
+    await send(first, 409);
+    const receipt = (id, state) =>
+        inspect(s, "text " + state, (v) => v.textReceipt?.id === id && v.textReceipt.state === state);
+    const done = await receipt(textReceipt.id, "submitted");
+    // Independent androidtvremote2 RemoteMessage serialization. No Enter.
+    assert.deepEqual(edits, ["aa0118082510511a120801120e080810081a08426c756520736b79"]);
+    assert.ok(!JSON.stringify(done).includes(text));
+    assert.equal(done.cast.active, true, "field focus stopped Cast in the same app");
+    assert.equal(done.readings.shield.revision, ready.readings.shield.revision);
+    const second = await field(82, first);
+    await send({ ...second, revision: first.revision }, 409);
+    async function held() {
+        const previous = denon.state.diagnostics ?? 0;
+        await s.api("refresh", {});
+        await s.until(() => denon.state.diagnostics > previous, "full poll before text");
+        await s.advance(140);
+        denon.state.hold = true;
+        denon.state.resume = null;
+        const { textTarget } = await s.api("state");
+        const { textReceipt } = await send(textTarget);
+        assert.equal(textReceipt.id, textTarget.version);
+        await s.until(() => denon.state.resume, "receiver preflight before text");
+        return async () => {
+            denon.state.hold = false;
+            denon.state.resume();
+            await receipt(textReceipt.id, "blocked");
+            assert.equal(edits.length, 1);
+        };
+    }
+    const record = captureActions(s);
+    await record("start");
+    await inspect(s, "first full sample", (v) => v.denonRecording?.count > 0);
+    const changed = await held();
+    const number = denon.state.diagnostics;
+    denon.state.codec = "DTS";
+    denon.state.db = -46;
+    focus(83);
+    await s.advance(130);
+    await changed();
+    assert.equal(denon.state.diagnostics, number);
+    await s.api("refresh", {});
+    await inspect(s, "new diagnostics", (v) => v.readings.denon?.signal?.codec === "DTS");
+    await record("finish");
+    const rows = (await record("download")).text
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    // The preflight observed the new zone level but did not ask for
+    // signal details. Only the following full poll saw the new codec.
+    for (const [i, row] of rows.entries()) {
+        assert.ok(row.at_ms - row.read_ms >= (rows[i - 1]?.at_ms ?? 0));
+    }
+    assert.equal(rows[0].signal.codec, "PCM");
+    const preflight = rows.find((row) => row.zone?.db === -46);
+    assert.ok(preflight, "Missing route check");
+    assert.equal(
+        preflight.signal,
+        undefined,
+        "Older decoder values appeared on the latest zone-only route check",
+    );
+    assert.equal(rows.at(-1).signal.codec, "DTS");
+    await record("discard");
+    const rerouted = await held();
+    denon.state.input = "BD";
+    await rerouted();
+    await s.api("refresh", {});
+    await inspect(s, "input change", (v) => !v.textTarget);
+    denon.state.input = "MPLAY";
+    await s.api("refresh", {});
+    await inspect(s, "Shield selected again", (v) => v.textTarget);
+    changeApp();
+    await inspect(s, "new foreground app", (v) => !v.textTarget && v.readings.shield?.app_id === "org.new");
+    await field(84);
+    const diverted = await held();
+    const { dial } = await s.api("dial");
+    const scenes = await s.api("input", { version: dial.version, page: "scenes" });
+    await s.api("input", { version: scenes.dial.version, gesture: "touch 127 127 127 127" });
+    await diverted();
+    await s.advance(500);
+    assert.equal(edits.length, 1);
+    assert.deepEqual(commands, []);
+    assert.ok(!s.board.serial.includes(text));
+    console.log(
+        "One Shield insertion. Stale field, duplicate and rerouted edits withheld without Enter or replay.",
+    );
+}
 async function recover(links) {
     const count = commands.length;
     await links.cast.stop();
     const stopped = await inspect(s, "Cast to stop", (v) => !v.cast.active);
     assert.equal(stopped.readings.cast, undefined);
     assert.ok(stopped.cast.message);
+    assert.equal(stopped.health.cast, "ended");
     await links.cast.start();
     const sessions = links.cast.connections;
     await s.advance(5000);
@@ -260,16 +409,37 @@ try {
         Math.floor((s.chip.emulated_us() - before) / 1000),
         "ms on the P4",
     );
-    if (process.argv.includes("--expiry")) {
-        await s.advance(91000);
-        await s.operation("shield", { ...form, code: passcode }, 400);
+    if (!tv && !interruptions && !process.argv.includes("--timing")) {
+        const plan = async (expected) => {
+            const { revision } = (await s.api("state")).guide;
+            const selected = { denon: false, tv: false, shield: true, home_assistant: false };
+            await s.api("guide", { action: "plan", revision, selected }, expected);
+        };
+        await plan(409);
+        await s.operation("shield", { ...form, code: "invalid" }, 400);
         assert.equal(approved, undefined);
+        await plan(200);
         await s.operation("shield-start", form);
-        console.log("Expired Shield prompt denied. A fresh prompt was available.");
+        if (process.argv.includes("--expiry")) {
+            await s.advance(91000);
+            await plan(200);
+            await s.operation("shield", { ...form, code: passcode }, 400);
+            assert.equal(approved, undefined);
+            await s.operation("shield-start", form);
+            console.log("An expired Shield prompt released setup without a browser poll.");
+        }
+        await s.api("cancel-pairing", { device: "shield", attempt: "stale" });
+        await plan(409);
+        assert.deepEqual(commands, []);
+        console.log("A rejected code released setup. A stale cancel left the new code active.");
     }
     await s.operation("shield", { ...form, attempt: "stale", code: passcode }, 400);
     assert.equal(approved, undefined);
     await s.operation("shield", { ...form, code: passcode });
+    if (process.argv.includes("--keyboard")) {
+        await keyboard();
+        process.exit(0);
+    }
     if (leases) {
         const { interrupt } = await import("./trial/leases.mjs");
         await interrupt(s, {
@@ -301,6 +471,7 @@ try {
     ha.control.resume();
     assert.deepEqual(ha.writes, []);
     console.log("Named Shield Up worked with a pending HA read.");
+    await partialApp();
     await s.api("cast", { action: "start" }, 409);
     await s.operation("denon", { host: "192.0.2.10", model: "AVR-X3900H" });
     const waitFor = async (test) => {
@@ -315,6 +486,7 @@ try {
     assert.deepEqual(cast.calls, []);
     await s.api("cast", { action: "start" });
     const view = await waitFor((v) => v.readings.cast?.playback);
+    assert.equal(view.health.cast, "reporting");
     assert.deepEqual(view.readings.cast.playback, {
         state: "PAUSED",
         position_ms: 42125,
@@ -327,7 +499,96 @@ try {
         await recover(interruptions);
         process.exit(0);
     }
-    await s.api("input", { version: view.dial.version, page: "home" });
+    const start = await s.api("input", { version: view.dial.version, page: "home" });
+    assert.equal(start.dial.nowPlaying.player, "Shield");
+    assert.equal(start.dial.nowPlaying.input, "MPLAY");
+    assert.equal(start.dial.nowPlaying.app, "org.app");
+    assert.equal(start.dial.nowPlaying.state, "Paused");
+    assert.equal(start.dial.nowPlaying.elapsed, 42);
+    assert.equal(start.dial.nowPlaying.duration, 125);
+    assert.ok(start.dial.nowPlaying.keys.includes("toggle"));
+    if (!process.argv.includes("--timing")) {
+        const sample = async (condition) => (await waitFor((v) => condition(v.dial.nowPlaying))).dial;
+        cast.control.state = "PLAYING";
+        cast.control.position = 78;
+        const running = await sample((v) => v?.state === "Playing" && v.elapsed === 78);
+        cast.control.position = 6;
+        const seek = await sample((v) => v?.elapsed === 6);
+        assert.equal(seek.version, running.version, "A clock update invalidated a held control");
+        cast.control.duration = undefined;
+        const noLength = await sample((v) => v?.state === "Playing" && v.duration === undefined);
+        assert.equal(noLength.nowPlaying.elapsed, undefined);
+        cast.control.live = true;
+        cast.control.duration = 125;
+        const live = await sample((v) => v?.live);
+        assert.equal(live.nowPlaying.duration, undefined);
+        cast.control.live = false;
+        cast.control.state = "PAUSED";
+        cast.control.position = 42.125;
+        await sample((v) => v?.state === "Paused" && v.elapsed === 42);
+        console.log("Cast pause, progress, backward seek, missing length and live state caused no controls.");
+        cast.control.tracks = [
+            { trackId: 17, type: "AUDIO" },
+            {
+                trackId: 38,
+                type: "TEXT",
+                subtype: "SUBTITLES",
+                name: "private subtitle",
+                trackContentId: "private-url",
+            },
+            { trackId: 83, type: "TEXT", subtype: "CAPTIONS", language: "private-language" },
+        ];
+        const checkTracks = async (ids, listed, selected) => {
+            cast.control.selection = ids;
+            const result = await waitFor((v) => {
+                const tracks = v.readings.cast?.playback?.captions;
+                return tracks?.listed === listed && tracks?.selected === selected;
+            });
+            assert.deepEqual(result.readings.cast.playback.captions, { listed, selected });
+            assert.doesNotMatch(
+                JSON.stringify(result),
+                /private subtitle|private-url|private-language|trackId|activeTrackIds/,
+            );
+            assert.equal(commands.length, 1, "Reading captions emitted a control");
+        };
+        await checkTracks(undefined, 2, null);
+        await checkTracks([17, 38], 2, 1);
+        await checkTracks([17], 2, 0);
+        const full = cast.control.tracks;
+        cast.control.tracks = [];
+        await checkTracks([], 0, 0);
+        cast.control.tracks = full;
+        await checkTracks([83], 2, 1);
+        console.log("Cast separated missing selection, active captions, audio only and an empty list.");
+
+        // A Cast session can change without changing Android app or transport.
+        // Return the former session's distinctive clock after replacement.
+        cast.control.position = 91;
+        cast.control.replaceDuringReply = true;
+        const cleared = await waitFor((v) => {
+            assert.notEqual(v.readings.cast?.playback?.position_ms, 91000, "Retired Cast session");
+            assert.notEqual(v.dial.nowPlaying?.elapsed, 91);
+            return !cast.control.replaceDuringReply && v.cast.active && !v.readings.cast?.playback;
+        });
+        assert.equal(cleared.readings.cast.active_input, true);
+        assert.equal(cleared.dial.nowPlaying.app, "org.app");
+        assert.equal(cleared.dial.nowPlaying.elapsed, undefined);
+        assert.equal(cleared.dial.nowPlaying.duration, undefined);
+        assert.doesNotMatch(JSON.stringify(cleared), /private-.*-session/);
+        const polls = cast.control.receiverRequests;
+        const mediaCount = cast.control.mediaRequests;
+        cast.control.session = undefined;
+        await s.until(() => cast.control.receiverRequests >= polls + 2, "receiver-only Cast status", 6500);
+        await s.advance(150);
+        assert.equal(cast.control.mediaRequests, mediaCount);
+        cast.control.session = "private-current-session";
+        await checkTracks([83], 2, 1);
+        await sample((v) => v?.state === "Paused" && v.elapsed === 42);
+        assert.equal(commands.length, 1);
+        console.log(
+            "A new Cast session on the same transport cleared old playback and recovered on a fresh read.",
+        );
+    }
     // A wheel swipe on Home crosses Play/Pause. Only a tap should send it.
     s.board.pointer({ x: 233, y: 253 });
     s.board.pointer({ x: 233, y: 213 });
@@ -363,13 +624,16 @@ try {
     }
     // No HEOS peer exists on this receiver. Keep recording across the
     // app change without granting a key to either optional observer.
-    const record = (action) => s.api("denon-recording", { action });
+    const record = captureActions(s);
     await record("start-heos");
     await holdTap();
     changeApp();
     const stopped = await waitFor((v) => !v.cast.active && v.readings.shield.app_id === "org.new");
     release();
     assert.ok(!stopped.readings.cast);
+    assert.equal(stopped.dial.nowPlaying.app, "org.new");
+    assert.equal(stopped.dial.nowPlaying.state, undefined);
+    assert.equal(stopped.dial.nowPlaying.elapsed, undefined);
     assert.deepEqual(denon.state.writes, []);
     assert.equal(stopped.readings.shield.app_id, "org.new");
     await s.advance(300);
@@ -421,7 +685,10 @@ try {
     await holdTap();
     denon.state.input = "BD";
     release();
-    await waitFor((v) => v.readings.denon.input === "BD");
+    const disc = await waitFor((v) => v.readings.denon.input === "BD");
+    assert.equal(disc.dial.nowPlaying.player, "Blu-ray");
+    assert.equal(disc.dial.nowPlaying.app, undefined);
+    assert.equal(disc.dial.nowPlaying.state, undefined);
     assert.equal(commands.length, 1);
     denon.state.input = "MPLAY";
     await s.api("refresh", {});
@@ -436,11 +703,32 @@ try {
     console.log(
         "App and receiver input changes blocked old presses. A fresh tap sent one Play/Pause to the fixture.",
     );
+    if (!process.argv.includes("--timing")) {
+        const face = await s.api("dial");
+        const button = { version: face.dial.version, playback: "toggle" };
+        const ack = await s.api("input", button);
+        assert.equal(ack.dial.feedback.state, "pending");
+        await s.api("input", button, 409);
+        await s.until(() => commands.length === 3, "guarded Webmin play/pause");
+        await s.advance(170);
+        const delivered = (await s.api("dial")).dial;
+        assert.equal(delivered.feedback.id, ack.receipt);
+        assert.equal(delivered.feedback.state, "sent");
+        const settings = await s.api("input", { page: "settings", version: delivered.version });
+        assert.deepEqual(settings.dial.nowPlaying.keys, []);
+        const blocked = await s.api("input", { playback: "toggle", version: settings.inputVersion });
+        assert.equal(blocked.dial.feedback.state, "blocked");
+        await s.advance(240);
+        assert.equal(commands.length, 3);
+        assert.equal(commands.at(-1), "520408551003");
+        console.log("One routed toggle, no duplicate or out-of-page key, one sent receipt.");
+    }
+    const beforeReboot = commands.length;
     const flash = s.flash;
     await s.stop();
     await boot(flash);
     await press();
-    assert.equal(commands.length, 3);
+    assert.equal(commands.length, beforeReboot + 1);
     if (process.argv.includes("--timing")) {
         for (let i = 0; i < 8; ++i) await press("shield-warm");
         assert.equal(commands.length, 11);

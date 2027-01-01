@@ -9,6 +9,9 @@ unsafe extern "C" {
     pub safe fn esp_wifi_connect() -> i32;
     pub safe fn esp_wifi_disconnect() -> i32;
     pub safe fn media_wifi_clock() -> bool;
+    pub fn media_wifi_ap(ssid: *const u8, sn: usize, pass: *const u8, pn: usize) -> bool;
+    pub fn media_wifi_ap_read(ip: *mut u8, mask: *mut u8) -> bool;
+    pub safe fn media_wifi_close_ap();
     pub fn media_wifi_start(
         ssid: *const u8,
         sn: usize,

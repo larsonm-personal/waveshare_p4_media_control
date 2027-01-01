@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { dirname } from "node:path";
 import { readFileSync } from "node:fs";
 import { serialPlan } from "../../emulator/serial_plan.mjs";
-import { breakBoot, restoreSerial } from "../../emulator/recovery.mjs";
+import { breakBoot, flashLayout, restoreSerial } from "../../emulator/recovery.mjs";
 import { openBoard } from "../test_board.mjs";
 
 const [emulator, image, mode, version, build] = process.argv.slice(2);
@@ -23,20 +23,35 @@ function boot(slot, pending) {
 function settings() {
     tap(233, 380); // Unconfigured Wi-Fi starts on Setup & updates. Open the dial.
     tap(233, 411); // Scenes
-    tap(233, 411); // Settings
+    tap(299, 411); // Settings gear. The middle of this bar opens Preview.
     return Buffer.from(board.pixels);
 }
 
 try {
     if (mode === "serial") {
         boot(0, false);
+        // The unprovisioned release can offer local recovery but must
+        // refuse to open a credential form or a Wi-Fi listener.
+        const menu = Buffer.from(board.pixels);
+        tap(233, 183); // Phone setup
+        const access = Buffer.from(board.pixels);
+        assert.ok(!access.equals(menu), "Phone setup did not open");
+        tap(315, 357); // Set Wi-Fi
+        const invite = Buffer.from(board.pixels);
+        assert.ok(!invite.equals(access), "Wi-Fi action did not open");
+        tap(316, 350); // Start
+        const refused = Buffer.from(board.pixels);
+        assert.ok(!refused.equals(invite) && !refused.equals(menu));
+        assert.doesNotMatch(board.serial, /Webmin ready|esp_https_server: Starting server/);
+        tap(233, 345); // Protected storage required, Done
+        assert.ok(menu.equals(board.pixels), "Setup did not return to the maintenance menu");
         const defaults = settings();
         tap(233, 143); // Change screen timeout.
         const timeout = Buffer.from(board.pixels);
-        assert.ok(!timeout.equals(defaults));
+        assert.ok(!timeout.equals(defaults), "Screen timeout did not change in Settings");
         tap(233, 203); // Change deep sleep independently.
         const changed = Buffer.from(board.pixels);
-        assert.ok(!changed.equals(timeout));
+        assert.ok(!changed.equals(timeout), "Deep sleep did not change independently in Settings");
         // The live dial persists display changes immediately.
         restart();
         boot(0, false);
@@ -66,6 +81,38 @@ try {
         boot(0, false);
         assert.match(board.serial, /OTA defaults restored/);
         assert.ok(settings().equals(defaults), "Defaults did not survive restart");
+
+        // A damaged USB volume must neither block a confirmed factory reset
+        // nor cause the next successful edit to be forgotten on every boot.
+        tap(233, 143);
+        assert.ok(timeout.equals(board.pixels));
+        const damaged = chip.flash_state();
+        const { drive, remotes } = flashLayout;
+        assert.ok(drive > flashLayout.second && remotes <= damaged.length);
+        assert.equal(remotes - drive, 10 * 1024 * 1024);
+        damaged.fill(0, drive, remotes);
+        chip.load_firmware(damaged);
+        board.powerCycle();
+        boot(0, false);
+        assert.ok(settings().equals(timeout), "USB damage changed the active wheel");
+        restart();
+        boot(0, false);
+        tap(233, 183); // Phone setup
+        tap(233, 287); // Factory reset
+        tap(316, 350); // Continue
+        board.allowRestart = true;
+        board.serial = "";
+        tap(151, 350); // Erase
+        for (let i = 0; i < 50 && !board.serial.includes("OTA reset"); ++i) wait(50);
+        board.allowRestart = false;
+        assert.match(board.serial, /OTA reset/);
+        boot(0, false);
+        assert.ok(settings().equals(defaults), "Damaged USB volume prevented reset");
+        assert.equal(chip.flash_state()[drive], 0, "Reset reformatted a damaged volume");
+        tap(233, 143);
+        restart();
+        boot(0, false);
+        assert.ok(settings().equals(timeout), "Reset repeated after a successful boot");
     } else {
         boot(1, true);
         assert.doesNotMatch(board.serial, /OTA confirmed/);

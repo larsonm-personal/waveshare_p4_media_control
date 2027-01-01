@@ -105,3 +105,22 @@ fn exact_identity_media_units_and_safe_text() {
         );
     }
 }
+
+#[test]
+fn policy_time_observation_age_across_rollover() {
+    // Only elapsed age uses wrapping arithmetic. Absolute poll deadlines saturate.
+    for start in [0, u64::MAX - 500] {
+        for age in [MAX_AGE_MS - 1, MAX_AGE_MS, MAX_AGE_MS + 1] {
+            let mut schedule = Schedule::default();
+            let now = start.wrapping_add(age);
+            schedule.record(Outcome::Ok, start, start);
+            assert_eq!(schedule.current(now), age < MAX_AGE_MS);
+            let result = schedule.record(Outcome::Ok, start, now);
+            assert_eq!(result.expired, age >= MAX_AGE_MS);
+            let next = schedule.next_poll();
+            assert_eq!(next - now, if result.expired { 2000 } else { 5000 });
+            assert!(!schedule.due(next - 1));
+            assert!(schedule.due(next) && schedule.due(next + 1));
+        }
+    }
+}

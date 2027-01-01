@@ -251,7 +251,7 @@ impl Default for SettingsBindings {
         Self {
             rows: SETTING_KEYS,
             sections: SECTION_KEYS,
-            bottom: Key::Scenes,
+            bottom: Key::PageBack,
         }
     }
 }

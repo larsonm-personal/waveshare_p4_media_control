@@ -6,8 +6,9 @@ import { connect } from "node:tls";
 import { token } from "../assistant.mjs";
 import { password } from "../board.mjs";
 import { inspect } from "../outage.mjs";
+import { phoneSetup } from "./phone.mjs";
 
-async function incomplete(room, host) {
+export async function incomplete(room, host) {
     // An incomplete GET keeps the HTTPS handler busy during listener teardown.
     const socket = connect({ host: "127.0.0.1", port: room.port, rejectUnauthorized: false });
     await once(socket, "secureConnect");
@@ -28,7 +29,7 @@ export async function interrupt(s, { tv, ha, denon, remote, cast, music, command
     const auth = { origin: "http://192.0.2.12:8123", attempt: "network" };
     await s.operation("switches", { ...auth, allow_http: true, token });
     await s.operation("assign", { ...auth, switches: { sub_a: "switch.first", sub_b: "switch.second" } });
-    await s.operation("tv", { host: "192.0.2.20" });
+    await s.operation("tv", { host: "192.0.2.20", attempt: "pair-tv" });
     await s.operation("denon", { host: "192.0.2.10", model: "AVR-X3900H" });
 
     const healthy = (v) =>
@@ -68,6 +69,28 @@ export async function interrupt(s, { tv, ha, denon, remote, cast, music, command
         assert.deepEqual(ha.writes, []);
         assert.deepEqual(denon.state.writes, []);
         assert.deepEqual(commands, []);
+    }
+
+    async function approveWifi(ssid) {
+        const previous = starts();
+        const phone = phoneSetup(s);
+        await phone.open();
+        assert.equal((await s.http("/")).status, 200);
+        const review = await s.http(
+            "/api/wifi",
+            { ssid, password: "phone fixture" },
+            {
+                "X-Puck-Request": "a".repeat(24),
+            },
+        );
+        assert.equal(review.status, 200);
+        assert.match(review.content.code, /^\d{6}$/);
+        await s.advance(420);
+        await phone.touch(316, 350);
+        await s.until(() => starts() > previous, "locally approved Wi-Fi", 18000);
+        await s.api("state", undefined, 401);
+        await s.api("login", { password });
+        assert.ok(JSON.stringify((await s.api("state")).dial).includes(ssid));
     }
 
     async function lease(host, mask = 0, failures = 0, network = 0) {
@@ -193,6 +216,7 @@ export async function interrupt(s, { tv, ha, denon, remote, cast, music, command
     assert.equal(remote.connections, remoteBefore);
 
     const before = ha.control.attempts;
+    await approveWifi("Second fixture");
     await lease(4, 0, 0, 1);
     await inspect(s, "network-specific credential block", (v) =>
         /HTTP access blocked/.test(v.readings.home_assistant?.error),
@@ -200,7 +224,7 @@ export async function interrupt(s, { tv, ha, denon, remote, cast, music, command
     await s.advance(8500);
     assert.equal(ha.control.attempts, before);
     retired(await s.api("state"));
-    await lease(4);
+    await approveWifi("Puck fixture");
     await returned();
     await start();
     await press();

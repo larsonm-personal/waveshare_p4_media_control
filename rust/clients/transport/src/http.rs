@@ -13,6 +13,9 @@ use windows as platform;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
+    /// A local veto before sending a request body. Headers may have
+    /// reached the server, so the connection must not be reused.
+    Cancelled,
     Invalid,
     Offline,
     Timeout,
@@ -72,6 +75,7 @@ pub struct Request<'a> {
 
 pub struct Client {
     server: Server,
+    form_agent: Option<&'static std::ffi::CStr>,
     session: platform::Session,
     opened: u64,
 }
@@ -80,10 +84,20 @@ impl Client {
     pub fn new(server: Server) -> Self {
         Self {
             server,
+            form_agent: None,
             session: Default::default(),
             opened: 0,
         }
     }
+    /// Dedicated URL-encoded form client. Keep the static user agent on
+    /// one connection family. It never accepts an authorization header.
+    pub fn forms(server: Server, agent: &'static std::ffi::CStr) -> Self {
+        Self {
+            form_agent: Some(agent),
+            ..Self::new(server)
+        }
+    }
+
     pub fn reset(&mut self) {
         self.session = Default::default();
     }
@@ -93,19 +107,41 @@ impl Client {
         self.session.connected().then_some(self.opened)
     }
     pub fn request(&mut self, r: Request<'_>, sent: impl FnOnce()) -> Result<Response> {
+        self.request_if(r, &|| true, sent)
+    }
+
+    /// Recheck permission after establishing the connection, immediately
+    /// before writing a POST body. Do not use for actions encoded in a URL.
+    pub fn request_if(
+        &mut self,
+        r: Request<'_>,
+        allowed: &dyn Fn() -> bool,
+        sent: impl FnOnce(),
+    ) -> Result<Response> {
         if !r.path.starts_with('/')
             || r.path.starts_with("//")
             || r.path.contains(['\0', '\r', '\n'])
             || self.server.host.is_empty()
             || self.server.port == 0
             || r.token.is_some_and(|t| !valid_token(t))
+            || self.form_agent.is_some_and(|a| {
+                r.token.is_some()
+                    || r.body.is_empty()
+                    || a.is_empty()
+                    || !a.to_bytes().iter().all(u8::is_ascii_graphic)
+            })
         {
             return Err(Error::Invalid);
+        }
+        if !allowed() {
+            return Err(Error::Cancelled);
         }
         if !self.session.connected() {
             self.opened = self.opened.wrapping_add(1);
         }
-        let reply = self.session.request(&self.server, r, sent);
+        let reply = self
+            .session
+            .request(&self.server, self.form_agent, r, allowed, sent);
         if !matches!(&reply, Ok(response) if response.status == 200) {
             self.reset();
         }
@@ -123,7 +159,8 @@ fn read_body<const CHUNK: usize>(
     if hint > limit {
         return Err(Error::Large);
     }
-    let mut data = Vec::with_capacity(hint);
+    let mut data = Vec::new();
+    data.try_reserve_exact(hint).map_err(|_| Error::Large)?;
     let mut block = [0; CHUNK];
     loop {
         let count = read(&mut block)?;
@@ -134,6 +171,7 @@ fn read_body<const CHUNK: usize>(
         if count > limit - data.len() {
             return Err(Error::Large);
         }
+        data.try_reserve(count).map_err(|_| Error::Large)?;
         data.extend_from_slice(bytes);
     }
 }
@@ -143,9 +181,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn form_sessions_reject_empty_bodies_tokens_and_invalid_agents_before_connecting() {
+        for (agent, body, token) in [
+            (c"Device", "", None),
+            (c"Device", "status=1", Some("credential")),
+            (c"Device\r\nextra", "status=1", None),
+            (c"", "status=1", None),
+        ] {
+            let mut client = Client::forms(Server::new("127.0.0.1", 80, false), agent);
+            let request = Request {
+                path: "/",
+                token,
+                body,
+                limit: 1,
+            };
+            assert!(matches!(
+                client.request(request, || panic!()),
+                Err(Error::Invalid)
+            ));
+            assert_eq!(client.opened, 0);
+        }
+    }
+
+    #[test]
     fn lengths_are_checked_before_allocation_and_at_every_read() {
         assert_eq!(
             read_body::<4>(usize::MAX, 8, |_| panic!()),
+            Err(Error::Large)
+        );
+        assert_eq!(
+            read_body::<4>(usize::MAX, usize::MAX, |_| panic!()),
             Err(Error::Large)
         );
         assert_eq!(read_body::<4>(0, 8, |_| Ok(5)), Err(Error::Truncated));

@@ -70,6 +70,37 @@ class MatchTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Gap splits"):
             match.search(self.db, self.samples, gap_us=1)
 
+    def test_a_capture_saved_under_another_name_is_still_one_press(self):
+        from modules.closet_ir import ir_library
+
+        library = Path(self.enterContext(TemporaryDirectory())) / "commands.local.json"
+        names = ["tv.a1", "tv.a2", "tv.b1", "tv.b2"]
+
+        def save(name, signal, boot, seq, similar=False):
+            frame = dict(signal, boot=boot, id=seq, similar=similar, length=len(signal["timings_us"]))
+            ir_library.save(name, boot, seq, frame, 38000, library)
+
+        for name, signal, seq in zip(names, self.samples, [1, 2, 3, 4], strict=True):
+            save(name, signal, 91038, seq)
+        save("tv.again", self.samples[0], 91038, 1)
+        save("tv.repeat", self.samples[1], 91038, 5, similar=True)
+        save("tv.cold", self.samples[1], 91039, 1)
+        original = library.read_bytes()
+        args = match.parser().parse_args([*names, "--library", str(library)])
+        args.captures[1] = "tv.again"
+        with self.assertRaisesRegex(ValueError, "same capture"):
+            match.run(self.db, args)
+        args.captures[1] = "tv.repeat"
+        with self.assertRaisesRegex(ValueError, "repeat"):
+            match.run(self.db, args)
+        args.captures[1] = "tv.cold"
+        report = match.run(self.db, args)
+        self.assertEqual(report["capture_ids_checked"], 4)
+        self.assertEqual(report["status"], "Tied families")
+        self.assertNotIn("91038", json.dumps(report))
+        self.assertNotIn("tv.cold", json.dumps(report))
+        self.assertEqual(library.read_bytes(), original)
+
     def test_saved_presses_are_read_only(self):
         with TemporaryDirectory() as folder:
             library = Path(folder) / "commands.local.json"
@@ -79,6 +110,7 @@ class MatchTests(unittest.TestCase):
             original = library.read_bytes()
             args = match.parser().parse_args([*names, "--library", str(library)])
             report = match.run(self.db, args)
+            self.assertEqual(report["capture_ids_checked"], 0)
             self.assertEqual(library.read_bytes(), original)
             self.assertNotIn("timings_us", json.dumps(report))
             self.assertNotIn("tv.a1", json.dumps(report))

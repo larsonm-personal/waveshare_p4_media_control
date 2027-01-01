@@ -4,14 +4,18 @@
 
 pub mod drivers;
 pub mod enrollment;
+pub mod guide;
 mod operation;
 pub mod setup;
 pub use operation::{Completed, Completion, Op, Reply, Response, ShieldAttempt};
 mod projection;
-pub use projection::{DeviceReports, availability};
+pub use projection::{DeviceReports, RouteLog, ScreenMark, availability};
+mod guard;
+pub use guard::PowerGuard;
 mod sample;
 pub use sample::{AssistantSample, Sample, Snapshot};
 mod receiver;
+pub mod recovery;
 pub use receiver::{ReceiverPoll, ReceiverSample};
 mod discovery;
 mod queue;
@@ -65,6 +69,7 @@ pub struct Sources {
     pub assistant: Pin,
     pub config: Pin,
     pub owner: Pin,
+    pub power: PowerGuard,
 }
 impl Sources {
     fn epochs(&self, read: fn(&Pin) -> u32) -> Pins {
@@ -84,7 +89,7 @@ impl Sources {
         self.epochs(Pin::value)
     }
     pub fn current(&self) -> bool {
-        self.captured() == self.latest()
+        self.captured() == self.latest() && self.power.current()
     }
 }
 
@@ -130,6 +135,13 @@ pub enum Shown {
     None,
     Receiver(Arc<Reading>),
     Shield(u32),
+    /// The payload travels only with this one routed job. The public
+    /// order and feedback carry a constant label, never the actual draft.
+    ShieldText {
+        revision: u32,
+        version: u32,
+        text: puck_profiles::Secret<String>,
+    },
 }
 
 pub struct Submitted {

@@ -12,6 +12,8 @@ pub struct Sample {
     pub stable: u64,
 }
 impl Sample {
+    /// Check age separately from the hold interval. Times in the future
+    /// and observations at the lifetime limit are ineligible.
     pub fn fresh(self, now: u64, lifetime: u64) -> bool {
         self.stable <= now
             && self
@@ -32,6 +34,8 @@ pub enum Gate<K> {
 
 /// All supplied dependencies are already in the requested state. Recheck
 /// every one at or after the end of the *latest* stability interval.
+/// Use [Sample::fresh] to reject missing, stale and future observations
+/// before calling. Track the observed values and their identities separately.
 pub fn hold<K>(
     dependencies: impl Iterator<Item = (K, Sample)> + Clone,
     delay: u64,
@@ -95,6 +99,8 @@ pub enum Wait {
 }
 
 impl Window {
+    /// Begin a run in caller-supplied time units. Call [Self::begin_poll]
+    /// if there is no unresolved write from an earlier run.
     pub fn start(&mut self, now: u64, run_for: u64, limits: Limits) {
         *self = Self {
             stop_at: now.saturating_add(run_for),
@@ -117,6 +123,8 @@ impl Window {
     pub fn extend(&mut self, delay: u64) {
         self.stop_at = self.stop_at.saturating_add(delay);
     }
+    /// Stop waiting. This cannot undo a command or invalidate a reply
+    /// elsewhere. The owner must discard late replies for this run.
     pub fn cancel(&mut self) {
         *self = Self::default();
     }

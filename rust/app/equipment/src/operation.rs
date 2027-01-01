@@ -8,6 +8,7 @@ use player_clients::webos::Picture;
 use puck_policy::approval::BrowserId;
 use puck_profiles::Secret;
 use puck_room::device::{Outcome, volume};
+use std::sync::Arc;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct ShieldAttempt {
@@ -29,7 +30,7 @@ pub enum Op {
         model: String,
     },
     PairTv(String),
-    StartShield(Box<ShieldAttempt>),
+    StartShield(Arc<ShieldAttempt>),
     PairShield {
         request: Box<ShieldAttempt>,
         code: Secret<String>,

@@ -10,6 +10,10 @@ from .ir_rows import item, key_item, profile_menu, write_menu
 
 def readings(report):
     rows = []
+    if "capture_ids_checked" in report:
+        count = report["capture_ids_checked"]
+        note = "All distinct" if count == 4 else "Check original presses"
+        rows.append(item(f"{count}/4 capture IDs", note))
     for letter, button in zip("AB", report["buttons"], strict=False):
         spread = button["spread_us"]
         drift = f"{spread} us spread" if spread is not None else "Lengths differ"

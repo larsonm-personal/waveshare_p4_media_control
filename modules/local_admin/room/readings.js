@@ -1,5 +1,5 @@
 /* global action, api, el, presentRecording, show, write */
-/* exported presentReadings, setupInputs */
+/* exported presentReadings, setupInputs, renderSignal */
 
 function setupInputs() {
     const panel = el("sceneInputs");
@@ -47,38 +47,53 @@ function setupInputs() {
         show("otherInputs", other.length > 0);
         write("otherCount", "Other inputs (" + other.length + ")");
         show("inputResults", true);
-        return "Snapshot at " + new Date(checked * 1000).toLocaleTimeString();
+        return checked
+            ? "Snapshot at " + new Date(checked * 1000).toLocaleTimeString()
+            : "Snapshot. Puck time unavailable.";
     });
 }
 
-function showCast(data) {
-    const { active, message } = data.cast;
-    const ready = data.watch.active && data.connected.shield && data.dial?.castReady;
-    show("castPanel", ready || active || message);
-    show("watchCast", ready || active);
-    write("watchCast", active ? "Stop watching Cast" : "Watch Cast");
-    const sample = data.readings.cast;
-    let text = message;
-    if (!text && !active) text = "Read progress from an existing Cast session on this Shield.";
-    else if (!text && !sample) text = "Waiting for a fresh Cast reading.";
-    else if (!text && (sample.active_input === false || sample.hdmi_standby))
-        text = "Cast reports HDMI inactive.";
-    else if (!text && !sample.playback)
-        text = "No Cast playback reported. Native apps may not share progress.";
-    else if (!text) {
-        const media = sample.playback;
-        const state = { PLAYING: "Playing", PAUSED: "Paused", BUFFERING: "Buffering" }[media.state];
-        text = ["Cast", state, media.stream_type === "LIVE" ? "Live" : "", media.codecs]
-            .filter(Boolean)
-            .join(" | ");
+// The live report calls the processing mode sound, the trace calls it mode.
+// Missing input diagnostics must stay absent even when the mode is known.
+function renderSignal(panel, mode, s, playback) {
+    panel.replaceChildren();
+    for (const [label, value] of [
+        ["Input codec", s?.codec],
+        ["Input channels", s?.channels?.join(", ")],
+        ["Sample rate", s?.rate],
+        ["Listening mode", mode],
+        ["Compression", s?.compression],
+        ["HDMI in", s?.hdmi_in],
+        ["Range in", s?.hdr_in],
+        ["HDMI out", s?.hdmi_out],
+        ["Range out", s?.hdr_out],
+        ["Dynamic Volume", s?.dynamic_volume],
+        ["Dynamic EQ", s?.dynamic_eq],
+        ["Loudness management", s?.loudness],
+        ["HEOS playback", playback],
+    ]) {
+        if (value == null || value === "") continue;
+        const field = document.createElement("div");
+        const title = document.createElement("dt");
+        const result = document.createElement("dd");
+        title.textContent = label;
+        result.textContent = typeof value === "boolean" ? (value ? "On" : "Off") : value;
+        field.append(title, result);
+        panel.append(field);
     }
-    write("castState", text);
+    panel.hidden = !panel.childElementCount;
 }
 
 // Presentation only. The room server timestamps, expires and filters observations.
 function presentReadings(data) {
+    const retrying = data.clock === "retrying";
+    const waiting = data.clock === "waiting";
+    show("clockWarning", retrying || waiting);
+    if (retrying || waiting) {
+        const state = retrying ? "Retrying network time setup." : "Waiting for network time.";
+        write("clockWarning", state + " If HTTPS fails, check the router or Wi-Fi time server.");
+    }
     const { denon: d, tv: t, shield: a, home_assistant: h } = data.readings;
-    showCast(data);
     const level = d?.muted ? "Muted" : Number.isFinite(d?.db) ? d.db + " dB" : "";
     const power = (item) => (item?.on === undefined ? "Unknown" : item.on ? "On" : "Standby");
 
@@ -145,35 +160,7 @@ function presentReadings(data) {
         outlets.length,
     );
 
-    const panel = el("signal");
-    const s = d?.signal;
-    panel.replaceChildren();
-    if (d?.on) {
-        for (const [label, value] of [
-            ["Input codec", s?.codec],
-            ["Input channels", s?.channels?.join(", ")],
-            ["Sample rate", s?.rate],
-            ["Listening mode", d.sound],
-            ["Compression", s?.compression],
-            ["HDMI in", s?.hdmi_in],
-            ["Range in", s?.hdr_in],
-            ["HDMI out", s?.hdmi_out],
-            ["Range out", s?.hdr_out],
-            ["Dynamic Volume", s?.dynamic_volume],
-            ["Dynamic EQ", s?.dynamic_eq],
-            ["Loudness management", s?.loudness],
-        ]) {
-            if (value == null || value === "") continue;
-            const field = document.createElement("div");
-            const title = document.createElement("dt");
-            const result = document.createElement("dd");
-            title.textContent = label;
-            result.textContent = typeof value === "boolean" ? (value ? "On" : "Off") : value;
-            field.append(title, result);
-            panel.append(field);
-        }
-    }
-    panel.hidden = !panel.childElementCount;
+    renderSignal(el("signal"), d?.on ? d.sound : null, d?.on ? d.signal : null);
 
     const watch = data.watch;
     const checkable = data.connected.denon && watch.active && !data.dialError;
@@ -190,8 +177,10 @@ function presentReadings(data) {
     show("watch", paired);
     write(
         "summary",
-        watch.active
-            ? "Connected devices update automatically."
-            : watch.message || (paired ? "Updates paused." : "Connect a device to get started."),
+        !paired
+            ? "Review a connection to begin."
+            : watch.active
+              ? "Connected devices update automatically."
+              : watch.message || "Updates paused.",
     );
 }

@@ -1,10 +1,15 @@
 //! One live dial owns the face, input state and all pending work.
 //! Each update applies observations, handles input, rechecks the route,
 //! paints, and only then releases commands and edits to the caller.
+mod display;
 mod equipment;
+mod feedback;
 mod handset;
+pub use feedback::{Notice, Stage};
+mod inactive;
 mod input;
 mod publication;
+mod review;
 use handset::Selection;
 pub use publication::{Publication, page};
 
@@ -63,6 +68,7 @@ pub fn show_pages(face: &mut Face, pages: &Pages) {
 pub struct Dial {
     pub model: Arc<Config>,
     policy: Settings,
+    display: display::Display,
     pub face: Box<Face>,
     pub players: Players,
     pub panel: Remotes,
@@ -75,6 +81,7 @@ pub struct Dial {
     sources: routing::Pins,
     controls_current: bool,
     pub cue: Option<Sample>,
+    inactive: Option<Sample>,
     pub touching: bool,
     controls: dial::Controls,
     menu: Session,
@@ -83,12 +90,14 @@ pub struct Dial {
     resume: bool,
     keyboard: Shortcuts,
     pairing: PairMenu,
+    preview: review::Preview,
     pub outlets: State,
     switches: SwitchFeedback,
     pub sampled: u64,
     pub ir: IrPreview,
     handset_key: String,
     notify: bool,
+    feedback: feedback::Feedback,
     pending: Effects,
     pub presenter: Box<Presenter>,
     pub damage: Vec<Area>,
@@ -98,6 +107,7 @@ impl Dial {
         let model = cfg.unwrap_or_else(|| factory().model.clone());
         let mut d = Self {
             policy: model.policy,
+            display: Default::default(),
             players: Players::default(),
             scene: Scenes::new(model.clone()),
             model,
@@ -112,6 +122,7 @@ impl Dial {
             sources: Default::default(),
             controls_current: false,
             cue: None,
+            inactive: None,
             touching: false,
             controls: Default::default(),
             menu: Default::default(),
@@ -119,12 +130,14 @@ impl Dial {
             resume: false,
             keyboard: Default::default(),
             pairing: Default::default(),
+            preview: Default::default(),
             outlets: Default::default(),
             switches: Default::default(),
             sampled: 0,
             ir: Default::default(),
             handset_key: String::new(),
             notify: false,
+            feedback: Default::default(),
             pending: Default::default(),
             presenter: Default::default(),
             damage: Vec::new(),
@@ -142,17 +155,19 @@ impl Dial {
         }
     }
     pub fn has_input(&self) -> bool {
-        self.surface.waiting()
+        self.display.activity
+            || self.surface.waiting()
             || self.panel.waiting()
             || !self.pending.empty()
             || self.controls.pending() != Pending::Empty
             || self.resume
     }
     pub fn local_contact(&self) -> bool {
-        self.touching || self.surface.waiting() || self.panel.waiting()
+        self.touching || self.display.activity || self.surface.waiting() || self.panel.waiting()
     }
     pub fn login_slot(&self) -> Option<At> {
-        (self.face.view == View::Network
+        (self.face.screen == Screen::Awake
+            && self.face.view == View::Network
             && self
                 .face
                 .network
@@ -165,6 +180,7 @@ impl Dial {
     }
     pub fn cancel_level(&mut self, now: u64) {
         self.volume.reset(&mut self.controls, now);
+        self.feedback.cancel_level();
         self.resume = false;
     }
     pub fn level_input(
@@ -194,6 +210,7 @@ impl Dial {
     fn install_pages(&mut self) {
         self.face.settings = self.policy;
         show_pages(&mut self.face, &self.model.pages);
+        self.face.has_scene_preview = true;
         self.bind_home(true);
     }
     fn bind_home(&mut self, initialize: bool) {
@@ -249,8 +266,7 @@ impl Dial {
         );
     }
     fn refresh(&mut self, readings: Readings<'_>, now: u64) {
-        self.players
-            .read(&self.model, &mut self.face, readings, now);
+        self.players.read(&self.model, &mut self.face, readings);
         self.sampled = now;
         self.scene.follow(
             readings,
@@ -267,6 +283,7 @@ impl Dial {
     }
     fn install(&mut self, install: &Installed, now: u64) {
         self.adopt(install.model.clone());
+        self.display = Default::default();
         self.panel.configure(&install.wheel["remotes"]);
         self.players = Players::default();
         self.roku = Emitter::new(&install.wheel["roku_ir"]);
@@ -274,9 +291,11 @@ impl Dial {
         self.direct.configure(&self.model, now);
         self.buttons = Default::default();
         self.cancel_level(now);
+        self.feedback.reset();
         self.scene.install(self.model.clone());
         self.controls = Default::default();
         self.pairing = Default::default();
+        self.preview = Default::default();
         self.player_key = Key::None;
         *self.face = Face::default();
         self.install_pages();
@@ -343,9 +362,15 @@ impl Dial {
         fonts: Option<&dyn Fonts>,
     ) -> std::result::Result<(Publication, Effects), Invalid> {
         let reuse = self.prepare(facts, install);
+        if let Some((id, status)) = facts.received.key {
+            self.feedback.reply(id, status);
+        }
         let compression = self.apply_input(facts, reuse)?;
+        self.update_display(facts)?;
         let scene = self.equipment(compression, defer, facts);
+        self.preview.render(&mut self.face, &self.scene, facts.now);
         self.verify_origin();
+        self.show_feedback(facts.now);
         self.panel.update_view(&mut self.face, facts.positions);
         if facts.settings_failed {
             self.face.notice = "Settings not saved".into();

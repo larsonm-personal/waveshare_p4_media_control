@@ -1,8 +1,8 @@
 use super::{
-    Database,
+    Capture, Database,
     bridge::ffi::{self, QuestionKind, StartResult},
 };
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 mod candidates;
 
@@ -50,13 +50,20 @@ enum Prompt {
     Power,
     Button(u8),
 }
+// An index is meaningful only on the currently displayed page. A saved
+// answer owns its recording so Back can replay it after any refresh.
+enum Answer {
+    Choice(Action),
+    Press(Capture),
+}
+
 pub struct Picker {
     db: Database,
     prompt: Prompt,
     wanted: Vec<u8>,
     title: String,
     rows: Vec<Row>,
-    history: Vec<Action>,
+    history: Vec<Answer>,
 }
 impl Picker {
     pub fn new(db: Database) -> Self {
@@ -143,7 +150,11 @@ impl Picker {
             self.count()
         };
         for (i, capture) in self.db.captures.iter().enumerate().rev() {
-            if !self.db.demo || capture.button == Some(key) {
+            let used = self
+                .history
+                .iter()
+                .any(|answer| matches!(answer, Answer::Press(press) if press.same_press(capture)));
+            if !used && (!self.db.demo || capture.button == Some(key)) {
                 self.rows
                     .push(Row::new(&capture.name, &remaining, Action::Capture(i)));
             }
@@ -216,8 +227,12 @@ impl Picker {
             );
         }
     }
-    fn capture(&mut self, index: usize) {
-        let timings = &self.db.captures[index].timings;
+    fn apply(&mut self, answer: Answer) {
+        self.history.push(answer);
+        let timings = match self.history.last().unwrap() {
+            Answer::Choice(action) => return self.navigate(*action),
+            Answer::Press(press) => &press.timings,
+        };
         if self.prompt == Prompt::Power {
             match self.db.engine.pin_mut().start(timings) {
                 StartResult::Matched => self.ask(None),
@@ -252,12 +267,11 @@ impl Picker {
             self.ask(note);
         }
     }
-    fn answer(&mut self, action: Action) {
+    fn navigate(&mut self, action: Action) {
         match action {
             Action::Power => self.captures(Prompt::Power),
             Action::Brands => self.brands(None),
             Action::Initial(ch) => self.brands(Some(ch)),
-            Action::Capture(i) => self.capture(i),
             Action::Shortlist => self.shortlist(),
             Action::Buttons => self.buttons(),
             Action::Filter(key) => {
@@ -293,33 +307,30 @@ impl Picker {
                 self.db.engine.pin_mut().missing_key();
                 self.ask(None);
             }
-            Action::Info | Action::Refresh | Action::Restart => unreachable!(),
+            Action::Info | Action::Refresh | Action::Restart | Action::Capture(_) => unreachable!(),
         }
     }
-    fn refresh(&mut self, index: usize) {
+    fn refresh(&mut self) {
         let Some(read) = &mut self.db.reload else {
             return;
         };
-        let Ok(saved) = read() else {
-            self.rows[index].note = "Cannot read the library".into();
-            return;
-        };
-        let before = self.db.captures.len();
-        // Preserve indices referenced by earlier answers, even when the
-        // saved library was reordered or a name disappeared.
-        let mut known: HashSet<_> = self.db.captures.iter().map(|p| p.name.clone()).collect();
-        for press in saved {
-            if known.insert(press.name.clone()) {
-                self.db.captures.push(press);
+        let note = match read() {
+            Ok(saved) if saved == self.db.captures => "No new presses",
+            Ok(saved) => {
+                self.db.captures = saved;
+                if self.db.captures.is_empty() {
+                    "No recordings"
+                } else {
+                    "Newest press first"
+                }
             }
-        }
+            Err(_) => {
+                self.db.captures.clear();
+                "Cannot read the library"
+            }
+        };
         self.captures(self.prompt);
-        self.rows[0].note = if before == self.db.captures.len() {
-            "No new presses"
-        } else {
-            "Newest press first"
-        }
-        .into();
+        self.rows[0].note = note.into();
     }
     pub fn choose(&mut self, index: usize) -> bool {
         let Some(row) = self.rows.get(index) else {
@@ -328,17 +339,15 @@ impl Picker {
         match row.action {
             Action::Info => return false,
             Action::Refresh => {
-                self.refresh(index);
+                self.refresh();
                 return false;
             }
             Action::Restart => {
                 self.history.clear();
                 self.home();
             }
-            action => {
-                self.answer(action);
-                self.history.push(action);
-            }
+            Action::Capture(i) => self.apply(Answer::Press(self.db.captures[i].clone())),
+            action => self.apply(Answer::Choice(action)),
         }
         true
     }
@@ -349,11 +358,9 @@ impl Picker {
         // Replay includes skipped questions and browsing, which are not
         // represented in the matcher's narrowing history.
         self.home();
-        let history = std::mem::take(&mut self.history);
-        for &action in &history {
-            self.answer(action);
+        for answer in std::mem::take(&mut self.history) {
+            self.apply(answer);
         }
-        self.history = history;
         true
     }
 }

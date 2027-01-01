@@ -48,10 +48,18 @@ pub(super) mod sdk {
         // SAFETY: mount supplies one output handle. The test double only compares
         // this sentinel, never dereferences it.
         unsafe { out.write(ptr::dangling_mut()) };
+        match *FAIL.lock().unwrap() {
+            "missing-mount" => {}
+            "format-required" => event(MEDIA_USB_EVENT_FAILED),
+            _ => event(MEDIA_USB_EVENT_LOCAL),
+        }
         call("handoff")
     }
     pub unsafe fn media_usb_returned(handle: *mut c_void) -> bool {
         assert_eq!(handle, ptr::dangling_mut());
+        if *FAIL.lock().unwrap() == "detach-on-check" {
+            event(MEDIA_USB_EVENT_DETACHED);
+        }
         call("check")
     }
     pub unsafe fn tinyusb_msc_delete_storage(handle: *mut c_void) -> i32 {
@@ -103,24 +111,81 @@ fn ownership_round_trip_and_failed_transfers() {
     CALLS.lock().unwrap().clear();
     let drive = Drive::open().unwrap();
     assert!(connected());
-    event(MEDIA_USB_EVENT_RETURNED);
-    assert_ne!(MEDIUM.load(Acquire), MEDIA_USB_EVENT_RETURNED);
+    assert_eq!(MEDIUM.load(Acquire), MEDIA_USB_EVENT_LOCAL);
+    assert!(Tool::open().is_err());
     event(MEDIA_USB_EVENT_HOST);
     event(MEDIA_USB_EVENT_RETURNED);
+    assert_eq!(MEDIUM.load(Acquire), MEDIA_USB_EVENT_RETURNED);
     drive.wait_for_eject(|| false).unwrap();
     assert_eq!(*CALLS.lock().unwrap(), complete);
+
+    // Local remount before the detach notification must not look like eject.
+    // A second host event cannot erase an earlier mount error or restart
+    // a session that was already returned to the application.
+    let host = MEDIA_USB_EVENT_HOST;
+    let returned = MEDIA_USB_EVENT_RETURNED;
+    for sequence in [
+        &[host, MEDIA_USB_EVENT_LOCAL][..],
+        &[host, MEDIA_USB_EVENT_DETACHED, returned],
+        &[MEDIA_USB_EVENT_FAILED, host, returned],
+        &[host, returned, host, returned],
+        &[returned],
+    ] {
+        CALLS.lock().unwrap().clear();
+        let drive = Drive::open().unwrap();
+        for &kind in sequence {
+            event(kind);
+        }
+        // A broken sequence must terminate without waiting for another callback.
+        assert!(
+            !connected() || MEDIUM.load(Acquire) == MEDIA_USB_EVENT_FAILED,
+            "{sequence:?}"
+        );
+        assert!(drive.wait_for_eject(|| false).is_err(), "{sequence:?}");
+        assert!(!CALLS.lock().unwrap().contains(&"check"));
+        check_storage().unwrap();
+    }
+
+    let drive = Drive::open().unwrap();
+    event(host);
+    event(returned);
+    assert_eq!(
+        drive.wait_for_eject(|| true).unwrap_err(),
+        "Transfer cancelled"
+    );
+    *FAIL.lock().unwrap() = "check";
+    let drive = Drive::open().unwrap();
+    event(host);
+    event(returned);
+    assert_eq!(
+        drive.wait_for_eject(|| false).unwrap_err(),
+        "Drive not ready"
+    );
+
+    // Disconnect can arrive during the last query of the SDK owner.
+    *FAIL.lock().unwrap() = "detach-on-check";
+    let drive = Drive::open().unwrap();
+    event(MEDIA_USB_EVENT_HOST);
+    event(MEDIA_USB_EVENT_RETURNED);
+    assert_eq!(drive.wait_for_eject(|| false).unwrap_err(), "Disconnected");
 
     for (failure, cleanup) in [
         ("mount", &[][..]),
         ("register", &["unmount"][..]),
         ("handoff", &["delete", "uninstall", "unmount"][..]),
+        ("missing-mount", &["delete", "uninstall", "unmount"][..]),
+        ("format-required", &["delete", "uninstall", "unmount"][..]),
         ("start", &["delete", "uninstall", "unmount"][..]),
     ] {
         *FAIL.lock().unwrap() = failure;
         CALLS.lock().unwrap().clear();
         assert!(Drive::open().is_err());
         let calls = CALLS.lock().unwrap();
-        let at = calls.iter().position(|name| *name == failure).unwrap();
+        let failed_call = match failure {
+            "missing-mount" | "format-required" => "handoff",
+            other => other,
+        };
+        let at = calls.iter().position(|name| *name == failed_call).unwrap();
         assert_eq!(&calls[at + 1..], cleanup);
         assert!(check_storage().is_ok());
     }

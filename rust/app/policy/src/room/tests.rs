@@ -493,6 +493,13 @@ fn at_rest_no_controller_work_and_timer_peeks_do_not_consume() {
         Scene::default(),
         false,
     );
+    let panel = Deadlines {
+        display: 105,
+        ..idle
+    };
+    assert_eq!(r.schedule(100, panel, false).delay, 5);
+    assert!(!r.schedule(104, panel, false).due.display);
+    assert!(r.schedule(105, panel, true).due.display);
     let all = Deadlines {
         attempt: 221,
         setup: 130,
@@ -548,7 +555,7 @@ fn scene_countdown_has_a_reader_revision_but_the_same_controls() {
     let tick = present(
         &mut room,
         Frame {
-            clock_changed: true,
+            report_changed: true,
             ..Frame::default()
         },
     );
@@ -563,7 +570,7 @@ fn scene_countdown_has_a_reader_revision_but_the_same_controls() {
     let next = present(
         &mut room,
         Frame {
-            clock_changed: true,
+            report_changed: true,
             controls_changed: true,
             ..Frame::default()
         },

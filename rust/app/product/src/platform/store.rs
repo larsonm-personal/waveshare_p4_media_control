@@ -119,6 +119,11 @@ impl Nvs {
         unsafe { media_storage_protected() }
     }
 
+    #[cfg(any(feature = "board", feature = "live"))]
+    pub(crate) fn forget_key(space: &'static str) -> Result<()> {
+        Nvs.write(Record::blob(space, "aes_v1", 32), None, true)
+    }
+
     fn key(space: &str, create: bool) -> Result<Secret<Vec<u8>>> {
         if !Self::protected() {
             return Err("Protected NVS required".into());

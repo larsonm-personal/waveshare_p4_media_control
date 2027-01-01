@@ -88,6 +88,13 @@ fn cached_commands_never_cache_a_viewers_controls_or_pairing_permission() {
         .unwrap();
     let new = dial(second.finish().unwrap());
     let old = dial(first.finish_with(|_| panic!("already encoded")).unwrap());
+    // The dial response is independent of boot-local recovery records.
+    // Both fresh and cached readers receive only controls and pairing.
+    for response in [&new, &old] {
+        assert_eq!(response.fields().count(), 2);
+        assert!(!response["dial"].contains("recovery"));
+        assert!(!response["dial"].contains("history"));
+    }
     assert_eq!(new["dial"]["commands"], old["dial"]["commands"]);
     assert_eq!(new["pairing"], true);
     assert_eq!(old["pairing"], false);

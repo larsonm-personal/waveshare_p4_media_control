@@ -1,6 +1,22 @@
 # Panasonic Blu-ray status
 
-Read playback and the current title clock from one player on the local subnet. This small Python module runs independently of the Windows simulator, the Denon and Home Assistant. It sends only status requests. Use the physical remote to make changes.
+Read playback and the current title clock from one player on the local subnet. The Windows viewer and the independent Python reference send only status requests. Use the physical remote to make changes.
+
+## Native viewer
+
+From the Windows build folder, substitute the player's private IPv4 address. The first command needs only `puck.exe`. The second reads a display preset. The third also uses the local Denon connection settings and exact input name.
+
+```powershell
+.\puck.exe --panasonic 192.168.1.20
+.\puck.exe --panasonic 192.168.1.20 --display .\display.example.json
+.\puck.exe --panasonic 192.168.1.20 --denon-input BD
+```
+
+Two independent workers keep the window responsive. With `--denon-input`, the player is polled only on a fresh match to an active receiver input. Switching away, losing the receiver or visiting another input and coming back invalidates the earlier clock and any outstanding read. The player alone needs no receiver, Python installation, Home Assistant or pairing. A new read starts two seconds after the last answer. After three misses the interval becomes ten seconds until the first good reply. No keys, retries of a control or wake requests are involved.
+
+The [Rust client](../../rust/clients/disc/src/lib.rs) sends `PST` and, when supported, `GET_STATUS` over local HTTP on port 80. The [parser](../../rust/libs/player-wire/src/disc.rs) checks a single complete record per response and limits each body to 2,048 bytes. An explicit `FE` on the second request selects elapsed-only mode until a failed read. Errors clear the current clock and reset the session. Timing comes from player reports. The dial cannot tell whether a chapter changed between these two reads.
+
+Run `cargo test --locked -p player-wire -p disc-client -p puck-desktop` from `rust/` on Windows. The [isolated P4 HTTP check](../denon/README.md#emulate-the-receiver-test) uses the same client with a loopback peer. The regular firmware still has no automatic disc polling. Real player behavior needs comparison against the display and the optional Python reference below.
 
 ## Setup and offline checks
 

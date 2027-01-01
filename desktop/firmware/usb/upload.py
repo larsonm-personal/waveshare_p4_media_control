@@ -2,11 +2,13 @@
 
 import argparse
 import json
+import re
+from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 
 try:
-    from hardware.release.verify import FatalError, inspect_app, verify
+    from hardware.release.verify import STAMP, FatalError, inspect_app, validate_text, verify
     from third_party.python.espp_ota import OtaClient, OtaError, UsbVendorTransport, frame, protocol
 except ImportError as exc:
     if __name__ == "__main__":
@@ -19,7 +21,24 @@ class ReviewLink:
 
     def __init__(self, link, data, app, show):
         self.link, self.show = link, show
-        self.expected = (len(data), sha256(data).hexdigest(), app.build, app.version)
+        self.size = len(data)
+        self.expected = {
+            "product": "Media puck",
+            "source": "USB tool",
+            "verification": "pending",
+            "board": app.board,
+            "profile": app.profile,
+            "channel": app.channel,
+            "bytes": self.size,
+            "sha256": sha256(data).hexdigest(),
+        }
+        self.proposed = {
+            "build": app.build,
+            "version": app.version,
+            "built": app.built,
+            "summary": app.note,
+            "sdk": app.sdk,
+        }
         self.parser = frame.StreamParser()
         self.finishing = False
         self.reviewed = False
@@ -43,7 +62,7 @@ class ReviewLink:
                     if reply.type == protocol.MessageType.ERROR:
                         self.finishing = False
                     elif reply.type == protocol.MessageType.OK:
-                        if not self.reviewed or protocol.parse_u32(reply) != self.expected[0]:
+                        if not self.reviewed or protocol.parse_u32(reply) != self.size:
                             raise OtaError("Unexpected FINISH acknowledgement")
                         self.finishing = False
         return data
@@ -51,15 +70,23 @@ class ReviewLink:
     def review(self, payload):
         try:
             offer = json.loads(payload)
-            proposed = offer["proposed"]
-            match = (offer["bytes"], offer["sha256"], proposed["build"], proposed["version"])
+            # Only the installed build comes from the device. Check each
+            # field shown for the proposed build against the selected file.
+            current = offer["current"]
+            validate_text(current["version"], current["summary"])
+            datetime.strptime(current["built"], STAMP).replace(tzinfo=UTC)
+            if not re.fullmatch(r"[0-9a-f]{12}", current["build"]):
+                raise ValueError("Invalid current build")
+            old = tuple(map(int, current["version"].split(".")))
+            new = tuple(map(int, self.proposed["version"].split(".")))
+            kind = "Update" if new > old else "Downgrade" if new < old else "Rebuild"
             if (
-                match != self.expected
-                or offer["source"] != "USB tool"
-                or offer["verification"] != "pending"
-                or self.reviewed
+                self.reviewed
+                or offer["kind"] != kind
+                or any(offer[key] != value for key, value in self.expected.items())
+                or any(offer["proposed"][key] != value for key, value in self.proposed.items())
             ):
-                raise OtaError("The puck's comparison differs from this file")
+                raise OtaError("Comparison differs from the selected file. Cancel on the puck.")
             self.show(offer)
         except (KeyError, TypeError, ValueError) as exc:
             raise OtaError("Invalid USB comparison") from exc

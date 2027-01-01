@@ -198,6 +198,45 @@ fn write_status_never_depends_on_returned_state() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn a_veto_after_connect_suppresses_the_service_body() {
+    use std::{cell::Cell, io::Read, net::TcpListener, time::Duration};
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let mut session = Session::new(Server::new(
+        "127.0.0.1",
+        listener.local_addr().unwrap().port(),
+        false,
+    ));
+    for id in [
+        "switch.first",
+        "light.lamp",
+        "scene.movie",
+        "remote.hall",
+        "infrared.wardrobe",
+    ] {
+        let approved = Cell::new(true);
+        let allowed = || approved.replace(false);
+        let result = if remote(id) {
+            session.ir("fixture", id, "TV", "Up", &allowed)
+        } else {
+            session.write("fixture", id, true, &allowed, || panic!("reported sent"))
+        };
+        assert_eq!(result, Err(RequestError::Transport(http::Error::Cancelled)));
+        let (mut peer, _) = listener.accept().unwrap();
+        peer.set_nonblocking(false).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut bytes = Vec::new();
+        if let Err(error) = peer.read_to_end(&mut bytes) {
+            assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
+        }
+        // An aborted connection may also lose some or all of the headers.
+        assert!(!bytes.contains(&b'{'));
+    }
+}
+
 #[test]
 fn a_switch_requires_binary_readback() {
     let state = |name: &str| {

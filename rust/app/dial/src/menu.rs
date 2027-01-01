@@ -22,6 +22,7 @@ pub enum Tab {
     Choices,
     Shortcuts,
     Pairing,
+    ScenePreview,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Restore {

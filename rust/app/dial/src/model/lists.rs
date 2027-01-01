@@ -132,9 +132,17 @@ impl Face {
         }
     }
     pub fn menu_bindings(&self) -> MenuBindings {
+        if self.view == View::ScenePreview {
+            return MenuBindings::default();
+        }
         self.pages.menus[self.menu_source() as usize]
     }
     pub fn list_layout(&self) -> &ListLayout {
+        if self.view == View::ScenePreview {
+            static PREVIEW: std::sync::LazyLock<ListLayout> =
+                std::sync::LazyLock::new(ListLayout::default);
+            return &PREVIEW;
+        }
         let layout = &self.pages.layout;
         if self.view == View::Settings {
             &layout.settings.list
@@ -143,7 +151,10 @@ impl Face {
         }
     }
     pub fn choice_list(&self) -> bool {
-        matches!(self.view, View::Choices | View::Shortcuts | View::Pairing)
+        matches!(
+            self.view,
+            View::Choices | View::Shortcuts | View::Pairing | View::ScenePreview
+        )
     }
     pub fn smooth_list(&self) -> bool {
         self.view == View::Settings || self.choice_list()
@@ -295,7 +306,10 @@ impl Cursor {
         back: Key,
     ) -> Key {
         let escape = usage == 0x29;
-        if matches!(screen, View::Choices | View::Shortcuts | View::Pairing) {
+        if matches!(
+            screen,
+            View::Choices | View::Shortcuts | View::Pairing | View::ScenePreview
+        ) {
             if escape {
                 return back;
             }

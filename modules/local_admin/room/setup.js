@@ -1,5 +1,5 @@
 /* global action, api, bindHomeAssistant, devicePicker, current, display, el, report, show, value, withSetup, write */
-/* exported chooseServer, clearPairing, openDeviceForm, saveConnection, setupEnrollment, showSetup */
+/* exported pairingPending, chooseServer, clearPairing, openDeviceForm, saveConnection, forgetConnection, setupEnrollment, showSetup */
 
 "use strict";
 
@@ -7,6 +7,9 @@ let discovery,
     chooseServer,
     canSetup = false;
 const pending = new Map();
+function pairingPending(device) {
+    return pending.has(device);
+}
 function clearPairing(device) {
     if (!device) {
         for (const name of pending.keys()) clearPairing(name);
@@ -153,6 +156,21 @@ async function pairingRequest(device, route, form) {
     }
 }
 
+async function forgetConnection(device) {
+    const revision = current.guide?.revision;
+    if (!revision) throw Error("Unlock setup and check the saved connection again.");
+    const address = current.savedAddresses?.[device];
+    const names = {
+        denon: "Denon receiver",
+        tv: "LG TV",
+        shield: "Shield",
+        home_assistant: "Home Assistant",
+    };
+    const target = names[device] + (address ? " at " + address : "");
+    if (!confirm("Forget the " + target + " connection on this puck?")) return false;
+    return saveConnection("forget", { device, revision }, device);
+}
+
 async function saveConnection(actionName, form, kind = actionName) {
     if (actionName === "denon" && !(await reviewConnection(kind, form))) return false;
     connectionSaved(await api(actionName, form), form, kind);
@@ -165,6 +183,16 @@ function connectionSaved(data, form, kind) {
 }
 
 let savedLimit;
+
+function denonLevel(db) {
+    return db + " dB (" + (db + 80) + " on the 0-98 scale)";
+}
+
+function showLimitHelp() {
+    const input = el("limitDb");
+    const help = "-79.5 to 0 dB in steps of 0.5";
+    write("limitHelp", input.validity.valid ? help + ". " + denonLevel(input.valueAsNumber) : help);
+}
 
 function showVolumeLimit(data) {
     const limit = data.volumeLimit;
@@ -180,6 +208,7 @@ function showVolumeLimit(data) {
     );
     write("limitReceiver", limit ? limit.model + " at " + limit.host : "");
     el("limitDb").value = limit?.db ?? "";
+    showLimitHelp();
     show("disableLimit", limit?.db != null);
 }
 
@@ -189,7 +218,13 @@ async function saveLimit(db) {
     if (
         db !== null &&
         !confirm(
-            "Enable volume and mute up to " + db + " dB on " + previous.model + " at " + previous.host + "?",
+            "Enable volume and mute up to " +
+                denonLevel(db) +
+                " on " +
+                previous.model +
+                " at " +
+                previous.host +
+                "?",
         )
     )
         return "";
@@ -239,6 +274,7 @@ function openDeviceForm(device) {
 }
 
 function setupEnrollment() {
+    el("limitDb").oninput = showLimitHelp;
     el("unlockLimit").onclick = () => withSetup(() => el("limitDb").focus());
     action("limitForm", "limitResult", "Saving limit...", () => saveLimit(el("limitDb").valueAsNumber));
     action("disableLimit", "limitResult", "Disabling volume and mute...", () => saveLimit(null));
@@ -282,6 +318,7 @@ function setupEnrollment() {
         if (
             canSetup &&
             el("haSetup").open &&
+            !el("roomGuide").contains(el("haSetup")) &&
             !current.connected.home_assistant &&
             discovery &&
             !discovery.hasResults("home_assistant")

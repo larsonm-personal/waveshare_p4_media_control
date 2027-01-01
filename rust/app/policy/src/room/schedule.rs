@@ -8,6 +8,7 @@ pub struct Deadlines {
     pub attempt: u64,
     pub capture: u64,
     pub password: u64,
+    pub display: u64,
     pub network: u64,
     pub level: u64,
     pub turns: u64,
@@ -28,6 +29,7 @@ pub struct Due {
     pub disconnected: bool,
     pub level: bool,
     pub password: bool,
+    pub display: bool,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct Schedule {
@@ -53,6 +55,7 @@ impl Room {
             disconnected: poll && !d.watch,
             level: expired(d.level) || expired(d.turns),
             password: expired(d.password),
+            display: expired(d.display),
         };
         let mut wait = 250_u64;
         for time in [
@@ -62,6 +65,7 @@ impl Room {
             d.setup,
             d.attempt,
             d.password,
+            d.display,
             d.capture,
             d.network,
             d.level,

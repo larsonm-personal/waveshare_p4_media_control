@@ -19,3 +19,10 @@ cannot confirm a change. Comparing snapshots does not establish identity
 or permission. Check the intended device, freshness and the approved
 volume ceiling before sending, and confirm through a fresh read. A lost
 reply leaves the send uncertain. Never retry a key press implicitly.
+
+With the `alloc` feature, `VolumeWrite::down_half` builds the one-step
+trial request from an owned main-zone snapshot and a deadline. It accepts
+an active input with mute explicitly off and a signed level from -79.5 to
+-0.5 dB in half steps. The target is always 0.5 dB below that reading.
+The transport must still check the deadline, cancellation and current
+receiver state against `before()` immediately before dispatch.

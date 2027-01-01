@@ -46,6 +46,14 @@ impl Display {
         }
         motion.accepted
     }
+    /// Demo dials own scrolling and volume. The touch surface still needs
+    /// to know about a detent when scrolling leaves the visible rows intact.
+    pub fn turn(&mut self, dial: &mut dyn Dial, steps: i32, now: u64) -> bool {
+        if steps != 0 {
+            self.surface.list_turned();
+        }
+        dial.turn(steps, now)
+    }
     pub fn collect(&mut self, d: &mut dyn Dial, now: u64) -> bool {
         let mut dirty = false;
         while let Some((edge, p)) = self.widget.take() {

@@ -102,13 +102,40 @@ pub enum SendResult {
     Uncertain,
 }
 
-/// One absolute level change authorized against an earlier zone snapshot.
+/// One downward half-step for the receiver trial. Keep the absolute target
+/// tied to the snapshot used for the final main-zone check.
 #[derive(Debug)]
 pub struct VolumeWrite {
-    pub before: Zone,
-    pub db: f64,
+    before: Zone,
+    target_db: f64,
     pub deadline: u64,
 }
+impl VolumeWrite {
+    pub fn down_half(before: Zone, deadline: u64) -> Option<Self> {
+        let db = before.db?;
+        if !before.view().can_read_signal()
+            || before.muted != Some(false)
+            || !(-79.5..=-0.5).contains(&db)
+            || db % 0.5 != 0.0
+        {
+            return None;
+        }
+        Some(Self {
+            before,
+            target_db: db - 0.5,
+            deadline,
+        })
+    }
+
+    pub fn before(&self) -> &Zone {
+        &self.before
+    }
+
+    pub fn target_db(&self) -> f64 {
+        self.target_db
+    }
+}
+
 /// Readback for either a poll or a guarded write.
 pub struct VolumeReply {
     pub zone: Option<Zone>,
@@ -117,6 +144,56 @@ pub struct VolumeReply {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn trial_can_only_lower_a_known_unmuted_level_by_one_half_step() {
+        let zone = Zone {
+            power: Power::On,
+            input: "BD".into(),
+            db: Some(-45.0),
+            muted: Some(false),
+            mode: "Stereo".into(),
+        };
+        for half in -159..=-1 {
+            let db = f64::from(half) / 2.0;
+            let mut sample = zone.clone();
+            sample.db = Some(db);
+            let write = VolumeWrite::down_half(sample.clone(), 42).unwrap();
+            assert_eq!(write.before(), &sample);
+            assert_eq!(write.target_db(), db - 0.5);
+            assert_eq!(write.deadline, 42);
+        }
+        for db in [
+            None,
+            Some(-80.0),
+            Some(-45.25),
+            Some(0.0),
+            Some(1.0),
+            Some(f64::NAN),
+        ] {
+            assert!(VolumeWrite::down_half(Zone { db, ..zone.clone() }, 42).is_none());
+        }
+        for sample in [
+            Zone {
+                power: Power::Standby,
+                ..zone.clone()
+            },
+            Zone {
+                input: String::new(),
+                ..zone.clone()
+            },
+            Zone {
+                muted: None,
+                ..zone.clone()
+            },
+            Zone {
+                muted: Some(true),
+                ..zone
+            },
+        ] {
+            assert!(VolumeWrite::down_half(sample, 42).is_none());
+        }
+    }
+
     #[test]
     fn view_reuses_the_signal_and_zone_text() {
         let reading = Reading {

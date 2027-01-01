@@ -108,6 +108,18 @@ ACT-06 remains open for the playback checks. These offline tests intercept the i
 | Existing Cast media session | [PyChromecast 14.1.1](../modules/cast_status/tests/test_subtitles.py) requested just the chosen text ID for On and an empty active list for Off, twice each. Neither request preserved an active audio ID. A new media session with omitted track fields retained the previous client's cached tracks, active IDs and edit flag. | Require fresh track, active-ID and capability data for the same session and item. Verify other tracks stay selected. A submitted edit cannot confirm an on-screen change. |
 | Panasonic disc | [panacotta 0.2](../modules/panasonic_bluray/tests/test_remote.py) rejected UB key requests. The [catalog](ir-catalog.md#compare-handset-keys) has a combined Off/On label. | Check player CC setup separately from disc subtitles and the title's own menu. |
 
+The [puck comparison](live-room.md#compare-the-tv-and-receiver) is read-only.
+The [Cast parser](../rust/libs/player-wire/src/cast.rs) joins the current
+item's [track list](https://developers.google.com/cast/docs/reference/web_receiver/cast.framework.messages.MediaInformation#tracks)
+to its [active IDs](https://developers.google.com/cast/docs/reference/web_receiver/cast.framework.messages.MediaStatus#activeTrackIds).
+It counts TEXT tracks with the CAPTIONS or SUBTITLES
+[subtype](https://developers.google.com/cast/docs/reference/web_receiver/cast.framework.messages).
+A [forced track](https://developers.google.com/cast/docs/web_receiver/tracks)
+can be active independently of the user's preference. Track counts alone
+cannot establish who draws the text or whether an app supports a setter.
+Do not build a write from the counts. An [explicit track selection](https://developers.google.com/cast/docs/reference/web_receiver/cast.framework.messages.EditTracksInfoRequestData)
+can affect other tracks, including audio.
+
 For each route, start with a visible subtitle track. Try On twice, Off twice and a title without subtitles. Record the owner, available tracks, selected track and visible result each time. Change the app or input while an operation is pending. A changed owner cancels the request. An uncertain response must never redirect the press to another device.
 
 ## Device research

@@ -94,6 +94,8 @@ fn receive() {
         reader.read(&fragment[..n as usize], |event| match event {
             Event::Ready => ready(),
             Event::Receipt(ok) => STATUS.store(if ok { 1 } else { -1 }, Ordering::Release),
+            #[cfg(feature = "hid-trial")]
+            Event::Packet(packet) if super::hid_trial::accept(packet) => {}
             #[cfg(feature = "network-trial")]
             Event::Packet(packet) if super::recovery::accept(packet) => {}
             Event::Packet(packet) => {

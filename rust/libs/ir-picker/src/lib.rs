@@ -13,13 +13,25 @@ pub struct Capture {
     /// Alternating mark/space durations, positive microseconds.
     pub timings: Vec<u32>,
     pub button: Option<u8>,
+    /// Receiver boot and press numbers, when supplied by the recording source.
+    pub identity: Option<(u32, u32)>,
 }
 impl Capture {
+    /// A rename does not make an answered press available again. For
+    /// anonymous recordings, compare the original label and waveform.
+    pub fn same_press(&self, other: &Self) -> bool {
+        match (self.identity, other.identity) {
+            (Some(a), Some(b)) => a == b,
+            _ => self == other,
+        }
+    }
+
     pub fn recorded(name: impl Into<String>, timings: Vec<u32>) -> Self {
         Self {
             name: name.into(),
             timings,
             button: None,
+            identity: None,
         }
     }
 }

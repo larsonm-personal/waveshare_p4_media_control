@@ -21,7 +21,14 @@ impl Dial {
             Edge::Up | Edge::Lost => self.touching = false,
             Edge::Move => {}
         }
-        self.surface.record(edge, x, y);
+        if edge != Edge::Lost {
+            self.local_activity();
+        }
+        // Consume the whole wake contact, including on a handset overlay.
+        // An Up delivered after repaint has no matching Down.
+        if self.face.screen == Screen::Awake {
+            self.surface.record(edge, x, y);
+        }
     }
     pub fn touch_sources(&mut self, pins: Pins) {
         if self.sources == pins {
@@ -64,6 +71,15 @@ impl Dial {
         Ok(())
     }
     pub fn turn(&mut self, steps: i32) {
+        if steps == 0 {
+            return;
+        }
+        self.local_activity();
+        if self.face.screen == Screen::Dark {
+            self.display.detents = self.display.detents.saturating_add(steps);
+            return;
+        }
+        self.inactive = None;
         self.controls_current = false;
         if self.face.overlay.is_some() {
             self.panel.turn(steps);
@@ -72,7 +88,7 @@ impl Dial {
         let motion = self.surface.turn(steps.clamp(-32767, 32767));
         self.motion(motion);
     }
-    fn motion(&mut self, motion: Motion) {
+    pub(super) fn motion(&mut self, motion: Motion) {
         if motion.key != Key::None {
             if self.face.overlay.is_some() {
                 self.panel.request(motion.key);
@@ -97,6 +113,7 @@ impl Dial {
                 self.panel.pointer(sample.edge, sample.point);
             } else {
                 let motion = self.surface.handle(sample);
+                self.inactive_contact(sample, motion);
                 if matches!(sample.edge, Edge::Down) || motion.pressed == Key::None {
                     self.clear_cue();
                     start = if motion.pressed != Key::None && motion.key == Key::None {
@@ -116,8 +133,24 @@ impl Dial {
             self.damage.push(Self::cue_bounds(sample.point));
         }
     }
+    // The phone and the physical dial share route, page and overlay guards.
+    pub(super) fn transport_keys(&self) -> u32 {
+        if self.players.playing.is_none()
+            || self.face.overlay.is_some()
+            || self.face.restore == Restore::Confirm
+            || !matches!(self.face.view, View::Home | View::Favorites | View::Keypad)
+        {
+            return 0;
+        }
+        self.players.navigation.commands & routing::PLAYBACK
+    }
+
     pub fn press(&mut self, key: Key) {
         self.controls_current = false;
+        if self.preview.press(&mut self.face, key) {
+            self.controls.cancel_level();
+            return;
+        }
         let nav = &self.players.navigation;
         match self.controls.press(key, self.screen(), nav.commands, |i| {
             self.panel.available[i]
@@ -139,6 +172,7 @@ impl Dial {
                 self.face.edit(&mut self.menu, Request::Open(View::Home));
             }
             Intent::Player => self.press_player(key),
+            Intent::None if key.player_bit() != 0 => self.feedback.blocked("Check player route"),
             _ => {}
         }
     }
@@ -163,6 +197,7 @@ impl Dial {
                 Order::RokuPlayer(cmd, ir)
             }
         } else {
+            self.feedback.blocked("Check player link");
             return;
         };
         self.player_key = key;
@@ -174,6 +209,7 @@ impl Dial {
         self.shortcut_editor().close();
         let f = &mut self.face;
         self.pairing.close(f, &mut self.pending.pair);
+        self.preview.close(f);
         f.close_choices();
         let special = matches!(page, View::Pairing | View::Shortcuts);
         f.edit(
@@ -196,6 +232,9 @@ impl Dial {
         reuse: bool,
     ) -> std::result::Result<Option<Compression>, Invalid> {
         let tap = matches!(facts.input, Some(Action::Gesture(Gesture::Tap(_))));
+        if tap && self.face.screen == Screen::Dark {
+            return Ok(None);
+        }
         if self.surface.waiting() || tap {
             if (self.surface.needs_targets() || tap)
                 && (!reuse
@@ -213,6 +252,13 @@ impl Dial {
             Some(Action::Follow(enabled)) => {
                 self.face.pages_mut().follow_player = enabled;
                 self.pending.edit().follow = Some(enabled);
+            }
+            Some(Action::Playback(key)) => {
+                if self.transport_keys() & key.player_bit() == 0 {
+                    self.feedback.blocked("Check player route");
+                } else {
+                    self.press(key);
+                }
             }
             Some(Action::Usage(usage)) => {
                 let key = self.face.keyboard(usage.into());
@@ -238,6 +284,9 @@ impl Dial {
                     self.panel.pointer(Edge::Up, end);
                 } else {
                     let m = self.surface.browser(start, end);
+                    if !m.accepted {
+                        self.inactive_tap(start, end);
+                    }
                     self.motion(m);
                 }
             }

@@ -2,14 +2,13 @@
 
 import argparse
 import json
-import os
-import sys
 from hashlib import sha256
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from esptool import FatalError
 
+from .partitions import checked_partitions
 from .verify import DRIVE, REMOTES, SECOND_SLOT, SLOT, VOLUME, checked_size, describe, verify
 
 # Layout 3. The recovery recipe may only write these four ranges.
@@ -40,13 +39,6 @@ def serial_parts(out):
 
 def check_parts(parts):
     """The board owns all seven partitions. Only four byte ranges belong in flash_args."""
-    if not os.environ.get("IDF_PATH"):
-        raise ValueError("Activate ESP-IDF to read the partition table")
-    tools = str(Path(os.environ["IDF_PATH"]) / "components/partition_table")
-    if tools not in sys.path:
-        sys.path.insert(0, tools)
-    from gen_esp32part import InputError, PartitionTable
-
     boot = parts[FILES[0x2000]]
     table = parts[FILES[0x8000]]
     if not 0 < len(boot) <= 0x8000 - 0x2000 or len(table) > 4096:
@@ -56,10 +48,7 @@ def check_parts(parts):
     if parts[FILES[0x1D000]] != b"\xff" * 8192:
         raise ValueError("Expected fresh OTA selection data")
 
-    try:
-        partitions = PartitionTable.from_binary(table)
-    except InputError as error:
-        raise ValueError("Damaged partition table") from error
+    partitions = checked_partitions(table, 0x8000)
     layout = [(p.name, p.type, p.subtype, p.offset, p.size) for p in partitions]
     if layout != [
         ("nvs", 1, 0x02, 0x009000, 0x14000),
@@ -71,8 +60,6 @@ def check_parts(parts):
         ("remotes", 1, 0x40, REMOTES, 256 * 1024),
     ]:
         raise ValueError("Partition table does not match layout 3")
-    if any(p.get_flags_list() for p in partitions) or partitions.to_binary() != table:
-        raise ValueError("Unexpected partition flags or table contents")
 
 
 def checksums(files):

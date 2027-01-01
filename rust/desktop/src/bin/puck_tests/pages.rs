@@ -365,7 +365,8 @@ fn navigation(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
         room.snapshot(now).face.settings.volume_ring && room.snapshot(now).face.list.first == 0
     );
     press(rig, &mut room, &mut now, 0, 90, Key::VolumeTicks);
-    press(rig, &mut room, &mut now, 0, 177, Key::Scenes);
+    press(rig, &mut room, &mut now, 0, 177, Key::PageBack);
+    assert_eq!(room.snapshot(now).face.view, View::Scenes);
     press(rig, &mut room, &mut now, 0, -177, Key::Home);
     let home = room.snapshot(now).face;
     assert!(home.view == View::Home && !home.settings.volume_ring && !home.settings.show_video);

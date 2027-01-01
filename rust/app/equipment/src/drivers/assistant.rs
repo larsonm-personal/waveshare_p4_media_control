@@ -104,11 +104,7 @@ impl<S: Access> Assistant<S> {
             slot: slot as u32,
             source: 0,
         };
-        let switches = &mut sample.assistant_mut().switches;
-        match switches.binary_search_by_key(&item.slot, |s| s.slot) {
-            Ok(i) => switches[i] = item,
-            Err(i) => switches.insert(i, item),
-        }
+        sample.assistant_mut().record(item);
         let keep_going = self
             .poll
             .observe(slot, sample.received, reply.err().map(|e| e.issue()));
@@ -117,6 +113,9 @@ impl<S: Access> Assistant<S> {
     }
 
     fn report_access(&mut self, sample: &mut Sample) {
+        if self.poll.parked.is_some() || self.poll.pause.is_some() {
+            sample.assistant_mut().off.clear();
+        }
         if let Some(message) = self.poll.parked {
             if let Some(client) = &mut self.client {
                 client.disconnect();
@@ -167,27 +166,38 @@ impl<S: Access> Assistant<S> {
             self.read(sample, slot, link);
         }
     }
-    fn press(&mut self, order: &Order, sample: &mut Sample) -> Outcome {
+    fn press(&mut self, order: &Order, sample: &mut Sample, allowed: &dyn Fn() -> bool) -> Outcome {
         let Some(client) = &mut self.client else {
             return Outcome::Blocked;
         };
         let status = match order {
-            Order::Infrared(ir) | Order::DiscPlayer(_, ir) | Order::RokuPlayer(_, ir) => {
-                client.ir(&self.store, &ir.destination, &ir.group, &ir.command)
-            }
-            Order::Light(role) => client.activate_scene(&self.store, role),
+            Order::Infrared(ir) | Order::DiscPlayer(_, ir) | Order::RokuPlayer(_, ir) => client.ir(
+                &self.store,
+                &ir.destination,
+                &ir.group,
+                &ir.command,
+                allowed,
+            ),
+            Order::Light(role) => client.activate_scene(&self.store, role, allowed),
             Order::Check(role) if client.account.switch(role).is_some() => return Outcome::Checked,
             Order::Outlet(role, on) => {
                 let account = Arc::clone(&client.account);
-                let Some((_, link)) = account.switch(role) else {
+                let Some((slot, link)) = account.switch(role) else {
                     return Outcome::Blocked;
                 };
-                client.write(&self.store, &link.entity, *on)
+                if *on {
+                    sample.assistant_mut().off.revoke(slot as u32);
+                }
+                client.write(&self.store, &link.entity, *on, allowed)
             }
             _ => return Outcome::Blocked,
         };
         let result = match status {
             Ok(()) => Outcome::Sent,
+            // Local cancellation is neither an HA refusal nor a lost reply.
+            Err(assistant_client::RequestError::Transport(
+                media_transport::http::Error::Cancelled,
+            )) => return Outcome::Blocked,
             Err(error) if self.poll.suspend_account(now(), error.issue()) => {
                 self.report_access(sample);
                 Outcome::Blocked
@@ -242,7 +252,7 @@ impl<S: Access> Driver for Assistant<S> {
             let status = if matches!(job.op, Op::Guard) {
                 Outcome::Checked
             } else {
-                self.press(order, sample)
+                self.press(order, sample, &|| !check.cancelled() && !job.expired(now()))
             };
             if !check.cancelled()
                 && self.poll.parked.is_none()

@@ -202,6 +202,7 @@ name = "denon-client"
 version = "0.1.0"
 dependencies = [
  "avr-control",
+ "httparse",
  "media-transport",
  "roxmltree",
 ]
@@ -223,6 +224,14 @@ checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
 dependencies = [
  "block-buffer",
  "crypto-common",
+]
+
+[[package]]
+name = "disc-client"
+version = "0.1.0"
+dependencies = [
+ "media-transport",
+ "player-wire",
 ]
 
 [[package]]
@@ -298,6 +307,12 @@ checksum = "b1c1edadeec8621045f803e2847ad6d666b8a74fb023d2d43e8a4af0247657fe"
 [[package]]
 name = "home-observer"
 version = "0.1.0"
+
+[[package]]
+name = "httparse"
+version = "1.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "indexmap"
@@ -466,6 +481,7 @@ version = "0.1.0"
 dependencies = [
  "assistant-client",
  "denon-client",
+ "disc-client",
  "hid-input",
  "ir-picker",
  "json-values",
@@ -540,6 +556,7 @@ name = "puck-probes"
 version = "0.1.0"
 dependencies = [
  "denon-client",
+ "disc-client",
  "hid-input",
  "media-transport",
  "puck-dial",
@@ -556,6 +573,7 @@ dependencies = [
  "crc32fast",
  "denon-client",
  "flate2",
+ "hid-input",
  "json-values",
  "media-transport",
  "player-clients",
@@ -582,6 +600,7 @@ name = "puck-profiles"
 version = "0.1.0"
 dependencies = [
  "assistant-client",
+ "hid-input",
  "json-values",
  "media-transport",
  "player-clients",
@@ -666,6 +685,7 @@ dependencies = [
 name = "puck-webmin"
 version = "0.1.0"
 dependencies = [
+ "bounded-json",
  "json-values",
  "puck-dial",
  "puck-policy",

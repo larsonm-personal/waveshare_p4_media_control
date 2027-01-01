@@ -13,10 +13,13 @@ default = []
 live = []
 emulator = []
 timing = ["emulator"]
+bluetooth = ["puck-profiles/hid", "dep:hid-input"]
+hid-trial = ["live", "emulator", "bluetooth", "hid-input/fixtures"]
 network-trial = ["live", "emulator"]
+update-trial = ["live", "emulator"]
 board = []
 panel-stats = ["board", "graphics"]
-ota = ["dep:puck-sim", "puck-controller/layout-check"]
+ota = ["dep:puck-sim", "puck-controller/layout-check", "puck-profiles/hid", "hid-input/fixtures"]
 graphics = ["puck-panel/graphics", "puck-controller/graphics"]
 ram-room = ["dep:puck-sim","graphics","fixtures","puck-panel/framebuffer"]
 ram-receiver = ["graphics","fixtures","puck-panel/framebuffer"]
@@ -27,6 +30,7 @@ loopback = ["denon-client/fixtures", "dep:puck-monitor"]
 step = ["denon-client/fixtures", "puck-monitor/step"]
 
 [dependencies]
+hid-input = { path = "../../hid", optional = true }
 puck-dial = { path = "../dial" }
 puck-webmin = { path = "../webmin" }
 puck-storage = { path = "../storage" }

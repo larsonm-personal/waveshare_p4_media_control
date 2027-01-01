@@ -34,6 +34,7 @@ pub fn scene_inputs(inputs: &[InputInfo], scenes: &Json, checked: u64) -> Json {
             && let Some(item) = reported[input as usize]
         {
             row["reported"] = report(item);
+            row["reported"].set("source", item.source.as_str());
             used[input as usize] = true;
         }
         rows.push(row);
@@ -83,7 +84,7 @@ mod tests {
         let rows = &result["scenes"];
         assert_eq!(
             rows[0]["reported"],
-            json!({"label":"Console","visible":true,"hdmi_port":4})
+            json!({"source":"GAME","label":"Console","visible":true,"hdmi_port":4})
         );
         assert_eq!(rows[1]["reported"], rows[0]["reported"]);
         assert_eq!(rows[1]["label"], "Stream");

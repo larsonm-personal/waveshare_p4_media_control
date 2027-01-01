@@ -46,8 +46,10 @@ struct Connection {
 }
 
 impl Connection {
-    fn new(server: &Server, assistant: bool) -> Result<Self> {
-        let agent = wide(if assistant {
+    fn new(server: &Server, assistant: bool, form_agent: Option<&std::ffi::CStr>) -> Result<Self> {
+        let agent = wide(if let Some(agent) = form_agent {
+            agent.to_str().map_err(|_| Error::Invalid)?
+        } else if assistant {
             "MediaPuck/0.1"
         } else {
             "Denon/1.0"
@@ -111,7 +113,12 @@ impl Connection {
     }
 }
 
-fn send(handle: &Handle, request: &Request<'_>) -> Result<()> {
+fn send(
+    handle: &Handle,
+    request: &Request<'_>,
+    form: bool,
+    allowed: &dyn Fn() -> bool,
+) -> Result<()> {
     let post = !request.body.is_empty();
     let text = Zeroizing::new(match request.token {
         Some(token) => format!(
@@ -122,20 +129,33 @@ fn send(handle: &Handle, request: &Request<'_>) -> Result<()> {
                 ""
             }
         ),
+        None if form => "Content-Type: application/x-www-form-urlencoded\r\n".into(),
         None => "Content-Type: text/xml; charset=\"utf-8\"\r\n".into(),
     });
     let headers = Zeroizing::new(wide(&text));
     let count = u32::try_from(headers.len() - 1).map_err(|_| Error::Large)?;
     let n = u32::try_from(request.body.len()).map_err(|_| Error::Large)?;
-    let body = if post {
-        request.body.as_ptr().cast()
-    } else {
-        null()
-    };
-    // SAFETY: The body remains borrowed through ReceiveResponse. The
-    // header length counts UTF-16 code units, excluding the terminator.
-    if unsafe { WinHttpSendRequest(handle.raw(), headers.as_ptr(), count, body, n, n, 0) } == 0 {
+    // Start the connection and send headers first. The server expects
+    // exactly n bytes. A veto drops the handle without completing the POST.
+    // SAFETY: count excludes the UTF-16 terminator. No initial body.
+    if unsafe { WinHttpSendRequest(handle.raw(), headers.as_ptr(), count, null(), 0, n, 0) } == 0 {
         return Err(failure());
+    }
+    if post {
+        if !allowed() {
+            return Err(Error::Cancelled);
+        }
+        let mut written = 0;
+        // SAFETY: the borrowed buffer and count remain live through this
+        // synchronous write. A short write must never be replayed.
+        if unsafe { WinHttpWriteData(handle.raw(), request.body.as_ptr().cast(), n, &mut written) }
+            == 0
+        {
+            return Err(failure());
+        }
+        if written != n {
+            return Err(Error::Truncated);
+        }
     }
     Ok(())
 }
@@ -161,6 +181,33 @@ fn receive(handle: &Handle) -> Result<u32> {
     Ok(status)
 }
 
+// A clean EOF can leave a completely parseable prefix. WinHTTP can
+// return zero bytes without an error even if the declared body is short.
+fn declared_length(handle: &Handle) -> Result<Option<usize>> {
+    let mut length = 0u64;
+    let mut size = std::mem::size_of_val(&length) as u32;
+    // SAFETY: the numeric query writes one u64 into the supplied buffer.
+    // Read the thread's last error immediately if the query failed.
+    unsafe {
+        if WinHttpQueryHeaders(
+            handle.raw(),
+            WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER64,
+            null(),
+            (&raw mut length).cast(),
+            &mut size,
+            null_mut(),
+        ) == 0
+        {
+            return if GetLastError() == ERROR_WINHTTP_HEADER_NOT_FOUND {
+                Ok(None)
+            } else {
+                Err(Error::Invalid)
+            };
+        }
+    }
+    usize::try_from(length).map(Some).map_err(|_| Error::Large)
+}
+
 #[derive(Default)]
 pub(super) struct Session(Option<Connection>);
 
@@ -174,7 +221,9 @@ impl Session {
     pub fn request(
         &mut self,
         server: &Server,
+        form_agent: Option<&'static std::ffi::CStr>,
         request: Request<'_>,
+        allowed: &dyn Fn() -> bool,
         sent: impl FnOnce(),
     ) -> Result<Response> {
         let started = Instant::now();
@@ -182,10 +231,10 @@ impl Session {
         let post = !request.body.is_empty();
         let connection = match &mut self.0 {
             Some(c) => c,
-            slot @ None => slot.insert(Connection::new(server, assistant)?),
+            slot @ None => slot.insert(Connection::new(server, assistant, form_agent)?),
         };
         let handle = connection.open(request.path, post, server.tls)?;
-        send(&handle, &request)?;
+        send(&handle, &request, form_agent.is_some(), allowed)?;
         sent();
         let status = receive(&handle)?;
         if status != 200 || (post && assistant) {
@@ -201,7 +250,8 @@ impl Session {
         } else {
             (started, Duration::from_secs(5))
         };
-        let body = read_body::<4096>(0, request.limit, |block| {
+        let expected = declared_length(&handle)?;
+        let body = read_body::<4096>(expected.unwrap_or_default(), request.limit, |block| {
             let mut count = 0;
             // SAFETY: Each synchronous read borrows just this output slice.
             if unsafe {
@@ -220,6 +270,66 @@ impl Session {
             }
             Ok(count as usize)
         })?;
+        if expected.is_some_and(|length| length != body.len()) {
+            return Err(Error::Truncated);
+        }
         Ok(Response { status, body })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        thread,
+    };
+
+    fn fetch(payload: &'static str) -> Result<Vec<u8>> {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let mut client = Client::new(Server::new(
+            "127.0.0.1",
+            listener.local_addr().unwrap().port(),
+            false,
+        ));
+        let task = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut lines = BufReader::new(&socket).lines();
+            assert_eq!(lines.next().unwrap().unwrap(), "GET / HTTP/1.1");
+            while !lines.next().unwrap().unwrap().is_empty() {}
+            write!(socket, "HTTP/1.1 200 OK\r\nConnection: close\r\n{payload}").unwrap();
+        });
+        let request = Request {
+            path: "/",
+            token: None,
+            body: "",
+            limit: 4,
+        };
+        let result = client.request(request, || {}).map(|reply| reply.body);
+        task.join().unwrap();
+        result
+    }
+
+    #[test]
+    fn complete_messages_with_or_without_a_length() {
+        for payload in [
+            "Content-Length: 4\r\n\r\ntrue",
+            "Transfer-Encoding: chunked\r\n\r\n2\r\ntr\r\n2\r\nue\r\n0\r\n\r\n",
+            "\r\ntrue",
+        ] {
+            assert_eq!(fetch(payload).unwrap(), b"true");
+        }
+        assert_eq!(fetch("Content-Length: 0\r\n\r\n").unwrap(), b"");
+    }
+
+    #[test]
+    fn reject_parseable_prefixes_and_oversize_bodies() {
+        assert_eq!(fetch("Content-Length: 4\r\n\r\n123"), Err(Error::Truncated));
+        assert_eq!(fetch("Content-Length: 5\r\n\r\nfalse"), Err(Error::Large));
+        assert_eq!(fetch("\r\nfalse"), Err(Error::Large));
     }
 }

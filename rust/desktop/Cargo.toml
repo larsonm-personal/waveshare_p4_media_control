@@ -18,6 +18,7 @@ puck-monitor = { path = "../app/monitor", features = ["step"] }
 puck-panel = { path = "../app/panel" }
 puck-policy = { path = "../app/policy" }
 assistant-client = { path = "../clients/assistant" }
+disc-client = { path = "../clients/disc" }
 denon-client = { path = "../clients/denon", features = ["fixtures"] }
 json-values = { path = "../libs/json-values" }
 media-transport = { path = "../clients/transport", features = ["http"] }

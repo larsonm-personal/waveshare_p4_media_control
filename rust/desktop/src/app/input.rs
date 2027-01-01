@@ -41,16 +41,16 @@ fn room(dial: &mut Dial, tap: Tap, now: u64) {
 }
 
 impl<P: Pipe> App<P> {
-    pub fn wheel(&mut self, delta: i32, t: u64) {
+    /// Report whether the accumulated wheel input completed a detent.
+    pub fn wheel(&mut self, delta: i32, t: u64) -> bool {
         if !self.has_dial() {
-            return;
+            return false;
         }
         self.wheel += delta;
         let steps = self.wheel / 120;
         self.wheel %= 120;
-        if steps != 0 {
-            self.turn(steps, t);
-        }
+        self.turn(steps, t);
+        steps != 0
     }
     pub fn turn(&mut self, steps: i32, time: u64) {
         if steps == 0 || !self.has_dial() {

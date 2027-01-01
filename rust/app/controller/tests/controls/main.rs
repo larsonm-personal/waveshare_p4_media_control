@@ -5,6 +5,7 @@ use puck_config::{Equipment, files::factory};
 use puck_controller::live::*;
 use puck_room::{self as room, Log};
 mod buttons;
+mod display;
 mod levels;
 
 fn receiver() -> Reading {

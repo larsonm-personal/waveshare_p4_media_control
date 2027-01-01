@@ -19,7 +19,9 @@ impl Room {
             if let Some(cast) = self.devices.get_mut(Cast) {
                 cast.configure(Subscription::Offline, false);
             }
+            self.recovery.bind(now(), Cast, false);
             self.reports.clear_cast();
+            self.routes.observe(now(), &self.reports, false);
             return Ok(());
         }
         let shield = self
@@ -57,7 +59,9 @@ impl Room {
             ));
         }
         self.devices.start(Cast)?.configure(profile, true);
+        self.recovery.bind(now(), Cast, true);
         self.casting = true;
+        self.routes.observe(now(), &self.reports, true);
         Ok(())
     }
     fn check_cast(&mut self) -> bool {
@@ -125,16 +129,30 @@ impl Room {
                 .update(&quality, self.settings.installed.model.switches(), |id| {
                     link(id).map(|d| &d.sample)
                 });
+        let sample = self.sample_scene(t);
+        self.dial.scene.track(
+            sample,
+            self.reports.for_dial(),
+            &self.dial.outlets,
+            self.watch,
+            t,
+        );
         for (id, live) in availability(&quality) {
             if let Some(device) = self.devices.get_mut(id) {
                 device.live = live;
+                let (state, changed) = self.reports.recovery_state(id);
+                self.recovery.observe(t, id, state, changed);
             }
         }
         if changes.values || changes.keys {
             self.cursor
                 .observed(changes, &mut self.presses, &mut self.capture.diagnostics);
         }
-        self.check_cast() || changes.values || changes.keys
+        let stopped = self.check_cast();
+        if !stopped {
+            self.routes.observe(t, &self.reports, self.casting);
+        }
+        stopped || changes.values || changes.keys
     }
     pub(super) fn sample_scene(&self, t: u64) -> ScenePoll {
         let mut sample = ScenePoll::default();
@@ -143,6 +161,12 @@ impl Room {
                 continue;
             };
             sample.occupied |= d.worker.scene_pending();
+            match id {
+                Denon => sample.sources.receiver = d.worker.subscription_version(),
+                Tv => sample.sources.tv = d.worker.subscription_version(),
+                Assistant => sample.sources.assistant = d.worker.subscription_version(),
+                _ => {}
+            }
             if !d.linked() {
                 continue;
             }
@@ -189,7 +213,7 @@ impl Room {
                 continue;
             };
             let last = d.sample.sampled;
-            let (updated, result) = d.worker.read(&mut d.sample);
+            let (updated, result) = d.worker.read_tracked(&mut d.sample, &mut self.recovery);
             if updated {
                 if d.sample.heartbeat && d.live {
                     continue;

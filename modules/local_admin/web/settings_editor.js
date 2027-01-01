@@ -30,7 +30,6 @@ function settingsEditor(root, submit, cancel, preview, direct = false) {
     const hint = form.querySelector("#settingsHint");
     const restore = root.querySelector("#buttonDefaults");
     const onePage = restore.querySelector("optgroup");
-    if (direct) form.querySelector(".primary").textContent = "Apply buttons";
     let section, controls, draft, dirty;
 
     function say(text, warning = false) {
@@ -56,9 +55,7 @@ function settingsEditor(root, submit, cancel, preview, direct = false) {
     function format(value) {
         const text = JSON.stringify(value, null, section === "pages" ? 1 : 2);
         // Compact large form drafts only. Literal edits still go through duplicate-key validation.
-        return section === "pages" && new TextEncoder().encode(text).length > draftLimit() * 1024
-            ? JSON.stringify(value)
-            : text;
+        return new TextEncoder().encode(text).length > draftLimit() * 1024 ? JSON.stringify(value) : text;
     }
     function sync() {
         if (fields.hidden || !dirty) return;
@@ -144,7 +141,7 @@ function settingsEditor(root, submit, cancel, preview, direct = false) {
             const value = name === "display" ? data : data[name];
             form.querySelector("#previewDraft").textContent =
                 name === "room" ? "Check draft" : "Preview draft";
-            // The live host only ships the page editor.
+            review.textContent = direct && name === "pages" ? "Apply buttons" : "Review on puck";
             if (name === "pages") {
                 controls = pageFields(fields, data);
                 onePage.replaceChildren();
@@ -165,7 +162,7 @@ function settingsEditor(root, submit, cancel, preview, direct = false) {
                 };
             } else if (name === "display") controls = displayFields(fields, data);
             else if (name === "scenes") controls = sceneFields(fields, data);
-            else controls = roomFields(fields, data);
+            else controls = roomFields(fields, data, direct);
             root.querySelector("strong").textContent = controls.title;
             json.setAttribute("aria-label", controls.title + " JSON");
             json.value = format(value);
@@ -187,7 +184,7 @@ function settingsEditor(root, submit, cancel, preview, direct = false) {
             const selected = tab?.textContent === "Home" ? controls.previewPage() : tab?.textContent;
             preview.open(pages, true, section === "scenes" ? "Scenes" : fields.hidden ? null : selected);
             say(
-                direct
+                direct && section === "pages"
                     ? "Preview only. Apply buttons to save."
                     : "Preview only. Choose Review on puck to request approval.",
             );

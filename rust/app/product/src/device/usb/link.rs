@@ -20,6 +20,7 @@ use std::{
 use super::sdk::*;
 #[cfg(not(target_os = "espidf"))]
 mod tests;
+mod tx;
 #[cfg(target_os = "espidf")]
 mod upload;
 #[cfg(not(target_os = "espidf"))]
@@ -29,6 +30,7 @@ pub(super) const MEDIA_USB_EVENT_DETACHED: u32 = 0;
 pub(super) const MEDIA_USB_EVENT_HOST: u32 = 1;
 pub(super) const MEDIA_USB_EVENT_RETURNED: u32 = 2;
 pub(super) const MEDIA_USB_EVENT_FAILED: u32 = 3;
+pub(super) const MEDIA_USB_EVENT_LOCAL: u32 = 4;
 
 static DETACHED: AtomicBool = AtomicBool::new(false);
 static MEDIUM: AtomicU32 = AtomicU32::new(0);
@@ -37,19 +39,26 @@ static DRIVER_FAILED: AtomicBool = AtomicBool::new(false);
 static STORAGE_FAILED: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn event(kind: u32) {
-    match kind {
-        MEDIA_USB_EVENT_DETACHED => DETACHED.store(true, Release),
-        MEDIA_USB_EVENT_HOST => MEDIUM.store(MEDIA_USB_EVENT_HOST, Release),
-        MEDIA_USB_EVENT_RETURNED => {
-            // Initial ownership by the app is not an eject.
-            let _ = MEDIUM.compare_exchange(
-                MEDIA_USB_EVENT_HOST,
-                MEDIA_USB_EVENT_RETURNED,
-                AcqRel,
-                Acquire,
-            );
+    // One handoff per session. In particular, a later host callback
+    // must never erase a failure or restart an interrupted handoff.
+    let expected = match kind {
+        MEDIA_USB_EVENT_DETACHED => {
+            DETACHED.store(true, Release);
+            return;
         }
-        _ => MEDIUM.store(MEDIA_USB_EVENT_FAILED, Release),
+        MEDIA_USB_EVENT_LOCAL => 0,
+        MEDIA_USB_EVENT_HOST => MEDIA_USB_EVENT_LOCAL,
+        MEDIA_USB_EVENT_RETURNED => MEDIA_USB_EVENT_HOST,
+        _ => {
+            MEDIUM.store(MEDIA_USB_EVENT_FAILED, Release);
+            return;
+        }
+    };
+    if MEDIUM
+        .compare_exchange(expected, kind, AcqRel, Acquire)
+        .is_err()
+    {
+        MEDIUM.store(MEDIA_USB_EVENT_FAILED, Release);
     }
 }
 fn ids(source: Source) -> Option<(u16, u16)> {
@@ -151,10 +160,21 @@ impl<M> Drop for Link<M> {
     }
 }
 
-pub type Tool = Link<()>;
+static COMPLETED: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(target_os = "espidf")]
+pub(super) fn sent(bytes: u32) {
+    COMPLETED.fetch_add(bytes, Release);
+}
+
+pub type Tool = Link<tx::Replies>;
 impl Tool {
     pub fn open() -> Result<Self> {
-        Self::start(Source::Usb, || Ok(()))
+        // Snapshot only after taking the exclusive port. The previous driver
+        // has stopped, so no previous transfer can complete in this session.
+        Self::start(Source::Usb, || {
+            Ok(tx::Replies::new(COMPLETED.load(Acquire)))
+        })
     }
 }
 
@@ -178,7 +198,9 @@ impl Storage {
             return Err("Drive unavailable".into());
         };
         let disk = Self { drive, handle };
-        if !ready {
+        // The SDK may acknowledge a mount request even when its callback
+        // reports a damaged filesystem. Require a completed local mount.
+        if !ready || MEDIUM.load(Acquire) != MEDIA_USB_EVENT_LOCAL {
             return Err("Drive unavailable".into());
         }
         Ok(disk)
@@ -225,11 +247,14 @@ impl Drive {
             match MEDIUM.load(Acquire) {
                 MEDIA_USB_EVENT_RETURNED => {
                     wait(80);
-                    if !cancel()
-                        && connected()
-                        && MEDIUM.load(Acquire) == MEDIA_USB_EVENT_RETURNED
+                    // Detach, cancellation or another mount can race the SDK query.
+                    let returned = || {
+                        MEDIUM.load(Acquire) == MEDIA_USB_EVENT_RETURNED && connected() && !cancel()
+                    };
+                    if returned()
                         // SAFETY: self retains the storage throughout the query.
                         && unsafe { media_usb_returned(self.storage.handle.as_ptr()) }
+                        && returned()
                     {
                         drop(self);
                         return check_storage();

@@ -27,9 +27,9 @@ impl TvReading<'_> {
 }
 
 #[derive(Clone, Copy, Default)]
-pub struct ShieldReading {
+pub struct ShieldReading<'a> {
     pub on: Option<bool>,
-    pub foreground: bool,
+    pub app: &'a str,
 }
 
 pub fn cast_inactive(active_input: Option<bool>, hdmi_standby: Option<bool>) -> bool {
@@ -39,6 +39,7 @@ pub fn cast_inactive(active_input: Option<bool>, hdmi_standby: Option<bool>) -> 
 #[derive(Clone, Copy)]
 pub struct CastMedia<'a> {
     pub state: &'a str,
+    pub codecs: &'a str,
     pub live: bool,
     pub position: Option<u64>,
     pub duration: Option<u64>,
@@ -53,7 +54,7 @@ pub struct Readings<'a> {
     pub receiver_expired: bool,
     pub inputs_expired: bool,
     pub tv: TvReading<'a>,
-    pub shield: ShieldReading,
+    pub shield: ShieldReading<'a>,
     pub cast: Option<CastMedia<'a>>,
     pub ir_ready: bool,
     pub lighting: &'a [String],

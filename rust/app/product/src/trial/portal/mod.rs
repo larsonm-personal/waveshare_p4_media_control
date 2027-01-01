@@ -61,12 +61,6 @@ pub(super) fn identity() -> Identity {
         }
     }
 }
-fn fingerprint(der: &[u8]) -> Result<String> {
-    if der.is_empty() {
-        return Err("No certificate".into());
-    }
-    Ok(puck_storage::records::checksum(der)?.to_ascii_uppercase())
-}
 
 #[derive(Default)]
 struct Gate {

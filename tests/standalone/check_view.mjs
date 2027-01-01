@@ -1,6 +1,7 @@
 // Run the shipping SVG handlers against the actual ESP-EMU HTTPS room.
 import assert from "node:assert/strict";
 import "../../modules/local_admin/tests/check_feed.mjs";
+import "../../modules/local_admin/tests/check_firmware.mjs";
 import "../../modules/local_admin/tests/check_knob.mjs";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -44,7 +45,7 @@ const dial = {
         this[name] = callback;
     },
 };
-const nodes = { ".dialKnob": dial, svg, p: {}, output: {}, ".pageTabs": element() };
+const nodes = { ".dialKnob": dial, svg, p: element(), output: {}, ".pageTabs": element() };
 const sent = [];
 const view = preview({ querySelector: (key) => nodes[key] }, (version, gesture) =>
     sent.push({ version, gesture }),
@@ -247,7 +248,19 @@ try {
         show(await room.api("dial"));
         assert.equal(frame.page, page);
     }
+    // The tap belongs to a greyed control and can only show a hint.
+    await page("home");
+    const ignored = { version: frame.version, gesture: "touch 233 55 233 55" };
+    const hint = await room.api("input", ignored);
+    assert.ok(hint.receipt, JSON.stringify([frame.page, hint.dial.page, hint.dial.feedback]));
+    assert.equal(hint.dial.feedback.id, hint.receipt);
+    assert.equal(hint.dial.feedback.state, "blocked");
+    assert.equal(hint.dial.feedback.text, "Set volume limit");
+    await room.api("input", ignored, 409);
+    show(await room.api("dial"));
+    assert.equal(frame.feedback.id, hint.receipt);
     await page("settings");
+    assert.ok(!JSON.stringify(frame.commands).includes("Set volume limit"));
     const rimStart = rotation;
     assert.equal(wheel(267, -100), true);
     assert.equal(sent.length, 0);
@@ -293,6 +306,7 @@ try {
     swipe(133, 133, 340);
     await send();
     assert.equal(frame.panel_role, "tv");
+    assert.ok(frame.commands.some((row) => row[0] === "text" && row[4].includes("Close")));
     const initial = imageY();
     wheel(267, 100);
     await send(true);
@@ -362,6 +376,38 @@ try {
     assert.equal((await sample("", latest)).status, 401);
     assert.equal((await sample("", viewers[1])).status, 200);
     console.log("Six scoped readers, oldest-session eviction and in-place replacement passed.");
+
+    // Check local navigation with the installed layout and the real contact
+    // queue. The fixed exit differs from a Back key on the pictured device.
+    const tap = async (x, y, expected) => {
+        room.board.pointer({ x, y });
+        room.board.pointer(null);
+        await room.advance(560);
+        show(await room.api("dial"));
+        assert.equal(frame.page, expected);
+    };
+    show(await room.api("dial"));
+    await page("home");
+    await page("settings");
+    await tap(233, 411, "home");
+    await tap(233, 411, "scenes");
+    // The shared edge belongs to the gear, never the scene below it.
+    await tap(272, 411, "scene-preview");
+    await tap(233, 411, "scenes");
+    await tap(273, 411, "settings");
+    room.board.turn(-35);
+    await room.advance(750);
+    show(await room.api("dial"));
+    const priorRow = frame.row;
+    assert.ok(priorRow > 0);
+    const network = frame.commands.find((row) => row[0] === "text" && row[4] === "Network info");
+    assert.ok(network && network[2] >= 120 && network[2] <= 350);
+    await tap(233, network[2], "network");
+    await tap(233, 411, "settings");
+    assert.equal(frame.row, priorRow);
+    await tap(233, 411, "scenes");
+    await tap(233, 51, "home");
+    console.log("Home and Scenes routes through Settings and Network info kept the list position.");
     console.log(
         "Webmin face, bezel, reversal, held shortcut, 65 + 60 px, handset and ordered receipts passed.",
     );

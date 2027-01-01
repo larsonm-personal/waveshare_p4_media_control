@@ -166,13 +166,6 @@ impl Dial {
             .line(now, format!("{} - {message}", self.handset_key));
         self.handset_key.clear();
         self.pending.feedback = message.into();
-        if self.notify {
-            self.face.notice = message.into();
-            if self.panel.viewing() {
-                self.panel.feedback(message);
-            }
-            self.delay = 1300;
-        }
     }
     pub(super) fn finish_handset(
         &mut self,
@@ -183,8 +176,18 @@ impl Dial {
     ) {
         if !self.pending.handset.is_empty() && self.pending.action.is_none() {
             let msg = std::mem::take(&mut self.pending.feedback);
+            // A single turn may also contain readback for the previous
+            // key. Only this selection's own outcome belongs to the press.
+            let already = compression.is_some()
+                && self.direct.status.selected
+                && self.direct.status.outcome == puck_policy::direct::Outcome::Already;
+            if msg == "Already set" || already {
+                self.feedback.already();
+            } else if !msg.is_empty() {
+                self.feedback.blocked(&msg);
+            }
             self.handset_feedback(
-                if compression.is_some() && satisfied {
+                if already {
                     "Already set"
                 } else if msg.is_empty() {
                     "Check volume limit"
@@ -196,7 +199,6 @@ impl Dial {
         }
         if !received.handset.is_empty() && !received.handset_key.label.is_empty() {
             self.handset_key.clone_from(&received.handset_key.label);
-            self.notify = received.handset_key.show;
             let confirmed = satisfied && received.buttons.answer().is_some();
             self.handset_feedback(
                 if confirmed {

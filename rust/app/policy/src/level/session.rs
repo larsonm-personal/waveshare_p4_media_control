@@ -57,11 +57,29 @@ impl Ticket {
 impl Session {
     pub(crate) fn issuing(&self) -> Option<Decision> {
         let p = self.control.pending?;
-        Some(if p.retries == 0 {
-            Decision::Write(p.command)
-        } else {
-            Decision::Read(p.retries)
+        Some(match p.command {
+            Some(command) if p.retries == 0 => Decision::Write(command),
+            _ => Decision::Read(p.retries),
         })
+    }
+
+    pub fn waking(&self) -> bool {
+        self.control.pending.is_some_and(|p| p.command.is_none())
+    }
+
+    /// Merge movement into a wake read without creating another job.
+    /// A reversal to zero cancels the outstanding gesture.
+    pub fn adjust_wake(&mut self, steps: i32, now: u64) -> bool {
+        let Some(p) = self
+            .control
+            .pending
+            .as_mut()
+            .filter(|p| p.command.is_none())
+        else {
+            return false;
+        };
+        p.dial.turn(steps, now);
+        p.dial.wake_delta() != Some(0)
     }
 
     pub fn operation(&self) -> u64 {
@@ -112,7 +130,7 @@ impl Session {
                 if id != self.operation() {
                     return Ok(None);
                 }
-                let reading = control.pending.is_some_and(|p| p.retries != 0);
+                let reading = matches!(self.issuing(), Some(Decision::Read(_)));
                 if (status == Delivery::Read && !reading)
                     || (status == Delivery::Sent && reading)
                     || sample.is_some_and(|value| value.started < receipt)
@@ -144,8 +162,9 @@ impl Session {
             ticket = Ticket::pending(&control, self.issued + 1).ok_or(Failure::Invalid)?;
             self.issued = ticket.operation;
         }
-        let clear_turns =
-            event == Event::Reset || (!revoke && matches!(decision, Decision::Stop(_)));
+        // Revocation stops the worker. A younger detent can still be waiting
+        // in the dial and must not run against an unconfirmed level.
+        let clear_turns = event == Event::Reset || matches!(decision, Decision::Stop(_));
         self.control = control;
         Ok(Some(Transition {
             decision,
@@ -234,7 +253,7 @@ mod tests {
             .step(1300, Event::Tick, None, None, false)
             .unwrap()
             .unwrap();
-        assert!(end.revoke && !end.clear_turns);
+        assert!(end.revoke && end.clear_turns);
         assert_eq!(end.decision, Decision::Stop(Stop::Expired));
         assert_eq!(end.ticket.operation, 2);
         assert_eq!(end.ticket.source, 17);

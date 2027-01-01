@@ -5,6 +5,7 @@
 
 mod drive;
 mod identity;
+pub mod stick;
 mod stream;
 pub mod wire;
 pub use identity::{Change, Identity, Offer, PREFIX, Review, Source};

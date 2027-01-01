@@ -1,5 +1,6 @@
 //! Read-only monitors. The Shield stream also supports a single button
 //! request, gated by the revision that reached the desktop window.
+mod disc;
 use super::*;
 use denon_client::{Reading, Zone};
 use puck_monitor::Poll;
@@ -54,9 +55,10 @@ impl Reader {
 }
 
 // The receiver-backed variants own a reader. A standalone player never
-// creates a connection. A Shield can run in either mode.
+// creates a receiver connection. A Shield can run in either mode.
 enum Stream {
     Player(PlayerView),
+    Disc(Box<disc::Monitor>),
     Shield {
         remote: ShieldRemote,
         reader: Option<Box<Reader>>,
@@ -129,6 +131,9 @@ impl Monitor {
             }))
         };
         match mode {
+            Mode::Panasonic { address, input } => Ok(Self(Stream::Disc(Box::new(
+                disc::Monitor::new(*address, input.as_deref(), doc)?,
+            )))),
             Mode::Player(kind) => Ok(Self(Stream::Player(PlayerView::new(*kind, 0)))),
             Mode::Watch { kind, input } => linked(ReceiverView::Player {
                 player: PlayerView::new(*kind, 0),
@@ -180,6 +185,7 @@ impl Monitor {
 
     pub fn tick(&mut self, now: u64, settings: Settings, pipe: &mut impl Pipe) -> Dashboard {
         match &mut self.0 {
+            Stream::Disc(disc) => disc.tick(now, settings),
             Stream::Player(player) => {
                 read_player(player, pipe, now);
                 player.snapshot(now, settings)

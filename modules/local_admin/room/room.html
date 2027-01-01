@@ -12,7 +12,12 @@
         <script defer src="/dial_svg.js"></script>
         <script defer src="/ring_picker.js"></script>
         <script defer src="/pages_editor.js"></script>
+        <script defer src="/display_editor.js"></script>
+        <script defer src="/room_editor.js"></script>
+        <script defer src="/scenes_editor.js"></script>
         <script defer src="/settings_editor.js"></script>
+        <script defer src="/firmware.js"></script>
+        <script defer src="/preferences.js"></script>
         <script defer src="/keyboard_usage.js"></script>
         <script defer src="/dial_feed.js"></script>
         <script defer src="/live.js"></script>
@@ -23,6 +28,9 @@
         <script defer src="/discovery.js"></script>
         <script defer src="/home_assistant.js"></script>
         <script defer src="/setup.js"></script>
+        <script defer src="/scene_preview.js"></script>
+        <script defer src="/guide_report.js"></script>
+        <script defer src="/guide.js"></script>
         <script defer src="/remote_face.js"></script>
         <script defer src="/remote_button_edits.js"></script>
         <script defer src="/ir_editor.js"></script>
@@ -63,20 +71,112 @@
             </dialog>
             <div id="dashboard" hidden>
                 <div class="intro row">
-                    <div>
-                        <div class="tag">Live controls</div>
-                        <h2>Listening room</h2>
-                    </div>
+                    <h2>Listening room</h2>
                     <div class="controls">
-                        <button type="button" id="beginPairing" class="primary">Pair equipment</button>
-                        <button type="button" id="endPairing" hidden>Lock setup</button>
-                        <button type="button" id="scan">Scan for devices</button>
                         <button type="button" id="openHandsets" hidden>Full remotes</button>
-                        <button type="button" id="editRemotes">Remote layouts</button>
-                        <button type="button" id="refresh">Refresh</button>
-                        <button type="button" id="watch" aria-pressed="false" hidden>Resume updates</button>
+                        <button type="button" id="openGuide" class="primary">Set up room</button>
+                        <button
+                            type="button"
+                            id="roomTools"
+                            aria-controls="roomOptions"
+                            aria-expanded="false"
+                        >
+                            Room tools
+                        </button>
+                        <button type="button" id="endPairing" hidden>Lock setup</button>
                     </div>
                 </div>
+                <div class="controls" id="roomOptions" hidden>
+                    <button type="button" id="puckSettings">Puck settings</button>
+                    <button type="button" id="beginPairing">Pair equipment</button>
+                    <button type="button" id="scan">Scan for devices</button>
+                    <button type="button" id="editRemotes">Remote layouts</button>
+                    <button type="button" id="editShortcuts" hidden>Shortcuts</button>
+                    <button type="button" id="editButtons" hidden>Edit buttons</button>
+                </div>
+                <p id="guideWelcome" hidden></p>
+                <dialog id="roomGuide" class="preferences" aria-labelledby="guideTitle">
+                    <div class="row">
+                        <span class="tag" id="guideStep">Room setup</span>
+                        <button id="guideClose" type="button" class="plain">Later</button>
+                    </div>
+                    <progress id="guideProgress" aria-label="Setup progress" max="3" value="1"></progress>
+                    <h3 id="guideTitle" tabindex="-1">Room setup</h3>
+                    <p id="guideHint"></p>
+                    <p id="guideStatus" role="status"></p>
+                    <div id="guideBody">
+                        <fieldset id="guideChoose">
+                            <legend>Include in this guide</legend>
+                            <label>
+                                <input type="checkbox" id="guideDenon" />
+                                <span>
+                                    Denon receiver
+                                    <small>Sources, audio and a volume limit</small>
+                                </span>
+                            </label>
+                            <label>
+                                <input type="checkbox" id="guideTv" />
+                                <span>
+                                    LG TV
+                                    <small>Pair with webOS on the TV</small>
+                                </span>
+                            </label>
+                            <label>
+                                <input type="checkbox" id="guideShield" />
+                                <span>
+                                    NVIDIA Shield
+                                    <small>Android TV remote and playback</small>
+                                </span>
+                            </label>
+                            <label>
+                                <input type="checkbox" id="guideAssistant" />
+                                <span>
+                                    Home Assistant
+                                    <small>Switches, lights and IR devices</small>
+                                </span>
+                            </label>
+                        </fieldset>
+                        <div id="guideForm"></div>
+                        <section id="guideControls" hidden>
+                            <div class="settingGrid">
+                                <button id="guideRoom" type="button">
+                                    Room
+                                    <span>Switch roles and timing</span>
+                                </button>
+                                <button id="guideScenes" type="button">
+                                    Scenes
+                                    <span>Sources and actions</span>
+                                </button>
+                                <button id="guidePages" type="button">
+                                    Buttons
+                                    <span>Pages and shortcuts</span>
+                                </button>
+                                <button id="guideDisplay" type="button">
+                                    Display
+                                    <span>Time and brightness</span>
+                                </button>
+                            </div>
+                            <p id="guideLimit"></p>
+                            <div id="guideVolume"></div>
+                        </section>
+                        <section id="guideReview" hidden>
+                            <button id="guideCheck" type="button">Check again</button>
+                            <button id="guideRead" type="button" hidden>Read receiver inputs</button>
+                            <p id="guideResult" role="status"></p>
+                            <p>
+                                After closing setup, open Equipment status and choose Check wiring to review
+                                one scene at a time.
+                            </p>
+                            <div id="guideReport"></div>
+                        </section>
+                    </div>
+                    <p id="guideNotice" role="status"></p>
+                    <button id="guideUnlock" type="button" hidden>Unlock setup again</button>
+                    <div class="controls" id="guideNav">
+                        <button type="button" id="guideBack">Back</button>
+                        <button type="button" id="guideNext" class="primary">Continue</button>
+                    </div>
+                </dialog>
                 <section id="nearby" hidden>
                     <div class="row">
                         <h3>Devices on this Wi-Fi</h3>
@@ -85,7 +185,24 @@
                     <p>Select an address to fill in a form. Review it before connecting.</p>
                     <div class="scanGroups" id="scanChoices" aria-live="polite"></div>
                 </section>
-                <p id="summary"></p>
+                <details id="equipmentHealth">
+                    <summary>
+                        Equipment status
+                        <span id="healthBrief"></span>
+                    </summary>
+                    <p id="summary"></p>
+                    <div class="controls">
+                        <button type="button" id="refresh">Refresh</button>
+                        <button type="button" id="openWiring" aria-haspopup="dialog">Check wiring</button>
+                        <button type="button" id="openRecovery">Recovery report</button>
+                        <button type="button" id="watch" aria-pressed="false" hidden>Resume updates</button>
+                    </div>
+                    <p>
+                        Use Preview a scene to check which devices it needs. Review opens connection settings.
+                    </p>
+                    <ul id="healthDevices"></ul>
+                    <ul id="healthExtras"></ul>
+                </details>
                 <p id="status" role="status"></p>
                 <p id="remoteWarning" role="status" hidden></p>
                 <template id="handsetShortcut">
@@ -103,6 +220,7 @@
                         <button type="button" id="handsetZoom" aria-controls="handsetScroll">Fit</button>
                         <button type="button" id="closeHandsets">Close</button>
                     </div>
+                    <p id="handsetLoading" role="status" hidden>Loading remotes...</p>
                     <div id="handsetWindow">
                         <section id="handsetScroll" tabindex="0" aria-label="Scroll remote">
                             <svg id="handsetFace" role="img" aria-label="Live remote"></svg>
@@ -259,11 +377,84 @@
                     </form>
                     <p id="remoteResult" role="status"></p>
                 </dialog>
-                <dialog id="pairNotice" aria-labelledby="pairTitle">
-                    <h3 id="pairTitle">Connect equipment</h3>
+                <dialog id="recoveryDialog" aria-labelledby="recoveryTitle">
+                    <div class="controls">
+                        <button type="button" id="closeRecovery" autofocus>Close</button>
+                        <button type="button" id="downloadRecovery" disabled>Download fresh JSON</button>
+                    </div>
+                    <h2 id="recoveryTitle">Recovery report</h2>
+                    <p id="recoveryStatus" role="status"></p>
                     <p>
-                        Confirm your Webmin password to search this Wi-Fi, change connections, edit remote
-                        layouts or set the Denon volume limit.
+                        Times in milliseconds since puck boot, newest first. Only the last 64 transitions
+                        survive. Reboot clears all evidence. Repeated retries may share a row.
+                    </p>
+                    <ol id="recoveryEvents"></ol>
+                    <h3>Worker totals since boot</h3>
+                    <p>
+                        Queued counts control sends, excluding polls. A scene may send several. Reports can be
+                        missing after disconnect. Uncertain and rejected are included in reports. Observed
+                        changes between known values may have other causes. These counts cannot prove
+                        delivery.
+                    </p>
+                    <ul id="recoveryCounts"></ul>
+                </dialog>
+                <dialog id="scenePreview" aria-labelledby="previewHeading">
+                    <div class="row previewHeader">
+                        <h3 id="previewHeading">Scene preview</h3>
+                        <button id="closePreview" type="button">Close</button>
+                    </div>
+                    <label>
+                        Scene
+                        <select id="previewTarget"></select>
+                    </label>
+                    <p id="previewHint">
+                        Preview sends no commands. To start, close this view and tap a scene on the dial.
+                    </p>
+                    <p id="previewStatus" role="status"></p>
+                    <p id="previewRules"></p>
+                    <ol id="previewSteps"></ol>
+                    <section id="wiring" hidden>
+                        <p>Read only. Selecting a scene here sends no equipment commands.</p>
+                        <h4>Configured route</h4>
+                        <ul id="wiringTarget"></ul>
+                        <h4>Current readings</h4>
+                        <ul id="wiringLive"></ul>
+                        <p>
+                            Several players can share one TV HDMI input through the receiver. A foreground app
+                            or dial player alone cannot identify the cable.
+                        </p>
+                        <button id="wiringCompare" type="button">Compare TV and receiver inputs</button>
+                        <h4>Main-zone assignment</h4>
+                        <p id="wiringAssignment" role="status"></p>
+                        <button id="wiringRead" type="button" disabled>Read receiver inputs</button>
+                        <p>
+                            Match the source ID. Labels can repeat. An audio-only source may have no HDMI
+                            assignment.
+                        </p>
+                        <h4>Switch roles</h4>
+                        <p id="wiringService"></p>
+                        <ul id="wiringOutlets"></ul>
+                        <p>
+                            Role numbers follow the setup list. Identify each physical channel at the outlet.
+                            Confirm a safe volume limit separately.
+                        </p>
+                        <label>
+                            What did you see and hear?
+                            <select id="wiringObservation" autocomplete="off">
+                                <option value="">Not checked</option>
+                                <option>Matches the intended route</option>
+                                <option>Different from the intended route</option>
+                                <option>Unclear</option>
+                            </select>
+                        </label>
+                        <p>Optional. This observation clears when you change scenes or leave this view.</p>
+                    </section>
+                </dialog>
+                <dialog id="pairNotice" aria-labelledby="pairTitle">
+                    <h3 id="pairTitle">Unlock setup</h3>
+                    <p>
+                        Confirm your Webmin password for five minutes of setup. Unlocking here closes setup in
+                        other browsers.
                     </p>
                     <form id="pairSession">
                         <label>
@@ -284,20 +475,91 @@
                 </dialog>
                 <main>
                     <aside>
-                        <article class="live">
+                        <article class="live" id="roomControls" tabindex="-1">
                             <div class="row">
                                 <h3>Room controls</h3>
                                 <span class="tag" id="dialPage"></span>
-                                <button type="button" id="editShortcuts" hidden>Shortcuts</button>
-                                <button type="button" id="editButtons" hidden>Edit buttons</button>
                             </div>
-                            <div class="webmin"><div id="dialPreview" hidden></div></div>
-                            <div class="tabs" id="pages">
-                                <button type="button" data-page="home">Home</button>
-                                <button type="button" data-page="scenes">Scenes</button>
-                                <button type="button" data-page="keypad">Keypad</button>
-                                <button type="button" data-page="settings">Settings</button>
+                            <div class="controlDeck">
+                                <div class="webmin">
+                                    <div
+                                        id="dialPreview"
+                                        data-hint="Drag the rim to turn the dial."
+                                        hidden
+                                    ></div>
+                                </div>
+                                <div class="dialActions">
+                                    <div class="tabs" id="pages">
+                                        <button type="button" data-page="home">Home</button>
+                                        <button type="button" data-page="scenes">Scenes</button>
+                                        <button type="button" data-page="keypad">Keypad</button>
+                                        <button type="button" data-page="settings">Settings</button>
+                                    </div>
+                                    <button type="button" id="openPreview" aria-haspopup="dialog">
+                                        Preview a scene
+                                    </button>
+                                    <p id="feedback" role="status" aria-live="polite"></p>
+                                </div>
                             </div>
+                            <section id="nowPlaying" aria-label="Now playing" hidden>
+                                <div class="playHeading">
+                                    <strong id="playerName"></strong>
+                                    <span id="playState"></span>
+                                </div>
+                                <div id="playTimeline" hidden>
+                                    <progress
+                                        id="playProgress"
+                                        aria-label="Cast playback position"
+                                    ></progress>
+                                    <span id="playTime"></span>
+                                </div>
+                                <div id="transport" role="group" aria-label="Current player" hidden>
+                                    <button type="button" data-playback="previous" hidden>Previous</button>
+                                    <button type="button" data-playback="toggle" hidden>Play / pause</button>
+                                    <button type="button" data-playback="play" hidden>Play</button>
+                                    <button type="button" data-playback="pause" hidden>Pause</button>
+                                    <button type="button" data-playback="next" hidden>Next</button>
+                                </div>
+                                <p id="playFeedback" role="status"></p>
+                                <details id="playDetails">
+                                    <summary>Source and signal</summary>
+                                    <dl>
+                                        <div>
+                                            <dt>Receiver input</dt>
+                                            <dd id="playInput"></dd>
+                                        </div>
+                                        <div>
+                                            <dt>Shield app</dt>
+                                            <dd id="playApp"></dd>
+                                        </div>
+                                        <div>
+                                            <dt>Listening mode</dt>
+                                            <dd id="playMode"></dd>
+                                        </div>
+                                        <div>
+                                            <dt>Audio input</dt>
+                                            <dd id="playAudio"></dd>
+                                        </div>
+                                        <div>
+                                            <dt>HDMI input</dt>
+                                            <dd id="playVideo"></dd>
+                                        </div>
+                                        <div>
+                                            <dt>Cast codecs</dt>
+                                            <dd id="playCodecs"></dd>
+                                        </div>
+                                    </dl>
+                                </details>
+                            </section>
+                            <div id="castPanel" hidden>
+                                <button type="button" id="watchCast">Watch Cast</button>
+                                <p id="castState"></p>
+                                <p id="castFeedback" role="status"></p>
+                            </div>
+                            <details id="sceneResults" hidden>
+                                <summary id="sceneResultHeading"></summary>
+                                <div id="sceneResultCards"></div>
+                            </details>
                             <div class="keyboardControls">
                                 <label for="navigationMode">Navigation</label>
                                 <select id="navigationMode">
@@ -309,7 +571,34 @@
                                 </button>
                             </div>
                             <p id="keyDestination"></p>
-                            <p id="feedback" role="status" aria-live="polite"></p>
+                            <section id="shieldKeyboard" hidden>
+                                <h3>Send text to Shield</h3>
+                                <p id="textDestination"></p>
+                                <p id="textHint">
+                                    Check the field on the TV first. Use a short search and leave passwords
+                                    out.
+                                </p>
+                                <div class="inline">
+                                    <label>
+                                        Search text
+                                        <input
+                                            id="shieldDraft"
+                                            type="text"
+                                            maxlength="96"
+                                            autocomplete="off"
+                                            autocapitalize="none"
+                                            autocorrect="off"
+                                            spellcheck="false"
+                                            enterkeyhint="done"
+                                            aria-describedby="textDestination textHint"
+                                        />
+                                    </label>
+                                    <button id="sendShieldText" type="button" class="primary" disabled>
+                                        Send
+                                    </button>
+                                </div>
+                            </section>
+                            <p id="textFeedback" role="status"></p>
                             <details id="equipmentHistory" hidden>
                                 <summary>Equipment log</summary>
                                 <pre id="equipmentLog"></pre>
@@ -328,6 +617,7 @@
                         </article>
                     </aside>
                     <section class="devices">
+                        <p class="issue" id="clockWarning" role="status" hidden></p>
                         <article>
                             <div class="row" data-equipment="receiver">
                                 <svg viewBox="0 0 32 32">
@@ -352,7 +642,7 @@
                             >
                                 Find again
                             </button>
-                            <dl id="signal" hidden></dl>
+                            <dl id="signal" class="receiver-signal" hidden></dl>
                             <details id="volumeSetup" hidden>
                                 <summary id="limitSummary">Volume limit</summary>
                                 <button type="button" id="unlockLimit" hidden>Unlock setup</button>
@@ -407,14 +697,39 @@
                                 </div>
                                 <p id="recordingResult" role="status"></p>
                                 <div id="recordingReview" class="comparison" hidden>
+                                    <p>
+                                        Compare the receiver's INFO screen with each reading. To check a value
+                                        on this phone, start your note with INFO and a space.
+                                        <code>INFO codec=PCM | channels=FL,FR</code>
+                                    </p>
+                                    <details>
+                                        <summary>INFO field names</summary>
+                                        <p>Use only values you see. Separate fields with a vertical bar.</p>
+                                        <p>
+                                            Use on or off for on, muted, dynamic_eq and loudness. Enter db as
+                                            a number, for example -42.5.
+                                        </p>
+                                        <p>
+                                            For audio, use codec, channels, rate, sound (listening mode),
+                                            compression and dynamic_volume. Include the units for rate.
+                                        </p>
+                                        <p>
+                                            For video, use hdmi_in, hdr_in, hdmi_out and hdr_out. Use input
+                                            for the source alias in this recording.
+                                        </p>
+                                    </details>
+                                    <p>
+                                        Notes stay in this tab until discarded or expired. Save both files
+                                        before leaving or signing out.
+                                    </p>
+                                    <button type="button" id="recordNotes" disabled>Save notes</button>
                                     <table>
                                         <caption>Receiver timeline</caption>
                                         <thead>
                                             <tr>
                                                 <th scope="col">Time</th>
                                                 <th scope="col">Input</th>
-                                                <th scope="col">Audio</th>
-                                                <th scope="col">Video</th>
+                                                <th scope="col">Level</th>
                                             </tr>
                                         </thead>
                                         <tbody id="recordingRows"></tbody>
@@ -518,6 +833,7 @@
                                     </div>
                                 </form>
                                 <p role="status" id="receiverResult"></p>
+                                <a href="#roomControls" class="backToRoom">Back to room controls</a>
                             </details>
                         </article>
                         <article>
@@ -548,10 +864,36 @@
                             <details class="comparison" id="routeCheck" hidden>
                                 <summary>Compare TV and receiver inputs</summary>
                                 <p id="routeHint"></p>
+                                <label>
+                                    Planned action with the original remote
+                                    <select id="routePlan">
+                                        <option value="input">Switch input or app</option>
+                                        <option value="tv-on">Turn TV on</option>
+                                        <option value="tv-off">Put TV in standby</option>
+                                        <option value="receiver-on">Turn receiver on</option>
+                                        <option value="receiver-off">Put receiver in standby</option>
+                                        <option value="shield-wake">Wake Shield</option>
+                                        <option value="shield-sleep">Put Shield to sleep</option>
+                                        <option value="captions">Check subtitles during dialogue</option>
+                                    </select>
+                                </label>
+                                <p>
+                                    These buttons only record observations. Mark the start before using the
+                                    remote.
+                                </p>
                                 <div class="controls">
                                     <button type="button" class="primary" id="routeMark">Mark start</button>
                                     <button type="button" id="routeReset" hidden>Start over</button>
                                     <button type="button" id="routeSave" hidden>Save report</button>
+                                </div>
+                                <p id="routeProgress"></p>
+                                <div class="controls" id="routeMarks" hidden>
+                                    <button type="button" id="routeDark">I see a dark screen</button>
+                                    <button type="button" id="routeStable">Picture is stable</button>
+                                    <button type="button" id="routeVisible" hidden>I see subtitles</button>
+                                    <button type="button" id="routeAbsent" hidden>
+                                        No subtitles visible
+                                    </button>
                                 </div>
                                 <table aria-label="Room inputs and reading times">
                                     <thead>
@@ -565,7 +907,10 @@
                                 </table>
                                 <p>
                                     Each device reports separately. The Shield can keep its app open when you
-                                    switch away. Saved reports include app IDs.
+                                    switch away. Saved reports include app IDs. Start Watch Cast separately to
+                                    compare HDMI and subtitle reports. Cast counts include captions and may
+                                    include forced subtitles. Check the screen during dialogue. Save before
+                                    closing this panel.
                                 </p>
                             </details>
                             <details class="comparison" id="pictureCheck" hidden>
@@ -666,6 +1011,7 @@
                                         Cancel
                                     </button>
                                 </div>
+                                <a href="#roomControls" class="backToRoom">Back to room controls</a>
                             </details>
                         </article>
                         <article>
@@ -692,11 +1038,6 @@
                             </button>
                             <div class="remote" id="shieldRemote" hidden></div>
                             <p id="shieldFeedback" role="status"></p>
-                            <div id="castPanel" hidden>
-                                <button type="button" id="watchCast">Watch Cast</button>
-                                <p id="castState"></p>
-                                <p id="castFeedback" role="status"></p>
-                            </div>
                             <details id="shieldSetup" data-pair>
                                 <summary>Pair with Android TV</summary>
                                 <p>
@@ -758,6 +1099,7 @@
                                         Cancel
                                     </button>
                                 </div>
+                                <a href="#roomControls" class="backToRoom">Back to room controls</a>
                             </details>
                         </article>
                         <article id="discCard" hidden>
@@ -796,6 +1138,15 @@
                             </button>
                             <details id="haSetup" data-pair>
                                 <summary>Connect Home Assistant</summary>
+                                <section id="savedLinks" class="step" hidden>
+                                    <h4>Saved channels</h4>
+                                    <p>
+                                        Compare these IDs with Home Assistant. Edits below only apply after
+                                        saving.
+                                    </p>
+                                    <ul id="savedChannels"></ul>
+                                    <span class="checked" id="channelTime"></span>
+                                </section>
                                 <section class="step">
                                     <h4>1. Choose your server</h4>
                                     <button
@@ -873,6 +1224,7 @@
                                         Cancel
                                     </button>
                                 </div>
+                                <a href="#roomControls" class="backToRoom">Back to room controls</a>
                             </details>
                         </article>
                     </section>
@@ -891,7 +1243,82 @@
                         <button type="submit" value="replace" class="primary" id="replaceAccept"></button>
                     </form>
                 </dialog>
-                <dialog class="webmin" id="buttonDialog" aria-label="Edit buttons">
+                <dialog id="preferences" class="preferences" aria-labelledby="settingsTitle">
+                    <div class="row">
+                        <h3 id="settingsTitle">Puck settings</h3>
+                        <button type="button" id="closeSettings" class="plain">Done</button>
+                    </div>
+                    <p>Preview changes here. Check the matching code on the puck before saving.</p>
+                    <div class="settingGrid">
+                        <button id="editDisplay" type="button">
+                            Display
+                            <span>Screen, time and colors</span>
+                        </button>
+                        <button id="editPages" type="button">
+                            Buttons
+                            <span>Pages and shortcuts</span>
+                        </button>
+                        <button id="editScenes" type="button">
+                            Scenes
+                            <span>Inputs and actions</span>
+                        </button>
+                        <button id="editRoom" type="button">
+                            Room
+                            <span>Switches and timing</span>
+                        </button>
+                    </div>
+                    <details id="backupSettings">
+                        <summary>Backup and restore</summary>
+                        <p>
+                            Includes public settings, buttons and remote choices. Keep the file private.
+                            Logins, Wi-Fi, device pairings, artwork and Home Assistant links stay on the puck.
+                        </p>
+                        <button type="button" id="downloadSettings">Download backup</button>
+                        <label for="backupFile">Check a backup before restoring</label>
+                        <input type="file" id="backupFile" accept=".json,application/json" />
+                        <p role="status" id="fileReport"></p>
+                        <button type="button" id="restoreSettings" hidden>Review on puck</button>
+                    </details>
+                    <button type="button" id="openFirmware">Firmware and updates</button>
+                    <p role="status" id="preferencesResult"></p>
+                </dialog>
+                <dialog id="firmwareDialog" class="preferences" aria-labelledby="firmwareTitle">
+                    <div class="row">
+                        <h3 id="firmwareTitle">Firmware</h3>
+                        <button type="button" id="closeFirmware" class="plain">Done</button>
+                    </div>
+                    <p id="installedVersion"></p>
+                    <section id="firmwareFile" hidden>
+                        <p>Keep the puck connected to power. Choose the signed app file for this puck.</p>
+                        <label for="firmwareInput">Firmware file (.bin)</label>
+                        <input id="firmwareInput" type="file" accept=".bin,application/octet-stream" />
+                        <button type="button" id="beginFirmware" disabled>Ask to upload</button>
+                    </section>
+                    <progress
+                        id="uploadProgress"
+                        max="100"
+                        value="0"
+                        aria-label="Upload progress"
+                        hidden
+                    ></progress>
+                    <section id="firmwareReview" hidden>
+                        <h4 id="updateKind">Review firmware</h4>
+                        <p id="updateVersions"></p>
+                        <p id="updateNote"></p>
+                        <p>SHA-256</p>
+                        <code id="updateHash"></code>
+                    </section>
+                    <p id="firmwareMessage" role="status"></p>
+                    <button type="button" id="cancelFirmware" hidden>Cancel upload</button>
+                </dialog>
+                <dialog id="localReview" class="preferences" aria-labelledby="reviewTitle">
+                    <h3 id="reviewTitle">Check the puck</h3>
+                    <p id="reviewChanges"></p>
+                    <output id="reviewCode" aria-label="Matching code"></output>
+                    <p role="status" id="reviewNotice"></p>
+                    <button type="button" id="withdrawReview">Cancel request</button>
+                </dialog>
+                <dialog class="webmin" id="buttonDialog" aria-label="Settings editor">
                     <div class="dialWorkspace">
                         <div id="settingsEditor" hidden></div>
                         <div id="draftPreview" hidden></div>

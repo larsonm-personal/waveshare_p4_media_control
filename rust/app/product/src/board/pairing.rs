@@ -16,7 +16,9 @@ pub(super) struct State {
     pub(super) attempt: Option<Attempt>,
     pub(super) enrollment: Option<assistant::Setup>,
     pub(super) candidates: equipment::Candidates,
-    pub(super) shield_prompt: bool,
+    // The queued start request and then the Shield driver own the prompt.
+    // Watching it must not extend its lifetime after failure, expiry or reset.
+    pub(super) shield_prompt: std::sync::Weak<equipment::ShieldAttempt>,
     pub(super) open_form: String,
 }
 
@@ -28,11 +30,14 @@ enum Accepted {
 
 pub(super) struct Attempt {
     ticket: String,
+    // The form can cancel before it receives the server's poll ticket.
+    form_id: String,
     pub(super) device: Endpoint,
     pub(super) source: Requester,
     grant: Ticket,
     op: Purpose,
     scope: Origin,
+    picture: Option<Box<Json>>,
     // A completed browser result can be consumed exactly once by its owner.
     answer: Option<Result<Accepted>>,
 }
@@ -68,6 +73,9 @@ impl Room {
         let Some(window) = self.pairings.review.window() else {
             return;
         };
+        self.clear_proposal();
+        #[cfg(any(feature = "board", feature = "update-trial"))]
+        self.revoke_firmware();
         self.pairings.candidates.close_window(window);
         if let Some(a) = self
             .pairings
@@ -85,13 +93,58 @@ impl Room {
             self.cancel_attempt();
         }
         self.pairings.review.close(window);
-        if self.pairings.shield_prompt {
+        if self.pairings.shield_prompt.upgrade().is_some() {
             self.bind(Endpoint::Shield);
         }
         self.pairings.enrollment = None;
         self.cursor.authorized();
     }
-    pub(super) fn begin(&mut self, source: Requester, device: Endpoint, mut job: Job) -> Answer {
+    // Picture values belong to one TV and AVR route. Compare the video
+    // fields separately from volume and keep input generations so that
+    // leaving a route and coming back also ends the comparison.
+    fn picture_context(&self) -> Json {
+        let generation = |id| self.devices.get(id).map_or(0, |d| d.worker.generation());
+        let session = format!(
+            "{}.{}.{}",
+            self.settings.revision(),
+            generation(Endpoint::Tv),
+            generation(Endpoint::Denon)
+        );
+        let mut receiver = json!({"input": ""});
+        if let Some(r) = self
+            .reports
+            .for_dial()
+            .receiver
+            .filter(|r| r.zone.power == denon_client::Power::On)
+        {
+            receiver.set("input", r.zone.input.as_str());
+            if avr_control::Input::from_source(&r.zone.input) != Some(avr_control::Input::Bluetooth)
+                && let Some(signal) = &r.signal
+            {
+                for (key, value) in [
+                    ("hdmi_in", &signal.hdmi_in),
+                    ("hdmi_out", &signal.hdmi_out),
+                    ("hdr_in", &signal.hdr_in),
+                    ("hdr_out", &signal.hdr_out),
+                ] {
+                    if !value.is_empty() {
+                        receiver.set(key, value.as_str());
+                    }
+                }
+            }
+        }
+        json!({"session":session, "receiver":receiver})
+    }
+    pub(super) fn begin(&mut self, source: Requester, device: Endpoint, job: Job) -> Answer {
+        self.begin_form(source, device, job, "")
+    }
+    pub(super) fn begin_form(
+        &mut self,
+        source: Requester,
+        device: Endpoint,
+        mut job: Job,
+        form_id: &str,
+    ) -> Answer {
         if !self.watch {
             return Err("Resume room updates first.".into());
         }
@@ -113,21 +166,30 @@ impl Room {
             .ok_or_else(|| Problem::conflict("Approval expired."))?;
         job.approval = grant.id;
         job.expires = grant.deadline;
+        let picture = (op == Purpose::Picture).then(|| {
+            if let Some(d) = self
+                .devices
+                .get(Endpoint::Denon)
+                .filter(|d| d.linked() && d.sample.sampled != 0)
+            {
+                job.sources.receiver = d.worker.pin(&d.sample);
+            }
+            Box::new(self.picture_context())
+        });
         if link.worker.submit(job).is_err() {
             self.pairings.review.cancel(grant.id);
             return Err(busy());
         }
-        if op == Purpose::StartShield {
-            self.pairings.shield_prompt = true;
-        }
         let key = ticket::<12>();
         self.pairings.attempt = Some(Attempt {
             ticket: key.clone(),
+            form_id: form_id.into(),
             device,
             op,
             source,
             scope,
             grant,
+            picture,
             answer: None,
         });
         Ok(json!({ "operation": key }))
@@ -194,18 +256,12 @@ impl Room {
                 Err("Receiver did not return its input list.".into())
             }
             (Purpose::Picture, Reply::Picture(p)) => {
-                let receiver = self
-                    .reports
-                    .for_dial()
-                    .receiver
-                    .filter(|r| r.zone.power == denon_client::Power::On)
-                    .map_or("", |r| r.zone.input.as_str());
-                let mut result = json!({
-                    "tv":{"model": p.model,"input":p.input,"app":p.app,"sound":p.sound},
-                    "receiver":{"input":receiver},
-                    "session":self.settings.revision(),
-                    "checked":reports::seconds()
-                });
+                let mut result = self.picture_context();
+                if request.picture.as_deref() != Some(&result) {
+                    return Err("Source changed during the picture check. Read again.".into());
+                }
+                result["tv"] = json!({"model":p.model,"input":p.input,"app":p.app,"sound":p.sound});
+                result.set("checked", reports::seconds());
                 result["settings"] = p.settings;
                 Ok(Accepted::Public(result))
             }
@@ -353,7 +409,7 @@ impl Room {
             if !old.is_empty() && row.host != old {
                 return Err("Review change in Webmin.".into());
             }
-            self.pair_device(source, row.device, &row.host, &row.name, "")?;
+            self.pair_device(source, row.device, &row.host, &row.name, "", "")?;
         }
         Ok(())
     }

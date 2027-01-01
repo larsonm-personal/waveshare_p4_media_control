@@ -37,6 +37,15 @@ mod enabled {
     use super::Art;
     use crate::platform::{heap::Heap, micros, task};
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    // Sample the room's own high-water mark after the measured work.
+    // Only a diagnostic read pays for the stack scan. No task handle
+    // crosses the queue or outlives its task.
+    static ROOM_LEFT: AtomicU32 = AtomicU32::new(0);
+    pub fn request_room_stack() {
+        ROOM_LEFT.store(u32::MAX, Ordering::Relaxed);
+    }
     #[derive(Copy, Clone)]
     struct Sample {
         name: &'static str,
@@ -111,6 +120,11 @@ mod enabled {
                 wait: 0,
             }
         }
+        pub fn after_wait(name: &'static str, queued: u64) -> Self {
+            let mut span = Self::new(name);
+            span.wait = span.start.wrapping_sub(queued as u32);
+            span
+        }
         pub fn acquired(&mut self) {
             let t = clock();
             self.wait = t.wrapping_sub(self.start);
@@ -124,6 +138,9 @@ mod enabled {
                     clock().wrapping_sub(self.start),
                     self.wait,
                 );
+                if self.name == "state" && ROOM_LEFT.load(Ordering::Relaxed) == u32::MAX {
+                    ROOM_LEFT.store(task::stack_left(), Ordering::Relaxed);
+                }
                 self.name = "";
             }
         }
@@ -171,13 +188,18 @@ mod enabled {
         for s in samples.drain(..) {
             println!("PK-T {} {} {} {}", s.name, s.start, s.elapsed, s.detail);
         }
-        for (name, pool) in [("byte", Heap::Byte), ("internal", Heap::Internal)] {
+        for (name, pool) in [
+            ("byte", Heap::Byte),
+            ("internal", Heap::Internal),
+            ("psram", Heap::Psram),
+        ] {
             let stats = pool.snapshot();
             println!(
                 "PK-MEM {name} {} {} {} {}",
                 stats.free, stats.largest, stats.minimum, stats.blocks
             );
         }
+        println!("PK-STACK room {}", ROOM_LEFT.load(Ordering::Relaxed));
         println!("PK-STACK web {}", task::stack_left());
         task::worker_stacks(|name, left| println!("PK-STACK {name} {left}"));
         println!("PK-TIME end");

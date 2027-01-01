@@ -1,12 +1,50 @@
 // PSA key attributes and SDK feature macros do not have a stable Rust layout.
 #include "media_sdk.h"
-#include <nvs.h>
-#include <psa/crypto.h>
 #include <sdkconfig.h>
+#include <nvs.h>
+#include <nvs_flash.h>
+#if defined(CONFIG_NVS_ENCRYPTION)
+#include <esp_efuse.h>
+#include <mbedtls/platform_util.h>
+#include <nvs_sec_provider.h>
+#if !defined(PUCK_BOARD_RELEASE) || !defined(CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC)
+#error "Encrypted settings require the provisioned P4 board profile"
+#endif
+#endif
+#include <psa/crypto.h>
 
 _Static_assert(ESP_ERR_NVS_NOT_FOUND == 0x1102 && NVS_READONLY == 0 && NVS_READWRITE == 1,
                "NVS constants changed");
 _Static_assert(sizeof(nvs_handle_t) == sizeof(uint32_t), "NVS handle changed");
+
+// The IDF convenience initializer may generate and burn a missing HMAC
+// key. Production builds only use a pre-provisioned, protected key and
+// the read-only derivation path. A failed read never enters key generation.
+int32_t media_storage_init(void) {
+#ifdef CONFIG_NVS_ENCRYPTION
+    const int slot = CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID;
+    const esp_efuse_block_t block = (esp_efuse_block_t)(EFUSE_BLK_KEY0 + slot);
+    if (slot < 0 || block >= EFUSE_BLK_KEY_MAX ||
+        esp_efuse_get_key_purpose(block) != ESP_EFUSE_KEY_PURPOSE_HMAC_UP ||
+        !esp_efuse_get_key_dis_read(block) || !esp_efuse_get_key_dis_write(block) ||
+        !esp_efuse_get_keypurpose_dis_write(block))
+        return ESP_ERR_INVALID_STATE;
+    nvs_sec_scheme_t* scheme = nvs_flash_get_default_security_scheme();
+    if (!scheme || scheme->scheme_id != NVS_SEC_SCHEME_HMAC || !scheme->scheme_data)
+        return ESP_ERR_INVALID_STATE;
+    const nvs_sec_config_hmac_t* source = scheme->scheme_data;
+    if ((int)source->hmac_key_id != slot)
+        return ESP_ERR_INVALID_STATE;
+    nvs_sec_cfg_t cfg = {0};
+    esp_err_t status = nvs_flash_read_security_cfg_v2(scheme, &cfg);
+    if (status == ESP_OK)
+        status = nvs_flash_secure_init(&cfg);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    return status;
+#else
+    return nvs_flash_init();
+#endif
+}
 
 bool media_storage_protected(void) {
 #if defined(PUCK_OTA_DEMO) || defined(PUCK_EMULATOR) || defined(CONFIG_NVS_ENCRYPTION)

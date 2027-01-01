@@ -27,6 +27,11 @@ unsafe extern "C" {
 }
 #[cfg(feature = "board")]
 #[unsafe(no_mangle)]
+extern "C" fn media_usb_sent(bytes: u32) {
+    super::link::sent(bytes);
+}
+#[cfg(feature = "board")]
+#[unsafe(no_mangle)]
 unsafe extern "C" fn media_usb_event(kind: u32) {
     super::link::event(kind);
 }

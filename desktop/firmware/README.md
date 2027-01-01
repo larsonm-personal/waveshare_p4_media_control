@@ -113,6 +113,11 @@ The test administrator trusts `Puck test network`. Importing a different name cl
 
 ## Signed firmware updates
 
+For the running room, follow the [signed live test](../../docs/firmware-updates.md#signed-live-test).
+It exercises the normal Webmin login, two local approvals, real HTTPS
+requests, reboot and rollback on disposable virtual flash. The USB and
+temporary LAN exercises below run in a separate maintenance build.
+
 The [setup and review buttons](../../src/defaults/README.md#maintenance-buttons) are built into this firmware. The [settings check](tests/updates/check_settings.mjs) damages a page record in virtual flash, boots into setup and reapplies the public settings over USB. The [update check](tests/updates/check_ota.mjs) exercises local review, including a tap at the install position while viewing details.
 
 Open `build\Media-puck-updates.html` or run `.\run.ps1 -Firmware -Ota`. The signed P4 application boots from `ota_0` at 1.0.0. The simulator includes four signed apps. Keep these files off physical boards.
@@ -221,7 +226,7 @@ To put all supported levels on one button, choose **Right > Denon > Dynamic Comp
 
 Try **Edit JSON** and change `settings.list.height` to `54`, then choose **Preview draft > Settings**. Four shorter rows now fit between y = 125 and y = 341. Touch and drag use the same positions after applying the change. See [readouts and list layout](../../modules/page_config/README.md#readouts-and-list-layout) to move or hide a status field.
 
-The [live firmware](../../docs/live-room.md#use-the-dial) uses the same picker. Open **Edit buttons** beside the dial. **Apply buttons** saves directly to the working USB folder.
+The [live firmware](../../docs/live-room.md#use-the-dial) uses the same picker. Open **Room tools > Edit buttons**. **Apply buttons** saves directly to the working USB folder.
 
 One approval saves the complete layout, including [Scenes geometry](../../modules/page_config/README.md#scene-picker) and [Modes](../../modules/page_config/README.md#special-modes). **Cancel** on the dial discards them all. Choose **Restore defaults > All pages and shortcuts** to reset the entire layout, then review and apply. To restore a single page or menu, choose it by name in the form. For a USB reset of just Home, use [USB drive > Edit settings](#usb-wheel-settings) and copy `pages/home.template.jsonc` to `pages/home.jsonc`. Scene definitions remain in `scenes.jsonc`.
 
@@ -461,6 +466,92 @@ The separate [recovery image](../../docs/network-recovery.md#all-six-clients-dur
 can also change a lease while running, fail listener starts and check
 HTTPS with temporary trust and a simulated time source. Neither image
 qualifies the external Wi-Fi radio.
+
+### Run one affected check
+
+From the repository root, list cases with Python 3.11 or newer. Use Node.js
+22 or newer with the [project dependencies](../../third_party/README.md)
+for JavaScript checks. Use the ESP-IDF Python environment for temporary
+TLS identities. The virtual cable needs loopback access. No household
+service, saved credentials or physical board is required.
+
+~~~powershell
+$runner = "desktop.firmware.tests.standalone"
+python -B -m $runner --list
+python -B -m $runner --outages --list
+python -B -m $runner --case usb
+python -B -m $runner --outages --case transport
+~~~
+
+USB snapshots and the virtual cable run entirely on the host. For other
+cases use an installed ESP-EMU tree and an existing merged image. Build
+an ordinary one with `.\desktop\firmware\build.ps1 -LiveRoom` if needed.
+Rebuild when the firmware or its packed assets change. Running the test
+module alone never rebuilds, signs or flashes hardware.
+
+~~~powershell
+$live = "hardware/build-live/board-merged.bin"
+python -B -m $runner $env:ESP_EMU_DIR $live --case receiver
+python -B -m $runner $env:ESP_EMU_DIR $live --case receiver_power
+python -B -m $runner $env:ESP_EMU_DIR $live --case keyboard
+python -B -m $runner $env:ESP_EMU_DIR $live --case shield --case view
+python -B -m $runner $env:ESP_EMU_DIR $live --outages --case identity
+~~~
+
+The `keyboard` case pairs a synthetic Shield, selects an active search
+field and compares one Webmin edit with the
+[Android TV reference encoding](https://github.com/tronikos/androidtvremote2/blob/v0.3.3/src/androidtvremote2/remote.py#L172-L195).
+It also changes the field, input and scene during receiver checks.
+See the [phone trial](../../docs/live-room.md#type-a-short-search-on-shield).
+
+Use exact names. Multiple selections run once each in suite order. An
+empty, unknown or incompatible selection fails before any case runs.
+Omit `--case` for the entire selected suite. The same script, arguments
+and timeout apply in either mode. The runner creates only the temporary
+peer identities needed and removes them even if an assertion fails.
+
+| Suite flag | Image and scope |
+| --- | --- |
+| None | Ordinary live image. `host` is available on Windows only. |
+| `--outages` | Ordinary image with [interruptions and replacement peers](../../docs/network-recovery.md#repeating-the-checks). `shield` here exercises outages. |
+| `--combined` | Ordinary image with four peers and two viewers. Add `--dial` for lighter reads. |
+| `--timing` | A [timing image](../../docs/benchmarks.md#equipment-and-contention). Can also be used with `--combined`. |
+| `--recovery hardware/build-recovery/fixtures` | [Recovery image](../../docs/network-recovery.md#all-six-clients-during-two-lease-interruptions). `https` needs matching certificates. `shield` exercises lease loss. [`lease-heap`](../../docs/endurance.md#six-lease-check) isolates repeated Webmin allocations. [recovery-report](../../docs/network-recovery.md#collect-a-report-from-a-phone) checks outage evidence after signing in again. |
+| `--updates` | [Signed live trial](../../docs/firmware-updates.md#signed-live-test) with the signed samples beside the image. Select `firmware` for the complete approval, install and rollback sequence. |
+| `--endurance cut` | [Force a receiver POST interruption](../../docs/endurance.md#ordered-interruptions) on the second cycle of the recovery image. |
+| `--endurance smoke` | [Recovery image on one boot](../../docs/endurance.md#single-boot-p4-trial). Each endurance run saves a [summary and numeric samples](../../docs/endurance.md#run-records). Longer presets require an explicit choice. |
+
+The runner prints the merged image SHA-256 and infers its profile from
+the app descriptor, update metadata and compiled features. This cannot
+prove it matches the current source. Compare the digest with your build
+record. Host seconds include fixture creation and the Node process.
+Guest times printed by individual checks cover the named operations.
+A failed case stops the suite and returns a nonzero exit status.
+
+### Choose the shortest check
+
+Run Cargo from `rust` with the [pinned toolchain](../../rust/README.md).
+Run other commands from the repository root. Use CTest with an existing
+configured desktop build directory in `$build`.
+
+| Change | Start with | Guest case if integration changed |
+| --- | --- | --- |
+| Room policy and stale Cast observations | `cargo test --locked -p puck-policy --lib room::tests` | `shield` for an app change during playback |
+| Denon protocol and reconnect | `cargo test --locked -p denon-client --lib` | `receiver` for a lost reply and fresh readback |
+| Dial navigation | `cargo test --locked -p puck-controller -p puck-sim --test scene_review --test settings settings_from_` | `view` for packed controls and touch |
+| Webmin updates | `node modules/local_admin/tests/check_dashboard.mjs` and `node modules/local_admin/tests/check_feed.mjs` | `view` for the installed scripts |
+| Storage and power loss | `cargo test --locked -p puck-storage --test activation soak` | `activation` for firmware storage |
+| Firmware approval | `cargo test --locked -p puck-update --test update` | `--updates --case firmware` with the signed trial |
+| SDK boundary | `ctest --test-dir $build -C Release -R '^sdk_headers$' --no-tests=error --output-on-failure` | `panel` for input or `--recovery hardware/build-recovery/fixtures --case provision` for network setup |
+| Test selection itself | `python -B -m unittest discover -s tests/tools -p test_standalone.py` | One affected case |
+
+Check the number of matching Rust tests. A mistyped Cargo filter can
+select zero tests. When the packages are warm, running both small suites
+together is often as fast as filtering a single test.
+
+~~~powershell
+cargo test --locked -p puck-policy -p puck-update --lib --test update
+~~~
 
 ### What crosses the link
 

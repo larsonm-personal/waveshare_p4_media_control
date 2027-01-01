@@ -16,7 +16,7 @@ function setupHandsets(chooseRemote) {
     });
     const views = new Map();
     let profiles, revision, version, role, pending, timer, mounted, loading;
-    let queued, saveTimer;
+    let queued, saveTimer, opening;
 
     function changed(view) {
         if (!role) return;
@@ -69,9 +69,15 @@ function setupHandsets(chooseRemote) {
             toast("Room changed. Tap again.");
         } else {
             toast("Sending...");
-            const message = await sendInput({ ...input, x, y });
-            if (contact !== pending) return;
-            toast(message || "Room busy");
+            const message = await sendInput({ ...input, x, y }, (note, finished) => {
+                if (contact !== pending) return;
+                contact.tracking = true;
+                toast(note);
+                clearTimeout(timer);
+                timer = setTimeout(clear, finished ? 3200 : 9000);
+            });
+            if (contact !== pending || contact.tracking) return;
+            toast(message || "Check the device before pressing again.");
         }
         timer = setTimeout(clear, 1300);
     }
@@ -122,6 +128,7 @@ function setupHandsets(chooseRemote) {
     }
 
     function close() {
+        opening = undefined;
         leave();
         dialog.close();
     }
@@ -149,23 +156,38 @@ function setupHandsets(chooseRemote) {
     }
 
     async function launch(requested) {
-        if (open.disabled) return;
-        open.disabled = true;
+        if (dialog.open) return;
+        // Closing during the download retires this visit. A subsequent
+        // visit can use the same download without inheriting its selection.
+        const visit = {};
+        opening = visit;
+        device.disabled = true;
+        show("handsetLoading", true);
+        show("handsetWindow", false);
+        show("handsetZoom", false);
+        dialog.showModal();
         try {
             await loadProfiles();
+            if (opening !== visit || !dialog.open) return;
             if (requested) device.value = requested;
-            dialog.showModal();
+            device.disabled = false;
+            show("handsetLoading", false);
+            show("handsetWindow", true);
+            show("handsetZoom", true);
             draw();
         } catch (error) {
+            if (opening !== visit) return;
+            close();
             report("status", error.message, true);
-        } finally {
-            open.disabled = false;
         }
     }
 
     device.onchange = draw;
     el("closeHandsets").onclick = close;
-    dialog.oncancel = close;
+    dialog.oncancel = (event) => {
+        event.preventDefault();
+        close();
+    };
     open.onclick = () => launch();
 
     // Cache artwork only while the installed maps, routes and links still match.

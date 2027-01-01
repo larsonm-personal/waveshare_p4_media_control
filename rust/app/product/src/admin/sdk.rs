@@ -17,7 +17,7 @@ unsafe extern "C" {
         key: *const u8,
         key_len: usize,
         port: u16,
-        loopback: bool,
+        interface: *const c_char,
     ) -> Handle;
     fn httpd_ssl_stop(server: Handle) -> i32;
     fn httpd_req_get_hdr_value_str(
@@ -46,7 +46,8 @@ pub struct Request<'a> {
     pub len: usize,
     pub peer: &'a [u8],
     headers: Vec<CString>,
-    failed: bool,
+    headers_failed: bool,
+    read_failed: bool,
 }
 
 const HEADER_CAPACITY: usize = if cfg!(feature = "ota") { 1088 } else { 128 };
@@ -107,8 +108,12 @@ impl Request<'_> {
     pub fn read(&mut self, bytes: &mut [u8]) -> Option<usize> {
         // SAFETY: IDF borrows the request and this buffer for one read.
         let n = unsafe { httpd_req_recv(self.raw, bytes.as_mut_ptr(), bytes.len()) };
-        let count = usize::try_from(n).ok()?;
-        (1..=bytes.len()).contains(&count).then_some(count)
+        if n > 0 && (n as usize) <= bytes.len() {
+            return Some(n as usize);
+        }
+        self.read_failed = true;
+        self.set(c"Connection", c"close");
+        None
     }
     pub fn body(&mut self, limit: usize) -> Option<Secret<Vec<u8>>> {
         if !(1..=limit).contains(&self.len) {
@@ -126,16 +131,18 @@ impl Request<'_> {
     pub fn set(&mut self, name: &'static CStr, value: &'static CStr) {
         // SAFETY: both strings have static storage, including through the eventual
         // send.
-        self.failed |= unsafe { httpd_resp_set_hdr(self.raw, name.as_ptr(), value.as_ptr()) } != 0;
+        self.headers_failed |=
+            unsafe { httpd_resp_set_hdr(self.raw, name.as_ptr(), value.as_ptr()) } != 0;
     }
     pub fn value(&mut self, name: &'static CStr, value: impl Into<Vec<u8>>) {
         let Ok(s) = CString::new(value) else {
-            self.failed = true;
+            self.headers_failed = true;
             return;
         };
         // SAFETY: the key is static and moving this CString into headers keeps its
         // allocation alive until the request ends.
-        self.failed |= unsafe { httpd_resp_set_hdr(self.raw, name.as_ptr(), s.as_ptr()) } != 0;
+        self.headers_failed |=
+            unsafe { httpd_resp_set_hdr(self.raw, name.as_ptr(), s.as_ptr()) } != 0;
         self.headers.push(s);
     }
     pub fn send(&mut self, code: u16, mime: &'static CStr, body: &[u8]) -> bool {
@@ -155,7 +162,7 @@ impl Request<'_> {
             503 => c"503 Service Unavailable",
             _ => c"400 Bad Request",
         };
-        if self.failed {
+        if self.headers_failed {
             return false;
         }
         // SAFETY: status and MIME strings are static and this request owns
@@ -176,6 +183,22 @@ struct Context {
     handler: Handler,
     pem: Pem,
 }
+pub enum Interface {
+    Loopback,
+    Station,
+    AccessPoint,
+}
+
+impl Interface {
+    fn key(self) -> *const c_char {
+        match self {
+            Self::Loopback => std::ptr::null(),
+            Self::Station => c"WIFI_STA_DEF".as_ptr(),
+            Self::AccessPoint => c"WIFI_AP_DEF".as_ptr(),
+        }
+    }
+}
+
 pub struct Server {
     handle: NonNull<c_void>,
     context: *mut Context,
@@ -183,7 +206,7 @@ pub struct Server {
 impl Server {
     pub fn start(
         port: u16,
-        loopback: bool,
+        interface: Interface,
         tls: Identity,
         handler: impl FnMut(&mut Request<'_>) -> bool + Send + 'static,
     ) -> Result<Self> {
@@ -201,7 +224,15 @@ impl Server {
         // The box keeps the callback and both PEM buffers at stable
         // addresses until server shutdown joins the task.
         let handle = unsafe {
-            media_web_start(context.cast(), cert, cert_len, key, key_len, port, loopback)
+            media_web_start(
+                context.cast(),
+                cert,
+                cert_len,
+                key,
+                key_len,
+                port,
+                interface.key(),
+            )
         };
         let Some(handle) = NonNull::new(handle) else {
             // SAFETY: a failed start leaves no registered callbacks. The
@@ -252,7 +283,15 @@ unsafe extern "C" fn media_web_handle(
         len,
         peer,
         headers: Vec::new(),
-        failed: false,
+        headers_failed: false,
+        read_failed: false,
     };
-    if handler(&mut req) { 0 } else { -1 }
+    // A handler can send an error reply after a body timeout. Returning
+    // success would tell IDF to drain the missing bytes and wait a second
+    // time on the only HTTPS task. Close just that connection instead.
+    if handler(&mut req) && !req.read_failed {
+        0
+    } else {
+        -1
+    }
 }

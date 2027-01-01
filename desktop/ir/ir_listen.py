@@ -23,19 +23,35 @@ def publish(path, presses):
 async def collect(node, boot, last, presses):
     """Read one page of new IDs. Never reuse history across an ESPHome restart."""
     page = await node.call("since", after_id=last)
-    if page.get("boot") != boot or "error" in page:
+    if page.get("boot") != boot or "error" in page or not isinstance(page.get("items"), list):
         raise RuntimeError("IR history changed. Restart the listener.")
+    recent = presses.copy()
     for item in page["items"]:
-        last = item["id"]
+        seq = item.get("id") if isinstance(item, dict) else None
+        if type(seq) is not int or not last < seq <= 0x7FFFFFFF:
+            raise RuntimeError("IR capture order changed. Restart the listener.")
+        last = seq
+        # The receiver flags near-identical frames within 300 ms. They
+        # should not crowd a deliberate press out of the eight choices.
+        if item.get("similar") is True:
+            continue
         frame = await node.frame(last)
+        if frame.get("boot", boot) != boot:
+            raise RuntimeError("IR receiver restarted. Restart the listener.")
+        if "error" in frame:
+            continue
+        if frame.get("id") != last:
+            raise RuntimeError("IR capture changed. Restart the listener.")
         try:
             # The receiver measures timing only. Drop the library's carrier default.
             signal = checked_capture(frame, boot, last, 38000)
         except ValueError:
             continue  # Expired captures, noise or incomplete frames.
-        presses[f"Press {last}"] = {"timings_us": signal["timings_us"]}
-        if len(presses) > 8:
-            del presses[next(iter(presses))]
+        recent[f"Press {last}"] = {"timings_us": signal["timings_us"]}
+        if len(recent) > 8:
+            del recent[next(iter(recent))]
+    presses.clear()
+    presses.update(recent)
     return last
 
 

@@ -1,6 +1,6 @@
 use super::*;
 use media_keys::{LinkId, Matcher, Press, Report};
-use player::{Event, Identity, Link, Player};
+use player::{Event, Link, Player};
 
 #[test]
 fn clicker_matches_only_its_input_report() {

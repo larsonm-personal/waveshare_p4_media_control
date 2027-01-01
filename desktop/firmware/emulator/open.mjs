@@ -29,7 +29,7 @@ function installRemotes(firmware, path) {
 }
 
 // Headless callers and replay tests use the same ROM, PSRAM and board wiring.
-export async function openPuck(folder, image, { peer, remotes, prepare } = {}) {
+export async function openPuck(folder, image, { peer, remotes, prepare, extraI2c } = {}) {
     const www = resolve(folder, "www");
     const load = (file) => import(pathToFileURL(resolve(www, file)));
     const { initSync, WasmEmulator } = await load("pkg/esp_emu.js");
@@ -39,6 +39,6 @@ export async function openPuck(folder, image, { peer, remotes, prepare } = {}) {
     const firmware = readFileSync(image);
     const imageBytes = remotes ? installRemotes(firmware, remotes) : firmware;
     const chip = boot(WasmEmulator, prepare ? prepare(imageBytes) : imageBytes);
-    const board = new PuckBoard(chip, esp_cosim.v1, unpackFrame, peer?.(chip));
+    const board = new PuckBoard(chip, esp_cosim.v1, unpackFrame, peer?.(chip), extraI2c);
     return { chip, board };
 }

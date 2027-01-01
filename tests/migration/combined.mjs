@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { password } from "../standalone/board.mjs";
 import { token } from "../standalone/assistant.mjs";
-import { trackContact } from "./contact.mjs";
+import { settingsSwipe } from "./contact.mjs";
 import { sample, summarize } from "./probe.mjs";
 
 const timing = process.argv.includes("--timing");
@@ -11,6 +11,10 @@ export async function checkpoint(room, label, measurements = {}, baseline = true
     const { state, events, heap, stack } = await sample(room, !timing, undefined, baseline);
     assert.ok(state.dial.commands.length);
     assert.ok(!JSON.stringify(state).includes(token));
+    if (timing) {
+        assert.ok(heap.psram?.largest, "missing PSRAM sample");
+        assert.ok(stack.room > 0 && stack.room < 0xffffffff, "missing room stack sample");
+    }
     const totals = !baseline && timing ? summarize(events) : undefined;
     // The host can observe a slow first key even when dispatch is fast.
     // Separate time behind the room owner from time until the TLS write.
@@ -41,8 +45,17 @@ export async function exercise(room, tv, ha, receiver, press, commands) {
     await settle("shield", (s) => s.readings.shield?.app_id === "org.app");
     await operation("denon", { host: "192.0.2.10", model: "AVR-X3900H" });
     await settle("receiver", (s) => s.readings.denon?.signal?.codec === "PCM");
-    await operation("tv", { host: "192.0.2.20" });
+    // Observe the request at the peer so the retry policy can be
+    // distinguished from negotiating the replacement TLS connection.
+    const requests = [];
+    let controlAt;
+    tv.log.controlOpen = () => {
+        controlAt = clock();
+    };
+    tv.log.inputRequest = () => requests.push(clock());
+    await operation("tv", { host: "192.0.2.20", attempt: "pair-tv" });
     await settle("television", (s) => s.readings.tv?.model === "Test TV" && tv.log.inputs);
+    assert.ok(requests.length, "initial input request");
     const auth = { origin: "http://192.0.2.12:8123", attempt: "combined" };
     await operation("switches", { ...auth, allow_http: true, token });
     await operation("assign", { ...auth, switches: { sub_a: "switch.first", sub_b: "switch.second" } });
@@ -94,16 +107,10 @@ export async function exercise(room, tv, ha, receiver, press, commands) {
     await until(() => ha.control.resume, "held HA poll");
     const blocked = clock();
     const key = await up();
-    const slide = Array.from({ length: 10 }, (_, i) => [40 * i, { x: 232, y: 315 - 17 * i }]);
-    slide.push([400, null]);
     let bytes;
-    const scroll = await trackContact(room, slide, async () => {
+    const scroll = await settingsSwipe(room, async () => {
         bytes = await inspect();
     });
-    // A small press ring is insufficient. Observe movement away from the
-    // starting point and require a consumed release and actual list travel.
-    assert.ok(scroll.center, "settings did not move while HA was blocked");
-    assert.equal(board.touch.unread, false);
     const held = clock() - blocked;
     ha.control.resume();
     const result = await checkpoint(room, "blocked", { ...key, scroll, held, bytes, read }, false);
@@ -127,13 +134,27 @@ export async function exercise(room, tv, ha, receiver, press, commands) {
     let replaced;
     for (let cycle = 1; cycle <= 3; ++cycle) {
         const inputs = tv.log.inputs;
+        const controls = tv.log.controls;
+        const requested = requests.length;
         const at = clock();
         tv.dropInput();
         await until(() => tv.log.inputs > inputs, "replacement LG input socket", 8000);
         const arrived = clock();
         const reconnect = arrived - at;
-        // Count time between successive replacements as well. The LG
-        // client limits request starts, and the drop can move in that window.
+        assert.equal(requests.length, requested + 1, "one request for the replacement socket");
+        const ask = requests.at(-1);
+        assert.ok(ask >= at && ask <= arrived);
+        const requestGap = ask - requests.at(-2);
+        const retryWait = ask - at;
+        const setup = arrived - ask;
+        const control = tv.log.controls === controls ? undefined : controlAt - at;
+        const registration = control === undefined ? undefined : ask - controlAt;
+        if (control !== undefined) {
+            assert.equal(tv.log.controls, controls + 1);
+            assert.ok(controlAt >= at && controlAt <= ask);
+        }
+        // Separate the injected gap between drops from time spent in
+        // the driver, control registration and input socket setup.
         const interval = replaced === undefined ? undefined : arrived - replaced;
         replaced = arrived;
         await advance(400);
@@ -142,7 +163,12 @@ export async function exercise(room, tv, ha, receiver, press, commands) {
         await advance(450);
         assert.equal(tv.log.inputs, inputs + 1);
         assert.equal(tv.log.keys.length, cycle + 1);
-        await checkpoint(room, "cycle" + cycle, { reconnect, interval, ...key }, false);
+        await checkpoint(
+            room,
+            "cycle" + cycle,
+            { reconnect, interval, requestGap, retryWait, control, registration, setup, ...key },
+            false,
+        );
     }
     await second("logout", {});
     await checkpoint(room, "one-viewer");

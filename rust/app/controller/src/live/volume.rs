@@ -106,7 +106,7 @@ impl Volume {
             Outcome::Uncertain => Delivery::Uncertain,
             _ => Delivery::Blocked,
         };
-        let (receipt, value) = if let Some(e) = exact {
+        let (receipt, mut value) = if let Some(e) = exact {
             if e.operation != ticket.operation {
                 return None;
             }
@@ -124,6 +124,19 @@ impl Volume {
             });
             (now, reading(current, ticket.source, now, now, now))
         };
+        if self.session.waking() {
+            // A later poll may already have replaced the receiver shown to
+            // the write guard. Never pair that guard with an older target.
+            let shown = self.before.as_ref().zip(update.receiver);
+            if self.source != ticket.source
+                || !shown.is_some_and(|(before, current)| {
+                    before.zone.same_source(&current.zone)
+                        && sample(&current.zone) == value.map(|r| r.level)
+                })
+            {
+                value = None;
+            }
+        }
         Some((
             Event::Delivered {
                 id: ticket.operation,
@@ -160,6 +173,11 @@ impl Volume {
                 log.line(now, message(reason));
                 result.stop_turns = true;
             }
+            Decision::Read(0) => {
+                self.before = update.receiver.cloned();
+                log.line(now, "Screen woke. Checking Denon before applying the turn.");
+                result.action = Some(Order::Read);
+            }
             Decision::Read(attempt) => {
                 log.line(
                     now,
@@ -190,12 +208,12 @@ impl Volume {
         result: &mut Effects,
         log: &mut Log,
         controls: &mut Controls,
-    ) {
+    ) -> Decision {
         let now = update.now;
         let exact = self.evidence.take();
         let (event, value) = if update.completion != Outcome::None {
             let Some(response) = self.delivery(&update, exact) else {
-                return;
+                return Decision::None;
             };
             response
         } else if self.due(now) {
@@ -203,11 +221,11 @@ impl Volume {
         } else {
             let gesture = match update.input {
                 Ok(Some(input)) => input,
-                Ok(None) => return,
+                Ok(None) => return Decision::None,
                 Err(reason) => {
                     log.line(now, message(reason));
                     result.stop_turns = true;
-                    return;
+                    return Decision::Stop(reason);
                 }
             };
             let (started, received) = self.times.unwrap_or((now, now));
@@ -222,7 +240,7 @@ impl Volume {
             self.session
                 .step(now, event, value, update.ceiling.and_then(half_db), true)
         else {
-            return;
+            return Decision::None;
         };
         if step.clear_turns {
             controls.cancel_level();
@@ -249,5 +267,6 @@ impl Volume {
             self.before = None;
         }
         self.emit(step.decision, &update, value, result, log);
+        step.decision
     }
 }

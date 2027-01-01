@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { readBody } from "./body.mjs";
 
 // Share the Denon parser fixtures. Only the adjustable main zone is generated.
 const samples = Object.fromEntries(
@@ -10,6 +11,18 @@ const samples = Object.fromEntries(
         readFileSync(new URL(`../../rust/clients/denon/fixtures/${name}.xml`, import.meta.url), "utf8"),
     ]),
 );
+// Save the identifier returned by Start, just as the submitting tab
+// does. Reading the latest ID before Discard could target another run.
+export function captureActions(room) {
+    let id;
+    return async (action) => {
+        const start = action === "start" || action === "start-heos";
+        const result = await room.api("denon-recording", start ? { action } : { action, id });
+        if (start) id = result.id;
+        return result;
+    };
+}
+
 export async function receiver() {
     const state = {
         input: "BD",
@@ -22,16 +35,25 @@ export async function receiver() {
         writes: [],
         hold: false,
         shortReads: 0,
+        incompleteBodies: 0,
     };
     const server = createServer(async (req, res) => {
         const path = req.url;
         state.trace?.("headers", path);
-        let raw = "";
-        for await (const bytes of req) raw += bytes;
+        const raw = await readBody(req);
+        if (raw === undefined) {
+            ++state.incompleteBodies;
+            return undefined;
+        }
         state.trace?.("body", path);
         if (state.offline) return res.destroy();
         if (path === "/goform/Deviceinfo.xml") {
             ++state.identifications;
+            if (state.afterClose) {
+                res.setHeader("Connection", "close");
+                state.afterClose();
+                state.afterClose = undefined;
+            }
             if (state.truncate) {
                 ++state.shortReads;
                 res.setHeader("Content-Length", Buffer.byteLength(samples.sources) + 20);
@@ -51,11 +73,13 @@ export async function receiver() {
         if (path === "/goform/AppCommand.xml") {
             if (!raw.includes("GetAllZonePowerStatus")) return res.end(samples.labels);
             ++state.reads;
-            if (state.silent) return;
+            // Leave the request open until the client times out.
+            if (state.silent) return undefined;
             if (state.hold)
                 await new Promise((resolve) => {
                     state.resume = resolve;
                 });
+            if (state.afterClose) res.setHeader("Connection", "close");
             return res.end(
                 `<rx><cmd><zone1>${state.on ? "ON" : "OFF"}</zone1></cmd><cmd><zone1><source>${state.input}</source></zone1></cmd><cmd><zone1><volume>${state.db.toFixed(1)}</volume></zone1></cmd><cmd><zone1>${state.mute ? "on" : "off"}</zone1></cmd><cmd><surround>Stereo</surround></cmd></rx>`,
             );

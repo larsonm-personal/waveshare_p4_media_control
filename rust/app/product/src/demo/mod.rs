@@ -68,7 +68,7 @@ fn run() -> Result<()> {
             };
             let steps = controls::steps();
             if steps != 0 {
-                dirty |= exercise.turn(steps, time);
+                dirty |= view.turn(&mut exercise, steps, time);
             }
             let due = time >= next;
             if due {

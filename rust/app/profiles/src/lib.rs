@@ -7,6 +7,7 @@ mod credentials;
 pub mod devices;
 mod endpoint;
 mod pairing;
+pub mod reset;
 mod subscription;
 pub use credentials::Credentials;
 pub use endpoint::Endpoint;

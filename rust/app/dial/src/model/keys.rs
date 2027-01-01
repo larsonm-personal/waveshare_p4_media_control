@@ -81,6 +81,7 @@ pub enum Key {
     DisplayRows,
     CloseMenu,
     CancelScene,
+    PreviewScenes,
     Favorites,
 }
 

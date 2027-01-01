@@ -503,20 +503,26 @@ fn page_plans_and_active_controls() {
         f.list.set(pos);
         f.restore = Restore::Ready;
         pages.check(&f, if pos == 21 { 1 } else { 17 });
+        assert_eq!(pages.touch.at(233, 410), Key::PageBack);
         f.restore = Restore::Confirm;
         pages.check(&f, 29);
     }
     f.restore = Restore::Failed;
     f.display_save = DisplaySave::Failed;
-    f.pages_mut().settings.bottom = Key::PageBack;
+    // Also cover a custom footer that always opens Scenes.
+    assert_eq!(f.pages.settings.bottom, Key::PageBack);
+    f.pages_mut().settings.bottom = Key::Scenes;
     f.settings.elapsed = true;
     f.settings.dark_after = 45000;
     f.settings.sleep_after = 1800000;
     pages.check(&f, 9);
+    assert_eq!(pages.touch.at(233, 410), Key::Scenes);
     f.display_save = DisplaySave::Saved;
     pages.check(&f, 13);
     pages.roles(&mut f);
     pages.menus(&mut f);
-    assert_eq!(pages.plans, 4_168_497_413_921_359_093);
-    assert_eq!(pages.targets, 7_260_930_802_949_066_209);
+    assert_eq!(
+        (pages.plans, pages.targets),
+        (3_104_981_807_939_596_181, 6_024_806_979_662_697_391)
+    );
 }

@@ -10,11 +10,30 @@ The [offline example](examples/gatt_press.rs) decodes the report
 descriptor and routes a press and release despite a repeated
 notification. Run `cargo run --locked --example gatt_press` from
 this directory. It supplies a synthetic destination and does not
-open a Bluetooth connection. For a real link use `player.ready()`.
+open a Bluetooth connection. See [Output](#output) for live routing.
 
 ## Input
 
-Keep a separate [Clicker or Keyboard](src/lib.rs) per peer and map index.
+Use [host::Host](src/host.rs) for a selected input. The Bluetooth owner
+chooses a previously approved identity and supplies a fresh connection
+token, resolved identity, central role, encryption and bond status. Only
+open after pairing has finished. Forward current facts with each report.
+Close on loss of trust, disconnection, entering setup, changing a binding
+or Forget. Forward a returned release to the original output. A new
+attachment needs its own token even when a handle is reused.
+
+The first valid neutral report arms the input. A held pairing or setup
+key cannot start a command. Some clickers may need one press and release
+before they send a neutral report. Use `Mode::Learn` to consume one
+media press. This returns `Event::Learned` and closes the input. After
+local confirmation the owner can save the physical usage and chosen
+action with the identity, then open `Mode::Clicker` with that binding.
+Use `Mode::Keyboard` only for an explicitly selected keyboard. Dispatch
+plain keys through the navigation map and shortcuts through the active
+page. Volume, other report maps and out-of-range report IDs do not
+produce clicker commands. See the [connection tests](src/host/tests.rs).
+
+For lower-level decoding, keep a separate [Clicker or Keyboard](src/lib.rs) per peer and map index.
 Open it with the Report Map characteristic on connection. A failed open
 clears old state. Supply the Report Reference ID separately from the
 characteristic bytes, using ID 0 for unnumbered reports. Unknown IDs,
@@ -31,13 +50,30 @@ key down, forward the release to the surviving output.
 
 Implement [player::Link](src/player.rs) on the Bluetooth owner. Check the
 role, encryption, bond and saved identity for the actual connection.
-Use a fresh nonzero `LinkId` on every connection, even after a controller
-reuses a handle. Associate a separate `Player` with each characteristic.
-Pass each subscription, resolution, encryption and disconnection event
-to the corresponding player.
+Use one [output::Server](src/output.rs) per output router. Supply distinct
+value and configuration descriptor handles for media and, if supported,
+navigation. Keep the server across reconnects and changes of player.
+`Server::unselected` rejects connections while the choice is blank.
+Use `select_media_only` for a phone and `select` for a player allowed to
+use both reports. Call `retire` before changing players. It attempts one
+neutral notification for each still-held key, clears the selection and
+preserves the token counter.
 
-Route to `player.ready()`. This returns `Some(id)` only after a neutral
-report has been accepted. Send each report to its own link. Report 1
+1. Pass the local role and connection handle to `connect`. Capture the
+   returned connection token when receiving each event. A delayed event
+   must keep its original token even if the controller reuses a handle.
+2. Report security and congestion changes, whole notification descriptor
+   writes and disconnects. Reject prepared, partial and offset writes at
+   the adapter. The security callback can precede or follow subscription.
+3. Route to `server.media()` and `server.navigation()`. Each yields a
+   fresh destination only after accepting a neutral report. Pass reports
+   to `server.send()`. Drop pending input on route loss. Exhausting the
+   16-bit token space stops new destinations. Clear every outstanding
+   report before replacing the server and router.
+
+The lower-level `player::Player` represents a single report destination.
+Replace it with a fresh token after any interruption if managing the
+subscriptions yourself. Send each report to its own link. Report 1
 uses `media` for Play/Pause, Next and Previous. Report 2 uses `navigation`
 for arrows, Select, Back and Home. The characteristic determines the
 report ID, leaving one payload byte. Stop on a failed notification,

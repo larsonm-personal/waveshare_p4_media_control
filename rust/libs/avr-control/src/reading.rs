@@ -9,7 +9,7 @@ pub struct Zone<'a> {
     pub mode: &'a str,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Signal<'a> {
     pub codec: &'a str,
     pub compression: Option<Compression>,
@@ -72,6 +72,19 @@ impl<'a> Zone<'a> {
             && self.mode == other.mode
     }
 
+    /// Compare a fresh read with the zone that authorized the pending write.
+    /// Standby receivers can omit the source, mode and level. Only a wake may
+    /// proceed on power alone. A shutdown must respect local control changes.
+    pub fn allows_write(self, expected: Self, command: Command) -> bool {
+        match command {
+            Command::Power(Power::On) => {
+                self.power == Power::Standby && expected.power == Power::Standby
+            }
+            Command::Input(target) if Input::from_source(self.input) == Some(target) => false,
+            _ => self.same_control_state(expected),
+        }
+    }
+
     pub fn same_control_state(self, other: Self) -> bool {
         self.same_signal_source(other)
             && other.volume_db.is_some()
@@ -102,6 +115,16 @@ fn contains(mut text: impl Iterator<Item = u8> + Clone, fragment: &[u8]) -> bool
 }
 
 impl Reading<'_> {
+    /// A new codec or a manual audio change invalidates the user's snapshot.
+    /// Compare the controls, not telemetry such as sample rate or HDMI timing.
+    /// An already satisfied request needs no write.
+    pub fn allows_audio_write(self, expected: Option<Signal<'_>>, command: Command) -> bool {
+        command.needs_signal()
+            && self.signal.is_some()
+            && self.signal == expected
+            && self.matches(command) == Some(false)
+    }
+
     /// A retained DRC value on a different soundtrack cannot confirm a command.
     pub fn compression_block(self, level: Option<Compression>) -> Option<&'static str> {
         if self.zone.power != Power::On {

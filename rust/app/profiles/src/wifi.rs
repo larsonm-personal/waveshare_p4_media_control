@@ -1,3 +1,4 @@
+pub mod setup;
 use super::*;
 use serde::Deserialize;
 use std::net::Ipv4Addr;
@@ -10,7 +11,7 @@ pub const KEY: Record = Record {
     limit: MAX,
     kind: Kind::Text,
 };
-const SPACE: &str = "wifi_key";
+pub(super) const SPACE: &str = "wifi_key";
 
 pub struct Settings {
     pub network: String,
@@ -60,7 +61,7 @@ impl Settings {
         {
             return Err("Invalid settings file".into());
         }
-        let Entry { version, mut wifi } =
+        let Entry { version, wifi } =
             serde_json::from_slice(data).map_err(|e| match e.classify() {
                 serde_json::error::Category::Data
                     if e.to_string().contains("ssid") || e.to_string().contains("password") =>
@@ -75,6 +76,20 @@ impl Settings {
         if version != 1.0 {
             return Err("Unknown settings version".into());
         }
+        Self::checked(Some(store), wifi)
+    }
+
+    /// A phone supplies a literal passphrase. Never interpret a prefix as
+    /// a saved credential or pass the handset input to the USB unsealer.
+    pub fn phone(bytes: &[u8]) -> Result<Self> {
+        if bytes.is_empty() || bytes.len() > MAX {
+            return Err("Check the Wi-Fi form".into());
+        }
+        let form = serde_json::from_slice(bytes).map_err(|_| "Check the Wi-Fi fields")?;
+        Self::checked(None, form)?.ok_or("Enter the network name and password".into())
+    }
+
+    fn checked(store: Option<&dyn Store>, mut wifi: Fields) -> Result<Option<Self>> {
         let network = mem::take(&mut wifi.ssid);
         if network.is_empty() && wifi.password.is_empty() && wifi.time_server.is_empty() {
             return Ok(None);
@@ -93,11 +108,13 @@ impl Settings {
                 .ok_or("Check time server IPv4 address")?;
             Some(ip)
         };
-        let encrypted = wifi.password.starts_with("sealed:");
-        let password = if encrypted {
+        let encrypted = store.is_some() && wifi.password.starts_with("sealed:");
+        let password = if let Some(store) = store.filter(|_| encrypted) {
             store
                 .open(SPACE, &context(&network, time_server), &wifi.password, 63)
                 .map_err(|_| "Cannot unlock password")?
+        } else if store.is_none() {
+            Secret::new(mem::take(&mut wifi.password))
         } else {
             Secret::new(
                 wifi.password
@@ -143,16 +160,23 @@ impl Settings {
             "ssid": self.network, "password": value, "time_server": server,
         }})
         .to_string();
-        let ok = Self::inspect(store, text.as_bytes())?.is_some_and(|s| {
+        // Check the sealed proposal before replacing a working credential.
+        let matches = |s: Self| {
             s.encrypted
                 && s.network == self.network
                 && s.time_server == self.time_server
                 && s.password == self.password
-        });
-        if !ok {
+        };
+        if !Self::inspect(store, text.as_bytes())?.is_some_and(matches) {
             return Err("Cannot check password".into());
         }
-        store.replace(KEY, Some(text.as_bytes()))
+        store.replace(KEY, Some(text.as_bytes()))?;
+        // A password-only edit can leave the same SSID and time server.
+        // Both USB and phone setup must verify the committed record.
+        if !Self::load(store)?.is_some_and(matches) {
+            return Err("Cannot reload Wi-Fi".into());
+        }
+        Ok(())
     }
     pub fn load(store: &impl Store) -> Result<Option<Self>> {
         let Some(data) = store.read(KEY)? else {

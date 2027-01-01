@@ -31,7 +31,13 @@ impl<'a> Node<'a> {
         self.0.tag_name().name()
     }
     pub fn text(self) -> &'a str {
-        self.0.text().unwrap_or_default()
+        // A prefix before a child element, comment or processing instruction
+        // is not a complete value. Do not accept a partial model or level.
+        let mut parts = self.0.children();
+        match (parts.next(), parts.next()) {
+            (Some(text), None) if text.is_text() => text.text().unwrap_or_default(),
+            _ => "",
+        }
     }
     pub fn attr(self, key: &str) -> Option<&'a str> {
         self.0.attribute(key)

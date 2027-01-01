@@ -96,7 +96,9 @@ impl Trace<'_, sim::Dial> {
                         false
                     }
                 }
-                _ if line.starts_with('k') => self.dial.turn(amount(line), self.time),
+                _ if line.starts_with('k') => {
+                    self.view.turn(&mut self.dial, amount(line), self.time)
+                }
                 _ if line.starts_with('f') => self.dial.retry_test(line, &mut self.time),
                 _ if self.dial.room_event(line, self.time) => self.dial.tick(self.time),
                 _ => self.touch(line),

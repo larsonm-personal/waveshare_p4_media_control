@@ -1,0 +1,13 @@
+[package]
+name = "disc-client"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Read-only Panasonic Blu-ray playback over local HTTP"
+
+[features]
+fixtures = []
+
+[dependencies]
+media-transport = { path = "../transport", features = ["http"] }
+player-wire = { path = "../../libs/player-wire" }

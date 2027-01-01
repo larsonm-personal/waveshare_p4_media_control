@@ -1,6 +1,8 @@
 // Fixed image descriptors are inspected by the factory signing tool too.
 #include "media_sdk.h"
 #include "release_info.h"
+#define PUCK_TEXT_IMPL(VALUE) #VALUE
+#define PUCK_TEXT(VALUE) PUCK_TEXT_IMPL(VALUE)
 #include <esp_chip_info.h>
 #include <esp_app_format.h>
 #include <esp_ota_ops.h>
@@ -41,11 +43,20 @@ __attribute__((section(".rodata_custom_desc"), used, aligned(4))) static const r
     0,
     "Waveshare P4 Knob 1.75",
 #ifdef PUCK_BOARD_RELEASE
-    "board",
-    "Stable",
+#ifdef CONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC
+    "board-hmac-" PUCK_TEXT(CONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID),
 #else
+    "board",
+#endif
+    "Stable",
+#elif defined(PUCK_LIVE_UPDATE_TRIAL)
+    "live-trial",
+    "Test",
+#elif defined(PUCK_OTA_DEMO)
     "ota-simulator",
     "Test",
+#else
+#error "Choose a signed profile for the OTA adapter"
 #endif
     PUCK_BUILD_UTC,
     PUCK_BUILD_NOTE};

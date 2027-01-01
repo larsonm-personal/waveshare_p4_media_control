@@ -88,7 +88,7 @@ impl Trial {
         match &mut self.target {
             Target::Demo(z) => {
                 let write = job.map(|step| {
-                    z.db = Some(step.db);
+                    z.db = Some(step.target_db());
                     SendResult::Acknowledged
                 });
                 dial.finish(

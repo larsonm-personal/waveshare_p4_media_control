@@ -1,10 +1,15 @@
 //! The single NVS record for device pairings, credentials and panel history.
 //! Public configuration exports must never include this data.
+#[cfg(feature = "hid")]
+pub mod input;
+#[cfg(feature = "hid")]
+pub mod output;
+
 use super::{Record, Secret, Store};
 use crate::{Credentials, Endpoint, Pairing, Subscription, prelude::*};
 use player_clients::{Identity, android};
-const DEVICES: Record = Record::blob("room", "devices", 16 * 1024);
-const SECRETS: &str = "room_secrets";
+pub(super) const DEVICES: Record = Record::blob("room", "devices", 16 * 1024);
+pub(super) const SECRETS: &str = "room_secrets";
 
 fn context(name: &str, host: &str, pin: &str) -> String {
     format!("{name}/{host}/{pin}")
@@ -28,6 +33,23 @@ pub(crate) fn secret(store: &impl Store, name: &str, record: &Json) -> Result<Se
         record["pin"].text(),
         record["key"].text(),
     )
+}
+
+/// Wizard preferences are separate from the pairings. Unchecking a
+/// device only omits its setup step. It never removes an existing link.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Equipment {
+    pub denon: bool,
+    pub tv: bool,
+    pub shield: bool,
+    pub home_assistant: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Guide {
+    pub selected: Equipment,
+    pub finished: bool,
 }
 
 pub struct Devices {
@@ -63,6 +85,15 @@ impl Devices {
     }
     pub fn network(&self) -> &str {
         self.data["webmin"]["wifi_ssid"].text()
+    }
+    pub fn guide(&self) -> Option<Guide> {
+        serde_json::from_value(self.data.get("guide")?.clone()).ok()
+    }
+    pub fn save_guide(&mut self, store: &impl Store, progress: Guide) -> Result<()> {
+        if self.guide() == Some(progress) {
+            return Ok(());
+        }
+        self.replace(store, "guide", json!(progress))
     }
     pub fn views(&self) -> Json {
         self.get("views")
@@ -172,6 +203,12 @@ impl Devices {
             &self.password(store)?,
         )
         .ok_or("Invalid login")?;
+        Ok((auth, self.identity(store)?))
+    }
+
+    /// The local setup network needs the same identity before there is
+    /// a household SSID or a Webmin login.
+    pub fn identity(&mut self, store: &impl Store) -> Result<Identity> {
         let tls = if self.has("tls") {
             let saved = &self.data["tls"];
             let key = secret(store, "tls", saved)?;
@@ -191,6 +228,6 @@ impl Devices {
             )?;
             identity
         };
-        Ok((auth, tls))
+        Ok(tls)
     }
 }

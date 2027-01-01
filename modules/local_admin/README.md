@@ -63,8 +63,101 @@ SameSite=Strict. Background tabs stop polling. Sessions expire after 15 minutes 
 requires password confirmation and closes after five minutes. The puck
 generates and retains a self-signed certificate across reboots.
 
-The rest of this document covers the isolated update simulator's temporary
-maintenance portal and its shared display components.
+### First sign-in and room checks
+
+The [room guide](room/guide.js) moves the existing device forms into a
+dialog and returns them when leaving a step. The first-use banner is
+optional. A locked dashboard reports `guide.mode` only. The modes are
+`start` for a blank room, `resume` for a saved, unfinished checklist and
+`available` for a completed guide or an existing room.
+
+During setup the owning browser receives `selected`, `devices` and
+`revision`. Use [`POST /api/guide`](../../rust/app/product/src/board/guide.rs)
+with the latest revision. Send `action` set to `plan` or `finish` with
+a `selected` object of booleans named `denon`, `tv`, `shield` and
+`home_assistant`. Only the checklist is saved. Finishing must match the
+previous selection. It cannot pair, remove or control equipment. The
+browser then closes setup through `/api/allow-pairing`.
+
+**Forget connection** shows the device and its saved address when
+available. The form sends `device` and the `guide.revision` shown at
+confirmation to `POST /api/forget`. A changed pairing, edited settings or
+reopened setup window invalidates that request even at the same address.
+After a conflict, check the new connection before deciding again. The
+puck never retries a removal automatically.
+
+`check` takes a revision and returns the [current assignments](../../rust/app/equipment/src/guide.rs),
+device status and switch roles. It reads an in-memory snapshot. The
+separate `scene-inputs` operation requests the Denon source list only on
+demand. The [report](room/guide_report.js) distinguishes a conditional
+guard from a missing required switch. A fresh reading confirms communication,
+without promising that a physical route will work. The [guest check](../../tests/standalone/check_guide.mjs)
+exercises sign-in, refusal, partial setup, a changed subnet and later visits.
+
+[Check wiring](../../docs/live-room.md#check-wiring-from-a-phone) uses the
+[scene preview](room/scene_preview.js) with setup locked. Its `route`
+contains the installed power, source, TV input and playback targets.
+Switch targets reference positions in `health.switches` for the same
+scene revision. The browser takes current observations from dashboard
+updates. It requests the main-zone list only on demand, using the
+reported source ID and assignment. All off has no receiver list row.
+Changing scenes aborts the pending read and drops the local observation.
+
+### Live settings requests
+
+The [live menu](room/preferences.js) uses the shared display, scene, room
+and page forms. The [room owner](../../rust/app/product/src/board/configuration.rs)
+checks the active setup owner and revision for `POST /api/configuration`.
+Send `open` with a `section` of `display`, `scenes`, `room`, `backup` or
+`restore`. The result contains `revision` and `data`. Send the unmodified
+revision and literal JSON `draft` string with `preview` or `review`. A
+review also includes a per-request alphanumeric `request` value. Use the
+same value for `status` or `cancel`. The approval expires with the setup
+window or after two minutes. Browser input cannot reach the local controls.
+
+The [validator](../../rust/app/config/src/editor/document.rs) accepts one
+versioned backup envelope with `format` set to `media-puck-settings-v1`
+and a complete `wheel`. It requires a null receiver ceiling. The separate
+receiver form checks the paired device and old limit. Button-only changes
+use `/api/buttons` and the existing page revision. See the
+[owner instructions](../../docs/live-room.md#backup-and-restore) and
+[guest coverage](../../tests/standalone/check_settings.mjs). The temporary
+port and one-use login described below belong to the signed rehearsal.
+
+### Live firmware requests
+
+The [phone controller](room/firmware.js) uses the same session and setup
+window. On signed builds, send a JSON object to `POST /api/firmware` with
+`action` set to `open` to read the running version and slot capacity.
+`begin` takes a byte `size`, the selected file's `sha256` (64 lowercase
+hex digits) and an alphanumeric `request` of 12 to 64 characters. The puck returns a matching code for the local upload prompt.
+Use `status` or `cancel` with the same `request`. Only the owning session
+and window can query that request. Cancelling after installation starts
+cannot reverse the local decision.
+
+Local permission yields a `transfer` value, `block` limit and next
+`offset`. Send exactly one block or the remaining tail to
+`POST /api/firmware-image` as `application/octet-stream` with
+`X-Puck-Transfer` and `X-Puck-Offset`. The [session table](../../rust/app/webmin/src/session.rs)
+authenticates the cookie before reading the bounded body. The
+[owner](../../rust/app/product/src/board/firmware.rs) checks the grant
+before handing off the writer for that block. Only the expected receipt
+advances the phone. Check status after a missing reply. Never resend
+an ambiguous request automatically.
+
+Withdrawing the initial prompt also cancels a grant arriving in the
+same reply. Hiding the phone page during transfer stops further blocks.
+The phone tries to cancel the original request, including after a stale
+receipt. If the network is gone, cancel on the puck or wait for expiry.
+After a local Install decision the phone follows verification through
+the status endpoint. The [browser checks](tests/check_firmware.mjs) run
+the approval dialog and uploader together.
+
+On the final block the puck checks both length and digest against
+`begin` before offering Install. A mismatch ends the transfer in `failed`.
+When `state` reaches `review` the phone also checks the returned length
+and digest before displaying the versions and requesting a decision. The local panel owns Install and runs signature verification
+before reboot. See [live update checks](../../docs/firmware-updates.md#signed-live-test).
 
 ## Network boundary
 
@@ -76,7 +169,7 @@ maintenance portal and its shared display components.
 
 ## Certificate comparison
 
-The [OTA rehearsal](../../rust/app/product/src/trial/portal/server.rs) decodes the first certificate in its PEM file before starting the HTTPS listener. Its [fingerprint helper](../../rust/app/product/src/trial/portal/mod.rs) rejects an empty certificate and displays the SHA-256 digest of the DER bytes in uppercase. The [server](../../rust/app/product/src/admin/sdk.rs) retains the exact certificate and key buffers until shutdown.
+The live listener and the [OTA rehearsal](../../rust/app/product/src/trial/portal/server.rs) share the [fingerprint helper](../../rust/app/product/src/admin/certificate.rs). It decodes the first certificate in the PEM chain and computes SHA-256 over its DER bytes. In the room choose [Identity and access](../../docs/live-room.md#identity-and-access) on the local panel. A change of login keeps this identity. A factory reset replaces it. The [server](../../rust/app/product/src/admin/sdk.rs) retains the exact certificate and key buffers until shutdown.
 
 In the [simulator comparison](../../desktop/firmware/README.md#compare-the-server-certificate), the [virtual PC](../../rust/app/product/src/trial/portal/server.rs) makes a separate ESP-TLS connection with the test CA and hostname check. It reads the peer leaf from that handshake before sending any password. The check runs in the signed rehearsal image. It does not verify a physical board.
 
@@ -146,7 +239,76 @@ The [form](web/scenes_editor.js) updates the chosen fields and ordered Before se
 
 Both POST routes accept that room object. `/api/preview/room` checks it against the other saved settings and returns `{}` on success or HTTP 422 on validation failure. This check leaves the grant available and never runs a scene. `/api/room` validates again. A changed proposal needs local approval and a restart to take effect.
 
+## Phone layout check
+
+Use the [opt-in phone test](tests/phone.mjs) after changing the dashboard,
+setup dialog or remote viewer. It needs Node.js 22 or newer, the Playwright
+Node package and Chromium or Chrome. The regular script checks below have
+no browser dependency. Missing support fails the phone check with a
+diagnostic. It never counts a skipped browser as a pass.
+
+With an existing install, make `playwright` resolvable from Node or set
+`NODE_PATH` to its parent `node_modules` folder. Use Playwright's installed
+Chromium by default. To use a local Chrome executable instead, set
+`PUCK_CHROME` to its full path. For example, a one-time PowerShell setup
+with npm and an existing Chrome installation can live outside the checkout.
+
+~~~powershell
+$tools = Join-Path $env:LOCALAPPDATA 'puck-phone'
+npm install --prefix $tools playwright
+$env:NODE_PATH = Join-Path $tools 'node_modules'
+$env:PUCK_CHROME = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+~~~
+
+From the repo root, run the following offline.
+
+~~~powershell
+node modules/local_admin/tests/phone.mjs
+~~~
+
+The default loads the shipped HTML and its individual scripts and styles
+with fallback fonts. For changes to packaging or fonts, rebuild the P4
+image and also run against the fresh [packer](web/pack_room.py) output.
+Pass the directory containing `dashboard0.gz` through `dashboard4.gz`
+under the product crate's build output. Select the intended build if
+multiple profiles are present.
+
+~~~powershell
+node modules/local_admin/tests/phone.mjs --packed $assetDirectory
+~~~
+
+Each run uses a temporary browser profile. The [fixture](tests/phone_room.mjs)
+intercepts page requests with synthetic readings, setup already unlocked
+and one anonymous TV remote. The test checks the dial and four tabs at
+360 by 740 before scrolling, then a setup choice, scrolling and focus
+return at 320 by 480. On the same small screen it holds a backup preview
+across a second visit, dismisses a setup prompt during a delayed reply
+and checks a rejected password followed by a successful unlock. The
+[editor checks](tests/preferences.mjs) also reverse the order of section
+requests, reopen the dialog and confirm that an older backup cannot download.
+The [firmware viewer test](../../tests/standalone/check_view.mjs) runs
+these checks with the bundled script from the emulated P4.
+At 720 by 390 it closes the viewer before releasing
+held artwork, checks that it stays closed, and restores a scrolled remote.
+At 320 by 480 it also marks a stable picture and checks the planned
+action and screen marker in the downloaded room comparison.
+The four navigation taps and one equipment Back must be the only inputs.
+The test waits for UI and response events. On failure it prints the path
+to a viewport PNG in the temporary directory. Use `--screenshot path.png`
+to request a capture on success too. These checks do not exercise device
+authentication, radio behavior or physical touch.
+
 ## Verification
+
+The standard desktop CTest build includes the eight Webmin script tests
+when CMake finds Node.js 22 or newer. From the configured build directory
+run `ctest -C Release -R "^webmin_" --output-on-failure`. For just the
+[dashboard test](tests/check_dashboard.mjs), run
+`node modules/local_admin/tests/check_dashboard.mjs` at the project root.
+It delivers a newer Cast frame while the dashboard is still paused, replaces
+a preview while a read is outstanding, and checks the omitted switch count.
+These checks run the actual scripts with local data and no browser.
+Use the P4 tests for the firmware, HTTP and equipment side of the same flows.
 
 - [Theme tests](../../rust/app/product/tests/settings.rs) compare CSS variables to JSON settings, including sparse overrides.
 - [Station tests](../../rust/app/policy/src/network/tests.rs) exercise subnet boundaries and interrupted joins. [Access tests](../../rust/app/webmin/src/access.rs) check exact retry deadlines. [Live request tests](../../rust/app/webmin/tests/requests.rs) exercise the same login and routing code as the board.
@@ -157,4 +319,4 @@ Both POST routes accept that room object. `/api/preview/room` checks it against 
 - [Knob tests](tests/check_knob.mjs) exercise two revolutions each way, both frame and reply orderings, local interruption and loss of a reply. [Live P4 checks](../../desktop/firmware/tests/updates/check_live.mjs) verify the signed step range and version returned by the HTTPS server.
 - [P4 checks](../../desktop/firmware/tests/updates/check_lan.mjs) compare the TLS peer and dial fingerprints, verify the SDK certificate when `IDF_PATH` is set and check the sign-in page, stylesheet parity with the booted P4, guest refusal, typed passwords, rate limits across reopen, a Wi-Fi change and rejected uploads. [Signed update checks](../../desktop/firmware/tests/updates/check_ota.mjs) exercise staging and recovery after reply loss.
 
-[ADMIN-02](../../docs/backlog.md#on-device-webmin) and [FW-04](../../docs/backlog.md#firmware-updates) track live Wi-Fi tests and adding a temporary firmware upload window to the same server.
+[ADMIN-02](../../docs/backlog.md#on-device-webmin) and [FW-04](../../docs/backlog.md#firmware-updates) track physical Wi-Fi and signed update checks on the same server.

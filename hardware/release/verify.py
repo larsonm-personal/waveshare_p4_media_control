@@ -65,7 +65,7 @@ def checked_size(data):
     return image.data_length + len(image.stored_digest)
 
 
-def inspect_app(data, *, signed, trial=False):
+def inspect_app(data, *, signed, trial=None):
     """Check identity and SDK image structure. No trust until verify() succeeds."""
     if not 288 + RECORD.size <= len(data) <= SLOT:
         raise ValueError("App does not fit a 6 MiB slot or lacks a release record")
@@ -82,8 +82,11 @@ def inspect_app(data, *, signed, trial=False):
     board, profile, channel, built, note = map(text, fields)
     if board != "Waveshare P4 Knob 1.75":
         raise ValueError("Wrong board")
-    expected = ("ota-simulator", "Test") if trial else ("board", "Stable")
-    if (profile, channel) != expected:
+    if trial is not None:
+        compatible = trial in ("ota-simulator", "live-trial") and (profile, channel) == (trial, "Test")
+    else:
+        compatible = channel == "Stable" and re.fullmatch(r"board(?:-hmac-[0-5])?", profile)
+    if not compatible:
         raise ValueError("Wrong profile or channel")
     app = App(text(data[48:80]), data[176:208], board, profile, channel, built, note, text(data[144:176]))
     validate_text(app.version, note)

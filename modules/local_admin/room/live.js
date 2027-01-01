@@ -1,10 +1,12 @@
-/* global dialUpdates, withSetup, openDeviceForm, keyboardUsage, api, current, dialPreview, el, pollState, report, settingsEditor, show, write */
+/* global RejectedRequest, dialUpdates, withSetup, openDeviceForm, keyboardUsage, api, current, dialPreview, el, pollState, report, bindEditor, show, write */
 /* exported showDial, sendInput, suspendDial */
 
 "use strict";
 
 let dial,
     showPlayerKeys,
+    shieldText,
+    receipt,
     sending = false,
     generation = 0,
     releaseGuide = false;
@@ -12,7 +14,7 @@ let dial,
 function localKeyHint(page) {
     if (page === "favorites") return "Use keyboard and press Esc to go back. Tab stops keyboard control.";
     if (page === "network") return "Use keyboard and press Esc for Settings. Tab stops keyboard control.";
-    if (["shortcuts", "choices", "pairing"].includes(page))
+    if (["shortcuts", "choices", "pairing", "scene-preview"].includes(page))
         return "Use keyboard for Up, Down, Enter and Esc. Tab stops keyboard control.";
     return "";
 }
@@ -119,65 +121,224 @@ function bindPlayerKeys() {
     };
 }
 
-// A modal keeps live taps and keyboard shortcuts out of the draft. The second
-// preview has no input callback and cannot issue a gesture to the room.
-function bindEditor() {
-    const dialog = el("buttonDialog"),
-        root = el("settingsEditor");
-    const preview = dialPreview(el("draftPreview"));
-    let revision;
-    const editor = settingsEditor(root, submit, () => dialog.close(), preview, true);
-    dialog.oncancel = (event) => {
-        if (root.inert) event.preventDefault();
-    };
-    dialog.onclose = () => {
-        preview.close();
-        editor.close();
-    };
-    el("editButtons").onclick = async () => {
-        const button = el("editButtons");
-        button.disabled = true;
-        try {
-            const data = await api("buttons");
-            revision = data.revision;
-            editor.open("pages", data);
-            dialog.showModal();
-            dialog.scrollTop = 0;
-        } catch (error) {
-            report("feedback", error.message, true);
-        } finally {
-            button.disabled = false;
-        }
-    };
-    async function submit(_section, bytes, render) {
-        try {
-            const result = await api("buttons", {
-                revision,
-                action: render ? "preview" : "apply",
-                draft: new TextDecoder().decode(bytes),
-            });
-            if (render) {
-                editor.showDraft(result);
-                el("draftPreview").scrollIntoView({ block: "nearest" });
-                return;
-            }
-            await pollState();
-            dialog.close();
-            report("feedback", "Updated files in the pages folder.");
-        } catch (error) {
-            editor.result(0, error.message);
-        }
+// Bind edits to the field the browser showed. Keep the draft only in
+// this input. The normal player shortcuts have their own focus target.
+function bindShieldText() {
+    const input = el("shieldDraft");
+    const send = el("sendShieldText");
+    const feedback = (message, error = false) => report("textFeedback", message, error);
+    const uncertain = "Delivery unknown. Check the TV before sending again.";
+    let target, pending;
+    function validate() {
+        const text = input.value;
+        const invalid = /[\p{Cc}\u2028\u2029]/u.test(text) || new TextEncoder().encode(text).length > 96;
+        send.disabled = !target || Boolean(pending) || !text.trim() || invalid;
+        input.disabled = !target || Boolean(pending);
+        return invalid;
     }
+    input.oninput = () => {
+        const invalid = validate();
+        feedback(invalid ? "Use one line of up to 96 UTF-8 bytes." : "", invalid);
+    };
+    function finish(message, error = true) {
+        clearTimeout(pending?.timer);
+        pending = undefined;
+        feedback(message, error);
+        validate();
+    }
+    function check(receipt) {
+        if (!pending?.id || receipt?.id !== pending.id || receipt.state === "pending") return;
+        if (receipt.state === "submitted") finish("Sent to Shield. Check the TV for the result.", false);
+        else if (receipt.state === "blocked") finish("Text withheld. Check the app and receiver input.");
+        else finish(uncertain);
+    }
+    send.onclick = async () => {
+        validate();
+        if (send.disabled) return;
+        const { version, revision } = target;
+        const text = input.value;
+        input.value = "";
+        const job = {};
+        pending = job;
+        validate();
+        feedback("Checking Shield...");
+        try {
+            const { textReceipt } = await api("shield-text", { version, revision, text });
+            if (pending !== job) return;
+            job.id = textReceipt.id;
+            job.timer = setTimeout(() => finish(uncertain), 6000);
+            check(textReceipt);
+            check(current?.textReceipt);
+        } catch (error) {
+            if (pending !== job) return;
+            finish(
+                error instanceof RejectedRequest ? "Text refused. Check the Shield field again." : uncertain,
+            );
+        }
+        void pollState();
+    };
+    return {
+        display(data) {
+            const next = data.textTarget;
+            const active =
+                next && data.watch?.active && next.version === data.dial?.version && !data.dial.screenDark;
+            if (
+                !active ||
+                next.app !== target?.app ||
+                next.version !== target?.version ||
+                next.revision !== target?.revision
+            ) {
+                if (input.value) feedback("Draft cleared. The destination changed.");
+                input.value = "";
+            }
+            target = active ? next : undefined;
+            show("shieldKeyboard", Boolean(target));
+            write("textDestination", target ? "Active app on Shield - " + target.app : "");
+            check(data.textReceipt);
+            validate();
+        },
+        clear() {
+            if (pending) finish(uncertain);
+            input.value = "";
+            this.display({});
+        },
+    };
 }
 
 function suspendDial() {
+    shieldText?.clear();
     ++generation;
+    const unresolved = sending || (receipt && !receipt.finished);
+    const out = receipt?.out ?? sending;
+    clearReceipt();
+    if (unresolved) report(out, "Reply interrupted. Check the device first.", true);
     sending = false;
     dial?.close();
     releaseGuide = false;
 }
-function showDial(data) {
+function playTime(seconds) {
+    const two = (n) => String(n).padStart(2, "0");
+    const minutes = Math.floor(seconds / 60);
+    const head = minutes < 60 ? minutes : Math.floor(minutes / 60) + ":" + two(minutes % 60);
+    return head + ":" + two(seconds % 60);
+}
+
+// The firmware joins the samples. Never merge a dashboard from an
+// earlier app with a newer control frame, or advance a paused clock.
+function showPlayback(playing) {
+    show("nowPlaying", Boolean(playing));
+    if (!playing) {
+        el("playDetails").open = false;
+        return;
+    }
+    write("playerName", playing.player);
+    write(
+        "playState",
+        playing.state ? "Cast " + playing.state.toLowerCase() + (playing.live ? " | Live" : "") : "",
+    );
+    const timed = playing.duration > 0 && Number.isFinite(playing.elapsed);
+    show("playTimeline", timed);
+    if (timed) {
+        el("playProgress").max = playing.duration;
+        el("playProgress").value = playing.elapsed;
+        write("playTime", playTime(playing.elapsed) + " / " + playTime(playing.duration));
+    }
+    for (const field of ["Input", "App", "Mode", "Audio", "Video", "Codecs"]) {
+        const id = "play" + field;
+        const value = playing[field.toLowerCase()];
+        write(id, value || "");
+        el(id).parentElement.hidden = !value;
+    }
+    const keys = playing.keys;
+    show("transport", keys.length > 0);
+    for (const button of el("transport").children) {
+        const key = button.dataset.playback;
+        button.hidden =
+            !keys.includes(key) || (keys.includes("toggle") && (key === "play" || key === "pause"));
+    }
+}
+
+// A button can stay mounted while the route changes under the finger.
+// Bind its press to the displayed controls just like a dial gesture.
+function bindControl(button, input) {
+    let down;
+    const begin = () => {
+        down = current?.dial?.version;
+    };
+    button.onpointerdown = begin;
+    button.onpointercancel = () => {
+        down = undefined;
+    };
+    button.onkeydown = (event) => {
+        if (event.key !== " " && event.key !== "Enter") return;
+        if (event.repeat) event.preventDefault();
+        else begin();
+    };
+    button.onclick = (event) => {
+        const version = down ?? (event.detail === 0 ? current?.dial?.version : undefined);
+        down = undefined;
+        if (button.hidden || button.disabled) return;
+        if (!version || version !== current?.dial?.version) {
+            report(controlStatus(input), "Room changed. Tap again.", true);
+            return;
+        }
+        sendInput({ ...input, version });
+    };
+}
+
+function controlStatus(input) {
+    if (input.playback) return "playFeedback";
+    return input.remote ? input.remote + "Feedback" : "feedback";
+}
+
+function showCast(data) {
     const frame = data.dial;
+    const active = frame?.casting;
+    const ready = data.watch.active && data.connected.shield && frame?.castReady;
+    const message = !active && data.cast.message;
+    show("castPanel", ready || active || message);
+    show("watchCast", ready || active);
+    write("watchCast", active ? "Stop watching Cast" : "Watch Cast");
+    const sample = data.readings.cast;
+    let text = "";
+    if (message) text = message;
+    else if (!active) text = "Read progress from an existing Cast session on this Shield.";
+    else if (!frame.nowPlaying?.state) {
+        if (!sample) text = "Waiting for a fresh Cast reading.";
+        else if (sample.active_input === false || sample.hdmi_standby) text = "Cast reports HDMI inactive.";
+        else text = "No Cast playback reported. Native apps may not share progress.";
+    }
+    if (
+        active &&
+        ready &&
+        frame.nowPlaying?.state &&
+        sample?.playback?.state === frame.nowPlaying.state.toUpperCase() &&
+        frame.nowPlaying.app === data.readings.shield?.app_id &&
+        !sample?.stale &&
+        !sample?.error &&
+        sample?.active_input !== false &&
+        !sample?.hdmi_standby
+    ) {
+        const tracks = sample?.playback?.captions;
+        if (!tracks) text = "Cast subtitle tracks unknown.";
+        else if (!tracks.listed) text = "Cast lists no subtitle tracks.";
+        else {
+            const selected = Number.isInteger(tracks.selected)
+                ? tracks.selected + " selected."
+                : "Selection unknown.";
+            text = "Cast subtitles and captions. " + tracks.listed + " listed. " + selected;
+        }
+    }
+    write("castState", text);
+    show("castState", Boolean(text));
+}
+
+function showDial(data) {
+    if (data.textTarget && !shieldText) shieldText = bindShieldText();
+    shieldText?.display(data);
+    const frame = data.dial;
+    showPlayback(frame?.nowPlaying);
+    showCast(data);
     show("editButtons", Boolean(frame));
     show("editShortcuts", Boolean(frame));
     if (!frame) {
@@ -198,6 +359,8 @@ function showDial(data) {
         el("editShortcuts").onclick = () => sendInput({ page: "shortcuts" });
         showPlayerKeys = bindPlayerKeys();
         bindEditor();
+        for (const button of el("transport").children)
+            bindControl(button, { playback: button.dataset.playback });
         remote("tv");
         remote("shield");
     }
@@ -211,15 +374,27 @@ function showDial(data) {
     // A clock tick changes paint without canceling a held control.
     const changed = frame.version !== current?.dial?.version || el("dialPreview").hidden;
     if (changed || frame.paint !== current?.dial?.paint) {
-        dial.live(frame.commands, frame.version);
+        // A press can change the input version before its outcome arrives.
+        // Keep its caption through those frames, but never across navigation.
+        dial.live(frame.commands, frame.version, receipt?.caption && receipt.page === frame.page);
     }
+    followReceipt(frame);
     const output = frame.output || [];
     show("equipmentHistory", output.length > 0 || frame.hasSceneHistory);
     show("sceneReport", frame.hasSceneHistory);
     write("equipmentLog", output.slice().reverse().join("\n"));
     for (const button of el("pages").children)
         button.setAttribute("aria-pressed", button.dataset.page === frame.page);
-    write("dialPage", frame.page === "scenes" ? "Scenes" : frame.page);
+    write(
+        "dialPage",
+        frame.screenDark
+            ? "Screen off"
+            : frame.page === "scenes"
+              ? "Scenes"
+              : frame.page === "scene-preview"
+                ? "Preview"
+                : frame.page,
+    );
     showPlayerKeys(frame.follow, frame.shortcuts, frame.page);
     write("keyDestination", keyboardHint(frame));
     const scene = frame.scene;
@@ -231,10 +406,11 @@ function showDial(data) {
         favorites: "Tap a wedge to use its action. Tap the center or press Esc to go back.",
         handsets: "Choose a remote. Tap Back in the center to return to the scene.",
         handset:
-            "Turn the dial or drag to scroll. Tap the zoom level to enlarge the keys. Back returns to the scene.",
+            "Turn the dial or drag to scroll. Tap the zoom level to enlarge the keys. Close returns to the scene.",
         scenes: switching
             ? "Tap Cancel to stop the change or choose another scene."
-            : "Scenes can change power, outlets, input and sound.",
+            : "Tap Preview to check a scene. Tap a tile to change power, outlets, input and sound.",
+        "scene-preview": "Preview only. Scroll to see the steps. Go back to Scenes to start.",
         keypad: switching
             ? "Tap Done to close the keypad. Open Scenes to cancel the change."
             : "Dimmed keys are unavailable. Back and Home control the player. Tap Done to close the keypad.",
@@ -246,12 +422,14 @@ function showDial(data) {
         pairing:
             "Choose a device on the dial. For a Shield code, Home Assistant token or manual address, the device form opens on this page.",
     };
-    let instructions = help[frame.page];
+    let instructions = frame.screenDark
+        ? "Tap the black dial once to wake it. The first tap sends no command."
+        : help[frame.page];
     if (scene && (frame.page === "home" || frame.page === "scenes")) {
         const status = scene.hint || scene.reason || scene.step || "Confirmed";
         const blocked = scene.state === "blocked";
         const progress = switching ? "Checking " : blocked ? "Blocked. " : "";
-        if (blocked) {
+        if (blocked && !frame.screenDark) {
             if (!data.watch.active && Object.values(data.connected).some(Boolean))
                 instructions = "Choose Resume updates before trying again.";
             else if (frame.page === "home") instructions = "Open Scenes to retry.";
@@ -285,17 +463,89 @@ function remote(device) {
         button.title = key;
         if (key === "toggle") button.id = "shieldToggle";
         button.setAttribute("aria-label", key === "toggle" ? label : key);
-        button.onclick = () => sendInput({ remote: device, key });
+        bindControl(button, { remote: device, key });
         group.append(button);
     }
 }
 
-async function sendInput(input) {
+// A POST admits input. Only the matching subsequent observation can
+// report a result. A different tab may use the same login and picture.
+function clearReceipt() {
+    if (!receipt) return;
+    clearTimeout(receipt.timer);
+    report(receipt.out, "");
+    receipt = undefined;
+}
+
+function commandMessage(feedback) {
+    const { state, text } = feedback;
+    if (state === "uncertain") return "Uncertain. " + text + ".";
+    if (state === "blocked") {
+        const tip = {
+            "API unavailable": "Check the device connection.",
+            "Requires API": "Connect this device in Room tools.",
+            "No IR command": "Check the infrared assignment.",
+            "No app reported": "Open the app on the player first.",
+            "Set volume limit": "Set Volume limit under Denon receiver.",
+            "Room busy": "Wait for the current action.",
+        }[text];
+        return "Blocked. " + (tip || text + ".");
+    }
+    if (state === "cancelled") return "Cancelled. Check the current state.";
+    if (state === "sent") return text + ". Check the device.";
+    if (state === "accepted") return text + ". State not verified.";
+    return text;
+}
+
+// A check can outlast the browser's wait. Show a warning without
+// discarding a later matching reading or sending the action again.
+function displayReceipt(watch, message, error) {
+    watch.message = message;
+    if (watch.caption) {
+        report(watch.out, "");
+        dial.notice(message, error, watch.finished ? 2400 : 8000);
+    } else report(watch.out, message, error);
+    watch.notify?.(message, watch.finished);
+}
+
+function followReceipt(frame) {
+    const watch = receipt;
+    if (!watch || frame.serial < watch.serial || watch.finished) return undefined;
+    watch.serial = frame.serial;
+    if (watch.page !== frame.page) watch.caption = false;
+    const result =
+        frame.feedback?.id === watch.id
+            ? frame.feedback
+            : { state: "uncertain", text: "Check the device first" };
+    if (watch.slow && result.state === "pending") return watch.message;
+    const message = commandMessage(result);
+    if (watch.message === message) return message;
+    watch.finished = result.state !== "pending";
+    displayReceipt(watch, message, ["blocked", "cancelled", "uncertain"].includes(result.state));
+    clearTimeout(watch.timer);
+    watch.timer = setTimeout(
+        () => {
+            if (receipt !== watch) return;
+            if (watch.finished) {
+                clearReceipt();
+                return;
+            }
+            watch.slow = true;
+            displayReceipt(watch, "Still waiting. Check the device first.", true);
+        },
+        watch.finished ? 4200 : 8000,
+    );
+    return message;
+}
+
+async function sendInput(input, notify) {
     if (el("interrupted").open) return "Waiting for a fresh reading.";
     if (!current?.dial || sending) {
         if (input.gesture) dial.inputResult(409);
         if (sending && input.guide === false) releaseGuide = true;
-        return "Room busy";
+        const hint = "Wait for the puck. Nothing sent.";
+        report(controlStatus(input), hint, true);
+        return hint;
     }
     if (current.dial.page === "pairing" && !current.pairing && !input.page) {
         if (input.gesture) dial.inputResult(409);
@@ -304,9 +554,10 @@ async function sendInput(input) {
     }
     const active = generation;
     let releaseAt;
-    sending = true;
-    const out = input.remote ? input.remote + "Feedback" : "feedback";
-    report(out, "Sending...");
+    clearReceipt();
+    const out = controlStatus(input);
+    sending = out;
+    report(out, "Sending to puck...");
     try {
         const data = await api("input", { version: current.dial.version, ...input });
         if (active !== generation) return "";
@@ -314,17 +565,31 @@ async function sendInput(input) {
         sending = false;
         dialUpdates.receipt(data.dial.serial);
         // Suppress the next queued turn after a timeout or remote takeover.
-        if (input.gesture) dial.inputResult(204, data.inputVersion, data.message);
-        report(out, data.message);
+        if (input.gesture) dial.inputResult(204, data.inputVersion, data.receipt ? "" : data.message);
+        let message = data.message;
+        if (data.receipt) {
+            receipt = {
+                id: data.receipt,
+                serial: data.dial.serial,
+                page: data.dial.page,
+                out,
+                caption: Boolean(input.gesture),
+                notify,
+            };
+            message = followReceipt(current.dial.serial > data.dial.serial ? current.dial : data.dial);
+        } else report(out, message);
         if (data.setupDevice) openDeviceForm(data.setupDevice);
         if (data.dial?.page === "pairing" && !data.pairing)
             withSetup(() => el("dialPreview").scrollIntoView({ block: "center" }));
-        return data.message;
+        return message;
     } catch (error) {
         if (active !== generation) return "";
         sending = false;
         releaseGuide = false;
-        if (input.gesture) dial.inputResult(409);
+        if (input.gesture) {
+            dial.inputResult(409);
+            dial.notice(error.message, true);
+        }
         report(out, error.message, true);
         await pollState();
         return error.message;

@@ -16,7 +16,80 @@ fn pick(p: &mut Picker, name: &str) -> Result<()> {
         Err(format!("Missing {name} under {}", p.title()))
     }
 }
+fn rotating_recordings() -> Result<()> {
+    let mut db = example();
+    db.demo = false;
+    let mut power = db
+        .captures
+        .iter()
+        .find(|c| c.name == "Sample Power")
+        .unwrap()
+        .clone();
+    let mut volume = db
+        .captures
+        .iter()
+        .find(|c| c.name == "Sample Vol +")
+        .unwrap()
+        .clone();
+    power.name = "Press 1".into();
+    power.identity = Some((40, 1));
+    let mut renamed = power.clone();
+    renamed.name = "Same press".into();
+    let mut fresh = power.clone();
+    fresh.identity = Some((41, 1));
+    volume.name = "Press 10".into();
+    let noise = |n| Capture::recorded(format!("Press {n}"), vec![500; 3]);
+    let mut batches = [
+        Ok(vec![power.clone(), noise(2)]),
+        Ok((3..=10).map(noise).collect()),
+        Ok(vec![volume.clone(), renamed, fresh]),
+        Err("Disconnected".into()),
+        Ok(vec![volume]),
+    ]
+    .into_iter();
+    db.recordings(move || batches.next().unwrap())?;
+    let mut picker = Picker::new(db);
+    pick(&mut picker, "Start with Power")?;
+    pick(&mut picker, "Press 1")?;
+    assert_eq!(picker.title(), "Press Vol +");
+    assert!(!picker.choose(0));
+    let names = |p: &Picker| {
+        p.rows()
+            .iter()
+            .filter_map(|row| matches!(row.action, Action::Capture(_)).then_some(row.title.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(&picker),
+        (3..=10)
+            .rev()
+            .map(|n| format!("Press {n}"))
+            .collect::<Vec<_>>()
+    );
+    // Replace a noise capture under the same name. Do not offer the
+    // already-used Power frame as the answer to a different question.
+    assert!(!picker.choose(0));
+    // Renaming the original must not let it answer twice. A new boot
+    // may legitimately reuse its number, name and waveform.
+    assert_eq!(names(&picker), ["Press 1", "Press 10"]);
+    pick(&mut picker, "Press 10")?;
+    assert_eq!(picker.title(), "Device type");
+    assert!(picker.back());
+    assert_eq!(picker.title(), "Press Vol +");
+    assert!(!picker.choose(0));
+    assert!(names(&picker).is_empty());
+    assert!(picker.rows()[0].note.contains("Cannot read"));
+    assert!(!picker.choose(0));
+    assert_eq!(names(&picker), ["Press 10"]);
+    pick(&mut picker, "Press 10")?;
+    pick(&mut picker, "TV")?;
+    assert!(picker.back());
+    assert_eq!(picker.title(), "Device type");
+    Ok(())
+}
+
 fn exercise() -> Result<()> {
+    rotating_recordings()?;
     let mut fresh = example();
     fresh.demo = false;
     let presses = std::mem::take(&mut fresh.captures);
@@ -29,7 +102,8 @@ fn exercise() -> Result<()> {
     pick(&mut recording, "Sample Vol +")?;
     assert_eq!(recording.title(), "Device type");
     assert!(recording.back());
-    assert_eq!(recording.rows().len(), 6);
+    assert_eq!(recording.rows().len(), 5);
+    assert!(!recording.rows().iter().any(|r| r.title == "Sample Power"));
 
     let mut db = example();
     db.demo = false;
@@ -96,7 +170,9 @@ fn exercise() -> Result<()> {
     assert_eq!(p.rows().len(), 4);
     assert_eq!(p.rows()[1].title, "Panel 100");
     pick(&mut p, "Panel 100")?;
-    assert_eq!(p.rows()[2].title, "Panel 100S");
+    assert_eq!(p.rows()[2].title, "Play");
+    assert_eq!(p.rows()[3].title, "Menu");
+    assert_eq!(p.rows()[4].title, "Panel 100S");
     assert!(p.back());
     pick(&mut p, "Clear filters")?;
     assert_eq!(p.rows()[0].title, "4 profiles  /  3 sets");

@@ -76,16 +76,25 @@ impl Room {
                 _ => {}
             }
         }
+        if let Shown::ShieldText { version, .. } = &submitted.shown {
+            if let Some(receipt) = &mut self.text_receipt {
+                receipt.finish(*version, status);
+            }
+            return;
+        }
         let receipts = &mut self.pending.receipts;
         match job.reservation {
             Reservation::Scene { run, ticket } => {
                 if self.cursor.delivered(run, ticket) {
+                    let receipt = match (status, job.sources.power.stopped_by()) {
+                        (Outcome::Blocked, Some(slot)) => {
+                            puck_policy::scene::Receipt::Interlock(slot)
+                        }
+                        _ => status.scene(order),
+                    };
                     self.pending.scene = Some(SceneEvent {
                         run,
-                        kind: SceneUpdate::Delivered {
-                            ticket,
-                            receipt: status.scene(),
-                        },
+                        kind: SceneUpdate::Delivered { ticket, receipt },
                     });
                 }
                 return;
@@ -118,6 +127,10 @@ impl Room {
                     receipts.player = status;
                 }
             }
+        }
+        let id = submitted.origin.notice;
+        if id != 0 && self.dial.expects_key(id) {
+            receipts.key = Some((id, status));
         }
         let text = feedback(infrared(order), status);
         if job.handset {
@@ -186,6 +199,22 @@ impl Room {
         }
     }
 
+    fn power_permitted(&self, job: &mut Job) -> bool {
+        let guarded = match job.order() {
+            Some(Order::ReceiverPower(_)) => true,
+            Some(Order::TvPower(_)) => self.dial.scene.host.linked,
+            _ => false,
+        };
+        let guards = &self.settings.installed.model.plan.before_power_change;
+        if !guarded || guards.is_empty() {
+            return true;
+        }
+        self.devices
+            .get(Endpoint::Assistant)
+            .filter(|d| self.watch && d.linked())
+            .is_some_and(|d| job.protect_power(&d.sample, d.worker.pin(&d.sample), guards))
+    }
+
     pub(super) fn send(
         &mut self,
         order: Order,
@@ -193,6 +222,43 @@ impl Room {
         scene: u64,
         browser: Option<u32>,
         origin: Origin,
+    ) {
+        self.queue(order, handset, scene, browser, origin, None)
+    }
+
+    pub(super) fn queue_text(
+        &mut self,
+        owner: u32,
+        version: u32,
+        revision: u32,
+        text: puck_profiles::Secret<String>,
+    ) {
+        let order = Order::ShieldPlayer(puck_room::device::PlayerCommand {
+            key: "text",
+            check_tv: self.dial.players.navigation.check_tv,
+        });
+        self.queue(
+            order,
+            false,
+            0,
+            Some(owner),
+            Origin::default(),
+            Some(Shown::ShieldText {
+                version,
+                revision,
+                text,
+            }),
+        );
+    }
+
+    fn queue(
+        &mut self,
+        order: Order,
+        handset: bool,
+        scene: u64,
+        browser: Option<u32>,
+        origin: Origin,
+        shown: Option<Shown>,
     ) {
         timing::mark("eligible", 0);
         let issued = now();
@@ -214,14 +280,19 @@ impl Room {
             submitted: Some(Box::new(Submitted {
                 order,
                 origin,
-                shown: self.shown(plan.evidence()),
+                shown: shown.unwrap_or_else(|| self.shown(plan.evidence())),
                 target: plan.worker,
             })),
             sources: self.source_pins(plan.sources, plan.lane, plan.grant),
             ..Job::default()
         };
         match plan.grant {
-            Grant::Scene { run, ticket } => job.reservation = Reservation::Scene { run, ticket },
+            Grant::Scene { run, ticket } => {
+                job.reservation = Reservation::Scene { run, ticket };
+                if !self.power_permitted(&mut job) {
+                    return self.deliver(job, Response::default());
+                }
+            }
             Grant::Light(id) => job.reservation = Reservation::Light(id),
             Grant::Direct(id) => job.reservation = Reservation::Direct(id),
             Grant::Level(ticket) => {
@@ -266,7 +337,8 @@ impl Room {
             return self.deliver(job, Response::failed(WAIT));
         };
         if job.submitted.as_ref().is_none_or(|s| {
-            s.target == dispatch::Worker::Shield && !matches!(s.shown, Shown::Shield(_))
+            s.target == dispatch::Worker::Shield
+                && !matches!(s.shown, Shown::Shield(_) | Shown::ShieldText { .. })
         }) {
             return self.deliver(job, Response::failed(WAIT));
         }
@@ -377,7 +449,7 @@ impl Room {
             }
         }
         let reservation = job.reservation;
-        match link.worker.submit(job) {
+        match link.worker.submit_tracked(job, &mut self.recovery) {
             Err(job) => self.deliver(*job, Response::failed("Device unavailable or busy.")),
             Ok(()) => {
                 if let Reservation::Scene { run, ticket } = reservation {

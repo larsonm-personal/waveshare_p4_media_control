@@ -99,7 +99,16 @@ impl Step {
         if self.report.outcome != Outcome::Dispatch {
             return None;
         }
-        let before = self.latest.clone()?;
+        let Some(write) = self
+            .latest
+            .clone()
+            .and_then(|zone| Write::down_half(zone, self.report.deadline))
+            .filter(|write| write.target_db() == self.target)
+        else {
+            self.send(Event::Skipped, now, "");
+            return None;
+        };
+        let before = write.before();
         let input = Input::from_source(&before.input).map_or("main zone", Input::label);
         self.log.line(
             now,
@@ -109,11 +118,7 @@ impl Step {
                 db_text(self.target)
             ),
         );
-        Some(Write {
-            before,
-            db: self.target,
-            deadline: self.report.deadline,
-        })
+        Some(write)
     }
     pub fn finish(&mut self, reply: Reply, start: u64, now: u64) {
         match reply.write {

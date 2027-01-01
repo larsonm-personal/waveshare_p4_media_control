@@ -176,10 +176,10 @@ async function changedAddress() {
     await tvLink.stop();
     await room.until(() => otherTv.log.errors.length > failures, "other responder at old address", 20000);
     await room.api("allow-pairing", { allow: true, password });
-    await room.api("tv", { host: newAddress }, 409);
-    await room.api("tv", { host: newAddress, replace: "192.0.2.22" }, 409);
+    await room.api("tv", { host: newAddress, attempt: "missing-review" }, 409);
+    await room.api("tv", { host: newAddress, replace: "192.0.2.22", attempt: "changed" }, 409);
     assert.equal(moved.log.controls, 0);
-    await room.operation("tv", { host: newAddress, replace: lg });
+    await room.operation("tv", { host: newAddress, replace: lg, attempt: "replace" });
     await inspect(room, "explicit replacement TV", (v) => active(v) && v.readings.tv.buttons);
     assert.equal(otherTv.log.controls, 0);
     assert.equal(moved.log.approvals, 1);
@@ -195,7 +195,7 @@ try {
     await room.api("allow-pairing", { allow: true, password });
     const info = await room.operation("denon", { host: avr, model: original.state.model });
     await room.api("volume-limit", { previous: info.volumeLimit, db: -40 });
-    await room.operation("tv", { host: lg });
+    await room.operation("tv", { host: lg, attempt: "original" });
     await inspect(room, "original Denon and TV", (v) => volume(v) === -45 && active(v));
     await fastReplacement();
     await afterGap();

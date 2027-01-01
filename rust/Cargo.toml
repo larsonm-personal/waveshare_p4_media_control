@@ -17,6 +17,7 @@ members = [
     "checks",
     "clients/assistant",
     "clients/denon",
+    "clients/disc",
     "clients/players",
     "clients/transport",
     "desktop",

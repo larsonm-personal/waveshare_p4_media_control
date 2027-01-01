@@ -161,15 +161,36 @@ impl PageDraft {
         self.face.close_choices();
         show_pages(&mut self.face, &draft);
         self.face.notice.clear();
+        self.draw(&current.model, Some(&draft), fonts, lock)
+    }
+
+    /// Use the same current feedback as the page editor while rendering
+    /// every page and scene against the proposed display and bindings.
+    pub fn configuration<G>(
+        self,
+        config: &Config,
+        fonts: &dyn Fonts,
+        lock: impl FnMut() -> G,
+    ) -> Result<PreviewBody> {
+        self.draw(config, None, fonts, lock)
+    }
+
+    fn draw<G>(
+        self,
+        config: &Config,
+        pages: Option<&Pages>,
+        fonts: &dyn Fonts,
+        lock: impl FnMut() -> G,
+    ) -> Result<PreviewBody> {
         let state = ButtonState {
             receiver: self.receiver.as_deref(),
-            switches: current.model.switches(),
+            switches: config.switches(),
             seen: &self.outlets,
             can_switch: !self.outlets.switches.is_empty(),
             can_light: true,
         };
         let preview = Preview {
-            actions: &draft,
+            actions: pages.unwrap_or(&config.pages),
             state,
             feedback: Feedback {
                 links: &self.lights,
@@ -179,6 +200,10 @@ impl PageDraft {
             now: self.sampled,
             live: true,
         };
-        preview.render(self.face, fonts, lock)
+        if pages.is_some() {
+            preview.render(self.face, fonts, lock)
+        } else {
+            preview.configuration(&self.face, config, fonts, lock)
+        }
     }
 }

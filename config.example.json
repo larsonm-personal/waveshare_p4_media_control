@@ -78,7 +78,7 @@
     "handset": {
       "left": { "action": "page.back" },
       "right": { "action": "handset.zoom" },
-      "captions": { "back": "Back" },
+      "captions": { "back": "Close" },
       "readouts": { "title": [0, -156, 88] },
       "regions": {
         "header_height": 108,
@@ -214,7 +214,7 @@
         "display.rows", "switches.open", "shortcuts.open", "pairing.open",
         "network.open", "ir.open", "display.save", "defaults.review"
       ],
-      "bottom": { "action": "page.open", "page": "scenes" },
+      "bottom": { "action": "page.back" },
       "captions": {
         "audio": "Audio format",
         "browse": "Browse",

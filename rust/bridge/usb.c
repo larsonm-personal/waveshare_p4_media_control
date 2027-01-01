@@ -84,8 +84,13 @@ static void ownership(tinyusb_msc_storage_handle_t handle, tinyusb_msc_event_t* 
         media_usb_event(MEDIA_USB_EVENT_FAILED);
     else if (e->mount_point == TINYUSB_MSC_STORAGE_MOUNT_USB)
         media_usb_event(MEDIA_USB_EVENT_HOST);
-    else
+    // On unplug TinyUSB clears its configuration before returning the
+    // medium to the app, then reports detach. Only an eject returns it
+    // while configured. Initial registration is also unconfigured.
+    else if (tud_mounted())
         media_usb_event(MEDIA_USB_EVENT_RETURNED);
+    else
+        media_usb_event(MEDIA_USB_EVENT_LOCAL);
 }
 int32_t media_usb_mount(void) {
     const esp_partition_t* p =
@@ -133,6 +138,10 @@ bool media_usb_start(bool drive, uint16_t vid, uint16_t pid, const char* serial)
 }
 size_t media_usb_read(uint8_t* data, size_t len) {
     return tud_vendor_read(data, len);
+}
+void tud_vendor_tx_cb(uint8_t index, uint32_t bytes) {
+    if (index == 0 && bytes != 0)
+        media_usb_sent(bytes);
 }
 size_t media_usb_send(const uint8_t* data, size_t len) {
     size_t sent = tud_vendor_write(data, len);

@@ -220,3 +220,26 @@ fn clock_ticks_round_the_remaining_time_up_and_elapsed_time_down() {
     assert!(face.playing && face.progress.is_none());
     assert_eq!((face.clock_reading(), face.time()), (None, ""));
 }
+
+#[test]
+fn policy_time_dark_sleep_and_first_input() {
+    let cfg = Settings::default();
+    for (due, before, after) in [
+        (cfg.dark_after, Screen::Awake, Screen::Dark),
+        (cfg.sleep_after, Screen::Dark, Screen::Asleep),
+    ] {
+        for now in [due - 1, due, due + 1] {
+            let mut power = Power::default();
+            power.update(now, false, &cfg);
+            assert_eq!(power.screen, if now < due { before } else { after });
+        }
+    }
+    let day = 86_400_000;
+    let mut power = Power::default();
+    power.update(day, false, &cfg);
+    assert_eq!(power.screen, Screen::Asleep);
+    assert!(!power.accept(day, Key::Play, false));
+    assert!(!power.accept(day, Key::Power, false));
+    assert_eq!(power.screen, Screen::Awake);
+    assert!(power.accept(day + 1, Key::Play, false));
+}

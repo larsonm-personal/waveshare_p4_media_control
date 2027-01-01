@@ -50,6 +50,7 @@ impl ButtonResults {
 
 #[derive(Default, Clone)]
 pub struct Receipts {
+    pub key: Option<(u32, Outcome)>,
     pub player_key: Origin,
     pub handset_key: Origin,
     pub handset: String,
@@ -59,7 +60,8 @@ pub struct Receipts {
 }
 impl Receipts {
     pub fn empty(&self) -> bool {
-        self.level == Outcome::None
+        self.key.is_none()
+            && self.level == Outcome::None
             && self.player == Outcome::None
             && !self.buttons.has_direct_result()
             && self.buttons.lighting.is_none()

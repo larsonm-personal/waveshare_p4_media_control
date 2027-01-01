@@ -72,6 +72,8 @@ try {
     await s.operation("switches", { ...form, allow_http: false }, 400);
     await s.operation("switches", { ...form, origin: "http://192.0.3.1" }, 400);
     assert.equal(ha.reads.length, 0);
+    await s.operation("switches", { ...form, attempt: "earlier" });
+    await s.api("cancel-pairing", { device: "home_assistant", attempt: "earlier" });
     const list = await s.operation("switches", form);
     assert.ok(list.choices["switch.first"]);
     assert.ok(!list.choices["sensor.private"]);
@@ -82,6 +84,8 @@ try {
         switches: { sub_a: "switch.first", sub_b: "switch.second", lamp: "light.lamp" },
         lighting_scenes: { movie: "scene.movie" },
     };
+    await s.api("check-links", { ...links, attempt: "earlier" }, 409);
+    await s.api("cancel-pairing", { device: "home_assistant", attempt: "earlier" });
     ha.control.discoveryStatus = 503;
     const failed = await s.operation("check-links", links, 400);
     assert.ok(!JSON.stringify(failed).includes(token));
@@ -89,9 +93,13 @@ try {
     assert.equal((await s.api("state")).connected.home_assistant, false);
     const preview = await s.operation("check-links", links);
     assert.equal(preview.states.sub_b, "on");
+    assert.deepEqual((await s.api("state")).profile.ha.switches, {}, "Draft appeared as saved");
     ha.control.holdDiscovery = true;
     const pending = await s.api("assign", links);
     await s.until(() => Boolean(ha.control.resumeDiscovery), "HA assignment check");
+    await s.api("cancel-pairing", { device: "home_assistant", attempt: "earlier" });
+    const held = await s.api("operation", { ticket: pending.operation });
+    assert.equal(held.operation, pending.operation);
     await s.api("allow-pairing", { allow: false });
     ha.control.resumeDiscovery();
     await s.advance(1100);
@@ -105,7 +113,16 @@ try {
     const saved = await s.operation("assign", links);
     assert.equal(saved.connected.home_assistant, true);
     await s.api("assign", links, 409);
-    await sample("sub_a", "off");
+    const linked = await sample("sub_a", "off");
+    assert.deepEqual(linked.profile.ha.switches, links.switches);
+    assert.equal(linked.readings.home_assistant.sub_b.state, "on");
+    await s.api("allow-pairing", { allow: false });
+    const locked = await s.api("state");
+    assert.equal(locked.profile, undefined);
+    for (const id of Object.values(links.switches)) assert.ok(!JSON.stringify(locked).includes(id));
+    await s.advance(1100);
+    const reopened = await s.api("allow-pairing", { allow: true, password });
+    assert.deepEqual(reopened.profile.ha.switches, links.switches);
     assert.equal(ha.writes.length, 0);
     assert.match(drive.get("home_assistant.jsonc").toString(), /switch.first/);
     for (const buf of [...drive.values(), s.flash.nvs]) assert.ok(!buf.includes(token));
@@ -159,7 +176,8 @@ try {
     ha.devices["switch.spare"] = "on";
     ha.devices["light.lamp"] = "off";
     await boot(flash);
-    await sample("sub_a", "on");
+    const changed = await sample("sub_a", "on");
+    assert.deepEqual(changed.profile.ha.switches, { ...links.switches, sub_a: "switch.spare" });
     assert.equal(JSON.parse(drive.get("home_assistant_token_entry.json")).token, "");
     assert.equal(ha.writes.length, 3);
     console.log("USB replacement and reboot used the same assignment map with no service calls.");
@@ -173,7 +191,8 @@ try {
     ha.control.holdRead = "light.lamp";
     await press(401, 233);
     await s.until(() => ha.control.resume, "targeted check");
-    const forgotten = await s.api("forget", { device: "home_assistant" });
+    const forgetFirst = { device: "home_assistant", revision: (await s.api("state")).guide.revision };
+    const forgotten = await s.api("forget", forgetFirst);
     assert.equal(forgotten.connected.home_assistant, false);
     ha.control.resume();
     await s.advance(700);
@@ -183,6 +202,8 @@ try {
     await s.operation("assign", links);
     await sample("sub_a", "off");
     assert.equal(ha.writes.length, 4, "Reassigned roles replayed a pending command");
+    await s.api("forget", forgetFirst, 409);
+    assert.equal((await s.api("state")).connected.home_assistant, true);
     if (process.argv.includes("--timing")) {
         for (let i = 0; i < 8; ++i) {
             // The independent peer changes the lamp between approved presses.
@@ -228,6 +249,25 @@ try {
         console.log(
             "Service rate limit and credential refusal respected. No immediate read or repeated write.",
         );
+        // Let the targeted read finish, then revoke the assignment while
+        // the separate service connection is still opening on the P4.
+        const before = ha.writes.length;
+        const revision = (await s.api("state")).guide.revision;
+        delete ha.control.resume;
+        ha.control.holdRead = "light.lamp";
+        await press(401, 233);
+        await s.until(() => ha.control.resume, "final lamp check");
+        const gate = s.holdConnect(8123);
+        ha.control.closeRead = "light.lamp";
+        ha.control.resume();
+        await s.until(gate.held, "new service connection");
+        const removed = await s.api("forget", { device: "home_assistant", revision });
+        assert.equal(removed.connected.home_assistant, false);
+        gate.release();
+        await s.advance(1400);
+        assert.equal(ha.writes.length, before, "Removed account still switched a light after connecting");
+        assert.equal(ha.devices["light.lamp"], "off");
+        console.log("Removing the account during reconnect stopped the pending lamp command.");
     }
     assert.ok(!s.board.serial.includes(token));
     console.log("Targeted reads, lost replies, retired accounts and fresh assignments passed.");

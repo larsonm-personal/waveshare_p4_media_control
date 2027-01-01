@@ -6,6 +6,7 @@ publish = false
 description = "Webmin request routing, local network access and session lifetimes"
 
 [dependencies]
+bounded-json = { path = "../../libs/bounded-json" }
 puck-dial = { path = "../dial" }
 puck-policy = { path = "../policy" }
 json-values = { path = "../../libs/json-values", features = ["secrets"] }

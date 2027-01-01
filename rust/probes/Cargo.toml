@@ -10,11 +10,14 @@ doctest = false
 
 [features]
 hid = ["dep:hid-input"]
+bluedroid = ["dep:hid-input"]
+disc = ["dep:disc-client"]
 receiver = ["dep:denon-client", "dep:media-transport", "denon-client/fixtures"]
 ir-pack = []
 ir-home = ["ir-pack", "dep:puck-panel", "dep:puck-dial", "puck-panel/framebuffer"]
 
 [dependencies]
+disc-client = { path = "../clients/disc", features = ["fixtures"], optional = true }
 hid-input = { path = "../hid", optional = true, features = ["fixtures"] }
 denon-client = { path = "../clients/denon", optional = true }
 media-transport = { path = "../clients/transport", optional = true }

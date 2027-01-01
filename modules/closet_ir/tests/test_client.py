@@ -60,8 +60,39 @@ class LibraryTests(unittest.IsolatedAsyncioTestCase):
             self.save()
         library = json.loads(self.path.read_text(encoding="utf-8"))
         self.assertEqual(
-            library["commands"]["denon.info"], {"timings_us": [9000, -4500, 560], "carrier_hz": 38000}
+            library["commands"]["denon.info"],
+            {"timings_us": [9000, -4500, 560], "carrier_hz": 38000, "capture": {"boot": 81, "id": 32}},
         )
+
+    def test_an_interrupted_save_preserves_library_and_unrelated_temporary_files(self):
+        self.save()
+        previous = self.path.read_bytes()
+        sibling = self.path.with_suffix(".json.tmp")
+        sibling.write_bytes(b"private")
+        for owner, method in [(Path, "replace"), (os, "fsync")]:
+            with (
+                patch.object(owner, method, side_effect=OSError("save interrupted")),
+                self.assertRaises(OSError),
+            ):
+                ir_library.save("denon.back", 81, 32, capture(), 38000, self.path)
+            self.assertEqual(self.path.read_bytes(), previous)
+            self.assertEqual(sibling.read_bytes(), b"private")
+            self.assertEqual(set(self.path.parent.iterdir()), {self.path, sibling})
+        ir_library.save("denon.back", 81, 32, capture(), 38000, self.path)
+        self.assertEqual(set(ir_library.load(self.path)), {"denon.info", "denon.back"})
+        self.assertEqual(sibling.read_bytes(), b"private")
+
+    def test_only_capture_metadata_stays_in_the_library(self):
+        frame = {**capture(), "similar": True, "node": "private", "age_ms": 3402, "unexpected": "unused"}
+        result = ir_library.save("denon.info", 81, 32, frame, 38000, self.path)
+        stored = ir_library.entry("denon.info", self.path)
+        self.assertEqual(stored.pop("capture"), {"boot": 81, "id": 32, "similar": True})
+        self.assertEqual(result, stored)
+        self.assertEqual(ir_library.lookup("denon.info", self.path), stored)
+        self.assertEqual(set(stored), {"timings_us", "carrier_hz"})
+        for bad in [{"id": True}, {"id": 0}, {"id": 2**31}, {"boot": -1}, {"similar": 1}]:
+            with self.assertRaises(ValueError):
+                ir_library.capture_record({**frame, **bad})
 
     def test_reusable_node_requires_an_identity_without_a_cli_default(self):
         with self.assertRaises(TypeError):

@@ -55,6 +55,9 @@ pub struct Capture {
     pub diagnostics: Diagnostics,
     window: Report,
     owner: Option<BrowserId>,
+    // A browser login can span multiple tabs and successive captures.
+    // Keep the next ID across discard and expiry.
+    id: u32,
     compare: String,
     route: Option<String>,
     encoder: Recorder,
@@ -83,6 +86,7 @@ impl Capture {
         }
     }
     fn start(&mut self, user: BrowserId, host: &str, compare: bool) {
+        self.id = self.id.wrapping_add(1).max(1);
         self.owner = Some(user);
         self.compare = if compare { host.into() } else { String::new() };
         self.window = self.diagnostics.advance(now(), Event::Start { compare });
@@ -125,10 +129,17 @@ impl Capture {
                 });
             }
             self.flush();
+            // Use the receiver's completion time. The next poll can
+            // start before the display task collects this sample.
+            let at = if (sample.sampled..=t).contains(&sample.received) {
+                sample.received
+            } else {
+                t
+            };
             self.samples.push(self.encoder.line(
-                reading,
+                sample.recorded_receiver().as_deref(),
                 sample.sampled - self.window.origin,
-                t - self.window.origin,
+                at - self.window.origin,
                 true,
             ));
         }
@@ -205,7 +216,12 @@ impl Capture {
         {
             link.worker.configure(Subscription::Offline);
         }
-        self.flush();
+        // A route change stops HEOS before observe() appends the next
+        // Denon sample. That append owns the flush of the previous row.
+        // Flushing here as well would replace its events with an empty list.
+        if self.finished() {
+            self.flush();
+        }
     }
     pub fn finish(&mut self) {
         if !self.active() || self.finished() {
@@ -246,10 +262,20 @@ impl Capture {
             (false, true) => "waiting",
             (false, false) => "recording",
         };
-        let mut view = json!({"phase":phase,"count":self.samples.len(),"seconds":self.window.until.saturating_sub(now()).div_ceil(1000)});
+        let mut view = json!({"id":self.id,"phase":phase,"count":self.samples.len(),"seconds":self.window.until.saturating_sub(now()).div_ceil(1000)});
         if !self.compare.is_empty() {
             let last = self.last.map(|e| e.public(self.last_at));
-            view["heos"] = json!({ "last": last, "active": self.route.is_some() });
+            let health = if self.finished() || self.route.is_none() && !self.samples.is_empty() {
+                "ended"
+            } else {
+                match self.last {
+                    None => "waiting",
+                    Some(HeosEvent::Limit) => "ended",
+                    Some(HeosEvent::Reading(Err(_))) => "unavailable",
+                    Some(HeosEvent::Reading(Ok(_))) => "observing",
+                }
+            };
+            view["heos"] = json!({ "last": last, "active": self.route.is_some() && health != "ended", "health":health });
         }
         view
     }
@@ -258,6 +284,7 @@ impl Room {
     pub(super) fn recording(&mut self, browser: &Browser, form: &Json) -> Answer {
         let action = form["action"].text();
         let c = &mut self.capture;
+        c.tick(now());
         if c.active() && !c.owns(browser.id) {
             return Err(Problem::conflict("Another session is recording."));
         }
@@ -281,6 +308,11 @@ impl Room {
                 denon.worker.refresh();
             }
             _ if !c.active() => return Err(Problem::conflict("Start a recording first.")),
+            _ if form["id"].as_u64() != Some(u64::from(c.id)) => {
+                return Err(Problem::conflict(
+                    "Recording changed. Check the current reading.",
+                ));
+            }
             "finish" => c.finish(),
             "discard" => c.discard(),
             "download" => {
@@ -290,6 +322,7 @@ impl Room {
                 let mut text = c.samples.join("\n");
                 text.push('\n');
                 let mut download = Json::object();
+                download.set("id", c.id);
                 download.set("text", text);
                 return Ok(download);
             }

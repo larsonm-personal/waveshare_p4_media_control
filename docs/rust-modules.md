@@ -301,10 +301,11 @@ pictures, interrupt capture and force response construction to fail.
 
 ## Client boundaries
 
-The [receiver](../rust/clients/denon/), [Home Assistant](../rust/clients/assistant/)
-and [players](../rust/clients/players/) are separate packages. They share a
-[clock](../rust/clients/transport/src/lib.rs). The receiver and Home Assistant
-enable the optional HTTP client. Android TV, Cast, HEOS and webOS share
+The [receiver](../rust/clients/denon/), [Home Assistant](../rust/clients/assistant/),
+[disc observer](../rust/clients/disc/) and [streaming clients](../rust/clients/players/)
+are separate packages. They share a [transport](../rust/clients/transport/src/lib.rs).
+The first three enable its optional HTTP support. The disc observer uses
+only two status forms and the allocation-free player parser. Android TV, Cast, HEOS and webOS share
 long-lived sockets, authentication and packet framing in the player
 package. The [JSON reader](../rust/libs/json-values/src/packet.rs)
 owns bounded storage. Each protocol defines its own borrowed fields.
@@ -314,7 +315,7 @@ HTTP requests belongs in the transport. A new room control belongs in
 [the room order](../rust/app/room/src/device/order.rs), the controller and a driver. None of these changes requires a new SDK
 declaration unless it uses a new native operation. The [standalone
 checks](module-reuse.md#headless-examples) compile each package with
-the other two absent.
+all other clients absent.
 
 ## Checking a change
 

@@ -11,7 +11,7 @@ mod theme;
 
 pub use access::{LoginLimit, Window};
 pub use puck_policy::approval::BrowserId;
-pub use route::{Account, Command, Incoming, Inspect, Operation, Post, Setup, Work};
+pub use route::{Account, Command, IMAGE_BLOCK, Incoming, Inspect, Operation, Post, Setup, Work};
 pub use session::{Authority, Decision, Sessions, Ticket};
 pub use theme::Style;
 

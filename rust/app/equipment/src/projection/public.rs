@@ -90,6 +90,15 @@ fn shield(r: &android::Reading) -> Json {
     view
 }
 
+pub(super) fn caption_counts(row: &mut Json, tracks: Option<cast::Captions>) {
+    if let Some(c) = tracks {
+        row.set(
+            "captions",
+            json!({ "listed": c.listed, "selected": c.selected }),
+        );
+    }
+}
+
 fn cast_report(r: &cast::Reading) -> Json {
     let mut result = json!({ "playback": null });
     if let Some(on) = r.active_input {
@@ -112,6 +121,7 @@ fn cast_report(r: &cast::Reading) -> Json {
         if !p.codecs.is_empty() {
             view.set("codecs", p.codecs.as_str());
         }
+        caption_counts(&mut view, cast_captions(r));
         result["playback"] = view;
     }
     result

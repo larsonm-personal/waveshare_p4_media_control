@@ -64,7 +64,7 @@ pub enum Receipt {
 pub struct Frame {
     pub picture: u64,
     pub controls_changed: bool,
-    pub clock_changed: bool,
+    pub report_changed: bool,
     pub assets_changed: bool,
     pub moved: bool,
     pub notice_ms: u32,
@@ -183,7 +183,7 @@ impl Room {
         if frame.controls_changed || frame.assets_changed || frame.moved {
             self.invalidate();
         }
-        if frame.clock_changed
+        if frame.report_changed
             || self.view.picture != frame.picture
             || self.published_controls != self.view.controls
         {

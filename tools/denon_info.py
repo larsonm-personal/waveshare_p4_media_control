@@ -1,6 +1,7 @@
 """Compare front-panel observations with a saved Denon session, entirely offline."""
 
 import argparse
+import hashlib
 import json
 import math
 import subprocess
@@ -26,8 +27,12 @@ SIGNAL = {
 
 
 def replay(path):
+    return replay_bytes(path.read_bytes())
+
+
+def replay_bytes(data):
     # Let the native monitor handle separate diagnostic polls, expiry and standby.
-    result = subprocess.run([READER, "--replay"], input=path.read_bytes(), capture_output=True, check=False)
+    result = subprocess.run([READER, "--replay"], input=data, capture_output=True, check=False)
     if result.returncode or not result.stdout:
         raise ValueError(
             "Cannot replay this receiver recording. Check the JSONL file and puck_receiver build."
@@ -127,6 +132,19 @@ def review(events, checks):
     return {"counts": totals, "readings": rows}
 
 
+def webmin_checks(document, data, events):
+    # Webmin has the raw recording. Use the native replay for diagnostic expiry.
+    if document.get("sha256") != hashlib.sha256(data).hexdigest():
+        raise ValueError("These notes belong to a different receiver recording")
+    for number, text, note in marked(document.get("notes")):
+        if type(number) is not int or not 1 <= number <= len(events):
+            raise ValueError("Invalid Webmin reading number")
+        event = events[number - 1]
+        if note.get("at_ms") != event["at_ms"]:
+            raise ValueError(f"Reading {number} has a different time")
+        yield number, text, event
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("recording", type=Path, help="Saved receiver JSONL file")
@@ -140,9 +158,13 @@ def main(argv=None):
         help='Compare one reading, e.g. 3 "codec=PCM | channels=FL,FR". May be repeated.',
     )
     args = parser.parse_args(argv)
-    events = replay(args.recording)
+    data = args.recording.read_bytes()
+    events = replay_bytes(data)
     if args.notes:
-        return review(events, marked(json.loads(args.notes.read_bytes())))
+        document = json.loads(args.notes.read_bytes())
+        if isinstance(document, dict):
+            return review(events, webmin_checks(document, data, events))
+        return review(events, marked(document))
     return review(events, ((int(index), text, None) for index, text in args.check))
 
 

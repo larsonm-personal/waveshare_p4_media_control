@@ -50,19 +50,31 @@ export async function taps(room, endpoint, clients, required) {
             const until = start + (phase + duration + 350) * 1000;
             let seen;
             const during = async () => {
-                seen = await Promise.all(clients.map((client, i) =>
-                    observe(room, endpoint, client, i ? 240 : 80, start, until)
-                ));
+                seen = await Promise.all(
+                    clients.map((client, i) => observe(room, endpoint, client, i ? 240 : 80, start, until)),
+                );
             };
             const { observations, first, center, missed } = await trackContact(room, actions, during);
             const [down, up] = observations;
             const page = (await room.api(endpoint)).dial.page;
-            const hit = page === "handsets" && !missed && first >= down && center > up && !room.board.touch.unread;
+            const hit =
+                page === "handsets" && !missed && first >= down && center > up && !room.board.touch.unread;
             const cue = first === undefined ? null : first - down;
             const release = center === undefined ? null : center - up;
-            const viewers = seen.map(({ arrived }) => arrived === undefined ? null : arrived - up);
+            const viewers = seen.map(({ arrived }) => (arrived === undefined ? null : arrived - up));
             const connections = seen.map((reader) => reader.connections);
-            const row = { endpoint, readers, duration, phase, hit, missed, cue, release, viewers, connections };
+            const row = {
+                endpoint,
+                readers,
+                duration,
+                phase,
+                hit,
+                missed,
+                cue,
+                release,
+                viewers,
+                connections,
+            };
             console.log("tap", JSON.stringify(row));
             if (required) {
                 const trial = `${readers} readers, ${duration} ms contact at ${phase} ms`;

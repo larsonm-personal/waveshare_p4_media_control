@@ -105,13 +105,23 @@ impl<S: Store> Driver for Television<S> {
             response = self.send(job, check);
         }
         if let Op::Picture(group) = &job.op {
-            response = match self.tv.picture(group) {
+            response = match self
+                .tv
+                .picture(group, || check.cancelled() || job.expired(now()))
+            {
                 Some(doc) => Response::reply(Reply::Picture(Box::new(doc))),
-                None => Response::failed("Check the TV power and selected input."),
+                None => {
+                    Response::failed("Check the TV power, input and picture preset. Read again.")
+                }
             };
         }
         let ready = self.tv.poll(0);
         self.delay = if ready { 30 } else { 3000 };
+        if ready && self.tv.receiving() {
+            // A pong can arrive between fragments of an app change.
+            // Keep polling without extending the old route's lifetime.
+            return response;
+        }
         let t = now();
         if ready && t < self.next && matches!(job.op, Op::Poll) && sample.source == self.tv.revision
         {
@@ -131,7 +141,7 @@ impl<S: Store> Driver for Television<S> {
 
 struct Prompt {
     pair: android::Pairing,
-    request: ShieldAttempt,
+    request: Arc<ShieldAttempt>,
     expires: u64,
 }
 
@@ -153,7 +163,7 @@ impl<S: Store> Shield<S> {
         }
     }
 
-    fn prompt(&mut self, request: &ShieldAttempt, check: &Check) -> Response {
+    fn prompt(&mut self, request: &Arc<ShieldAttempt>, check: &Check) -> Response {
         self.prompt = None;
         let mut pair = android::Pairing::default();
         if pair
@@ -171,10 +181,7 @@ impl<S: Store> Shield<S> {
         Response::default()
     }
     fn finish(&mut self, request: &ShieldAttempt, code: &str, check: &Check) -> Response {
-        let Some(pending) = self
-            .prompt
-            .take_if(|p| now() < p.expires && &p.request == request)
-        else {
+        let Some(pending) = self.prompt.take_if(|p| p.request.as_ref() == request) else {
             return Response::failed("Request a fresh pairing code on this Shield.");
         };
         let Some(pair) = pending.pair.finish(code).filter(|_| !check.cancelled()) else {
@@ -194,13 +201,13 @@ impl<S: Store> Driver for Shield<S> {
         self.delay
     }
     fn run(&mut self, job: &Job, sample: &mut Sample, check: &Check) -> Response {
+        if self.prompt.as_ref().is_some_and(|p| now() >= p.expires) {
+            self.prompt = None;
+        }
         match &job.op {
             Op::StartShield(request) => return self.prompt(request, check),
             Op::PairShield { request, code } => return self.finish(request, code, check),
             _ => {}
-        }
-        if self.prompt.as_ref().is_some_and(|p| now() >= p.expires) {
-            self.prompt = None;
         }
         let mut reply = Response::default();
         if self.connection.identity.key.is_empty() {
@@ -212,23 +219,41 @@ impl<S: Store> Driver for Shield<S> {
         }
         if matches!(job.op, Op::Send)
             && let Some(submitted) = &job.submitted
-            && let Shown::Shield(revision) = submitted.shown
             && !check.cancelled()
         {
-            reply.delivery = match self.remote.press(submitted.order.key(), revision, || {
-                check.cancelled() || job.expired(now())
-            }) {
+            let cancelled = || check.cancelled() || job.expired(now());
+            let outcome = match &submitted.shown {
+                Shown::Shield(revision) => {
+                    self.remote
+                        .press(submitted.order.key(), *revision, cancelled)
+                }
+                Shown::ShieldText { revision, text, .. }
+                    if submitted.order.routed() && submitted.order.key() == "text" =>
+                {
+                    self.remote.insert(text, *revision, cancelled)
+                }
+                _ => Delivery::Unavailable,
+            };
+            reply.delivery = match outcome {
                 Delivery::Submitted => Outcome::Sent,
                 Delivery::Uncertain => Outcome::Uncertain,
                 _ => Outcome::Blocked,
             };
         }
-        if !self.remote.poll() {
-            self.delay = 3500;
-            *sample = Sample::failed("Shield unavailable.");
-        } else {
-            self.delay = 45;
-            sample.shield(self.remote.reading(), matches!(job.op, Op::Poll), now());
+        match self.remote.poll() {
+            android::Poll::Offline => {
+                self.delay = 3500;
+                *sample = Sample::failed("Shield unavailable.");
+            }
+            android::Poll::Receiving => {
+                // Keep the previous observation's age. No heartbeat or
+                // partial app state while the next packet is arriving.
+                self.delay = 45;
+            }
+            android::Poll::Ready(reading) => {
+                self.delay = 45;
+                sample.shield(reading, matches!(job.op, Op::Poll), now());
+            }
         }
         reply
     }

@@ -20,11 +20,14 @@ use std::{
 const CENTER: Point = Point { x: 233, y: 233 };
 
 fn handset() -> Handset {
+    handset_for("tv")
+}
+fn handset_for(device: &str) -> Handset {
     let profile = handsets::parse(&json!({
         "version": 1,
         "id": "sample",
         "revision": 1,
-        "device": "tv",
+        "device": device,
         "name": "Test",
         "image": {
             "file": "face.svg", "width": 100, "height": 180,
@@ -548,4 +551,187 @@ fn failed_artwork_keeps_the_handset_closed() {
     assert!(panel.art().is_none());
     tap(&mut panel);
     assert!(!delivered(&mut panel));
+}
+
+#[test]
+fn soak_touch_loss_and_replacement() {
+    let mut dial = Dial::new(None, None);
+    let (panel, face) = setup();
+    dial.panel = panel;
+    *dial.face = face;
+    let mut sources = Pins {
+        tv: 1,
+        ..Default::default()
+    };
+    dial.touch_sources(sources);
+    let mut delivered_count = 0;
+    let mut seed = 0x504c4159_u32;
+    for step in 0..4096 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let event = (seed >> 16) % 6;
+        dial.panel.pointer(Edge::Down, CENTER);
+        if seed & 1 == 0 {
+            dial.panel.process();
+        }
+        match event {
+            0 => dial.panel.pointer(Edge::Lost, CENTER),
+            1 => {
+                sources.tv += 1;
+                dial.touch_sources(sources);
+            }
+            2 => {
+                // Adjacent identical moves coalesce. Jitter below the drag
+                // threshold to exercise actual queue overflow.
+                for i in 0..30 {
+                    dial.panel.pointer(
+                        Edge::Move,
+                        Point {
+                            x: 233 + i % 2,
+                            y: 233,
+                        },
+                    );
+                }
+            }
+            3 => {
+                dial.panel.pointer(Edge::Move, Point { x: 233, y: 264 });
+                dial.panel.pointer(Edge::Move, CENTER);
+            }
+            _ => dial.touch_sources(sources),
+        }
+        dial.panel.pointer(Edge::Up, CENTER);
+        let sent = delivered(&mut dial.panel);
+        assert_eq!(sent, event >= 4, "step={step},event={event}");
+        delivered_count += u32::from(sent);
+        assert!(
+            !delivered(&mut dial.panel),
+            "duplicate release at step {step}"
+        );
+    }
+    assert!(delivered_count > 1200);
+    tap(&mut dial.panel);
+    assert!(delivered(&mut dial.panel));
+}
+
+#[test]
+fn inactive_ring_explains_a_tap_but_never_selects_a_command() {
+    use puck_controller::live::{Facts, Stage};
+    use puck_policy::dial::browser::{Action, Gesture};
+    let mut dial = Dial::new(None, None);
+    let run = |d: &mut Dial, now, input| {
+        let (frame, effects) = d
+            .update(
+                &Facts {
+                    now,
+                    input,
+                    ..Default::default()
+                },
+                false,
+                None,
+                None,
+            )
+            .unwrap();
+        assert!(effects.action.is_none() && effects.scene_action.is_none());
+        frame.feedback
+    };
+    run(&mut dial, 1, None);
+    dial.contact(Edge::Down, 233, 55);
+    assert!(run(&mut dial, 2, None).is_none());
+    dial.contact(Edge::Up, 233, 55);
+    let blocked = run(&mut dial, 3, None).unwrap();
+    assert_eq!(blocked.stage, Stage::Blocked);
+    assert_eq!(blocked.text, "Set volume limit");
+    assert!(dial.face.warning);
+    assert!(run(&mut dial, 4000, None).is_none());
+    for event in [Edge::Move, Edge::Lost] {
+        dial.contact(Edge::Down, 233, 233);
+        dial.contact(event, 230, 190);
+        dial.contact(Edge::Up, 233, 233);
+        assert!(run(&mut dial, 4100, None).is_none());
+    }
+    dial.contact(Edge::Down, 233, 233);
+    run(&mut dial, 4200, None);
+    dial.touch_sources(Pins {
+        receiver: 2,
+        ..Default::default()
+    });
+    dial.contact(Edge::Up, 233, 233);
+    assert!(run(&mut dial, 4300, None).is_none());
+    let tap = |y| Some(Action::Gesture(Gesture::Tap([233, 233, 233, y])));
+    assert!(run(&mut dial, 4400, tap(190)).is_none());
+    assert_eq!(
+        run(&mut dial, 4500, tap(233)).unwrap().text,
+        "Check player route"
+    );
+}
+
+// Seed 0x504c4159, step 1. Remove the preceding successful tap and
+// replace the TV before the queued Down has been processed.
+#[test]
+fn queued_release_after_replacement() {
+    let mut dial = Dial::new(None, None);
+    let (panel, face) = setup();
+    dial.panel = panel;
+    *dial.face = face;
+    let pins = Pins {
+        tv: 1,
+        ..Default::default()
+    };
+    dial.touch_sources(pins);
+    dial.panel.pointer(Edge::Down, CENTER);
+    dial.touch_sources(Pins { tv: 2, ..pins });
+    dial.panel.pointer(Edge::Up, CENTER);
+    assert!(!delivered(&mut dial.panel));
+}
+
+#[test]
+fn shield_release_before_or_after_route_change() {
+    // Keep the Shield paired throughout. Only the receiver input generation changes.
+    for change_first in [true, false] {
+        let mut dial = Dial::new(None, None);
+        dial.panel = Remotes::new(Some(Box::new(|_| Some(handset_for("shield")))));
+        *dial.face = face();
+        dial.panel
+            .configure(&json!({"shield":{"profile":"sample","revision":1}}));
+        dial.panel.request(Key::ShieldHandset);
+        dial.panel.update_view(&mut dial.face, None);
+        assert_eq!(dial.panel.role(), "shield");
+        let api = DeviceKeys {
+            shield: vec!["select"],
+            ..Default::default()
+        };
+        let pins = Pins {
+            receiver: 1,
+            shield: 7,
+            ..Default::default()
+        };
+        let changed = Pins {
+            receiver: 2,
+            ..pins
+        };
+        dial.touch_sources(pins);
+        dial.panel.pointer(Edge::Down, CENTER);
+        dial.panel.process();
+        assert!(dial.panel.held());
+        if change_first {
+            dial.touch_sources(changed);
+        }
+        dial.panel.pointer(Edge::Up, CENTER);
+        dial.panel.process();
+        let press = dial.panel.take("shield", Some(&api), false);
+        assert_eq!(
+            press.is_some(),
+            !change_first,
+            "change_first={change_first}"
+        );
+        if let Some(key) = press {
+            assert_eq!(
+                (key.device, key.index, key.via),
+                (Device::Shield, 0, Delivery::Api)
+            );
+        }
+        dial.touch_sources(changed);
+        dial.panel.process();
+        assert!(dial.panel.take("shield", Some(&api), false).is_none());
+        assert!(!dial.panel.held());
+    }
 }

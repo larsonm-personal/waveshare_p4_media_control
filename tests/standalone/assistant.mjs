@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { createServer as createSecureServer } from "node:https";
 import { once } from "node:events";
+import { readBody } from "./body.mjs";
 
 export const token = "fixture-HA-token";
 export async function assistant(tls) {
@@ -14,7 +15,7 @@ export async function assistant(tls) {
         "infrared.sensor": "on",
         "remote.hall": "unavailable",
     };
-    const control = { attempts: 0, expected: token };
+    const control = { attempts: 0, incompleteBodies: 0, expected: token };
     const traffic = [];
     const writes = [],
         reads = [];
@@ -26,8 +27,11 @@ export async function assistant(tls) {
             return res.end();
         }
         if (req.method === "POST") control.trace?.("headers");
-        let body = "";
-        for await (const chunk of req) body += chunk;
+        const body = await readBody(req);
+        if (body === undefined) {
+            ++control.incompleteBodies;
+            return undefined;
+        }
         function state(entity_id) {
             return {
                 entity_id,
@@ -73,6 +77,10 @@ export async function assistant(tls) {
                         control.resume = resolve;
                     });
                 }
+                if (control.closeRead === id) {
+                    delete control.closeRead;
+                    res.setHeader("Connection", "close");
+                }
                 return json(state(id));
             }
         } else if (req.method === "POST" && path.startsWith("/api/services/")) {
@@ -99,6 +107,7 @@ export async function assistant(tls) {
             if (control.hold)
                 await new Promise((resolve) => {
                     control.release = resolve;
+                    control.trace?.("held");
                 });
             if (path.endsWith("/turn_on")) devices[data.entity_id] = "on";
             if (path.endsWith("/turn_off")) devices[data.entity_id] = "off";

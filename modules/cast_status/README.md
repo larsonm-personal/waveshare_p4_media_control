@@ -65,6 +65,29 @@ with connect("player.example.test") as cast:
         print(reading.playback.state, reading.playback.position_ms)
 ```
 
-The [live room](../../docs/live-room.md#use-the-dial) and standalone Windows viewer share the same reader. The room starts [cast_stream.py](../../desktop/players/cast_stream.py) in this module's Windows virtual environment on request. Each poll reads one sample from the open connection. Only HDMI flags, playback state, timing, the live indicator and explicit codecs can reach Webmin or the P4 through this reader.
+The Windows [Cast viewer](../../desktop/players/cast_view.py) calls this reader directly. The optional [room viewer](../../desktop/players/room_watch.py) uses the same iterator while the selected Denon input matches. It closes that iterator on a change of input.
 
 The standalone reader works without pairing. The module has no dependency on the UI. The tests use the installed client with synthetic replies. They check the outbound status request, namespace loss, a session switch, missing fields, title opt-in and cleanup. Active media on the installed Shield still needs comparison with the screen.
+
+## Watch Cast on the puck
+
+In [Webmin](../../docs/live-room.md#use-the-dial), **Watch Cast** asks the
+[P4 controller](../../rust/app/product/src/board/observations.rs) to check
+the paired Shield, current app and receiver input. Its
+[equipment worker](../../rust/app/equipment/src/drivers/players.rs) uses
+the [Rust Cast client](../../rust/clients/players/src/cast.rs) on the puck.
+The Windows viewer and Python environment can both be absent. A live
+Cast session can report playback, timing and explicit codecs.
+
+The puck checks both the Cast session and transport before and after a
+media reading. A changed session can reuse the same channel and Android
+package. In that case the old position, codecs and caption counts clear.
+An intervening application change also invalidates the reading, even if
+the first application returns. Ambiguous or missing identifiers skip the
+media request. Identifiers stay private. The three status checks share
+the original four-second budget.
+
+Native Android playback can have no Cast timeline. A changed app or route retires
+the observation. Choose **Watch Cast** again after checking the new route.
+The [firmware trial](../../tests/standalone/check_shield.mjs) exercises
+the client with a local Cast peer.

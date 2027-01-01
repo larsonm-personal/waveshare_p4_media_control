@@ -1,5 +1,5 @@
-/* global dialFeed, suspendDial, clearPairing, chooseServer, openDeviceForm, sendInput, saveConnection, presentReadings, setupEnrollment, setupInputs, setupRoutes, setupRecording, showDial, showSetup, setupRemoteEditor, setupHandsets */
-/* exported dialUpdates, action, api, withSetup, current, display, el, pollState, report, saveFile, show, value, write */
+/* global bindPreview, bindGuide, dialFeed, suspendDial, clearPairing, chooseServer, openDeviceForm, sendInput, saveConnection, forgetConnection, presentReadings, setupEnrollment, setupInputs, setupRoutes, setupRecording, showDial, showSetup, showSavedLinks, setupRemoteEditor, setupHandsets */
+/* exported RejectedRequest, dialUpdates, action, api, withSetup, current, display, el, pollState, report, saveFile, show, value, write */
 
 "use strict";
 const el = (id) => document.getElementById(id);
@@ -32,12 +32,12 @@ async function api(action, body, signal) {
 
 // Bound both response headers and the body. Even a late implementation
 // of abort cannot resume work, process an old 401 or repaint the panel.
-async function bounded(signal, run) {
+async function bounded(signal, run, timeout = 6000) {
     const job = new AbortController();
     const stop = () => job.abort();
     if (signal?.aborted) throw Error("Read cancelled.");
     signal?.addEventListener("abort", stop, { once: true });
-    const timer = setTimeout(stop, 6000);
+    const timer = setTimeout(stop, timeout);
     try {
         const expired = new Promise((_, reject) => {
             job.signal.addEventListener(
@@ -60,12 +60,16 @@ async function request(action, body, signal, validator) {
     // A long pairing operation can keep returning its ticket while it waits.
     const started = connection;
     try {
-        return await bounded(signal, (guard) => exchange(action, body, guard, validator));
+        return await bounded(
+            signal,
+            (guard) => exchange(action, body, guard, validator),
+            action === "firmware-image" ? 25000 : 6000,
+        );
     } catch (error) {
         // A missing reply is ambiguous. Retire queued gestures and release
         // events until a fresh dashboard has replaced the old controls.
         if (
-            action === "input" &&
+            (action === "input" || action === "shield-text") &&
             !(error instanceof RejectedRequest) &&
             started === connection &&
             !document.hidden
@@ -81,7 +85,12 @@ async function exchange(action, body, signal, validator) {
     // A final remote position may be sent as the tab is hidden or reloaded.
     const options = { headers, signal, keepalive: action === "remote-position", cache: "no-store" };
     if (validator) headers["If-None-Match"] = validator;
-    if (body) {
+    if (action === "firmware-image") {
+        headers["Content-Type"] = "application/octet-stream";
+        headers["X-Puck-Transfer"] = body.transfer;
+        headers["X-Puck-Offset"] = String(body.offset);
+        Object.assign(options, { method: "POST", body: body.bytes });
+    } else if (body) {
         headers["Content-Type"] = "application/json";
         Object.assign(options, { method: "POST", body: JSON.stringify(body) });
     }
@@ -94,7 +103,15 @@ async function exchange(action, body, signal, validator) {
     // but should leave the dashboard and confirmation prompt in place.
     if (
         (response.status === 409 && data.reload) ||
-        (response.status === 401 && (action === "state" || action === "dial") && !el("dashboard").hidden)
+        (response.status === 401 &&
+            (action === "state" ||
+                action === "dial" ||
+                action === "shield-text" ||
+                action === "recovery" ||
+                action.startsWith("scene-preview/") ||
+                action === "scene-inputs" ||
+                action === "operation") &&
+            !el("dashboard").hidden)
     ) {
         stopUpdates();
         location.reload();
@@ -139,6 +156,14 @@ function action(id, output, wait, task) {
     });
 }
 
+const toolsButton = el("roomTools");
+toolsButton.onclick = () => {
+    const open = el("roomOptions").hidden;
+    show("roomOptions", open);
+    toolsButton.setAttribute("aria-expanded", String(open));
+};
+const guide = bindGuide();
+const scenePreview = bindPreview();
 const showRoutes = setupRoutes();
 const remoteEditor = setupRemoteEditor();
 const showHandsets = setupHandsets(remoteEditor.open);
@@ -154,6 +179,8 @@ const dialUpdates = dialFeed(
             current.dial?.handsets?.revision !== data.dial.handsets.revision;
         if (!data.pairing && current.pairing) {
             current.pairing = false;
+            showSavedLinks(current);
+            guide.update(current);
             for (const node of document.querySelectorAll("[data-pair]")) node.hidden = true;
             show("endPairing", false);
         }
@@ -165,17 +192,106 @@ const dialUpdates = dialFeed(
         };
         const handset = showDial({ ...current, dial: frame });
         current.dial = frame;
+        scenePreview.update(false);
         showHandsets(frame, handset);
         if (reload) void pollState();
     },
     () => waitForState(1500),
 );
+const recoveryDialog = el("recoveryDialog");
+let recoveryRead;
+function closeRecovery() {
+    recoveryRead?.abort();
+    recoveryRead = undefined;
+    recoveryDialog.close();
+    write("recoveryStatus", "");
+    el("recoveryEvents").replaceChildren();
+    el("recoveryCounts").replaceChildren();
+    el("downloadRecovery").disabled = true;
+}
+
+function presentRecovery(data) {
+    write(
+        "recoveryStatus",
+        "Uptime " +
+            data.uptimeMs +
+            " ms. Earlier rows lost: " +
+            data.overwritten +
+            ". Webmin retries: " +
+            data.listenerRetries +
+            ". Retained rows: " +
+            data.events.length +
+            ".",
+    );
+    function row(text) {
+        const item = document.createElement("li");
+        item.textContent = text;
+        return item;
+    }
+    el("recoveryEvents").replaceChildren(
+        ...data.events
+            .slice()
+            .reverse()
+            .map((e) => row(e.ms + " ms / " + e.source + " / " + e.state)),
+    );
+    el("recoveryCounts").replaceChildren(
+        ...data.workers.map((w) =>
+            row(
+                w.worker +
+                    ": " +
+                    w.queued +
+                    " queued, " +
+                    w.reports +
+                    " reports (" +
+                    w.uncertain +
+                    " uncertain, " +
+                    w.rejected +
+                    " rejected), " +
+                    w.changes +
+                    " changes",
+            ),
+        ),
+    );
+}
+
+async function readRecovery(download) {
+    recoveryRead?.abort();
+    const job = new AbortController();
+    recoveryRead = job;
+    el("downloadRecovery").disabled = true;
+    write("recoveryStatus", "Reading history...");
+    try {
+        const data = await request("recovery", undefined, job.signal);
+        if (job.signal.aborted || !recoveryDialog.open) return;
+        presentRecovery(data);
+        el("downloadRecovery").disabled = false;
+        if (download)
+            saveFile("recovery.local.json", JSON.stringify(data, null, 2) + "\n", "application/json");
+    } catch {
+        if (job.signal.aborted || !recoveryDialog.open) return;
+        closeRecovery();
+        waitForState(0);
+    }
+}
+
+el("openRecovery").onclick = () => {
+    recoveryDialog.showModal();
+    readRecovery(false);
+};
+el("downloadRecovery").onclick = () => readRecovery(true);
+el("closeRecovery").onclick = closeRecovery;
+recoveryDialog.addEventListener("close", () => {
+    if (!recoveryDialog.open) closeRecovery();
+});
+
 function stopUpdates() {
+    closeRecovery();
     clearTimeout(stateTimer);
     stateJob?.abort();
     stateJob = undefined;
     dialUpdates.stop();
     suspendDial();
+    scenePreview.close();
 }
 function waitForState(delay) {
     stopUpdates();
@@ -222,11 +338,14 @@ function display(data, fresh = false) {
     stateTimer = setTimeout(pollState, data.watch.active ? 1500 : 4000);
     const handset = showDial(data);
     current = data;
+    scenePreview.update(true);
     showHandsets(data.dial, handset);
     presentReadings(data);
     showRoutes(data);
     for (const node of document.querySelectorAll("[data-pair]")) node.hidden = !data.pairing;
     showSetup(data);
+    showSavedLinks(data);
+    guide.update(data);
     remoteEditor.show(data.pairing, data.remoteError, data.readings.denon);
     show("endPairing", data.pairing);
     if (data.pairing) {
@@ -264,7 +383,7 @@ action("watch", "status", "Updating room watch...", async () => {
     return "";
 });
 action("watchCast", "castFeedback", "Updating Cast...", async () => {
-    const action = current.cast.active ? "stop" : "start";
+    const action = current.dial.casting ? "stop" : "start";
     display(await api("cast", { action }));
     return "";
 });
@@ -279,8 +398,7 @@ for (const [id, device, output] of [
     ["forgetReceiver", "denon", "receiverResult"],
 ]) {
     action(id, output, "", async () => {
-        if (!confirm("Forget this connection?")) return "";
-        await saveConnection("forget", { device }, device);
+        if (!(await forgetConnection(device))) return "";
         clearPairing(device);
         if (device === "home_assistant") {
             chooseServer("", "");
@@ -297,7 +415,9 @@ function withSetup(task) {
         task();
         return;
     }
-    afterConfirmation = task;
+    // Even reopening the same action creates a different prompt.
+    afterConfirmation = { task };
+    write("cancelPairing", "Cancel");
     report("pairResult", "");
     el("pairPassword").value = "";
     el("pairNotice").showModal();
@@ -315,17 +435,38 @@ el("beginPairing").onclick = () =>
     });
 el("cancelPairing").onclick = () => el("pairNotice").close();
 el("pairNotice").onclose = () => {
+    if (el("pairNotice").open) return;
     el("pairPassword").value = "";
     afterConfirmation = undefined;
 };
 action("pairSession", "pairResult", "Checking password...", async () => {
+    const prompt = afterConfirmation;
+    const dialog = el("pairNotice");
+    const active = () => dialog.open && prompt === afterConfirmation;
+    if (!prompt || !active()) return;
     const password = el("pairPassword").value;
     el("pairPassword").value = "";
-    const state = await api("allow-pairing", { allow: true, password });
+    write("cancelPairing", "Skip action");
+    let state;
+    try {
+        state = await api("allow-pairing", { allow: true, password });
+    } catch (error) {
+        if (active()) {
+            write("cancelPairing", "Cancel");
+            throw error;
+        }
+        return;
+    }
+    // The puck may already have accepted the password. Refresh its
+    // actual setup state without running a dismissed or replacement task.
+    if (!active()) {
+        await pollState();
+        return;
+    }
     display(state);
-    const task = afterConfirmation;
-    el("pairNotice").close();
-    task?.();
+    dialog.close();
+    if (state === current && state.pairing) prompt.task();
+    else report("status", "Check setup and choose the action again.", true);
 });
 action("endPairing", "status", "Locking setup...", async () => {
     display(await api("allow-pairing", { allow: false }));

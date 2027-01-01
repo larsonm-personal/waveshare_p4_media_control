@@ -1,5 +1,6 @@
 use super::*;
 use crate::value::Document;
+pub use player_wire::cast::Captions;
 use player_wire::{
     Prefix::Network32,
     cast::{self, Action, Envelope, PLATFORM, Request},
@@ -16,6 +17,7 @@ pub struct Reading {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Playback {
+    pub captions: Option<Captions>,
     pub state: &'static str,
     pub position_ms: Option<u32>,
     pub duration_ms: Option<u32>,
@@ -26,7 +28,8 @@ pub struct Playback {
 pub struct Monitor {
     channel: Stream,
     peer: Peer,
-    application: String,
+    transport: String,
+    session: String,
     request: u32,
     scratch: Document,
 }
@@ -36,7 +39,8 @@ impl Monitor {
         Self {
             channel: Stream::default(),
             peer: Peer::enrolling(host),
-            application: String::new(),
+            transport: String::new(),
+            session: String::new(),
             request: 0,
             scratch: Document::default(),
         }
@@ -46,16 +50,20 @@ impl Monitor {
         let n = kind.send(target, &mut out).map_err(|_| Fault::Invalid)?;
         channel.write(&out[..n])
     }
-    fn status(&mut self, media: bool, result: &mut Reading) -> Result<()> {
-        self.request = self.request.wrapping_add(1);
+    fn status(&mut self, media: bool, result: &mut Reading, deadline: u64) -> Result<()> {
+        if now() >= deadline {
+            return Err(Fault::Timeout);
+        }
+        // Request zero is reserved for unsolicited receiver updates.
+        self.request = self.request.wrapping_add(1).max(1);
         let id = self.request;
         let (target, kind) = if media {
-            (self.application.as_bytes(), Request::Media(id))
+            (self.transport.as_bytes(), Request::Media(id))
         } else {
             (PLATFORM, Request::Receiver(id))
         };
         Self::send(&mut self.channel, target, kind)?;
-        let until = now() + 2000;
+        let until = (now() + 2000).min(deadline);
         while now() < until {
             let Some(bytes) = self.channel.packet(Network32, 150)? else {
                 continue;
@@ -86,13 +94,31 @@ impl Monitor {
                 Action::Ignore => continue,
                 Action::Reply => Self::send(&mut self.channel, packet.source, Request::Pong)?,
                 Action::Closed => return Err(Fault::Closed),
+                Action::Notice => {
+                    let Some(status) = data.0.get("status") else {
+                        continue;
+                    };
+                    if status.get("applications").is_some() {
+                        let r = cast::receiver(crate::value::Doc(status));
+                        if !r.application.is_some_and(|a| {
+                            a.transport == self.transport && a.session == self.session
+                        }) {
+                            // Even a change away and back retires this media read.
+                            self.session.clear();
+                            result.playback = None;
+                        }
+                    }
+                }
                 Action::Receiver => {
                     let r = cast::receiver(status()?);
                     result.active_input = r.active;
                     result.hdmi_standby = r.standby;
-                    let transport = r.transport.unwrap_or_default();
-                    if transport != self.application {
-                        self.application = transport.to_owned();
+                    let (transport, session) =
+                        r.application.map_or(("", ""), |a| (a.transport, a.session));
+                    if session != self.session || transport != self.transport {
+                        result.playback = None;
+                        session.clone_into(&mut self.session);
+                        transport.clone_into(&mut self.transport);
                         if !transport.is_empty() {
                             Self::send(&mut self.channel, transport.as_bytes(), Request::Connect)?;
                         }
@@ -100,12 +126,16 @@ impl Monitor {
                     return Ok(());
                 }
                 Action::Media => {
+                    if self.session.is_empty() {
+                        return Ok(());
+                    }
                     result.playback = cast::playback(status()?).map(|p| Playback {
                         state: p.state,
                         position_ms: p.position,
                         duration_ms: p.duration,
                         live: p.live,
                         codecs: p.codecs.to_owned(),
+                        captions: p.captions,
                     });
                     return Ok(());
                 }
@@ -119,9 +149,14 @@ impl Monitor {
             Self::send(&mut self.channel, PLATFORM, Request::Connect)?;
         }
         let mut value = Reading::default();
-        self.status(false, &mut value)?;
-        if !self.application.is_empty() {
-            self.status(true, &mut value)?;
+        // Keep the original two-request budget across the closing check.
+        let deadline = now() + 4000;
+        self.status(false, &mut value, deadline)?;
+        if !self.session.is_empty() {
+            self.status(true, &mut value, deadline)?;
+            if value.playback.is_some() {
+                self.status(false, &mut value, deadline)?;
+            }
         }
         Ok(value)
     }
@@ -129,8 +164,12 @@ impl Monitor {
         let result = self.attempt().ok();
         if result.is_none() {
             self.channel.close();
-            self.application.clear();
+            self.transport.clear();
+            self.session.clear();
         }
         result
     }
 }
+
+#[cfg(all(test, not(target_os = "espidf")))]
+mod tests;

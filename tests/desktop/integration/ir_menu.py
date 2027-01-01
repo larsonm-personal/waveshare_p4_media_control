@@ -12,7 +12,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from desktop.ir import build_ir_menu as menu
-from desktop.ir import build_ir_picker, ir_listen, ir_review_menu, ir_trial_menu
+from desktop.ir import build_ir_picker, ir_listen, ir_match_menu, ir_review_menu, ir_trial_menu
 from modules.closet_ir import ir_catalog as catalog
 from modules.closet_ir import ir_library, ir_trial
 
@@ -24,6 +24,90 @@ def row(parent, title):
 
 
 class FinderTests(unittest.TestCase):
+    def test_press_details_report_how_many_capture_ids_were_known(self):
+        for count, note in [(2, "Check original presses"), (4, "All distinct")]:
+            page = ir_match_menu.readings({"buttons": [], "capture_ids_checked": count})
+            self.assertEqual(row(page, f"{count}/4 capture IDs")["note"], note)
+
+    def test_trial_preview_cannot_replace_a_library_or_settings(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        journal = root / "absent.local.sqlite3"
+        output = root / "trials.local.json"
+        for original in [b'{"version":1,"commands":{}}', b'{"display":{}}', b"private notes"]:
+            output.write_bytes(original)
+            with self.assertRaises(ValueError):
+                ir_trial_menu.write_menu(journal, root)
+            self.assertEqual(output.read_bytes(), original)
+
+    def test_match_preview_does_not_overwrite_another_file_or_its_notice(self):
+        from desktop.ir.ir_rows import item, write_menu
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        archive = self.enterContext(ZipFile(io.BytesIO(), "w"))
+        archive.writestr("database-fixture/LICENSE.txt", "Sample notice")
+        db = catalog.Catalog(archive, "fixture")
+        page = item("Remote matches", "Preview only", [item("First")])
+        output = root / "matches.local.json"
+        notice = root / "OpenInfrared-LICENSE.txt"
+        output.write_bytes(b'{"version":1,"commands":{}}')
+        with self.assertRaises(ValueError):
+            write_menu(db, page, output)
+        self.assertFalse(notice.exists())
+        self.assertEqual(output.read_bytes(), b'{"version":1,"commands":{}}')
+        output.unlink()
+        with self.assertRaises(ValueError):
+            write_menu(db, page, notice)
+        self.assertFalse(notice.exists())
+        notice.write_bytes(b"Private")
+        with self.assertRaises(ValueError):
+            write_menu(db, page, output)
+        self.assertFalse(output.exists())
+        self.assertEqual(notice.read_bytes(), b"Private")
+        notice.unlink()
+        write_menu(db, page, output)
+        previous = output.read_bytes()
+        with self.assertRaises(ValueError):
+            write_menu(db, item("IR review", "Read only", [item("Other")]), output)
+        self.assertEqual(output.read_bytes(), previous)
+        page["items"] = [item("Replaced")]
+        with patch.object(Path, "replace", side_effect=OSError("interrupted")), self.assertRaises(OSError):
+            write_menu(db, page, output)
+        self.assertEqual(output.read_bytes(), previous)
+        self.assertFalse(list(root.glob("*.tmp")))
+        write_menu(db, page, output)
+        self.assertEqual(json.loads(output.read_bytes())["items"], [item("Replaced")])
+        self.assertEqual(notice.read_bytes(), b"Sample notice")
+
+    def test_failed_room_menu_build_leaves_the_previous_directory_intact(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        archive = self.enterContext(ZipFile(io.BytesIO(), "w"))
+        archive.writestr("database-fixture/LICENSE.txt", "Sample notice")
+        archive.writestr("database-fixture/TV/Example/R1.json", json.dumps({"Power": FRAME}))
+        db = catalog.Catalog(archive, "fixture")
+        output = root / "menu.json"
+        brands = root / "brands.jsonl"
+        with self.assertRaisesRegex(ValueError, "separate files"):
+            menu.build(db, brands)
+        brands.write_bytes(b'{"commands":{}}')
+        with self.assertRaisesRegex(ValueError, "separate folder"):
+            menu.build(db, output)
+        self.assertEqual(brands.read_bytes(), b'{"commands":{}}')
+        brands.unlink()
+        with (
+            patch.object(menu, "room_menu", side_effect=lambda _db: {"title": "IR remotes", "items": []}),
+            patch.object(ir_match_menu, "examples", return_value={"title": "Demo"}) as demo,
+        ):
+            menu.build(db, output)
+            original = (brands.read_bytes(), output.read_bytes())
+            menu.build(db, output)
+            self.assertEqual((brands.read_bytes(), output.read_bytes()), original)
+            archive.writestr("database-fixture/TV/Example/R2.json", json.dumps({"Power": FRAME}))
+            demo.side_effect = ValueError("bad example")
+            with self.assertRaisesRegex(ValueError, "bad example"):
+                menu.build(db, output)
+            self.assertEqual((brands.read_bytes(), output.read_bytes()), original)
+            self.assertFalse(list(root.glob("*.tmp")))
+
     def test_picker_uses_the_checked_pulses_and_keeps_the_label(self):
         with TemporaryDirectory() as folder, ZipFile(io.BytesIO(), "w") as db:
             output = Path(folder)
@@ -177,17 +261,17 @@ class FinderTests(unittest.TestCase):
 
 
 class ListenerTests(unittest.IsolatedAsyncioTestCase):
-    async def test_repeat_noise_and_reboot_between_index_and_frame(self):
+    async def test_keep_eight_complete_recordings_across_noise(self):
         class Receiver:
             async def call(self, name, **args):
                 assert (name, args) == ("since", {"after_id": 0})
                 return {"boot": 42, "items": [{"id": n} for n in range(1, 13)]}
 
             async def frame(self, index):
-                if index == 10:
+                if index in (10, 12):
                     return {"error": "expired"}
                 return {
-                    "boot": 43 if index == 12 else 42,
+                    "boot": 42,
                     "id": index,
                     "length": 3,
                     "timings_us": [450, 500 if index == 11 else -500, 550],
@@ -197,6 +281,50 @@ class ListenerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await ir_listen.collect(Receiver(), 42, 0, presses), 12)
         self.assertEqual(list(presses), [f"Press {i}" for i in range(2, 10)])
         self.assertTrue(all(p == {"timings_us": [450, -500, 550]} for p in presses.values()))
+
+    async def test_close_repeats_advance_the_cursor_without_displacing_the_original(self):
+        class Receiver:
+            async def call(self, name, **args):
+                assert name == "since"
+                start = args["after_id"] + 1
+                return {
+                    "boot": 42,
+                    "items": [{"id": n, "similar": n not in (1, 16)} for n in range(start, start + 8)],
+                }
+
+            async def frame(self, index):
+                assert index in (1, 16)
+                return {"boot": 42, "id": index, "length": 3, "timings_us": [450, -500, 550]}
+
+        presses = {}
+        last = await ir_listen.collect(Receiver(), 42, 0, presses)
+        self.assertEqual(last, 8)
+        self.assertEqual(await ir_listen.collect(Receiver(), 42, last, presses), 16)
+        self.assertEqual(list(presses), ["Press 1", "Press 16"])
+
+    async def test_receiver_restart_or_reordered_ids_discard_the_whole_page(self):
+        class Receiver:
+            def __init__(self, last):
+                self.last = last
+
+            async def call(self, name, **args):
+                assert (name, args) == ("since", {"after_id": 1})
+                return {"boot": 42, "items": [{"id": 2}, {"id": self.last}]}
+
+            async def frame(self, index):
+                return {
+                    "boot": 43 if index == 3 else 42,
+                    "id": index,
+                    "length": 3,
+                    "timings_us": [450, -500, 550],
+                }
+
+        for seq in [1, 2, 3, None, True]:
+            with self.subTest(seq=seq):
+                presses = {"Press 1": {"timings_us": [400, -400, 400]}}
+                with self.assertRaisesRegex(RuntimeError, "Restart the listener"):
+                    await ir_listen.collect(Receiver(seq), 42, 1, presses)
+                self.assertEqual(list(presses), ["Press 1"])
 
     async def test_only_fresh_complete_presses_reach_the_mailbox(self):
         class Receiver:

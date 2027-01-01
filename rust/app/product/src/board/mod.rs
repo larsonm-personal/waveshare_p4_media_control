@@ -12,21 +12,39 @@ use crate::platform::{controls::Doorbell, store::Nvs};
 use std::sync::Mutex;
 static WAKE: Doorbell = Doorbell;
 mod equipment;
+mod guide;
 mod handsets;
+#[cfg(feature = "hid-trial")]
+mod hid_trial;
+#[cfg(feature = "hid-trial")]
+mod player;
 
+mod access;
 mod assistant;
+#[cfg(feature = "hid-trial")]
+mod bluetooth;
 mod capture;
+mod configuration;
 mod controller;
 mod dispatch;
 mod editor;
+#[cfg(any(feature = "board", feature = "update-trial"))]
+mod firmware;
 mod inbox;
+mod keyboard;
 mod network;
 mod observations;
 mod pairing;
+#[cfg(any(feature = "board", feature = "network-trial"))]
+mod phone;
 mod reports;
+mod route_log;
 mod webmin;
 use crate::device::timing;
-use crate::lvgl::{Widget, admin::PasswordCard};
+use crate::lvgl::{
+    Widget,
+    admin::{Card, PasswordCard},
+};
 use crate::platform::controls::{self, BoardDisplay, DisplayLock, Refresh};
 use crate::prelude::*;
 #[cfg(feature = "board")]
@@ -98,22 +116,39 @@ struct Browser {
 }
 struct Room {
     settings: Settings,
+    #[cfg(feature = "hid-trial")]
+    hid: crate::device::bluetooth::InputLink,
+    #[cfg(feature = "hid-trial")]
+    bluetooth: bluetooth::Dialog,
+    #[cfg(feature = "hid-trial")]
+    player: Option<player::Panel>,
     dial: Box<Dial>,
     widget: Widget,
     refresh_timer: Refresh,
     password: PasswordCard,
+    card: Card,
+    proposal: Option<configuration::Proposal>,
+    access: Option<access::Prompt>,
+    #[cfg(any(feature = "board", feature = "update-trial"))]
+    firmware: Option<firmware::UpdateSession>,
+    #[cfg(feature = "update-trial")]
+    startup: crate::lvgl::admin::Startup,
+    #[cfg(any(feature = "board", feature = "network-trial"))]
+    phone: Option<phone::Visit>,
     devices: Links,
     level_evidence: live::volume::Evidence,
     cursor: policy::Room,
     presses: Presses,
     controls: Arc<AtomicU32>,
     control_browser: Option<BrowserId>,
+    text_receipt: Option<keyboard::Receipt>,
     output: VecDeque<String>,
     history: History,
     frame: Publication,
     snapshots: Snapshots,
     displayed_assets: String,
     reports: DeviceReports,
+    recovery: puck_equipment::recovery::Recovery,
     network: NetworkInfo,
     pending: Update,
     message: String,
@@ -121,6 +156,7 @@ struct Room {
     watch: bool,
     blocked_http: bool,
     capture: capture::Capture,
+    routes: route_log::Trial,
     casting: bool,
     cast_message: String,
     editor_generation: u64,
@@ -130,6 +166,8 @@ struct Room {
     panel: PanelView,
 }
 fn contact(edge: Edge) {
+    #[cfg(feature = "panel-stats")]
+    crate::device::graphics::contact(matches!(edge, Edge::Down));
     if matches!(edge, Edge::Down) {
         controls::takeover();
     }
@@ -146,6 +184,8 @@ fn contact(edge: Edge) {
 }
 impl Room {
     fn new(display: BoardDisplay, settings: Settings) -> Result<Box<Self>> {
+        #[cfg(feature = "hid-trial")]
+        let player = player::Panel::load(&settings);
         let display_lock = DisplayLock::take();
         let password = PasswordCard::attach(&display, &display_lock);
         let mut dial = Box::new(Dial::new(
@@ -170,7 +210,7 @@ impl Room {
                 });
             }
             let enabled = maintenance::Available {
-                lan: false,
+                lan: true,
                 usb: link::enabled(Source::Usb),
                 drive: link::enabled(Source::Drive),
             };
@@ -184,11 +224,32 @@ impl Room {
             );
             (controller, panel)
         };
+        #[cfg(feature = "update-trial")]
+        let startup = crate::lvgl::admin::Startup::watch(
+            &display,
+            &display_lock,
+            settings.storage.lock().unwrap().valid(),
+        )?;
         Ok(Box::new(Self {
+            #[cfg(feature = "update-trial")]
+            startup,
             settings,
+            #[cfg(feature = "hid-trial")]
+            hid: Default::default(),
+            #[cfg(feature = "hid-trial")]
+            bluetooth: Default::default(),
+            #[cfg(feature = "hid-trial")]
+            player,
             dial,
             widget,
             password,
+            card: Card::attach(&display, &display_lock),
+            proposal: None,
+            access: None,
+            #[cfg(any(feature = "board", feature = "update-trial"))]
+            firmware: None,
+            #[cfg(any(feature = "board", feature = "network-trial"))]
+            phone: None,
             refresh_timer,
             devices: Links::default(),
             level_evidence: Default::default(),
@@ -196,12 +257,14 @@ impl Room {
             presses: Presses::default(),
             controls: Arc::new(AtomicU32::new(1)),
             control_browser: None,
+            text_receipt: None,
             output: VecDeque::new(),
             history: History::default(),
             frame: Publication::default(),
             snapshots: Snapshots::default(),
             displayed_assets: String::new(),
             reports: DeviceReports::default(),
+            recovery: Default::default(),
             network: NetworkInfo::default(),
             pending: Update::default(),
             message: String::new(),
@@ -209,6 +272,7 @@ impl Room {
             watch: true,
             blocked_http: false,
             capture: Default::default(),
+            routes: Default::default(),
             casting: false,
             cast_message: String::new(),
             editor_generation: 0,
@@ -240,19 +304,23 @@ impl Room {
             },
             0,
             None,
-        )
+        )?;
+        self.observe(now());
+        Ok(())
     }
     fn in_setup(&self) -> bool {
         #[cfg(feature = "board")]
         return self.maintenance.session.screen() != Screen::Room;
-        #[cfg(not(feature = "board"))]
+        #[cfg(feature = "update-trial")]
+        return self.startup.checking();
+        #[cfg(not(any(feature = "board", feature = "update-trial")))]
         false
     }
     #[cfg(feature = "board")]
-    fn maintenance_input(&mut self) -> bool {
+    fn maintenance_input(&mut self, power: bool) -> bool {
         let display_lock = DisplayLock::take();
         let session = &self.maintenance.session;
-        if controls::power() && !self.panel.active(session) {
+        if power && !self.panel.active(session) {
             self.password
                 .update(&display_lock, None, &self.settings.saved, now());
             self.panel.open(session);
@@ -265,14 +333,19 @@ impl Room {
             .panel
             .tick(&display_lock, session, worker::connected(), |_| {});
         drop(display_lock);
-        if let Some(command) = command {
+        if matches!(
+            command,
+            Some(maintenance::Command::Lan(puck_config::setup::Action::Lan))
+        ) {
+            self.open_access();
+        } else if let Some(command) = command {
             self.maintenance.command(command);
         }
         active || self.panel.startup.checking()
     }
 }
 pub fn run() -> Result<()> {
-    let display = controls::start(cfg!(feature = "board"))?;
+    let display = controls::start(true)?;
     let settings = Settings::open()?;
     let first = !settings.saved.has_login();
     let mut room = Room::new(display, settings)?;
@@ -282,13 +355,15 @@ pub fn run() -> Result<()> {
     let mut web = room.listener(first);
     loop {
         #[cfg(feature = "board")]
-        if room.poll_board(&mut web).is_err() {
+        if room.phone.is_none() && room.poll_board(&mut web).is_err() {
             room.record("Check network settings.");
         }
         #[cfg(feature = "network-trial")]
-        recovery::poll(&mut room, &mut web)?;
+        if room.phone.is_none() {
+            recovery::poll(&mut room, &mut web)?;
+        }
         room.start_web(&mut web);
-        let delay = room.tick();
+        let delay = room.tick(&mut web);
         if let inbox::Listener::Ready(server) = &web
             && server.process(&mut room)
         {

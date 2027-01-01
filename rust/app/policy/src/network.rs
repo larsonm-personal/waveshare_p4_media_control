@@ -2,7 +2,9 @@
 //! lease. The socket peer is authoritative. Forwarding headers have no
 //! effect. The association scheduler is independent of HTTP and the SDK.
 mod association;
+mod clock;
 pub use association::{Association, Connection, Phase, Radio};
+pub use clock::{ClockStart, observed_seconds};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 /// Independent schedules for the station and the Webmin listener.

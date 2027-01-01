@@ -16,7 +16,7 @@ fn inactive_controls() {
         screen.connect(peer, "", "Museum kiosk", || false),
         Err(Fault::Rejected)
     );
-    assert_eq!(screen.press("up"), Delivery::Unavailable);
+    assert_eq!(screen.press("up", || false), Delivery::Unavailable);
 
     let mut pairing = android::Pairing::default();
     assert_eq!(
@@ -26,14 +26,24 @@ fn inactive_controls() {
     let mut remote = android::Remote::default();
     remote.close();
     assert!(!remote.connected());
-    assert!(!remote.poll());
-    assert_eq!(
-        remote.press("up", remote.reading().revision, || false),
-        Delivery::Unavailable
-    );
+    assert!(matches!(remote.poll(), android::Poll::Offline));
+    // Neither the default revision nor one retained by a former
+    // window permits a key or an edit on a disconnected remote.
+    for revision in [0, 1] {
+        assert_eq!(
+            remote.press("up", revision, || false),
+            Delivery::Unavailable
+        );
+        assert_eq!(
+            remote.insert("test", revision, || false),
+            Delivery::Unavailable
+        );
+    }
 
-    let mut audio = heos::Observer::default();
-    assert!(audio.poll().is_err());
+    assert!(matches!(
+        heos::Observer::open("192.0.2.6", &|| true),
+        Err(Fault::Cancelled)
+    ));
     let _stream = cast::Monitor::new("192.0.2.5");
     // Keep the real Cast reader linked without contacting an endpoint.
     black_box(cast::Monitor::read as fn(&mut cast::Monitor) -> _);

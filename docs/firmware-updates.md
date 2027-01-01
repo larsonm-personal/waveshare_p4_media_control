@@ -1,14 +1,14 @@
 # Firmware uploads over the LAN and USB
 
-The [Rust update worker](../rust/app/update/src/stream.rs) owns each transfer. The [board adapter](../rust/app/product/src/device/update/esp.rs) uses ESP-IDF for writing, verifying and selecting the image. Accept one self-describing signed app through the temporary HTTPS administration page, a USB drive visible in Explorer or a local USB uploader. Ask for installation approval on the dial. Have the new firmware confirm its own boot after local checks. Keep the serial bootloader available even when the application cannot start.
+The [Rust update worker](../rust/app/update/src/stream.rs) owns each transfer. The [board adapter](../rust/app/product/src/device/update/esp.rs) uses ESP-IDF for writing, verifying and selecting the image. Accept one self-describing signed app through a temporary grant in [live Webmin](#lan-administration), a USB drive visible in Explorer or a local USB uploader. Ask for installation approval on the dial. Have the new firmware confirm its own boot after local checks. Keep the serial bootloader available even when the application cannot start.
 
 **Try all three now.** Run `.\run.ps1 -Firmware -Ota` for the [signed board simulator](../desktop/firmware/README.md#signed-firmware-updates). The same [installer](../modules/firmware_update/README.md) accepts four signed simulator builds. A virtual PC supplies bytes through the emulated SD controller. The P4 itself runs the HTTPS loopback, Rust parser for espp frames, FAT drive, display, flash writes and boot checks. The PC and USB wiring are simulated. No real LAN listener or USB peripheral is started.
 
 **Test first-boot recovery.** In the [signed simulator](../desktop/firmware/README.md#boot-history), choose **USB tool** and try a separate upload for each fault. A power cut halfway through writing leaves the original app selected. A power cut before confirmation exercises rollback. Losing touch on the first boot fails inside the Waveshare driver before the app reaches confirmation. [The test](../desktop/firmware/tests/updates/check_power.mjs) also damages app headers without modifying slot selection, then exercises fallback and [serial repair](../desktop/firmware/README.md#serial-recovery-rehearsal).
 
-**Set up Wi-Fi.** Open [USB drive > Edit Wi-Fi](../desktop/firmware/README.md#usb-wi-fi-setup) to fill in `wifi_password_entry.json`. Save, eject and approve on the dial. The [settings module](../modules/wifi_settings/README.md#saved-settings) keeps the encrypted record and device key in private storage. The same USB drive accepts signed apps offline, even with no saved network.
+**Set up Wi-Fi.** Use [a phone on the board](live-room.md#first-wi-fi-connection). In the USB rehearsal, open [USB drive > Edit Wi-Fi](../desktop/firmware/README.md#usb-wi-fi-setup) to fill in `wifi_password_entry.json`. Save, eject and approve on the dial. The [settings module](../modules/wifi_settings/README.md#saved-settings) keeps the encrypted record and device key in private storage. The same USB drive accepts signed apps offline, even with no saved network.
 
-**Rehearse the factory installation.** The [board release tool](../hardware/release/README.md) produces one signed app and a separate serial ZIP with the same bytes. The board profile starts without linked equipment or upload listeners. It shares the [release record and confirmation checks](../rust/app/update/src/lib.rs) with the simulator. The ordinary [hardware build](../hardware/README.md#flash-layout) and [standalone experiment](../tests/ota_probe/README.md) remain unsigned.
+**Rehearse the factory installation.** The [board release tool](../hardware/release/README.md) produces one signed app and a separate serial ZIP with the same bytes. The board profile starts without linked equipment or an upload grant. It shares the [release record and confirmation checks](../rust/app/update/src/lib.rs) with the simulator. The ordinary [hardware build](../hardware/README.md#flash-layout) and [standalone experiment](../tests/ota_probe/README.md) remain unsigned.
 
 ## Where each part runs
 
@@ -132,9 +132,71 @@ Sign only eligible releases with a distinct product identity and version. Exclud
 
 **4. Boot locally.** Use [ESP-IDF rollback](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/system/ota.html). During the pending boot, inhibit sleep and AV writes. Check that settings load, LVGL completes a frame and the input loop advances. Use `is_pending_verify()` to identify this trial. Call `mark_app_valid()` promptly on success and check the result. Reject a failed boot or let the watchdog reset a hang. Missing Wi-Fi, the PC, Home Assistant, TV or receiver must never cause rollback. Keep the previous settings readable until the new version is proven. Flash rollback leaves the shared NVS partition in place. Observe the room again before allowing equipment commands.
 
-**Signing decision.** Both signed profiles use [signed application verification without hardware Secure Boot](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/security/secure-boot-v2.html#signed-app-verification-without-hardware-secure-boot). This requires a signed initial USB app as the trust anchor. It protects subsequent application updates while leaving physical serial recovery a separate trust boundary. Keep signing keys off the puck and out of the repo. The [release check](../hardware/release/tests/check_release.py) uses disposable keys. It makes no eFuse changes.
+**Signing decision.** Signed profiles use [signed application verification without hardware Secure Boot](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/security/secure-boot-v2.html#signed-app-verification-without-hardware-secure-boot). This requires a signed initial USB app as the trust anchor. It protects subsequent application updates while leaving physical serial recovery a separate trust boundary. Keep signing keys off the puck and out of the repo. The [release check](../hardware/release/tests/check_release.py) uses disposable keys. It makes no eFuse changes.
 
 ## LAN administration
+
+### Live Webmin
+
+Use [Puck settings on the phone](live-room.md#firmware-updates). A signed
+board uses the [existing HTTPS listener](../rust/app/product/src/admin/web.rs)
+on the approved station. It reuses the device certificate, login, setup
+window, subnet and same-origin checks. The [board adapter](../rust/bridge/web.c)
+selects the station interface. The temporary access point for Wi-Fi setup
+serves only the private network form. Neither the access point nor an
+ordinary unsigned emulator accepts an update.
+
+The [room](../rust/app/product/src/board/firmware.rs) requires an idle
+controller, closed USB menu, valid settings and an unlocked browser.
+The dial asks for local permission before any flash write. One grant
+covers a single file. A second local decision binds the exact completed
+file to installation. Closing setup, losing the lease or signing out
+retires uncommitted work. Each permission, transfer and review gets at
+most two minutes within the same five-minute setup window.
+A completed local Install press survives a browser disconnect.
+
+Webmin computes the selected file's SHA-256 in the HTTPS page before
+requesting permission. The puck checks the completed bytes against that
+length and digest before offering Install. The phone checks the review
+against the same file. If the file changed, select it again and start a
+fresh request. File matching cannot establish who signed the application.
+
+The phone sends [bounded requests](../modules/local_admin/README.md#live-firmware-requests).
+No endpoint lets the phone approve an install or confirm a first boot.
+The writer erases only after reading a compatible prefix, including the
+board's NVS profile. The comparison carries unverified metadata until the
+normal ESP-IDF signature check runs. Only a verified image can become the
+next boot slot. Local startup checks are independent of network availability.
+
+### Signed live test
+
+With the [P4 build environment](../hardware/README.md) active and the
+emulator's JavaScript dependencies installed, run from the repository root.
+
+```powershell
+python -m desktop.firmware.build_ota --live
+python -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR hardware/build-live-update/board-merged.bin --updates
+```
+
+The builder uses two disposable signing keys and writes a separate
+`live-trial` profile. The [test](../tests/standalone/check_firmware.mjs)
+connects through the emulated network. It exercises the Webmin cookie,
+access checks, missing or invalid file digests, a changed byte during transfer,
+incomplete and out-of-order blocks, local review, rejection of a different
+signer, restart and boot confirmation. A second transfer attempts a
+downgrade. The test interrupts that boot before confirmation, then
+checks the previous slot, login, certificate and saved configuration.
+One test stops sending eight bytes before the end of the first 64 KiB
+block. The receiver must report the [incomplete request](network-recovery.md#a-phone-stops-halfway-through-a-request)
+without moving its offset. A fresh complete block must still work.
+The test changes the display timeout and leaves the room checklist
+unfinished before installation. Both must survive the update and rollback.
+The virtual reset supplies new random bytes and retains the emulated
+storage. Keep all test images off the board.
+Follow [FW-04](backlog.md#firmware-updates) for real Wi-Fi, USB exclusion,
+memory, display response and recovery.
+
+### Isolated maintenance rehearsal
 
 **Working offline.** The [HTTPS server](../rust/app/product/src/admin/mod.rs) opens on `lo0` for up to an hour. The [test network](../rust/app/product/src/board/cable.rs) supplies a simulated Wi-Fi station and peer only after the socket passes a loopback check. The allowed subnet follows the station's /27 lease. Changing the network closes access. Test certificates, client presets and clock controls stay in the simulator.
 
@@ -147,13 +209,6 @@ The [virtual PC](../rust/app/product/src/trial/portal/browser.rs) sends the type
 One sign-in allows a [display change](../modules/local_admin/README.md#display-editor), a [button layout change](../modules/local_admin/README.md#page-buttons), a [scene edit](../modules/local_admin/README.md#scenes), a [room edit](../modules/local_admin/README.md#room) or a firmware upload. `POST /api/firmware` requires both `X-Puck-Session` and `X-Puck-Upload`. The client can still use the session for `GET /api/firmware` if it missed the comparison. Repeating the grant receives HTTP 403. In the simulator the session credentials stay inside the P4. A browser keeps them in page memory. The listener closes after the transfer and any immediate status check, before the dial asks for confirmation.
 
 The [access checks](../desktop/firmware/tests/updates/check_lan.mjs) compare the inactive partition before and after refused writes. Serial records available internal heap and the largest free block at staging. This snapshot includes both ends of the connection in one emulator. Measure again on a board with a separate PC.
-
-**Physical integration.** [FW-04](backlog.md#firmware-updates) will add browser upload to the [live HTTPS server](../rust/app/product/src/admin/web.rs). The offline update exercise already runs its own temporary listener. Live Webmin currently serves room controls and setup. It has no firmware upload route yet.
-
-- **Open deliberately.** The normal Webmin address stays available on the configured Wi-Fi. Keep firmware upload disabled at boot. A physical action opens a temporary update window with a visible countdown and immediate stop. Use the existing per-device certificate. Close the upload window on interface change, logout, expiry or reboot.
-- **Enforce the LAN boundary.** Bind [`httpd_config_t.if_name`](https://docs.espressif.com/projects/esp-idf/en/stable/esp32p4/api-reference/protocols/esp_http_server.html) to the selected station interface. Its default covers every interface. Check the configured Wi-Fi name and restrict the peer to the [station subnet](../modules/local_admin/README.md#network-boundary). An interface can carry routed traffic. Check IPv4, IPv6 and mapped addresses, denying unconfigured families. Keep guest networks and WAN access blocked at the router.
-- **Reuse login.** Require a valid admin session, same-origin checks and [CSRF protection](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html) on writes. Require a fresh, one-use grant for firmware. A filename or the presence of a LAN address grants no authority.
-- **Keep the API small.** Propose `POST /api/firmware` with a raw `application/octet-stream` body and explicit length. Return a pending result when ready for local review. Show progress, validation errors and both sides of the install offer through `GET /api/firmware`. Let the browser poll for status once the upload returns. The PC can finish sending before the puck finishes writing or booting. No remote confirm-boot endpoint.
 
 ## USB without Wi-Fi
 
@@ -180,11 +235,32 @@ The physical board should appear as a removable drive in Explorer. This uses USB
 3. Stop USB sharing before reading. Ignore unrelated files and hidden OS metadata. Return to the menu if there is no change. For multiple candidate binaries, ask the user to leave just one. Never choose by filename, version or timestamp. Check size, target and the embedded release details. Hash the whole file while it is local and show the [install offer](#what-the-install-offer-shows) **before erasing either app slot**.
 4. On approval, keep the drive private and stream that file to the shared worker. Match the received count and digest to the preview before `finish()`. Abort on any change. Cancellation before writing preserves both slots. A failed transfer leaves the running app selected. A later session needs a fresh review, even if an old file remains.
 
+**Interrupted or retained copies.** The [drive reader](../rust/app/update/src/drive.rs)
+checks for whole 4 KiB sectors and the final signature sector expected by
+the [release checker](../hardware/release/verify.py). It checks the marker
+and unused padding while reading the file for review. A partial copy can
+have a valid build ID and still fail with **Incomplete file**. Replace it
+with the full signed application and eject again. These checks catch common
+copy failures. ESP-IDF still verifies the signature before boot selection.
+
+For a physical Explorer check, use a test puck with serial recovery ready.
+Cancel a complete offer and restart with the file still present. Check that
+booting and reopening the drive leave the current app alone. Eject without
+copying anything. Check the build ID and digest again before approving.
+After a successful reboot, eject the same file once more. The puck should
+report **Already installed** and stay on the current slot.
+
 **Storage choice.** [Waveshare's factory firmware](https://docs.waveshare.com/ESP32-P4-Knob-Touch-AMOLED-1.75X/Instructions-For-Use) shares the internal microSD card as a drive. Sharing the card exposes its whole volume, including unrelated files. The simulator reserves a separate wear-levelled FAT data partition in the [board's 32 MB flash](https://docs.waveshare.com/ESP32-P4-Knob-Touch-AMOLED-1.75X). The [partition table](../hardware/partitions.csv) now allocates 10 MiB at `0xc20000` after the existing slots. Keep NVS, boot data, application slots and the personal card inaccessible over MSC. The [drive mount](../rust/app/product/src/device/usb/volume.rs) checks the label, type, address and size before access. The initial mount can format a completely erased partition. A failed mount on nonempty media leaves the files alone.
 
 If the dial shows **Drive unavailable**, check the [partition layout](../hardware/partitions.csv) before attempting a repair. An app-only update cannot add a missing partition. A nonblank drive that fails to mount stays private. The driver releases the wear-levelling handle even when FatFs fails before the filesystem is registered.
 
-The [ESP-EMU drive check](../desktop/firmware/tests/updates/check_drive.mjs) runs with `.\desktop\firmware\build.ps1 -Ota -Check`. It boots the P4 with blank, partly erased, missing and damaged media, then checks a full drive, disconnect during copy and a retry through review and cancellation. Each case compares flash outside the USB volume, including both app slots. To include installed artwork, run the script directly and pass the [handset pack](full-remotes.md#esp-emu-measurements) after the emulator directory and merged image. The [simulator](../desktop/firmware/README.md#signed-firmware-updates) also offers **USB drive full** in the test conditions.
+The [local panel](../rust/app/product/src/device/maintenance/mod.rs) checks
+expiry before acting on a queued tap. A decision at or after two minutes
+is too late. Opening Details does not extend the time. A direct USB
+upload also needs the cable through approval. A cleanly ejected drive
+already belongs to the puck and can be reviewed after unplugging.
+
+The [ESP-EMU drive check](../desktop/firmware/tests/updates/check_drive.mjs) runs with `.\desktop\firmware\build.ps1 -Ota -Check`. It boots the P4 with blank, partly erased, missing and damaged media, then checks a full drive, truncated file, disconnect during copy and cancellation. It compares flash outside the USB volume, including both app slots, before approval. It also exercises fresh eject after reboot, installation of the retained image and refusal of the installed file. To include installed artwork, run the script directly and pass the [handset pack](full-remotes.md#esp-emu-measurements) after the emulator directory and merged image. The [simulator](../desktop/firmware/README.md#signed-firmware-updates) also offers **USB drive full** in the test conditions.
 
 **Handset files.** The [factory handset compiler](../rust/app/storage/build.rs) checks each original SVG against its profile and compresses them together. The [drive publisher](../rust/app/storage/src/handsets.rs) expands one pair at a time. All 12 [handset files](full-remotes.md#handsets-on-the-p4-usb-drive) and their directories are included in the cluster measurements below. Before creating a new folder it checks for the space needed by one editable pair plus a 6 MiB update. It reads back the staged files before renaming the folder. If space is tight or a name is occupied, the drive still opens for recovery. Make room and reconnect.
 
@@ -201,10 +277,38 @@ Both cases reserve 8 KiB apiece for the 72 public settings files and templates, 
 
 Each expanded, private or staged pair uses a 64 KiB profile and 128 KiB image. These are test sizes. Comments can enlarge a source JSONC file beyond the compact layout limit. The generator also accepted an exact fit and refused a copy one cluster short. The [handset installer](full-remotes.md#storage-and-rendering) builds its candidate in RAM and checks the compressed size against the inactive 128 KiB bank. It uses no extra staging files on the update drive. Verify power loss, Explorer copy and eject on hardware.
 
-**USB ownership.** The [board adapter](../rust/app/product/src/device/usb/link.rs) gives TinyUSB one flash-backed medium with formatting disabled. Its callbacks report ownership changes. The worker requires a handoff to the host and a return to the application. It checks for a disconnect and releases the USB device before opening the files. An unplug may also return ownership, so the driver checks the detach signal as well. Actual event ordering on Windows still needs verification. The [mount helper](../rust/app/product/src/device/usb/volume.rs) permits formatting only after checking the partition location, size and every byte for erased flash.
+**USB ownership.** The [board adapter](../rust/app/product/src/device/usb/link.rs) gives TinyUSB one flash-backed medium with formatting disabled. The [mount helper](../rust/app/product/src/device/usb/volume.rs) permits formatting only after checking the partition location, size and every byte for erased flash. Before starting USB, the worker requires a successful local mount callback. The pinned SDK can acknowledge a mount request even when the filesystem needs formatting. A failed or out-of-order callback blocks review for that session.
 
-**If using a separate thumb drive.** That reverses USB roles. The puck would act as host. First verify that this board revision supports the host role and can supply the stick with power while the puck runs independently. [Espressif's MSC host OTA example](https://components.espressif.com/components/espressif/esp_msc_ota/examples/usb_msc_ota) illustrates this other arrangement. If practical, use [Espressif's host storage driver](https://components.espressif.com/components/espressif/usb_host_msc) to read the file and pass it through the same reader and approval flow. Insertion alone must never start an update.
+The [TinyUSB adapter](../rust/bridge/usb.c) distinguishes two paths back from host ownership. On eject, the host returns the medium while USB is still configured. On unplug, TinyUSB clears the configuration and can return the medium before notifying the app of detachment. The worker accepts only the configured return, checks for disconnect and cancellation on both sides of the ownership query, then stops USB and releases the storage handle before reading files. Actual event ordering on Windows still needs verification.
+
+**Explorer check.** Copy a signed test file with the router off. Leave the cable connected after eject and confirm that review appears only once and the volume is no longer shared. Cancel, reopen and repeat with an unplug during copying. No review should appear on unplug. Reconnect, start a new drive session and replace any partial file before ejecting. Verify that approval is required again.
+
+### Separate USB stick
+
+**Decision for FW-05a.** Keep stick support disabled until the PCB and adapter revision are known. Explorer works with the puck as a USB device. Reading a separate stick reverses that role. No host-mode driver or extra release dependency is enabled by this experiment.
+
+- [Waveshare's connector description](https://docs.waveshare.com/ESP32-P4-Knob-Touch-AMOLED-1.75X) routes one plug orientation to the CH343P serial bridge and the other to native P4 USB. Its drive example exposes the board's storage to a host. The [FAQ](https://docs.waveshare.com/ESP32-P4-Knob-Touch-AMOLED-1.75X/FAQ) also lists models supplied without a battery.
+- Espressif provides a [P4 host stack](https://docs.espressif.com/projects/esp-usb/en/latest/esp32p4/usb_host.html) and a [mass storage class driver](https://components.espressif.com/components/espressif/usb_host_msc). A host port also needs a [5 V VBUS supply](https://docs.espressif.com/projects/arduino-esp32/en/latest/libraries/usb_host.html).
+- I found no confirmation of that output in the [published board resources](https://docs.waveshare.com/ESP32-P4-Knob-Touch-AMOLED-1.75X/Resources-And-Documents) or the pinned Waveshare board definition (0.3.9). The [AXP2101 example](https://github.com/waveshareteam/ESP32-P4-Knob-Touch-AMOLED-1.75/blob/626e5d78981c0c9f37ade9d3d12fad768be9a9f2/examples/esp-idf/05_axp2101/main/main.c) reports input power. Seeing VBUS while connected to a PC does not establish that the puck can power a stick.
+
+**Offline preview.** The [Rust bench example](../rust/app/update/examples/inspect_drive.rs) uses the firmware's drive reader on an already mounted directory. From `rust/`, pass an existing application binary as the reference, a separate directory containing one different signed board application, and a P4 revision (301 models v3.1). Keep the reference outside the directory. Neither argument is a merged flash image.
+
+```powershell
+cargo run --offline --locked -p puck-update --example inspect_drive -- $currentApp $stickDirectory 301
+```
+
+Compare the proposed build, length and SHA-256 with the trusted release record. The example only previews. Signature verification stays pending and the target has no flash or boot-selection implementation. A temporary directory and a disposable-key signed 4,722,688-byte board image passed this check. The [removal test](../rust/app/update/tests/update.rs) models disconnect notification during the first, middle and last chunks and checks the previous inactive image and boot selection. Neither check exercises a physical USB bus.
+
+**Removal and replacement.** The [stick reader](../rust/app/update/src/stick.rs) associates each preview with one `StickMount`. Creating the mount does no I/O. Start `preview` on a local request. Cancelling through the progress callback ends that request and allows a retry. On disconnect, call `remove` immediately, clear any displayed offer and wait for the reader to return before unmounting or reusing the path. Removal cancels at a read boundary. It cannot interrupt a blocked filesystem call. Query `describe` at display time and discard queued output for a removed mount. Use a new mount and a new request for the next stick, even at the same path.
+
+The command above represents one request against a mounted directory. It does not listen for USB events. Run `cargo test --offline --locked -p puck-update stick_preview` from `rust/` to simulate removal before reading, at each sector boundary and after preview, plus cancellation and replacement with the same filename and size. In a separate bench check, `inspect_drive` matched the independent release reader's build IDs and a separate SHA-256 calculation for signed simulator rebuild and update images (3,870,720 bytes each). It rejected the current build.
+
+**Board decision after [recovery](../hardware/bring-up.md).**
+
+1. Record the exact PCB, adapter and battery configuration. Obtain a matching schematic or vendor confirmation of host-role selection, independent puck power and protected 5 V output with a current rating suitable for the test stick. If absent or undocumented, leave host mode disabled. Record the limitation separately from Explorer support.
+2. Only with confirmed hardware support, try an isolated host build with the normal USB device driver stopped. Use the native orientation and a disposable FAT stick. Record enumeration, mount and removal events. Mount without formatting or writing settings or templates to the stick.
+3. Require a local request to preview. Bind the reader to that mount session and cancel it on removal. A replacement stick needs a new preview. Compare the offer to the offline result, then confirm both slot hashes and the selected boot slot are unchanged after insertion, removal during reading, cancellation and reboot. Keep installation out of this experiment.
 
 ## Order of work
 
-The simulator covers storage, release identity, local consent and A/B boots. The [release rehearsal](../hardware/release/README.md) covers signing and the serial package. Verify the board revision, recovery path and long-term key backup before the first installation. Test each USB mode with the router off, measure memory during transfers and provision the physical LAN listener independently. The [firmware backlog](backlog.md#firmware-updates) lists the acceptance checks.
+The simulator covers storage, release identity, local consent and A/B boots. The [release rehearsal](../hardware/release/README.md) covers signing and the serial package. Verify the board revision, recovery path and long-term key backup before the first installation. Test each USB mode with the router off, measure memory during transfers and test the live listener on the installed station. The [firmware backlog](backlog.md#firmware-updates) lists the acceptance checks.

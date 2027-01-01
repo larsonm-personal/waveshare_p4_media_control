@@ -7,66 +7,77 @@ use crate::{
 };
 use puck_update::{
     Review, Target, Writer,
-    wire::{Upload, finish_reply},
+    wire::{self, finish_reply},
 };
 
-impl Tool {
-    fn send(&self, reply: &[u8]) -> Result<()> {
-        let mut bytes = reply;
-        let start = now();
-        while !bytes.is_empty() {
-            if !connected() || now().saturating_sub(start) > 5000 {
-                return Err("Disconnected".into());
-            }
-            // SAFETY: the synchronous vendor write reads at most the offered slice.
-            let n = unsafe { media_usb_send(bytes.as_ptr(), bytes.len()) };
-            if n == 0 {
-                wait(1);
-            } else {
-                bytes = bytes.get(n..).ok_or("USB count mismatch")?;
-            }
-        }
-        Ok(())
+struct Bulk;
+impl super::tx::Endpoint for Bulk {
+    fn write(&mut self, bytes: &[u8]) -> usize {
+        // SAFETY: the synchronous vendor write copies at most the offered slice.
+        unsafe { media_usb_send(bytes.as_ptr(), bytes.len()) }
     }
-    pub fn reply(&self, installed: bool, count: usize) {
-        if self.send(&finish_reply(installed, count)).is_ok() {
-            wait(100);
+    fn completed(&self) -> u32 {
+        super::COMPLETED.load(super::Acquire)
+    }
+    fn connected(&self) -> bool {
+        connected()
+    }
+    fn now(&self) -> u64 {
+        now()
+    }
+    fn pause(&mut self) {
+        wait(1);
+    }
+}
+
+impl Tool {
+    pub fn reply(&mut self, installed: bool, count: usize) {
+        let reply = finish_reply(installed, count);
+        if let Err(error) = self.storage.send(&mut Bulk, &reply, true, || false) {
+            // Installation may already have selected the new slot.
+            println!("USB final reply unconfirmed: {error}");
         }
     }
     pub fn receive(
-        &self,
+        &mut self,
         writer: &mut Writer<impl Target>,
         cancel: impl Fn() -> bool,
-        mut progress: impl FnMut(usize, usize) -> Result<()>,
+        progress: impl FnMut(usize, usize) -> Result<()>,
     ) -> Result<Review> {
-        let mut input = Upload::default();
-        let mut buf = [0; 512];
-        let mut last = now();
-        let mut timeout = 120000;
-        while connected() && !cancel() {
-            // SAFETY: the adapter copies at most the buffer capacity.
-            let n = unsafe { media_usb_read(buf.as_mut_ptr(), buf.len()) };
-            if n == 0 {
-                if now().saturating_sub(last) > timeout {
-                    return Err("USB link timed out".into());
-                }
-                wait(1);
-                continue;
-            }
-            last = now();
-            timeout = 5000;
-            let reply = input.receive(writer, buf.get(..n).ok_or("USB count mismatch")?);
-            self.send(&reply)?;
-            let Some(length) = input.pending() else {
-                return input.into_review();
-            };
-            progress(writer.received(), length)?;
-        }
-        Err(if cancel() {
-            "Transfer cancelled"
+        let mut link = Cable {
+            replies: &mut self.storage,
+            cancel: &cancel,
+        };
+        wire::receive_upload(&mut link, writer, 120_000, progress)
+    }
+}
+
+struct Cable<'a> {
+    replies: &'a mut super::tx::Replies,
+    cancel: &'a dyn Fn() -> bool,
+}
+
+impl wire::Bulk for Cable<'_> {
+    fn check(&self) -> Result<()> {
+        if (self.cancel)() {
+            Err("Transfer cancelled".into())
+        } else if !connected() {
+            Err("Disconnected".into())
         } else {
-            "Disconnected"
+            Ok(())
         }
-        .into())
+    }
+    fn now(&self) -> u64 {
+        now()
+    }
+    fn read(&mut self, buffer: &mut [u8]) -> usize {
+        // SAFETY: the adapter copies at most the buffer capacity.
+        unsafe { media_usb_read(buffer.as_mut_ptr(), buffer.len()) }
+    }
+    fn pause(&mut self) {
+        wait(1);
+    }
+    fn send(&mut self, reply: &[u8], drain: bool) -> Result<()> {
+        self.replies.send(&mut Bulk, reply, drain, self.cancel)
     }
 }

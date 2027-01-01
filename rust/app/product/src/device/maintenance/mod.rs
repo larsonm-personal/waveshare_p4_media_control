@@ -1,5 +1,7 @@
 //! The worker publishes a view after closing its peripherals. The
 //! display only sends explicit actions from the currently visible page.
+#[cfg(test)]
+mod tests;
 mod view;
 use crate::prelude::*;
 use puck_config::setup::Action;
@@ -290,10 +292,21 @@ impl Panel {
             self.dirty = true;
         }
     }
-    pub fn press(&mut self, session: &Session, action: Action) -> Option<Command> {
+    pub fn press(
+        &mut self,
+        session: &Session,
+        action: Action,
+        now: u64,
+        connected: bool,
+    ) -> Option<Command> {
         let mut s = session.state();
         if self.shown != s.screen {
             return None;
+        }
+        // LVGL can have a click waiting when the display task wakes at
+        // the deadline. Evaluate the same limits as an idle frame first.
+        if let Some(command) = self.automatic(&s, now, connected) {
+            return Some(command);
         }
         match action {
             Action::Lan | Action::Share | Action::Control => Some(Command::Lan(action)),
@@ -344,6 +357,9 @@ impl Panel {
             self.since = now;
             self.dirty = true;
         }
+        self.automatic(s, now, connected)
+    }
+    fn automatic(&self, s: &State, now: u64, connected: bool) -> Option<Command> {
         let elapsed = now.saturating_sub(self.since);
         if matches!(s.screen, Screen::Reboot | Screen::Restarting) && elapsed > 600 {
             return Some(Command::Restart);
@@ -351,7 +367,7 @@ impl Panel {
         if s.screen == Screen::Review && s.source == Source::Usb && !connected {
             return Some(Command::Stop(Some("Disconnected")));
         }
-        if elapsed > 120000
+        if elapsed >= 120_000
             && (s.screen.checking()
                 || matches!(s.screen, Screen::Reading | Screen::Receiving)
                 || s.screen == Screen::Armed && s.source == Source::Usb)

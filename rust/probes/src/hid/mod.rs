@@ -2,9 +2,9 @@
 //! report routing without starting the host task or attaching a controller.
 mod sdk;
 use hid_input::{
-    Clicker, Keyboard, MEDIA_ID, NAVIGATION_ID, REPORT_MAP,
+    Clicker, Identity, Keyboard, MEDIA_ID, NAVIGATION_ID, REPORT_MAP,
     media_keys::{self, LinkId, Navigation, Report, Router, payload},
-    player::{Event, Identity, Player},
+    player::{Event, Player},
     sample,
 };
 use sdk::{Device, Notification, last};

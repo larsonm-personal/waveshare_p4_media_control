@@ -1,7 +1,11 @@
 //! Scene selection and dispatch. Only a poll can issue a command.
 //! Delivery and disconnect events carry no new equipment evidence.
+mod journal;
 mod observations;
+pub use journal::Sources;
+use journal::{End, Journal};
 mod report;
+mod review;
 pub use observations::{ScenePoll, SwitchFeedback};
 pub use report::{SceneChange, SceneDisplay, SceneSample};
 
@@ -27,22 +31,30 @@ pub enum SceneUpdate {
 pub struct Scenes {
     pub host: Host,
     shield: Power,
+    live: review::Feed,
+    journal: Journal,
 }
 impl Scenes {
     pub fn new(cfg: Arc<Config>) -> Self {
         Self {
             host: Host::new(cfg, true),
             shield: Power::Unknown,
+            live: review::Feed::default(),
+            journal: Journal::default(),
         }
     }
     pub fn install(&mut self, cfg: Arc<Config>) {
         let h = &mut self.host;
+        if h.cfg.targets != cfg.targets || h.cfg.plan != cfg.plan {
+            self.journal = Journal::default();
+        }
         h.worker.install_outlets(cfg.switches().len());
         h.revision = h.revision.wrapping_add(1);
         h.seen = State::default();
         h.target = Default::default();
         h.routes = cfg.routes();
         h.cfg = cfg;
+        self.live = review::Feed::default();
     }
     pub fn row(&self) -> u32 {
         self.host.progress().selection.row
@@ -62,6 +74,9 @@ impl Scenes {
     }
     pub fn select(&mut self, k: Key, now: u64) {
         let h = &mut self.host;
+        let old = h.progress();
+        let step = h.status().command;
+        let audio = h.target.audio;
         match k {
             Key::CancelScene => h.cancel(now),
             Key::RetryOff => {
@@ -81,6 +96,13 @@ impl Scenes {
                 if let Some(t) = cfg.targets.get(i) {
                     h.select(t, now, i as u32 + 1);
                 }
+            }
+        }
+        if old.status == Status::Pending {
+            if !h.pending() {
+                self.journal.end(old, step, audio, End::Cancelled, now);
+            } else if h.progress().run != old.run {
+                self.journal.end(old, step, audio, End::Replaced, now);
             }
         }
     }
@@ -144,6 +166,7 @@ impl Scenes {
         }
         poll.devices(&mut h.seen, tv, outlets, h.cfg.switches().len(), now);
         let value = h.advance(&r, Command::default(), false, now, Some(poll.links()));
+        self.journal.polled(h, &r, poll.sources, now);
         let mut trace = SceneSample::new(h, self.shield, now);
         match h.progress().reason {
             Reason::Unlinked => trace.phase = "unlinked",
@@ -195,11 +218,26 @@ impl Scenes {
                 self.host.worker.disconnected();
             }
             SceneUpdate::Delivered { ticket, receipt } => {
-                self.host.delivery(*receipt, now, *ticket);
+                if self.host.delivery(*receipt, now, *ticket) {
+                    self.journal.received(*receipt);
+                }
             }
         }
-        if self.host.progress().status == Status::Blocked {
-            self.blocked_line(now);
-        }
+        let progress = self.host.progress();
+        let end = match progress.status {
+            Status::Blocked => {
+                self.blocked_line(now);
+                End::Blocked
+            }
+            Status::Confirmed => End::Confirmed,
+            _ => return,
+        };
+        self.journal.end(
+            progress,
+            self.host.status().command,
+            self.host.target.audio,
+            end,
+            now,
+        );
     }
 }

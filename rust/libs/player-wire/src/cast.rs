@@ -65,6 +65,7 @@ pub enum Action {
     Ignore,
     Reply,
     Closed,
+    Notice,
     Receiver,
     Media,
 }
@@ -95,11 +96,23 @@ impl<'a> Envelope<'a> {
         if self.topic == HEARTBEAT && kind == "PING" {
             return Reply;
         }
+        if self.topic == CONNECT
+            && kind == "CLOSE"
+            && (self.source == target || self.source == PLATFORM)
+        {
+            return Closed;
+        }
+        if self.source == PLATFORM
+            && self.topic == RECEIVER
+            && kind == "RECEIVER_STATUS"
+            && matches!(request, None | Some(0))
+        {
+            // Unsolicited state can revoke an observation but cannot
+            // satisfy either of the outstanding status requests.
+            return Notice;
+        }
         if self.source != target {
             return Ignore;
-        }
-        if self.topic == CONNECT && kind == "CLOSE" {
-            return Closed;
         }
         match pending {
             Request::Receiver(id)
@@ -124,11 +137,18 @@ impl<'a> Envelope<'a> {
 pub struct Receiver<'a> {
     pub active: Option<bool>,
     pub standby: Option<bool>,
-    pub transport: Option<&'a str>,
+    pub application: Option<Application<'a>>,
+}
+
+/// A transport name may survive a change of Cast sessions.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Application<'a> {
+    pub session: &'a str,
+    pub transport: &'a str,
 }
 
 pub fn receiver<'a>(status: impl crate::Json<'a>) -> Receiver<'a> {
-    let transport = || {
+    let application = || {
         let app = status.get("applications")?.only()?;
         let media = app
             .get("namespaces")?
@@ -137,16 +157,82 @@ pub fn receiver<'a>(status: impl crate::Json<'a>) -> Receiver<'a> {
         if !media {
             return None;
         }
-        app.string("transportId").filter(|s| !s.is_empty())
+        let id = |name| app.string(name).filter(|s| (1..=256).contains(&s.len()));
+        Some(Application {
+            session: id("sessionId")?,
+            transport: id("transportId")?,
+        })
     };
     Receiver {
         active: status.get("isActiveInput").and_then(|v| v.boolean()),
         standby: status.get("isStandBy").and_then(|v| v.boolean()),
-        transport: transport(),
+        application: application(),
     }
 }
 
+/// Evidence from the current Cast media item only. A selected track
+/// does not prove that the player is drawing text on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Captions {
+    pub listed: u8,
+    pub selected: Option<u8>,
+}
+
+// Do not copy track names, languages, URLs, application data or IDs into
+// the report. A missing list is different from an explicitly empty list.
+fn captions<'a>(item: impl crate::Json<'a>) -> Option<Captions> {
+    let tracks = item.get("media")?.get("tracks")?;
+    if !tracks.array() {
+        return None;
+    }
+    let mut ids = [0u32; 32];
+    let mut count = 0;
+    let mut subtitles = 0u32;
+    for track in tracks.items() {
+        let id = track.decimal("trackId")?.parse::<u32>().ok()?;
+        if count == ids.len() || ids[..count].contains(&id) {
+            return None;
+        }
+        ids[count] = id;
+        match track.string("type")? {
+            "AUDIO" | "VIDEO" => {}
+            "TEXT" => match track.string("subtype")? {
+                "SUBTITLES" | "CAPTIONS" => subtitles |= 1 << count,
+                "CHAPTERS" | "DESCRIPTIONS" | "METADATA" => {}
+                _ => return None,
+            },
+            _ => return None,
+        }
+        count += 1;
+    }
+
+    // All active IDs must resolve in this same list. A malformed
+    // selection does not erase a sound inventory or imply zero active.
+    let selection = || {
+        let active = item.get("activeTrackIds")?;
+        if !active.array() {
+            return None;
+        }
+        let mut seen = 0u32;
+        for entry in active.items() {
+            let id = entry.number()?.parse::<u32>().ok()?;
+            let index = ids[..count].iter().position(|&n| n == id)?;
+            let bit = 1u32 << index;
+            if seen & bit != 0 {
+                return None;
+            }
+            seen |= bit;
+        }
+        Some((seen & subtitles).count_ones() as u8)
+    };
+    Some(Captions {
+        listed: subtitles.count_ones() as u8,
+        selected: selection(),
+    })
+}
+
 pub struct Playback<'a> {
+    pub captions: Option<Captions>,
     pub state: &'static str,
     pub position: Option<u32>,
     pub duration: Option<u32>,
@@ -166,6 +252,7 @@ pub fn playback<'a>(status: impl crate::Json<'a>) -> Option<Playback<'a>> {
     let live = media.and_then(|m| m.string("streamType")) == Some("LIVE");
     let time = |number: Option<&str>| number.and_then(|n| n.parse().ok()).and_then(milliseconds);
     Some(Playback {
+        captions: captions(item),
         state,
         live,
         position: time(item.decimal("currentTime")),

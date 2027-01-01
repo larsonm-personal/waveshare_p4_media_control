@@ -9,6 +9,12 @@ The [standalone kiosk](../../docs/module-reuse.md#esp-idf-clients-outside-the-ch
 shows the compiler, required transport adapters and example consumer.
 The puck does not call the optional Python tools below.
 
+When `Client::receiving()` is true, poll again before publishing the next
+sample. A source report may span multiple frames with heartbeat replies
+between them. A press during that interval is discarded. Selecting an
+input also requires the requested port to remain in the latest table
+after checking the control socket.
+
 ## Optional Python tool
 
 Use one subscribed webOS connection to follow the current input, send navigation keys and check picture settings. A [TV-only remote](#using-the-client-in-another-program) can use the same package as the room. The caller chooses the TV and owns its credentials. The separate [command line tool](cli.py) pairs and observes a TV without sending remote keys.

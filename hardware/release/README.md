@@ -17,7 +17,7 @@ The default release rehearsal leaves `CONFIG_NVS_ENCRYPTION` disabled.
 In that configuration the [key store](../../rust/app/product/src/platform/store.rs)
 refuses to create or open credentials. Provision protected storage under
 [BOARD-03f](../../docs/backlog.md) before testing a household account.
-The rehearsal does not provision a board. Plan provisioning separately.
+The rehearsal does not provision a board. Follow the [protected build workflow](#protected-storage) for household use.
 [ESP-IDF NVS encryption](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32p4/api-reference/storage/nvs_encryption.html)
 can permanently program an empty eFuse block at initialization when the
 HMAC scheme is selected. Do not use that setting for a casual trial.
@@ -41,6 +41,12 @@ python -B -m hardware.release.tests.check_release
 
 This builds the board profile, signs with a disposable key and checks the final application after renaming it. It tries a wrong key, unsigned and altered apps, an oversized file, the merged flash image and any local preview, demo and default builds. It checks the serial ZIP and merges its files **only for ESP-EMU**. The [virtual board test](../../desktop/firmware/tests/updates/check_release.mjs) boots from ROM, saves a display setting, restarts and restores defaults. Two additional boots start with test slot data marking the same signed app as new in the second slot. The real bootloader and shared startup checks handle confirmation and rollback.
 
+In the [signed board check](../../desktop/firmware/tests/updates/check_release.mjs)
+an unprovisioned release refuses to open the phone setup listener. A separate
+factory reset with a damaged virtual USB drive restores the active settings
+and leaves the damaged volume unformatted. Saving a new display setting and
+rebooting confirms that the reset ran only once.
+
 The test also erases the first sector of each virtual app. After the bootloader rejects both slots, the [serial model](../../desktop/firmware/emulator/recovery.mjs) restores only the four ranges from the extracted package. The P4 boots again and reads the saved display setting. This tests the flash contents after repair. The physical download handshake, serial bridge and driver still need a board. [Try the same failure in the browser](../../desktop/firmware/README.md#serial-recovery-rehearsal) with simulator files.
 
 The temporary keys and test packages are discarded. The unsigned intermediate in `hardware/build-release` is unsuitable for installation. Ignore the generic flash command printed by IDF.
@@ -56,6 +62,48 @@ CA. It checks the Rust features and required board configuration before
 signing. The [regression tests](tests/test_board_inputs.py) exercise those
 checks on copied manifests and check the unsigned app for known test
 credentials, listeners and trial markers.
+
+## Protected storage
+
+Use one consistent, already provisioned HMAC_UP slot on each board.
+Never use a slot assigned to another feature. The firmware and release
+tools have no step that programs the slot. Physical security and key
+provisioning remain a separate manufacturing operation. A signed build
+alone cannot establish whether a board was provisioned.
+
+1. Before first installation, identify the board and its allocated slot
+   in the manufacturing records. An authorized provisioning operator must
+   have assigned a unique random HMAC_UP key there, read and write protected
+   the key and locked its purpose. Follow the [P4 NVS guide](https://docs.espressif.com/projects/esp-idf/en/v6.1/esp32p4/api-reference/storage/nvs_encryption.html)
+   and the manufacturing key policy. Stop on any conflict or missing record.
+   A change of key or storage scheme cannot recover previous settings.
+2. Add `--hmac-slot N` to the release command below, substituting the
+   assigned number from 0 through 5. This selects a separate
+   `hardware/build-release-hmac-N` directory. The signed app profile
+   `board-hmac-N` must match on every subsequent update. The normal
+   `board` image is for the unprotected rehearsal. Use a fresh installation
+   with blank settings for the first protected build. Never force a
+   conversion over an existing user profile.
+3. In the SDK environment, run the [offline check](storage.py) from the
+   repository root. For a slot 0 build the command is
+   `python -B -m hardware.release.storage hardware/build-release-hmac-0/config/sdkconfig.json --hmac-slot 0`.
+   To compare a previously obtained private `espefuse summary --format json`
+   file, add `--summary PATH`. Keep this file outside the checkout. It may
+   contain private data from other slots. The command only checks config,
+   purpose and protection metadata. It opens no ports and prints no key
+   material. Compare the report with the physical board identity separately.
+4. Install the matching signed package using the controlled process below.
+   [Startup](../../rust/bridge/storage.c) checks the physical purpose and
+   protection bits, reads the configured security provider and uses
+   `nvs_flash_secure_init`. Missing or unexpected keys stop setup without
+   automatic key generation or an erase. On a storage fault inspect the
+   provisioning record before any recovery attempt.
+5. Use [phone setup](../../docs/live-room.md#first-wi-fi-connection) with
+   an isolated test network. Verify reconnect after power loss and an
+   update, rejection of the wrong profile, and blank USB entry files.
+   Record only the board revision, slot number and pass or failure.
+   Check factory reset forgets the test network and keeps the HMAC slot.
+   Do not store customer credentials in an unqualified device.
 
 ## Build with your own key
 
@@ -76,11 +124,13 @@ Build with three numeric version components, each at most four digits. The optio
 python -B -m hardware.release.build 0.1.0 --note "Initial board bring-up" --key $private --public-key $public
 ```
 
-Keep both outputs printed by the tool under `hardware/build-release/releases`.
+Keep both outputs printed by the tool. The directory is
+`hardware/build-release/releases` for a rehearsal or
+`hardware/build-release-hmac-N/releases` for the chosen protected profile.
 
 | File | Use |
 | --- | --- |
-| `media-puck-VERSION-BUILD.bin` | A single signed application usable with either USB mode. LAN upload still needs the physical station and Webmin provisioning. |
+| `media-puck-VERSION-BUILD.bin` | A single signed application for the matching board and storage profile. Use [live Webmin](../../docs/live-room.md#firmware-updates) with a provisioned board or an enabled USB mode. |
 | `media-puck-VERSION-BUILD-serial.zip` | The same signed app plus bootloader, partition table, initial slot data, `flash_args` and `SHA256SUMS`. Use a trusted local copy for first installation or serial recovery. |
 
 For a deliberate [display comparison](../../docs/p4-graphics.md), append

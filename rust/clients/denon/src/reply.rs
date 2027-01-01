@@ -44,9 +44,6 @@ fn parse(data: &[u8]) -> Option<Document<'_>> {
 }
 fn value(n: Option<Node<'_>>) -> &str {
     let Some(n) = n else { return "" };
-    if n.children().next().is_some() {
-        return "";
-    }
     let s = n.text().trim_matches([' ', '\t', '\r', '\n']);
     if s.len() > 160 || s.contains(['\r', '\n', '\t']) {
         ""
@@ -102,6 +99,22 @@ pub fn model(data: &[u8]) -> Option<String> {
     let text = value(doc.root("Device_Info")?.child("ModelName"));
     (!text.is_empty()).then(|| text.to_owned())
 }
+/// A private field from Deviceinfo for an operator's in-memory comparison.
+/// Equality only. It cannot prove which receiver answered an HTTP request.
+#[derive(PartialEq, Eq)]
+pub struct InterfaceSample(u64);
+
+pub(crate) fn interface(data: &[u8]) -> Option<InterfaceSample> {
+    let doc = parse(data)?;
+    let text = value(doc.root("Device_Info")?.child("MacAddress"));
+    if text.len() != 12 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let address = u64::from_str_radix(text, 16).ok()?;
+    let group_bit = 1 << 40; // Low bit of the first octet.
+    (address != 0 && address & group_bit == 0).then_some(InterfaceSample(address))
+}
+
 pub fn inputs(device: &[u8], settings: &[u8]) -> Option<Vec<InputInfo>> {
     let info = parse(device)?;
     let root = info.root("Device_Info")?;

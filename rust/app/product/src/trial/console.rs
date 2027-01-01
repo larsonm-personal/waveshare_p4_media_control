@@ -73,6 +73,15 @@ impl Pc {
         line: &str,
         room: &room::Room,
     ) {
+        if screen == Screen::Menu
+            && let Some(test) = line.strip_prefix("hid-profile ")
+        {
+            match input::check(test) {
+                Ok(()) => println!("OTA input profile {test} passed"),
+                Err(_) => println!("OTA error checking input profile"),
+            }
+            return;
+        }
         if line == "unplug" {
             if matches!(screen, Screen::WifiReview | Screen::WheelReview)
                 || source != Source::Usb && matches!(screen, Screen::Review | Screen::Reading)
@@ -84,7 +93,9 @@ impl Pc {
             return;
         }
         if line == "eject" && source == Source::Drive {
-            if screen == Screen::Copied {
+            // The board sees a clean eject even if the host copied nothing.
+            // A previous session can have left a complete or partial image.
+            if matches!(screen, Screen::Armed | Screen::Copied) {
                 let changed = self.changed;
                 c.run(Screen::Reading, move |work, session| {
                     let outcome = work.eject(session)?;
@@ -93,8 +104,6 @@ impl Pc {
                     }
                     Ok(outcome)
                 });
-            } else if screen == Screen::Armed {
-                c.command(Command::Stop(None));
             }
             return;
         }

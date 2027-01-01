@@ -13,6 +13,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "equipment/soak.rs"]
+mod soak;
+
 #[derive(Default)]
 struct Notices {
     room: AtomicUsize,
@@ -230,6 +233,7 @@ fn each_source_keeps_its_own_generation() {
         assistant,
         config,
         owner,
+        ..Sources::default()
     };
     let initial = pins.captured();
     assert_eq!(
@@ -332,6 +336,7 @@ fn heartbeats_refresh_the_timestamp_without_replacing_a_receipt() {
     };
     let original = original.clone();
     let pin = worker.pin(&sample);
+    let subscription = worker.subscription_version();
     task.driver.heartbeat = true;
     let notifications = worker.notify.room.load(SeqCst);
     task.step(&worker, 350);
@@ -365,6 +370,9 @@ fn heartbeats_refresh_the_timestamp_without_replacing_a_receipt() {
     assert_eq!(worker.notify.room.load(SeqCst), notifications + 2);
     assert!(worker.read(&mut sample).0);
     assert_ne!(sample.generation, pin.seen);
+    assert_eq!(worker.subscription_version(), subscription);
+    worker.configure(Subscription::Offline);
+    assert_ne!(worker.subscription_version(), subscription);
 }
 
 #[test]
@@ -386,4 +394,49 @@ fn refresh_during_a_read_survives_a_queued_command_but_not_a_reconfiguration() {
     worker.configure(Subscription::Offline);
     task.step(&worker, 106);
     assert_eq!(task.driver.explicit_reads, 1);
+}
+
+#[test]
+fn recovery_ignores_a_retired_completion_and_a_busy_queue() {
+    use puck_policy::room::dispatch::Worker as Target;
+    use puck_profiles::Endpoint;
+    use puck_room::device::Order;
+    let mut log = recovery::Recovery::default();
+    let (worker, mut task, mut sample) = ready();
+    let key = || Job {
+        submitted: Some(Box::new(Submitted {
+            order: Order::ShieldKey("select".into()),
+            origin: Default::default(),
+            shown: Shown::Shield(1),
+            target: Target::Shield,
+        })),
+        ..Job::new(Op::Send)
+    };
+    assert!(worker.submit_tracked(key(), &mut log).is_ok());
+    assert!(worker.submit_tracked(key(), &mut log).is_err());
+    task.stall(&worker, || worker.configure(Subscription::Offline));
+    assert!(worker.read_tracked(&mut sample, &mut log).1.is_none());
+    assert_eq!(
+        log.counts(Endpoint::Shield),
+        recovery::Counts {
+            queued: 1,
+            ..Default::default()
+        }
+    );
+    assert_eq!(task.driver.writes, 0);
+    task.step(&worker, 150);
+    worker.read_tracked(&mut sample, &mut log);
+    assert!(worker.submit_tracked(key(), &mut log).is_ok());
+    task.step(&worker, 200);
+    assert!(worker.read_tracked(&mut sample, &mut log).1.is_some());
+    assert!(worker.read_tracked(&mut sample, &mut log).1.is_none());
+    assert_eq!(task.driver.writes, 1);
+    assert_eq!(
+        log.counts(Endpoint::Shield),
+        recovery::Counts {
+            queued: 2,
+            reports: 1,
+            ..Default::default()
+        }
+    );
 }

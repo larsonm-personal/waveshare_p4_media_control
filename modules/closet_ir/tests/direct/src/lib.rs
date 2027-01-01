@@ -1,0 +1,64 @@
+//! Encrypted ESPHome feasibility check. Only a synthetic loopback node is allowed.
+#![warn(clippy::undocumented_unsafe_blocks)]
+
+#[cfg(target_os = "espidf")]
+mod board;
+#[cfg(all(feature = "client", any(test, target_os = "espidf")))]
+mod client;
+#[cfg(all(feature = "loopback", any(test, target_os = "espidf")))]
+mod fallback;
+#[cfg(all(feature = "loopback", any(test, target_os = "espidf")))]
+mod peer;
+
+#[cfg(all(test, feature = "loopback"))]
+#[test]
+fn encrypted_delivery_and_stops() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    check(&runtime);
+}
+
+#[cfg(all(feature = "loopback", any(test, target_os = "espidf")))]
+fn check(rt: &tokio::runtime::Runtime) {
+    use client::Delivery::*;
+    use peer::Case::*;
+    use tokio::time::{Duration, Instant};
+    const CASES: &[(peer::Case, client::Delivery)] = &[
+        (WrongVersion, Rejected),
+        (DifferentNode, Rejected),
+        (DifferentDevice, Rejected),
+        (ReceiveOnly, Rejected),
+        (Ambiguous, Rejected),
+        (Cancel, Cancelled),
+        (Dropped, Unavailable),
+        (Stalled, Unavailable),
+        (Ready, Submitted),
+    ];
+    fallback::stopped();
+    let listener = peer::start(CASES);
+    assert_eq!(
+        rt.block_on(client::send(Instant::now(), || true)),
+        Cancelled
+    );
+    for &(case, expected) in CASES {
+        let result = if matches!(case, Ready | Cancel | Dropped) {
+            rt.block_on(fallback::retry(case == Cancel))
+        } else {
+            rt.block_on(client::send(
+                Instant::now()
+                    + if case == Stalled {
+                        Duration::from_millis(700)
+                    } else {
+                        Duration::from_secs(5)
+                    },
+                || true,
+            ))
+        };
+        println!("IR {case:?} result {result:?}");
+        assert_eq!(result, expected, "{case:?}");
+    }
+    listener.join().unwrap();
+    println!("IR verified {} exchanges", CASES.len());
+}

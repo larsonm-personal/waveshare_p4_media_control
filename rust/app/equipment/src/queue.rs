@@ -112,6 +112,12 @@ impl<N: Notifications> Worker<N> {
     pub fn link_pin(&self) -> Pin {
         Pin::latest(&self.serial)
     }
+    /// Identity of the installed subscription. Input and power changes
+    /// invalidate command pins but must remain visible as changes on the
+    /// same device. A new pairing or network rebind replaces this identity.
+    pub fn subscription_version(&self) -> u32 {
+        self.version.load(Acquire)
+    }
     pub fn generation(&self) -> u32 {
         self.serial.load(Acquire)
     }

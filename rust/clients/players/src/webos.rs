@@ -57,6 +57,10 @@ impl Client {
     pub fn connected(&self) -> bool {
         self.control.connected() && !self.key.is_empty()
     }
+    /// Poll again before treating the current route as a fresh sample.
+    pub fn receiving(&self) -> bool {
+        self.control.fragment.is_some() || self.input.fragment.is_some()
+    }
     pub fn fingerprint(&self) -> &str {
         &self.peer.fingerprint
     }
@@ -276,10 +280,10 @@ impl Client {
     fn ready(&mut self, button: bool, cancelled: &impl Fn() -> bool) -> bool {
         let route = self.revision;
         let deadline = now() + 450;
-        if cancelled() || !self.on() || (button && !self.reading.buttons) {
+        if cancelled() || self.receiving() || !self.on() || (button && !self.reading.buttons) {
             return false;
         }
-        if !self.poll(0) || route != self.revision {
+        if !self.poll(0) || self.receiving() || route != self.revision {
             return false;
         }
         if self.control.ping().is_err() || (button && self.input.ping().is_err()) {
@@ -287,7 +291,7 @@ impl Client {
             return false;
         }
         loop {
-            if cancelled() || !self.poll(8) || route != self.revision {
+            if cancelled() || !self.poll(8) || self.receiving() || route != self.revision {
                 return false;
             }
             if now() >= deadline {
@@ -326,7 +330,12 @@ impl Client {
         }
     }
     pub fn select_input(&mut self, id: &str, cancelled: impl Fn() -> bool) -> Delivery {
-        if !self.reading.inputs.contains_key(id) || !self.ready(false, &cancelled) {
+        // A port other than the current one can disappear without a
+        // change of foreground app while probing the control channel.
+        if !self.reading.inputs.contains_key(id)
+            || !self.ready(false, &cancelled)
+            || !self.reading.inputs.contains_key(id)
+        {
             return Delivery::Unavailable;
         }
         if self.current() == id {
@@ -343,18 +352,23 @@ impl Client {
         }
         Delivery::Uncertain
     }
-    pub fn picture(&mut self, group: &str) -> Option<Picture> {
-        if !self.on() || self.reading.app.is_empty() || self.reading.power == "Screen Off" {
+    fn settings_batch(
+        &mut self,
+        query: Query,
+        group: &str,
+        deadline: u64,
+        cancelled: &impl Fn() -> bool,
+    ) -> Option<Json> {
+        if cancelled() || now() >= deadline {
             return None;
         }
-        let app = self.reading.app.clone();
+        let route = self.revision;
         self.serial = self.serial.wrapping_add(1);
         self.settings = Json::object();
-        self.send(Query::Picture, group).ok()?;
+        self.send(query, group).ok()?;
         self.collecting = format!("settings{}.", self.serial);
-        let deadline = now() + 4000;
         while now() < deadline && self.settings.fields().any(|(_, v)| v.is_null()) {
-            if !self.poll(100) || !self.on() || self.reading.app != app {
+            if cancelled() || !self.poll(80) || !self.on() || self.revision != route {
                 self.collecting.clear();
                 return None;
             }
@@ -367,12 +381,29 @@ impl Client {
                 }
             }
         }
+        Some(mem::take(&mut self.settings))
+    }
+
+    pub fn picture(&mut self, group: &str, cancelled: impl Fn() -> bool) -> Option<Picture> {
+        if self.reading.app.is_empty() || self.reading.power == "Screen Off" || !self.on() {
+            return None;
+        }
+        // LG replies per key. Bracket the group with separate preset
+        // requests under one timeout. Distinct serials exclude late replies.
+        let start = now();
+        let before = self.settings_batch(Query::Preset, group, start + 900, &cancelled)?;
+        let mut settings = self.settings_batch(Query::Picture, group, start + 3000, &cancelled)?;
+        let mut after = self.settings_batch(Query::Preset, group, start + 4000, &cancelled)?;
+        if cancelled() || before != after {
+            return None;
+        }
+        settings["pictureMode"] = after["pictureMode"].take();
         Some(Picture {
             model: self.reading.model.clone(),
             input: self.current().to_owned(),
-            app,
+            app: self.reading.app.clone(),
             sound: self.reading.sound.clone(),
-            settings: mem::take(&mut self.settings),
+            settings,
         })
     }
 }
@@ -437,8 +468,7 @@ mod tests {
     }
 
     #[cfg(not(target_os = "espidf"))]
-    #[test]
-    fn a_key_needs_the_current_app_table_and_two_matching_replies() {
+    fn playing() -> Client {
         let mut tv = Client {
             key: Zeroizing::new("test".into()),
             ..Client::default()
@@ -456,6 +486,46 @@ mod tests {
             .unwrap();
         assert!(tv.poll(0));
         assert!(tv.reading.buttons);
+        tv
+    }
+
+    #[test]
+    fn a_pong_during_a_fragment_cannot_renew_the_lease_or_authorize_a_key() {
+        let mut tv = playing();
+        // Force the first 1024-byte read to end inside an app report.
+        let mut app = vec![b' '; 1024];
+        app.extend_from_slice(br#"{"id":"foreground","payload":{"appId":"next"}}"#);
+        tv.control.channel.replies.push_back(app);
+        assert!(tv.poll(0));
+        let deadline = tv.control.health.until;
+        tv.control.ping().unwrap();
+        assert!(tv.poll(0));
+        assert_ne!(tv.control.health.pong, Some(tv.control.health.serial));
+        assert_eq!(tv.control.health.until, deadline);
+        assert_eq!(tv.press("up", || false), Delivery::Unavailable);
+        assert!(tv.input.channel.writes.is_empty());
+        assert!(tv.poll(0));
+        assert_eq!(tv.reading.app, "next");
+        assert_eq!(tv.press("up", || false), Delivery::Submitted);
+    }
+
+    #[test]
+    fn a_target_port_can_disappear_while_the_current_app_stays_put() {
+        let mut tv = playing();
+        tv.update(br#"{"id":"inputs","payload":{"devices":[{"id":"HDMI_2","label":"Disc","appId":"disc"}]}}"#).unwrap();
+        assert!(tv.reading.inputs.contains_key("HDMI_2"));
+        tv.control
+            .channel
+            .replies
+            .push_back(br#"{"id":"inputs","payload":{"devices":[]}}"#.to_vec());
+        assert_eq!(tv.select_input("HDMI_2", || false), Delivery::Unavailable);
+        assert!(!tv.reading.inputs.contains_key("HDMI_2"));
+        assert!(tv.control.channel.writes.is_empty());
+    }
+
+    #[test]
+    fn a_key_needs_the_current_app_table_and_two_matching_replies() {
+        let mut tv = playing();
         for mute_input in [true, false] {
             tv.input.channel.echo = !mute_input;
             tv.control.channel.echo = mute_input;

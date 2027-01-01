@@ -14,6 +14,33 @@ DEFAULT_JOURNAL = Path(__file__).with_name("trials.local.sqlite3")
 OUTCOMES = ("worked", "wrong-effect", "no-response", "unsure")
 
 
+def earlier_attempt(other, trial):
+    # Old journals have only second-resolution timestamps. An unresolved
+    # tie cannot tell us that the successful attempt superseded the failure.
+    if other.get("attempt_order") and trial.get("attempt_order"):
+        return other["attempt_order"] < trial["attempt_order"]
+    return other["attempted_utc"] < trial["attempted_utc"]
+
+
+def same_setup(first, other):
+    return all(first[key] == other[key] for key in ("target", "mode", "node"))
+
+
+def related_attempts(history, chosen):
+    """Later or tied attempts on the same setup, including exact signal aliases."""
+    first = chosen[0]
+    command = first["command"]
+    selected = {row["id"] for row in chosen}
+    for row in history:
+        if not row["attempted_utc"] or row["id"] in selected or not same_setup(first, row):
+            continue
+        other = row["command"]
+        if other["name"] != command["name"] and other["sha256"] != command["sha256"]:
+            continue
+        if not all(earlier_attempt(row, prior) for prior in chosen):
+            yield row
+
+
 def candidate(name, library):
     """Compare the exact frame the proxy receives, including its carrier."""
     entry = ir_library.entry(name, library)
@@ -73,7 +100,7 @@ def prepare(db, name, library, *, target, mode, expect, check, node):
     return lookup(db, number)
 
 
-def transition(db, number, before, after, observation=None):
+def transition(db, number, before, after, observation=None, *, evidence=None):
     # Only one competing test or cancellation can consume a prepared trial.
     with db:
         changed = db.execute(
@@ -84,6 +111,14 @@ def transition(db, number, before, after, observation=None):
         )
         if changed.rowcount != 1:
             raise ValueError(f"Trial {number} is not {before}. Check the journal.")
+        if evidence is not None:
+            if (before, after) != ("attempted", "worked"):
+                raise ValueError("Only a successful observation can supply a before and after comparison")
+            # Keep the exact plan and the optional structured observation in
+            # the same journal row. Roll back the outcome if either write fails.
+            plan = json.loads(db.execute("SELECT plan FROM trials WHERE id=?", (number,)).fetchone()[0])
+            plan["evidence"] = evidence
+            db.execute("UPDATE trials SET plan=? WHERE id=?", (json.dumps(plan), number))
         if after == "attempted":
             # The claim above holds the write lock. Number attempts in that same
             # transaction, even when plans are tried out of order in one second.
@@ -130,11 +165,31 @@ def parse_args(argv, default_node):
     test.add_argument("--host", help="Override the ESPHome host address")
     test.add_argument("--transmit", action="store_true", help="Consume this trial and send one frame")
     cancel = actions.add_parser("cancel", help="Withdraw a prepared test")
-    record = actions.add_parser("record", help="Record the observed outcome without sending")
+    record = actions.add_parser(
+        "record", allow_abbrev=False, help="Record the observed outcome without sending"
+    )
     for cmd in (test, cancel, record):
         cmd.add_argument("number", type=int)
     record.add_argument("outcome", choices=OUTCOMES)
     record.add_argument("observation", help="What you saw on the appliance")
+    record.add_argument(
+        "--avr", choices=("on", "standby", "input"), help="Optional discrete main-zone action"
+    )
+    record.add_argument("--input", help="Exact target input for a discrete source selection")
+    record.add_argument("--before", help="Observed initial main-zone power or input")
+    record.add_argument("--after", help="Observed final main-zone power or input")
+    record.add_argument(
+        "--doors-closed", action="store_true", help="The closed-door test reached the appliance"
+    )
+    record.add_argument(
+        "--outlets-off",
+        action="store_true",
+        help="Both protected outlets were confirmed off after the required delay",
+    )
+    assess = actions.add_parser(
+        "assess", allow_abbrev=False, help="Review one observation or compare two, without sending"
+    )
+    assess.add_argument("numbers", nargs="+", type=int)
     actions.add_parser("list", help="Review trials offline, newest first")
     return cli.parse_args(argv)
 
@@ -145,6 +200,10 @@ def main(argv=None):
     args = parse_args(argv, DEFAULT_NODE)
     if args.action == "list":
         return history(args.journal)
+    if args.action == "assess":
+        from .ir_evidence import assess
+
+        return assess(args.numbers, args.library, history(args.journal))
     with closing(journal(args.journal)) as db:
         if args.action == "prepare":
             return prepare(
@@ -162,7 +221,12 @@ def main(argv=None):
         if args.action == "record":
             if not args.observation.strip():
                 raise ValueError("Describe what you observed")
-            return transition(db, args.number, "attempted", args.outcome, args.observation)
+            from .ir_evidence import evidence
+
+            details = evidence(
+                args.avr, args.input, args.before, args.after, args.doors_closed, args.outlets_off
+            )
+            return transition(db, args.number, "attempted", args.outcome, args.observation, evidence=details)
         return asyncio.run(
             test_once(
                 db, args.number, args.library, send=send_once if args.transmit else None, host=args.host

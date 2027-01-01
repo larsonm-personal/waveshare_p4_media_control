@@ -15,7 +15,9 @@ impl Session {
     pub fn request(
         &mut self,
         server: &Server,
+        form_agent: Option<&'static CStr>,
         request: Request<'_>,
+        allowed: &dyn Fn() -> bool,
         sent: impl FnOnce(),
     ) -> Result<Response> {
         let assistant = request.token.is_some();
@@ -29,13 +31,18 @@ impl Session {
         };
         let post = !request.body.is_empty();
         client.method(post)?;
+        if let Some(agent) = form_agent {
+            client.set(c"User-Agent", agent)?;
+        }
         if let Some(token) = request.token {
             let auth = Zeroizing::new(format!("Bearer {token}\0"));
             let value = CStr::from_bytes_with_nul(auth.as_bytes()).map_err(|_| Error::Invalid)?;
             client.set(c"Authorization", value)?;
         }
         if post {
-            let ty = if assistant {
+            let ty = if form_agent.is_some() {
+                c"application/x-www-form-urlencoded"
+            } else if assistant {
                 c"application/json"
             } else {
                 c"text/xml; charset=utf-8"
@@ -45,6 +52,9 @@ impl Session {
         client.open(request.body.len())?;
         if post {
             client.no_delay();
+            if !allowed() {
+                return Err(Error::Cancelled);
+            }
             client.write(request.body.as_bytes())?;
         }
         sent();

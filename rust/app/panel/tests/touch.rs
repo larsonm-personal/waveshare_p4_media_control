@@ -262,6 +262,29 @@ fn release_refers_to_the_original_assignment() {
 }
 
 #[test]
+fn turning_during_a_drag_preserves_motion_but_cancels_the_tap() {
+    let mut surface = TouchSurface::default();
+    surface.controls(&pairing()).unwrap();
+    surface.smooth_scroll(false);
+    center(&mut surface, Edge::Down);
+    surface.turn(0);
+    assert_eq!(center(&mut surface, Edge::Up), Key::Row3);
+
+    center(&mut surface, Edge::Down);
+    let first = surface.pointer(Edge::Move, Point { x: 233, y: 173 });
+    assert!(first.rows < 0);
+    assert!(surface.turn(-1).pixels > 0);
+    let next = surface.pointer(Edge::Move, Point { x: 233, y: 113 });
+    assert!(next.rows < 0);
+    assert_eq!(center(&mut surface, Edge::Up), Key::None);
+
+    surface.controls(&enabled()).unwrap();
+    center(&mut surface, Edge::Down);
+    assert_eq!(surface.turn(1).steps, 1);
+    assert_eq!(center(&mut surface, Edge::Up), Key::Play);
+}
+
+#[test]
 fn row_identity_and_local_controls_survive_redraws() {
     let mut face = pairing();
     let mut surface = TouchSurface::default();

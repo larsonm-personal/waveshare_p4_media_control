@@ -50,6 +50,30 @@ try {
     await log("Denon compression High cancelled.");
     await s.advance(4250);
     assert.equal(state.writes.length, 1);
+    // A second remote changes only DRC. The input, listening mode and
+    // codec remain unchanged. The stale High request must still stop.
+    const start = s.board.serial.length;
+    state.hold = true;
+    delete state.resume;
+    await press(60);
+    await s.until(() => state.resume, "second guard");
+    state.compression = 0;
+    state.hold = false;
+    state.resume();
+    await s.until(
+        () =>
+            state.writes.length > 1 ||
+            s.board.serial.slice(start).includes("Denon compression High cancelled."),
+        "manual override",
+    );
+    await s.advance(4200);
+    assert.equal(state.writes.length, 1, "Must respect a new setting on the same codec");
+    assert.equal(state.compression, 0);
+    await press(60);
+    await log("Denon compression High confirmed");
+    assert.equal(state.writes.length, 2);
+    assert.ok(state.writes.at(-1).endsWith("PSDRC%20HI"));
+    console.log("A same-codec remote change cancelled the old tap. One new tap applied High.");
     console.log(
         "A lost compression reply reconciled once. A codec change during preflight blocked a supported level.",
     );

@@ -155,11 +155,38 @@ fn main_zone_only_and_entities() {
     );
     for bad in [
         b"<html><ModelName>AVR-X3900H</ModelName></html>".as_slice(),
+        b"<Device_Info><ModelName>AVR-X3900H<!-- -->B</ModelName></Device_Info>",
         b"<!DOCTYPE Device_Info><Device_Info/>",
         b"X\0",
         &vec![0; MAX_REPLY + 1],
     ] {
         assert!(model(bad).is_none());
+    }
+}
+
+#[test]
+fn compare_only_a_single_complete_interface_field() {
+    let sample = |text: &str| {
+        interface(format!("<Device_Info><MacAddress>{text}</MacAddress></Device_Info>").as_bytes())
+    };
+    let original = sample("02AABBCCDD01").unwrap();
+    assert!(sample(" 02aabbccdd01 ").unwrap() == original);
+    assert!(sample("02AABBCCDD02").unwrap() != original);
+    assert!(interface(MODEL).is_none());
+    for bad in [
+        "",
+        "000000000000",
+        "FFFFFFFFFFFF",
+        "01AABBCCDD01",
+        "02AABBCCDD0G",
+        "02AABBCCDD0",
+        "02AABBCCDD010",
+        "+2AABBCCDD01",
+        "02AABBCCDD01<!-- -->F",
+        "<value>02AABBCCDD01</value>",
+        "02AABBCCDD01</MacAddress><MacAddress>02AABBCCDD01",
+    ] {
+        assert!(sample(bad).is_none());
     }
 }
 

@@ -109,7 +109,14 @@ impl Session {
     }
 
     /// Acknowledgement only. Issue a separate read before trusting the state.
-    pub fn write(&mut self, token: &str, id: &str, on: bool, sent: impl FnOnce()) -> ServiceResult {
+    pub fn write(
+        &mut self,
+        token: &str,
+        id: &str,
+        on: bool,
+        allowed: &dyn Fn() -> bool,
+        sent: impl FnOnce(),
+    ) -> ServiceResult {
         let domain = if switch(id) {
             "switch"
         } else if valid_id(id, "light.") {
@@ -121,17 +128,25 @@ impl Session {
         };
         let action = if on { "turn_on" } else { "turn_off" };
         let body = json!({ "entity_id": id }).to_string();
-        service_result(self.0.request(
+        service_result(self.0.request_if(
             Request {
                 path: &format!("/api/services/{domain}/{action}"),
                 token: Some(token),
                 body: &body,
                 limit: 32 * 1024,
             },
+            allowed,
             sent,
         ))
     }
-    pub fn ir(&mut self, token: &str, id: &str, group: &str, key: &str) -> ServiceResult {
+    pub fn ir(
+        &mut self,
+        token: &str,
+        id: &str,
+        group: &str,
+        key: &str,
+        allowed: &dyn Fn() -> bool,
+    ) -> ServiceResult {
         if !remote(id) || !(1..=64).contains(&group.len()) || !(1..=64).contains(&key.len()) {
             return Err(RequestError::Entity("Invalid IR command"));
         }
@@ -142,13 +157,14 @@ impl Session {
         };
         let path = format!("/api/services/{method}/send_command");
         let body = json!({ "entity_id": id, "device": group, "command": key }).to_string();
-        let response = self.0.request(
+        let response = self.0.request_if(
             Request {
                 path: &path,
                 token: Some(token),
                 body: &body,
                 limit: 32768,
             },
+            allowed,
             || {},
         );
         match response {
@@ -198,5 +214,5 @@ pub fn desktop_write(server: &Server, id: &str, on: bool, sent: impl FnOnce()) -
     if !accessory(id) {
         return Outcome::StopEntity;
     }
-    service_outcome(Session::new(server.clone()).write(&token, id, on, sent))
+    service_outcome(Session::new(server.clone()).write(&token, id, on, &|| true, sent))
 }

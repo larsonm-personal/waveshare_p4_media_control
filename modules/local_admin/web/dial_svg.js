@@ -196,7 +196,8 @@ function dialPreview(root, sendInput, now = () => performance.now()) {
         tabs = root.querySelector(".pageTabs");
     const position = root.querySelector("output"),
         caption = root.querySelector("p");
-    const guide = "Swipe or scroll a list. Drag the rim to turn the knob, or scroll over it.";
+    const guide =
+        root.dataset?.hint || "Swipe or scroll a list. Drag the rim to turn the knob, or scroll over it.";
     const render = dialRenderer(svg);
     let frames,
         index,
@@ -446,7 +447,21 @@ function dialPreview(root, sendInput, now = () => performance.now()) {
             position.textContent = "Swipe or turn the rim | " + Math.round(fraction * 100) + "%";
         }
     }
+    function notice(message, error = false, duration = 2400) {
+        if (!version) return;
+        caption.textContent = message;
+        caption.classList.toggle("error", error);
+        clearTimeout(restoreGuide);
+        restoreGuide = setTimeout(() => {
+            if (caption.textContent === message) {
+                caption.textContent = guide;
+                caption.classList.toggle("error", false);
+            }
+            restoreGuide = undefined;
+        }, duration);
+    }
     return {
+        notice,
         get handset() {
             return view?.role ? view : undefined;
         },
@@ -466,11 +481,7 @@ function dialPreview(root, sendInput, now = () => performance.now()) {
             if (tapped && status === 204 && message) {
                 // Keep the result next to the dial on small screens. A later
                 // tap or a page change owns the caption as soon as it starts.
-                caption.textContent = message;
-                clearTimeout(restoreGuide);
-                restoreGuide = setTimeout(() => {
-                    if (caption.textContent === message) caption.textContent = guide;
-                }, 2400);
+                notice(message);
                 return;
             }
             caption.textContent =
@@ -482,7 +493,7 @@ function dialPreview(root, sendInput, now = () => performance.now()) {
                         ? "Use the puck for this action."
                         : "Input unavailable. Check the puck.";
         },
-        live(commands, inputVersion) {
+        live(commands, inputVersion, keepNotice = false) {
             tabs.hidden = position.hidden = true;
             const changed = version !== inputVersion;
             version = inputVersion;
@@ -492,7 +503,10 @@ function dialPreview(root, sendInput, now = () => performance.now()) {
                 if (!busy || busy === "touch") cancelSteps();
                 if (!pan && !contact?.moving) resetDrag();
             }
-            if (!busy || busy === "motion") caption.textContent = version ? guide : "Live | View only";
+            if ((!busy || busy === "motion") && ((changed && !keepNotice) || !restoreGuide || !version)) {
+                caption.textContent = version ? guide : "Live | View only";
+                caption.classList.toggle("error", false);
+            }
             frames = undefined;
             paint(commands, Boolean(version));
             if (changed) resume();

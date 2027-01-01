@@ -35,8 +35,19 @@ impl Outcome {
             Self::Refused => "refused",
         }
     }
-    pub fn scene(self) -> Receipt {
+    pub fn scene(self, order: &Order) -> Receipt {
         match self {
+            // The Denon driver reports a lost reply as Uncertain. Blocked
+            // means the guard stopped the request before dispatch. Other
+            // transports may also report permission errors as Blocked.
+            Self::Blocked
+                if matches!(
+                    order,
+                    Order::ReceiverPower(_) | Order::ReceiverInput(_) | Order::Audio(_)
+                ) =>
+            {
+                Receipt::NotSent
+            }
             Self::Sent | Self::Confirmed => Receipt::Sent,
             Self::Unchanged => Receipt::Unchanged,
             Self::Uncertain => Receipt::Uncertain,
@@ -50,7 +61,8 @@ pub struct Origin {
     pub label: String,
     pub player: Scene,
     pub key: Key,
-    pub show: bool,
+    /// A display receipt only. Never used to authorize an equipment request.
+    pub notice: u32,
 }
 
 /// Shared with a queued order. The emitter can be replaced before the

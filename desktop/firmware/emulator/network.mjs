@@ -48,6 +48,7 @@ async function relay(connection, socket, streams, key) {
 // pieces. Pass ordinary logs through unchanged and send only one short line
 // per FIFO credit. The TCP/IP stacks on the two ends handle fragmentation.
 function cable(chip, transmit, storage) {
+    let attached = false;
     let pending = "";
     let ready = false;
     const lines = [];
@@ -67,6 +68,8 @@ function cable(chip, transmit, storage) {
             send();
         },
         reset() {
+            if (attached) storage?.restart(chip);
+            attached = true;
             pending = "";
             ready = false;
             lines.length = 0;

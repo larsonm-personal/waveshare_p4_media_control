@@ -1454,6 +1454,29 @@ on an inner lock. Do not add nested timings.
    write took 2.81 ms. Local password reveal, second tap, page change
    and automatic hiding after 30 seconds all passed.
 
+### Local timeout save in the Rust controller
+
+Two runs per image of the [controller trial](../tests/migration/timing.mjs)
+with `--load` saved the same change from 60 to 120 seconds. This is a
+new comparison with the current firmware and emulator. The older results
+above used a different controller build. Times below are guest milliseconds.
+
+| Measurement | Before, two runs | After, two runs |
+| --- | ---: | ---: |
+| Whole local save | 48.010, 48.010 | 41.025, 41.025 |
+| Verified settings commit inside the save | 35.859, 35.848 | 28.865, 28.878 |
+| Longest controller tick, 32 passes per run | 48.322, 48.322 | 41.335, 41.335 |
+
+The [storage owner](../rust/app/storage/src/wheel/activation.rs) now checks
+the active wheel and reads the selected artwork bank once immediately
+before writing. It encodes the record with its selector once in the common
+case. Near the 16 KiB limit it measures the public document separately.
+The [activation tests](../rust/app/storage/tests/activation.rs) check the
+read count, damaged artwork, failed activation, readback and reboot.
+All four emulator runs passed simultaneous touch, second viewer,
+preview, stale apply and logout checks. The save still runs synchronously
+outside the LVGL lock. No physical panel or flash latency is inferred.
+
 ### Overlap and remaining limits
 
 * With nothing pending, four checks over 900 ms took at most 15 us
@@ -1871,8 +1894,9 @@ HA writes per run. No dropped connection replayed a key. The final
 ordinary build made 23 receiver reads and 18 HA reads. The original
 made 23-29 and 20. The worst reconnection took 4,214 ms versus 3,937
 on the original. Intervals between consecutive socket replacements
-ranged from 4,715 to 5,265 ms including both ordinary images. Keep the
-five-second retry policy in mind when comparing runs.
+ranged from 4,715 to 5,265 ms including both ordinary images. These
+intervals include work between drops. The [later LG trace](combined-load.md#lg-reconnects)
+separates registration from the wait for a replacement connection.
 
 The three final instrumented runs had median free 8-bit memory of
 31,951,263 bytes at login, 31,795,607 with two viewers, 31,791,155

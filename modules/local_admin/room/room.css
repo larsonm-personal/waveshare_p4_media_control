@@ -1,7 +1,7 @@
 [hidden]{display:none!important}
 .shell{width:min(1100px,92vw)}
-header{padding:22px 0}
-.intro{margin:40px 0 6px;gap:16px}
+header{padding:16px 0}
+.intro{margin:18px 0 8px;gap:12px;flex-wrap:wrap}
 h2{margin-bottom:0}
 h3{font-weight:570;letter-spacing:-.45px;font-size:20px;margin:0}
 p,label,#saveStatus{color:var(--dim);font-size:14px;line-height:1.55;overflow-wrap:anywhere}
@@ -9,7 +9,7 @@ p[role=status]:not(:empty){margin-top:10px;color:var(--accent)}
 p[role=status].error{color:#ffba99}
 #status[role=status]{color:var(--dim)}
 #status[role=status].error{color:#ffba99}
-main{grid-template-columns:minmax(0,1.1fr) minmax(392px,1fr);gap:22px;align-items:start;padding:24px 0 40px}
+main{grid-template-columns:minmax(0,1.1fr) minmax(392px,1fr);gap:22px;align-items:start;padding:12px 0 40px}
 aside,.devices{display:grid;gap:16px;width:100%;min-width:0}
 article,#access{padding:22px 24px;background:#14212be0;border:1px solid var(--line);border-radius:19px;min-width:0}
 article .row{gap:16px}
@@ -20,6 +20,9 @@ strong.active,#url{color:var(--accent)}
 details{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
 summary{font-size:14px;font-weight:550;cursor:pointer}
 summary::marker{color:var(--accent)}
+details[data-pair]{padding-top:2px}
+:is(details[data-pair],#volumeSetup) :is(button,select,input:not([type=checkbox])){min-height:44px}
+details[data-pair]>summary,#volumeSetup>summary,#denonRecording>summary,#equipmentHistory>summary{min-height:44px;padding:12px 0}
 details p,aside p{margin-top:10px}
 button{min-height:39px;font-size:14px;font-weight:550;border-radius:10px}
 button.primary{background:var(--accent);border-color:transparent;color:#0f2929}
@@ -40,7 +43,7 @@ input[type=checkbox]{width:16px;height:16px;min-height:0;flex:none;accent-color:
 code{display:block;overflow-wrap:anywhere;margin:10px 0}
 #url{font:600 17px/1.5 monospace;user-select:all}
 #closeLan{margin-top:16px}
-@media(max-width:780px){main{gap:16px}.intro{margin-top:24px}article{padding:18px}.intro button{padding:0 10px}.devices svg{width:25px}.row{flex-wrap:wrap}article .row{gap:10px}.state{letter-spacing:.5px}}
+@media(max-width:780px){main{gap:16px}article{padding:18px}.intro button{padding:0 10px}.devices svg{width:25px}.row{flex-wrap:wrap}article .row{gap:10px}.state{letter-spacing:.5px}}
 @media(max-width:450px){.fields{grid-template-columns:1fr}h2{font-size:27px}strong{font-size:12px}h3{font-size:18px}.intro .tag{font-size:10px}.devices svg{display:none}}
 
 .controls{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-start;align-items:center}
@@ -53,16 +56,23 @@ code{display:block;overflow-wrap:anywhere;margin:10px 0}
 #denonRecording .controls{margin-top:10px}
 #heosOption{min-height:36px;cursor:pointer;color:var(--fg)}
 #heosStatus:empty,#recordingState:empty{display:none}
-#signal{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0 0;border-top:1px solid var(--line);padding-top:14px}
-#signal dt{font-size:12px;color:var(--dim)}
-#signal dd{margin:2px 0 0;font-size:15px;overflow-wrap:anywhere}
+.receiver-signal{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0 0;border-top:1px solid var(--line);padding-top:14px}
+#recordingRows .receiver-signal{margin:0 0 10px;border:0;padding:0;gap:8px}
+#recordingRows tr:nth-child(odd){border-top:1px solid var(--line)}
+#recordingRows input{font-size:16px;margin-bottom:10px;min-height:44px}
+#recordingRows p{margin:0 0 12px}
+#recordingRows p:empty{display:none}
+#denonRecording button{min-height:44px}
+#recordingReview summary{min-height:44px;padding:11px 0}
+.receiver-signal dt{font-size:12px;color:var(--dim)}
+.receiver-signal dd{margin:2px 0 0;font-size:15px;overflow-wrap:anywhere}
 @media(max-width:650px){.intro{flex-direction:column;align-items:start;gap:12px}.controls{justify-content:start;flex-wrap:wrap}}
 
 .live{background:linear-gradient(145deg,#183138,#101e28 62%);border-color:#325158}
 .live .webmin{--label:16px;--background:transparent;container-type:inline-size}
 .live .webmin #dialPreview{border-top:0;padding:0;margin:0 auto}
-.live .webmin .dialKnob{margin:20px auto 22px;max-width:min(100%,54vh)}
-.live .webmin p{font:14px/1.55 "Segoe UI",system-ui,sans-serif;min-height:2lh}
+.live .webmin .dialKnob{margin:16px auto;max-width:min(100%,54vh)}
+.live .webmin p{font:14px/1.45 "Segoe UI",system-ui,sans-serif;min-height:1.45em;overflow-wrap:anywhere}
 .tabs,.remote{display:flex;gap:6px;flex-wrap:wrap;margin-top:16px}
 #castPanel{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
 #castState{margin-top:8px}
@@ -71,6 +81,10 @@ code{display:block;overflow-wrap:anywhere;margin:10px 0}
 .keyboardControls select{flex:1 0 140px;width:auto}
 .keyboardControls button{min-width:122px}
 @media(max-width:460px){.keyboardControls label{flex-basis:100%}}
+#shieldKeyboard{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+#shieldKeyboard .inline{margin-top:12px}
+#shieldKeyboard :is(input,button){min-height:44px}
+#shieldDraft{font-size:16px}
 #playerKeys[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#0f2929}
 .tabs button[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
 .remote button{flex-basis:auto;font-size:15px;min-width:38px;white-space:nowrap}
@@ -78,7 +92,79 @@ code{display:block;overflow-wrap:anywhere;margin:10px 0}
 #shieldCode{text-transform:uppercase;letter-spacing:3px}
 @media(min-width:901px){aside{position:sticky;top:12px}}
 @media(max-width:900px){main{display:flex;flex-direction:column}.shell{max-width:560px}}
-.intro .controls{flex:0 0 auto}
+.intro .controls{min-width:0;flex:0 1 auto;max-width:100%}
+.intro h2{font-size:25px;margin:0}
+.intro button,#roomOptions button,#equipmentHealth button,#pages button,#openPreview{min-height:44px}
+#roomTools[aria-expanded=true]{border-color:var(--accent);color:var(--accent)}
+#roomOptions{margin:12px 0}
+#healthBrief{float:right;font-size:13px;font-weight:400;color:var(--dim)}
+#equipmentHealth .controls{margin-bottom:12px}
+.backToRoom{display:inline-flex;align-items:center;min-height:44px;color:var(--accent);font-size:14px;margin-top:6px}
+#roomControls{scroll-margin-top:12px}
+#pages{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:10px}
+#pages button{min-width:0;padding:0 3px}
+.controlDeck>*{min-width:0}
+#feedback:empty{display:none}
+#nowPlaying{padding-top:14px;border-top:1px solid var(--line);margin-top:16px;min-width:0}
+.playHeading,#playTimeline,#transport{display:flex;align-items:center;flex-wrap:wrap;gap:8px;justify-content:space-between}
+.playHeading strong{font-size:17px;color:var(--fg)}
+#playState{font-size:14px;color:var(--accent)}
+#playTimeline{margin-top:8px;column-gap:12px}
+#playTime{font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}
+#playProgress{min-width:80px;height:6px;flex:1;width:auto;accent-color:var(--accent)}
+#transport{margin-top:12px;gap:6px}
+#transport button{flex:1 1 auto;padding:0 5px;min-height:44px;font-size:14px}
+#playFeedback:empty{display:none}
+#playDetails{margin-top:6px;border-top:0;padding:0}
+#playDetails summary{font-size:14px;min-height:44px;line-height:44px}
+#playDetails dl{margin:0;padding:0;font-size:14px;line-height:1.5}
+#playDetails dl div{display:grid;grid-template-columns:minmax(96px,40%) minmax(0,1fr);gap:10px;margin-bottom:4px}
+#playDetails dt{color:var(--dim)}
+#playDetails dd{margin:0;overflow-wrap:anywhere}
+.live .webmin p.error{color:#ffba99}
+@media(max-width:900px){
+    header{padding:10px 0}
+    .intro{margin:12px 0 8px}
+    .intro h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+    .intro .controls{gap:6px;width:100%}
+    .intro button{flex:1 0 auto;padding:0 8px}
+    .live{padding:14px}
+    .live .webmin .dialKnob{margin:12px auto}
+    #equipmentHealth{margin-top:10px}
+    main{padding-top:4px}
+}
+@media(max-width:380px){
+    .intro button,#pages button{font-size:13px;padding:0 4px}
+    .live{padding:12px}
+    #pages{gap:4px}
+}
+@media(max-height:620px) and (max-width:549px){
+    header{padding:6px 0}
+    .intro{margin:8px 0}
+    .live .webmin .dialKnob{margin:8px auto;max-width:min(100%,46dvh)}
+}
+@media(max-height:520px) and (min-width:550px){
+    .shell:has(#dashboard:not([hidden])){display:grid;grid-template-columns:minmax(142px,auto) minmax(0,1fr);max-width:780px;column-gap:12px}
+    #dashboard{display:contents}
+    #dashboard>:not(dialog,.intro){grid-column:1/-1}
+    header{padding:6px 0;border:0}
+    #mode{display:none}
+    .intro{margin:6px 0}
+    .intro h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+    .intro .controls{width:100%;justify-content:end}
+    .intro button{padding:0 8px}
+    main{display:flex;flex-direction:column;padding-top:0}
+    aside{position:static}
+    #equipmentHealth{margin-top:2px}
+    .live{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding:10px 14px;column-gap:16px}
+    .live>*{grid-column:1/-1}
+    .live>.row{grid-area:1/2;align-self:end;gap:8px}
+    .controlDeck{display:contents}
+    .controlDeck>.webmin{grid-area:1/1/3/2;align-self:center}
+    .dialActions{grid-area:2/2}
+    #pages{grid-template-columns:1fr 1fr}
+    .live .webmin .dialKnob{margin:6px auto;max-width:min(100%,56dvh)}
+}
 #nearby{margin:18px 0;padding:16px 20px;border:1px solid var(--line);border-radius:16px;background:#14212b}
 #nearby h3,#pairNotice h3{font-size:18px}
 .scanGroups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:18px;margin:18px 0 4px}
@@ -106,11 +192,18 @@ code{display:block;overflow-wrap:anywhere;margin:10px 0}
 #switchHelp{margin:12px 0}
 #linkFields .controls{margin-top:16px}
 #linkFields button{min-height:44px}
+#savedChannels{margin:0;padding:0;list-style:none;min-width:0}
+#savedChannels li{overflow-wrap:anywhere;font-size:14px;line-height:1.5}
+#savedChannels li+li{margin-top:10px;border-top:1px solid var(--line);padding-top:10px}
+#savedChannels code{font-size:13px;color:var(--dim);margin:2px 0 0;white-space:normal;user-select:all}
+#savedChannels strong{float:right;margin-left:8px;color:var(--accent);font-weight:600;text-transform:capitalize}
+#savedChannels strong.warning{color:#ffcd94}
 #switches .link-state{float:right;color:var(--accent);font-weight:600;text-transform:capitalize}
 #switches .link-state.warning{color:#ffcd94}
 #switches code{font-size:13px;color:var(--fg);margin:0;white-space:normal;user-select:all}
 
 #pairSession{max-width:360px}
+#pairSession :is(input,button){min-height:44px}
 #boardStats{font-variant-numeric:tabular-nums}
 #panelSurface{position:static;display:block;width:min(100%,466px);height:auto;margin:12px auto 0;cursor:default}
 #equipmentLog{max-height:14rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;color:var(--dim)}
@@ -122,7 +215,7 @@ code{display:block;overflow-wrap:anywhere;margin:10px 0}
     border:1px solid var(--line);border-radius:18px;padding:20px;overscroll-behavior:contain;
     width:min(96vw,680px);max-width:96vw;max-height:94dvh;container-type:inline-size
 }
-#pairNotice,#replaceDialog{
+#pairNotice,#replaceDialog,.preferences{
     width:min(92vw,430px);margin:auto;background:#14212b;color:var(--fg);
     border:1px solid var(--line);border-radius:18px;padding:22px
 }
@@ -132,7 +225,7 @@ code{display:block;overflow-wrap:anywhere;margin:10px 0}
 #replaceDialog dd+dt{margin-top:8px}
 #proposedAddress{color:var(--accent)}
 #replaceDialog button{min-height:44px}
-#pairNotice::backdrop,#replaceDialog::backdrop,#buttonDialog::backdrop{background:#040b12df}
+#pairNotice::backdrop,#replaceDialog::backdrop,#buttonDialog::backdrop,.preferences::backdrop{background:#040b12df}
 #buttonDialog:has(#draftPreview:not([hidden])){width:min(96vw,1080px)}
 #buttonDialog #settingsEditor{margin:0;padding:0;border:0}
 #buttonDialog strong{color:var(--fg)}
@@ -168,6 +261,10 @@ code{display:block;overflow-wrap:anywhere;margin:10px 0}
 .comparison td{font-variant-numeric:tabular-nums;padding-bottom:10px}
 .comparison td.different{color:var(--accent);font-weight:600}
 .comparison td.missing{color:var(--dim)}
+.comparison summary{min-height:44px;padding:10px 0}
+.comparison :is(select,button,input){min-height:44px}
+#routeCheck label{display:block;margin:12px 0}
+#routeCheck select{margin-top:5px}
 #routeCheck tbody :is(th,td){border:0;padding:5px 4px;vertical-align:top}
 #routeCheck thead th:first-child{width:27%}
 #routeCheck tbody tr:not(.device) th{font-weight:400;color:var(--dim)}
@@ -248,3 +345,102 @@ code{display:block;overflow-wrap:anywhere;margin:10px 0}
 #remoteDialog:has(#remoteIr:not([hidden])) #remoteScroll{height:clamp(164px,calc(90dvh - 550px),400px)}
 #remoteForm .controls{position:sticky;bottom:0;background:#14212b;z-index:1;box-shadow:0 12px 0 4px #14212b;padding-top:6px}
 #remoteIr .row:has(#manualEmitter[hidden]){margin-top:2px}
+.preferences{width:min(94vw,500px);max-height:92dvh;overscroll-behavior:contain}
+.preferences p,.preferences label,.preferences details button{margin-top:12px}
+.preferences button,.preferences summary{min-height:44px}
+.preferences summary{padding:6px 0}
+.preferences .settingGrid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));margin-top:18px}
+.settingGrid button{display:grid;gap:4px;text-align:left;font-size:16px;padding:14px 16px}
+.settingGrid span{font-size:13px;color:var(--dim);font-weight:400;line-height:1.4}
+.preferences input[type=file]{display:block;margin-top:8px}
+#localReview output{display:block;font-size:32px;font-weight:550;font-variant-numeric:tabular-nums;letter-spacing:.16em;color:var(--accent);margin-top:16px}
+#withdrawReview{margin-top:16px}
+#buttonDialog .settingsHead strong{white-space:normal}
+@media(max-width:480px){
+    .preferences{padding:18px}
+    .preferences .settingGrid{grid-template-columns:1fr 1fr;gap:8px}
+    .settingGrid button{padding:12px;align-content:start}
+    #buttonDialog .settingsActions{flex-wrap:wrap}
+    #buttonDialog .settingsActions button{min-height:44px}
+}
+#buttonDialog .pageGrid.room p{font-weight:600;color:var(--fg);margin:12px 0 3px}
+@media(max-width:480px){
+    #buttonDialog .pageGrid.room label{grid-template-columns:minmax(0,1fr)}
+    #buttonDialog .pageGrid :is(select,input){font-size:16px;min-height:44px}
+    #buttonDialog .pageGrid input[type=checkbox]{min-height:0}
+}
+#openFirmware,#firmwareDialog button:not(.plain){margin-top:16px}
+#firmwareDialog p,#firmwareDialog code{overflow-wrap:anywhere}
+#firmwareReview{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+#firmwareReview h4{color:var(--accent);font-size:18px;margin:0}
+#updateVersions,#installedVersion{white-space:pre-line;font-variant-numeric:tabular-nums}
+#updateHash{display:block;max-width:32.1ch;font-family:monospace;line-height:1.6;color:var(--accent);font-size:14px;user-select:all}
+#uploadProgress{margin-top:22px;width:100%;accent-color:var(--accent)}
+#guideWelcome{margin:8px 0 14px;color:var(--accent);max-width:60ch}
+#roomGuide{width:min(96vw,590px);scroll-padding:12px 12px 86px;overscroll-behavior:contain}
+#roomGuide :is(button,select,input:not([type=checkbox])){min-height:44px}
+#roomGuide :is(input,select,textarea){font-size:16px}
+#guideProgress{width:100%;height:5px;margin:10px 0 18px;accent-color:var(--accent)}
+#roomGuide :is(h3,p,li,label){overflow-wrap:anywhere}
+#roomGuide h3:focus{outline:none}
+#guideChoose{padding:0;border:0;min-width:0;margin-top:18px}
+#guideChoose legend{font-size:14px;color:var(--dim)}
+#guideChoose label{display:flex;gap:14px;align-items:center;padding:12px 14px;margin-top:8px;border:1px solid var(--line);border-radius:12px;cursor:pointer}
+#guideChoose label:has(:checked){border-color:var(--accent);background:#133237}
+#guideChoose input{height:20px;width:20px;flex:none;margin:0;accent-color:var(--accent)}
+#guideChoose span{font-size:16px;color:var(--fg)}
+#guideChoose small{display:block;font:inherit;font-size:14px;margin-top:4px;color:var(--dim);letter-spacing:normal;text-transform:none}
+#roomGuide [role=status]:empty,#guideLimit:empty{display:none}
+#guideStatus{color:var(--accent);font-size:14px}
+#guideForm :is(.step,.controls) button,#guideVolume .controls button{margin-top:0}
+#guideNav{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+@media(min-height:520px){#guideNav{position:sticky;bottom:-22px;padding-bottom:18px;margin-bottom:-18px;background:#14212b;z-index:1}}
+#guideNext{margin-left:auto}
+#guideReview>button,#guideUnlock{margin-top:14px}
+#guideReport h4{margin:18px 0 6px;font-size:16px}
+#guideReport ul{list-style:none;margin:0;padding:0}
+#guideReport li{font-size:14px;color:var(--dim);border-top:1px solid var(--line);padding:10px 0;line-height:1.45}
+#guideReport strong{display:block;font-size:15px;color:var(--fg);white-space:normal}
+#guideReport .issue strong{color:#ffba99}
+#guideReport .ready strong{color:var(--accent)}
+@media(max-width:450px){#roomGuide{padding:16px}#guideNav{bottom:-16px}#guideChoose label{padding:10px 12px}#roomGuide button{white-space:normal}}
+#openPreview{width:100%;margin-top:10px}
+#scenePreview{width:min(92vw,480px);max-height:90dvh;overflow:auto;padding:0 20px 18px}
+.previewHeader{padding:14px 0 10px;position:sticky;top:0;z-index:1;background:#14212b;justify-content:space-between;gap:10px}
+#scenePreview p{margin-top:10px}
+#scenePreview :is(button,select){min-height:44px;max-width:100%;white-space:normal}
+#wiring{line-height:1.45;overflow-wrap:anywhere}
+#wiring h4{margin:20px 0 6px;color:var(--accent)}
+#wiring ul{list-style:none;padding:0;margin:0}
+#wiring li{padding:7px 0;border-top:1px solid var(--line)}
+#wiring select{width:100%}
+#previewSteps{padding-left:25px;margin-bottom:0}
+#previewSteps li{border-top:1px solid var(--line);padding:12px 0;overflow-wrap:anywhere}
+#previewSteps li::marker{color:var(--dim);font-size:13px}
+#previewSteps .previewTitle{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;align-items:baseline}
+#previewSteps .previewTitle span{font-size:14px;color:var(--accent)}
+#previewSteps .previewTitle .attention{color:#ffcd94}
+#previewSteps p{margin-top:4px}
+#sceneResults summary{overflow-wrap:anywhere}
+#sceneResultCards section{padding:10px 0}
+#sceneResultCards section+section{border-top:1px solid var(--line)}
+#sceneResultCards h4{font-size:15px;font-weight:570;margin:5px 0;overflow-wrap:anywhere}
+#sceneResultCards p{margin-top:5px;overflow-wrap:anywhere}
+#sceneResultCards .attention{color:#ffcd94}
+#equipmentHealth{padding:0}
+#equipmentHealth summary{padding:14px 0 12px;min-height:44px}
+#equipmentHealth p{margin:0 0 10px}
+#equipmentHealth ul{margin:0;padding:0;list-style:none}
+#equipmentHealth li{border-top:1px solid var(--line);color:var(--dim);padding:10px 0;display:flex;gap:14px;align-items:center;justify-content:space-between;font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+#equipmentHealth strong{display:block;font-size:15px;color:var(--fg);white-space:normal}
+#equipmentHealth .ready strong{color:var(--accent)}
+#equipmentHealth .issue strong{color:#ffba99}
+#healthDevices button{min-height:44px}
+#healthExtras li{text-align:right}
+#healthExtras strong{text-align:left}
+
+#recoveryDialog{box-sizing:border-box;width:min(34rem,94vw);max-height:90vh;overflow:auto;overflow-wrap:anywhere;line-height:1.45}
+#recoveryDialog .controls{position:sticky;top:0;background:#14212b;padding:4px 0}
+#recoveryDialog button{min-height:44px;max-width:100%;white-space:normal}
+#recoveryDialog :is(ol,ul){padding:0;list-style:none}
+#recoveryDialog li{padding:6px 0;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}

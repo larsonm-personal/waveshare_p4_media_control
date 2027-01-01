@@ -1,15 +1,9 @@
 //! One characteristic on one bonded output connection. A link token is
 //! never a raw connection handle. Assign a new token after every reconnect.
 use super::{
-    MEDIA_ID, NAVIGATION_ID,
+    Identity, MEDIA_ID, NAVIGATION_ID,
     media_keys::{self, LinkId, Report},
 };
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Identity {
-    pub kind: u8,
-    pub address: [u8; 6],
-}
 
 #[derive(Debug, Clone, Copy)]
 pub enum Event {
@@ -40,6 +34,7 @@ pub struct Player {
     id: u8,
     subscribed: bool,
     primed: bool,
+    held: bool,
 }
 impl Player {
     pub fn new(token: LinkId, connection: u16, input: u16, identity: Identity, id: u8) -> Self {
@@ -51,6 +46,7 @@ impl Player {
             id,
             subscribed: false,
             primed: false,
+            held: false,
         }
     }
     pub fn ready(&self) -> Option<LinkId> {
@@ -85,8 +81,15 @@ impl Player {
             self.primed = false;
         } else if !self.primed {
             self.primed = link.notify(connection, self.input, 0);
+            self.held = false;
         }
     }
+    pub(super) fn release(&mut self, link: &mut impl Link) {
+        if self.held {
+            self.send(link, self.id, self.token, 0);
+        }
+    }
+
     pub fn media(&mut self, link: &mut impl Link, report: Report) -> bool {
         let value = media_keys::payload(report.usage);
         if value == 0 && report.usage != media_keys::UP {
@@ -111,6 +114,7 @@ impl Player {
             return false;
         }
         self.primed = link.trusted(handle, self.identity) && link.notify(handle, self.input, value);
+        self.held = self.primed && value != 0;
         self.primed
     }
 }

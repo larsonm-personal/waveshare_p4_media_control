@@ -6,7 +6,7 @@ import { assistant, token } from "./assistant.mjs";
 import { openRoom, password } from "./board.mjs";
 import { player } from "./heos.mjs";
 import { inspect, outage } from "./outage.mjs";
-import { receiver } from "./receiver.mjs";
+import { receiver, captureActions } from "./receiver.mjs";
 import { checkSwitchReplies } from "./switch_replies.mjs";
 import { checkSilence } from "./silence.mjs";
 import { television } from "./tv.mjs";
@@ -34,7 +34,7 @@ const files = new Map([["room.jsonc", Buffer.from(JSON.stringify(config))]]);
 let s = await openRoom(folder, image, { route, drive: files });
 
 async function recording() {
-    const record = (action) => s.api("denon-recording", { action });
+    const record = captureActions(s);
     const event = (v) => v.denonRecording?.heos?.last;
     const playing = (v) => event(v)?.position_ms === 500;
     await record("start-heos");
@@ -69,7 +69,7 @@ async function equipment() {
         ...account,
         switches: { sub_a: "switch.first", sub_b: "switch.second", lamp: "light.lamp" },
     });
-    await s.operation("tv", { host: "192.0.2.20" });
+    await s.operation("tv", { host: "192.0.2.20", attempt: "pair-tv" });
     const outlet = (v) => v.readings.home_assistant?.sub_a?.state;
     const ready = (v) => v.readings.tv?.model === "Test TV";
     await inspect(s, "all clients", (v) => ready(v) && outlet(v) === "off");

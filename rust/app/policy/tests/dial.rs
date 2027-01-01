@@ -400,6 +400,8 @@ fn browser_only_submits_one_bounded_action() {
     valid(r#""guide":false"#, Action::Guide(false));
     valid(r#""follow":true"#, Action::Follow(true));
     valid(r#""usage":88"#, Action::Usage(88));
+    valid(r#""playback":"toggle""#, Action::Playback(Key::Play));
+    valid(r#""playback":"next""#, Action::Playback(Key::Next));
     valid(
         r#""usage":4,"shift":true,"modifier":"ctrl""#,
         Action::Shortcut(Trigger::new(4, Modifiers::CtrlShift).unwrap()),
@@ -432,6 +434,9 @@ fn browser_only_submits_one_bounded_action() {
     }
     for fields in [
         r#""page":"step""#,
+        r#""playback":"home""#,
+        r#""playback":"power""#,
+        r#""playback":"next","remote":"shield""#,
         r#""page":"choices""#,
         r#""page":"home","page":"settings""#,
         r#""page":"home","delivery":"sent""#,

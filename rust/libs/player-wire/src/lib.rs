@@ -5,6 +5,7 @@
 
 pub mod android;
 pub mod cast;
+pub mod disc;
 pub mod heos;
 pub mod webos;
 

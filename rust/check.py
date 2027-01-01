@@ -25,19 +25,45 @@ LEAVES = {
     "guarded-sequence",
 }
 ALLOWED = {
-    "probes": {"denon-client", "hid-input", "media-transport", "puck-panel", "puck-dial"},
+    "probes": {"denon-client", "disc-client", "hid-input", "media-transport", "puck-panel", "puck-dial"},
     "desktop": {
-        "assistant-client", "denon-client", "hid-input", "ir-picker", "json-values",
-        "media-transport", "puck-config", "puck-monitor", "puck-panel", "puck-dial", "puck-policy", "puck-room",
-        "puck-sim", "puck-tools",
+        "assistant-client",
+        "denon-client",
+        "disc-client",
+        "hid-input",
+        "ir-picker",
+        "json-values",
+        "media-transport",
+        "puck-config",
+        "puck-monitor",
+        "puck-panel",
+        "puck-dial",
+        "puck-policy",
+        "puck-room",
+        "puck-sim",
+        "puck-tools",
     },
     "checks": {
-        "assistant-client", "denon-client", "hid-input", "json-values", "media-transport",
-        "puck-config", "puck-controller", "puck-panel", "puck-policy", "puck-room",
+        "assistant-client",
+        "denon-client",
+        "hid-input",
+        "json-values",
+        "media-transport",
+        "puck-config",
+        "puck-controller",
+        "puck-panel",
+        "puck-policy",
+        "puck-room",
     },
     "tools": {
-        "puck-config", "puck-dial", "puck-policy", "puck-room", "puck-sim",
-        "avr-control", "home-observer", "json-values",
+        "puck-config",
+        "puck-dial",
+        "puck-policy",
+        "puck-room",
+        "puck-sim",
+        "avr-control",
+        "home-observer",
+        "json-values",
     },
     "libs/ir-picker": set(),
     "libs/json-values": {"bounded-json"},
@@ -48,39 +74,87 @@ ALLOWED = {
     "app/config": {"puck-dial", "puck-policy", "avr-control", "home-observer", "bounded-json", "json-values"},
     "app/room": {"puck-dial", "puck-policy", "puck-config", "avr-control", "home-observer", "json-values"},
     "app/sim": {
-        "puck-dial", "puck-policy", "puck-config", "puck-room", "avr-control",
-        "confirmed-volume", "hid-input", "media-keys",
+        "puck-dial",
+        "puck-policy",
+        "puck-config",
+        "puck-room",
+        "avr-control",
+        "confirmed-volume",
+        "hid-input",
+        "media-keys",
     },
     "app/controller": {
-        "puck-config", "puck-room", "puck-dial", "puck-policy", "puck-panel",
-        "avr-control", "json-values",
+        "puck-config",
+        "puck-room",
+        "puck-dial",
+        "puck-policy",
+        "puck-panel",
+        "avr-control",
+        "json-values",
     },
     "app/profiles": {
-        "assistant-client", "json-values", "media-transport", "player-clients", "puck-config",
+        "hid-input",
+        "assistant-client",
+        "json-values",
+        "media-transport",
+        "player-clients",
+        "puck-config",
         "puck-policy",
     },
     "app/equipment": {
-        "assistant-client", "denon-client", "json-values", "media-transport", "player-clients",
-        "puck-config", "puck-room", "puck-policy", "puck-profiles",
+        "assistant-client",
+        "denon-client",
+        "json-values",
+        "media-transport",
+        "player-clients",
+        "puck-config",
+        "puck-room",
+        "puck-policy",
+        "puck-profiles",
     },
     "app/update": set(),
-    "app/webmin": {"json-values", "puck-dial", "puck-policy"},
+    "app/webmin": {"bounded-json", "json-values", "puck-dial", "puck-policy"},
     "app/storage": {
-        "handset-artwork", "json-values", "media-transport", "puck-config", "puck-dial", "puck-policy", "puck-profiles",
+        "handset-artwork",
+        "json-values",
+        "media-transport",
+        "puck-config",
+        "puck-dial",
+        "puck-policy",
+        "puck-profiles",
     },
     "app/product": {
-        "assistant-client", "avr-control", "denon-client", "json-values", "media-transport",
-        "player-clients", "puck-config", "puck-controller", "puck-equipment", "puck-monitor", "puck-panel",
-        "puck-dial", "puck-policy", "puck-profiles", "puck-room", "puck-sim", "puck-storage", "puck-update", "puck-webmin",
+        "hid-input",
+        "assistant-client",
+        "avr-control",
+        "denon-client",
+        "json-values",
+        "media-transport",
+        "player-clients",
+        "puck-config",
+        "puck-controller",
+        "puck-equipment",
+        "puck-monitor",
+        "puck-panel",
+        "puck-dial",
+        "puck-policy",
+        "puck-profiles",
+        "puck-room",
+        "puck-sim",
+        "puck-storage",
+        "puck-update",
+        "puck-webmin",
     },
     "app/policy": {"confirmed-volume", "bounded-json", "puck-dial", "guarded-sequence"},
     "clients/transport": set(),
     "clients/denon": {"avr-control", "media-transport"},
+    "clients/disc": {"media-transport", "player-wire"},
     "clients/assistant": {"bounded-json", "home-observer", "json-values", "media-transport"},
     "clients/players": {"bounded-json", "json-values", "media-transport", "player-wire"},
     **{f"libs/{name}": set() for name in LEAVES},
 }
 TESTS = {
+    "app/profiles": {"hid-input"},
     "app/config": {"handset-artwork", "touch-regions"},
     "app/sim": {"puck-panel"},
     "tools": {"puck-panel", "puck-sim"},
@@ -104,7 +178,7 @@ EXTERNAL = {
     "libs/ir-picker": {"cxx"},
     "hid": {"hidparser"},
     "clients/transport": {"zeroize"},
-    "clients/denon": {"roxmltree"},
+    "clients/denon": {"httparse", "roxmltree"},
     "clients/assistant": {"serde", "serde_json", "zeroize"},
     "clients/players": {"zeroize"},
 }
@@ -317,8 +391,19 @@ def resolved(package, *args):
     """Cargo resolves optional and target dependencies separately for each root."""
     tree = subprocess.check_output(
         [
-            "cargo", "tree", "--locked", "--offline", "-p", package,
-            "--edges", "normal", "--prefix", "none", "--format", "{p}|{f}", *args,
+            "cargo",
+            "tree",
+            "--locked",
+            "--offline",
+            "-p",
+            package,
+            "--edges",
+            "normal",
+            "--prefix",
+            "none",
+            "--format",
+            "{p}|{f}",
+            *args,
         ],
         cwd=HERE,
         text=True,
@@ -338,6 +423,14 @@ def check_clients():
     exclusions = {
         "denon-client": {"home-observer", "player-wire", "json-values", "bounded-json", "serde_json"},
         "assistant-client": {"avr-control", "roxmltree", "player-wire"},
+        "disc-client": {
+            "avr-control",
+            "roxmltree",
+            "home-observer",
+            "json-values",
+            "bounded-json",
+            "serde_json",
+        },
         "player-clients": {"avr-control", "roxmltree", "home-observer", "windows-sys"},
     }
     for package, forbidden in exclusions.items():
@@ -349,7 +442,13 @@ def check_clients():
         if ("http" in graph["media-transport"]) != needs_http:
             raise ValueError(f"{package} enabled the wrong transport")
     receiver = resolved("puck-probes", "--features", "receiver")
-    if extra := receiver.keys() & {"player-clients", "assistant-client", "player-wire", "home-observer"}:
+    if extra := receiver.keys() & {
+        "disc-client",
+        "player-clients",
+        "assistant-client",
+        "player-wire",
+        "home-observer",
+    }:
         raise ValueError(f"The receiver probe pulls in {sorted(extra)}")
 
 
@@ -358,8 +457,15 @@ def check_boundaries():
     # Check the resolved graph too. A dependency of a dependency must not
     # quietly introduce the product, a transport or a renderer.
     io = {
-        "puck-product", "puck-desktop", "puck-panel", "windows-sys",
-        "media-transport", "denon-client", "assistant-client", "player-clients",
+        "puck-product",
+        "puck-desktop",
+        "puck-panel",
+        "windows-sys",
+        "media-transport",
+        "denon-client",
+        "disc-client",
+        "assistant-client",
+        "player-clients",
     }
     for package in ("puck-config", "puck-room", "puck-sim", "puck-tools"):
         graph = resolved(package)
@@ -394,10 +500,20 @@ def check_boundaries():
     if panel.keys() != dial.keys() | {"puck-panel", "itoa"}:
         raise ValueError(f"Unexpected drawing dependencies {sorted(panel)}")
     protocol = resolved("puck-webmin")
-    if extra := protocol.keys() & (io | {
-        "puck-profiles", "puck-equipment", "puck-controller", "puck-storage",
-        "puck-config", "puck-room", "puck-sim", "puck-tools", "puck-update",
-    }):
+    if extra := protocol.keys() & (
+        io
+        | {
+            "puck-profiles",
+            "puck-equipment",
+            "puck-controller",
+            "puck-storage",
+            "puck-config",
+            "puck-room",
+            "puck-sim",
+            "puck-tools",
+            "puck-update",
+        }
+    ):
         raise ValueError(f"Webmin protocol depends on {sorted(extra)}")
     controller = resolved("puck-controller")
     if extra := controller.keys() & ((io - {"puck-panel"}) | {"puck-sim", "puck-tools", "puck-monitor"}):
@@ -406,7 +522,17 @@ def check_boundaries():
         raise ValueError("A headless controller must work without LVGL")
     for package in ("puck-profiles", "puck-equipment", "puck-storage"):
         graph = resolved(package)
-        forbidden = {"puck-product", "puck-desktop", "puck-tools", "puck-sim", "puck-controller", "puck-panel"}
+        forbidden = {
+            "puck-product",
+            "puck-desktop",
+            "puck-tools",
+            "puck-sim",
+            "puck-controller",
+            "puck-panel",
+            "disc-client",
+            "hid-input",
+            "media-keys",
+        }
         if package in {"puck-profiles", "puck-storage"}:
             forbidden |= {"puck-equipment", "puck-room"}
         if extra := graph.keys() & forbidden:
@@ -415,17 +541,37 @@ def check_boundaries():
         graph = resolved(package, "--all-features")
         if package == "puck-desktop" and "puck-controller" in graph:
             raise ValueError("The desktop must build without the live controller")
-        if extra := graph.keys() & {"puck-product", "puck-profiles", "puck-equipment", "puck-storage", "puck-update", "puck-webmin", "player-clients"}:
+        if extra := graph.keys() & {
+            "puck-product",
+            "puck-profiles",
+            "puck-equipment",
+            "puck-storage",
+            "puck-update",
+            "puck-webmin",
+            "player-clients",
+        }:
             raise ValueError(f"{package} depends on device services {sorted(extra)}")
     for target in ("board", "emulator"):
         graph = resolved("puck-product", "--features", f"graphics,live,{target}")
-        if extra := graph.keys() & {"puck-sim", "puck-tools", "puck-desktop", "puck-monitor", "hid-input", "media-keys", "ir-picker"}:
+        if extra := graph.keys() & {
+            "disc-client",
+            "puck-sim",
+            "puck-tools",
+            "puck-desktop",
+            "puck-monitor",
+            "hid-input",
+            "media-keys",
+            "ir-picker",
+        }:
             raise ValueError(f"Live {target} pulls in {sorted(extra)}")
         if "scene-drafts" in graph["puck-config"] or "serde" in graph["puck-policy"]:
             raise ValueError(f"Live {target} enables offline editing or plan export")
         if graph["puck-controller"] & {"recording", "layout-check"}:
             raise ValueError(f"Live {target} enables replay or diagnostics")
-    print("Checked independent clients, Webmin protocol, the offline stack, dial, desktop tools and both live feature sets")
+    print(
+        "Checked independent clients, Webmin protocol, the offline stack, dial, "
+        "desktop tools and both live feature sets"
+    )
 
 
 def check_individual():
@@ -435,10 +581,21 @@ def check_individual():
         print(f"Checking {package} individually", flush=True)
         subprocess.run(
             [
-                "cargo", "clippy", "--offline", "--locked", "--quiet", "--no-deps",
-                "--all-targets", "--package", package, "--", "-D", "warnings",
+                "cargo",
+                "clippy",
+                "--offline",
+                "--locked",
+                "--quiet",
+                "--no-deps",
+                "--all-targets",
+                "--package",
+                package,
+                "--",
+                "-D",
+                "warnings",
             ],
-            check=True, cwd=HERE,
+            check=True,
+            cwd=HERE,
         )
 
 
@@ -446,7 +603,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
-        "--individual", action="store_true",
+        "--individual",
+        action="store_true",
         help="After graph checks run Clippy on each package with its own defaults, without packaging",
     )
     mode.add_argument(
@@ -455,7 +613,8 @@ def main():
         help="Also test the packaged matcher with C++17 and BEAMHOUND_SOURCE",
     )
     mode.add_argument(
-        "--graph-only", action="store_true",
+        "--graph-only",
+        action="store_true",
         help="Check package boundaries without building or unpacking crates",
     )
     args = parser.parse_args()

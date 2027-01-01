@@ -55,7 +55,7 @@ const dial = {
         this[name] = listener;
     },
 };
-const nodes = { ".dialKnob": dial, svg, p: {}, output: {}, ".pageTabs": element() };
+const nodes = { ".dialKnob": dial, svg, p: element(), output: {}, ".pageTabs": element() };
 const sent = [];
 let now = 0;
 const view = preview(
@@ -161,6 +161,7 @@ const guide = nodes.p.textContent;
 svg.onpointerdown(finger(139));
 svg.onpointerup(finger(139));
 view.inputResult(204, "player", "IR sent");
+view.live([], "player-updated", true);
 assert.equal(nodes.p.textContent, "IR sent");
 expire(2400);
 assert.equal(nodes.p.textContent, guide);
@@ -168,8 +169,13 @@ svg.onpointerdown(finger(139));
 svg.onpointerup(finger(139));
 view.inputResult(204, "player", "IR uncertain");
 assert.equal(nodes.p.textContent, "IR uncertain");
+view.live([], "another-page");
+assert.equal(nodes.p.textContent, guide);
+view.notice("Setting level...", false, 8000);
+view.live([], "busy", true);
+assert.equal(nodes.p.textContent, "Setting level...");
 view.live([], undefined);
-expire(2400);
+expire(8000);
 assert.equal(nodes.p.textContent, "Live | View only");
 assert.equal(sent.splice(0).length, 2);
 
@@ -572,3 +578,102 @@ svg.onpointerup(finger(233));
 assert.equal(sent.length, 0);
 view.close();
 console.log("Clock repaint held the press and replacement canceled it.");
+
+// Post receipts can race a public read, another browser and an old lease.
+// Only the matching contact owns the result. Never turn an update into a POST.
+let writes = 0,
+    lastMessage,
+    reply;
+const inputTests = runInNewContext(
+    source("../room/live.js") + "\n({sendInput, followReceipt, suspendDial})",
+    {
+        current: { dial: { version: "1", serial: 1, page: "home" } },
+        el: () => ({ open: false }),
+        dialUpdates: { receipt() {} },
+        api: async (path) => {
+            assert.equal(path, "input");
+            ++writes;
+            return reply;
+        },
+        report: (id, text) => {
+            assert.equal(id, "tvFeedback");
+            lastMessage = text;
+        },
+        setTimeout(callback, ms) {
+            timers.set(ms, callback);
+            return ms;
+        },
+        clearTimeout(id) {
+            timers.delete(id);
+        },
+    },
+);
+const button = { remote: "tv", key: "up" };
+const sample = (serial, id, state = "pending", text = "Sending key...") => ({
+    serial,
+    page: "home",
+    feedback: { id, state, text },
+});
+reply = { dial: sample(2, 11), receipt: 11 };
+await inputTests.sendInput(button);
+assert.equal(lastMessage, "Sending key...");
+inputTests.followReceipt(sample(1, 10, "sent", "Another key"));
+assert.equal(lastMessage, "Sending key...");
+inputTests.followReceipt(sample(3, 11, "sent", "Key sent"));
+assert.match(lastMessage, /^Key sent/);
+inputTests.followReceipt(sample(4, 11, "confirmed", "Late result"));
+assert.doesNotMatch(lastMessage, /Late result/);
+reply = { dial: sample(5, 12), receipt: 12 };
+await inputTests.sendInput(button);
+inputTests.followReceipt(sample(6, 13, "sent", "Other browser"));
+assert.match(lastMessage, /Uncertain/);
+reply = { dial: sample(7, 14), receipt: 14 };
+await inputTests.sendInput(button);
+expire(8000);
+assert.match(lastMessage, /Check the device/);
+inputTests.followReceipt(sample(8, 14));
+assert.match(lastMessage, /Still waiting/);
+inputTests.followReceipt(sample(9, 14, "confirmed", "State confirmed"));
+assert.equal(lastMessage, "State confirmed");
+inputTests.suspendDial();
+inputTests.followReceipt(sample(10, 14, "sent", "Stale session"));
+assert.equal(lastMessage, "");
+reply = { dial: sample(11, 15, "blocked", "Set volume limit"), receipt: 15 };
+await inputTests.sendInput(button);
+assert.match(lastMessage, /under Denon receiver/);
+inputTests.suspendDial();
+assert.equal(writes, 4);
+console.log("Only the current contact received its key result. Silent replies caused no replay.");
+
+// A stationary named button can outlive the player. Earlier contacts must
+// expire even when the same button exists after the switch.
+{
+    const client = { dial: { version: "old" } };
+    const posts = [];
+    const browser = runInNewContext(source("../room/live.js") + "\n({bindControl,playTime})", {
+        current: client,
+        el: () => ({ open: false }),
+        api: async (name, form) => {
+            posts.push([name, form]);
+            return { dial: { serial: 1 }, message: "Accepted" };
+        },
+        report() {},
+        dialUpdates: { receipt() {} },
+    });
+    const button = {};
+    browser.bindControl(button, { playback: "next" });
+    button.onpointerdown();
+    client.dial.version = "new";
+    button.onclick({ detail: 1 });
+    button.onpointerdown();
+    button.onpointercancel();
+    button.onclick({ detail: 1 });
+    assert.equal(posts.length, 0);
+    button.onpointerdown();
+    button.onclick({ detail: 1 });
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0][1].playback, "next");
+    assert.equal(posts[0][1].version, "new");
+    assert.equal(browser.playTime(62), "1:02");
+    assert.equal(browser.playTime(3782), "1:03:02");
+}

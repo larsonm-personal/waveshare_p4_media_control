@@ -20,6 +20,12 @@ pub(super) struct Setup {
     generation: u64,
 }
 
+impl Setup {
+    pub(super) fn matches(&self, owner: BrowserId, attempt: &str) -> bool {
+        self.owner == owner && self.attempt == attempt
+    }
+}
+
 fn selection(form: &mut Json) -> Result<Selection> {
     fn group(links: Json) -> Result<BTreeMap<String, String>> {
         let Json::Object(links) = links else {
@@ -151,7 +157,7 @@ impl Room {
         let source = Requester::Web(browser.id);
         let Some(review) = review else {
             let (session, job) = Session::start(roles, origin, token, form["allow_http"].enabled());
-            let response = self.begin(source, Assistant, job)?;
+            let response = self.begin_form(source, Assistant, job, id)?;
             self.pairings.enrollment = Some(Setup {
                 session,
                 owner: browser.id,
@@ -164,13 +170,12 @@ impl Room {
             .pairings
             .enrollment
             .as_ref()
-            .filter(|s| {
-                s.owner == browser.id && s.attempt == id && s.generation == self.settings.generation
-            })
+            .filter(|s| s.matches(browser.id, id) && s.generation == self.settings.generation)
             .ok_or_else(|| Problem::conflict("Start pairing again."))?;
+        let id = id.to_owned();
         let job = setup
             .session
             .select(roles, origin, selection(&mut form)?, review);
-        self.begin(source, Assistant, job)
+        self.begin_form(source, Assistant, job, &id)
     }
 }

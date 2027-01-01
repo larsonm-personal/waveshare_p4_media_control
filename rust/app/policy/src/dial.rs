@@ -75,6 +75,10 @@ pub enum Choice {
 
 fn combine(old: Option<Input>, input: Input) -> Option<Input> {
     match (old, input) {
+        (Some(Input::WakeTurn { steps, at }), Input::Turn(b)) => {
+            let steps = steps.saturating_add(b);
+            (steps != 0).then_some(Input::WakeTurn { steps, at })
+        }
         (Some(Input::Turn(a)), Input::Turn(b)) => {
             let steps = a.saturating_add(b);
             (steps != 0).then_some(Input::Turn(steps))
@@ -109,6 +113,20 @@ impl Controls {
         if self.choice.is_none() {
             self.level = combine(self.level, Input::Turn(steps));
         }
+    }
+
+    pub fn wake_turn(&mut self, steps: i32, now: u64) {
+        if self.choice.is_none() && steps != 0 {
+            self.level = Some(Input::WakeTurn { steps, at: now });
+        }
+    }
+
+    pub fn take_turn(&mut self) -> Option<i32> {
+        let Some(Input::Turn(steps)) = self.level else {
+            return None;
+        };
+        self.level = None;
+        Some(steps)
     }
 
     pub fn press(
@@ -265,6 +283,10 @@ impl Controls {
         }
         Ok(Some(match input {
             Input::Turn(steps) => Input::Turn(steps.clamp(-MAX_CHANGE, MAX_CHANGE)),
+            Input::WakeTurn { steps, at } => Input::WakeTurn {
+                steps: steps.clamp(-MAX_CHANGE, MAX_CHANGE),
+                at,
+            },
             Input::ToggleMute => Input::ToggleMute,
         }))
     }

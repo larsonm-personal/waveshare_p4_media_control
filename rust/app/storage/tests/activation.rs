@@ -28,14 +28,17 @@ enum Fault {
     ReplaceSource,
     Activate,
     Readback,
+    StaleWifi,
 }
 #[derive(Clone)]
 struct Io {
     flash: Vec<u8>,
     nvs: BTreeMap<&'static str, Vec<u8>>,
+    secrets: Vec<(String, String, String)>,
     fault: Fault,
     writes: usize,
     stages: usize,
+    bank_reads: usize,
     events: Vec<Event>,
 }
 #[derive(Clone)]
@@ -45,9 +48,11 @@ impl Device {
         Self(Arc::new(Mutex::new(Io {
             flash: vec![255; 2 * BANK],
             nvs: BTreeMap::from([("private-marker", b"unchanged".to_vec())]),
+            secrets: Vec::new(),
             fault: Fault::None,
             writes: 0,
             stages: 0,
+            bank_reads: 0,
             events: Vec::new(),
         })))
     }
@@ -76,7 +81,11 @@ impl Flash for Device {
         Ok(2 * BANK)
     }
     fn read(&self, offset: usize, data: &mut [u8]) -> Result<()> {
-        data.copy_from_slice(&self.io().flash[offset..offset + data.len()]);
+        let mut io = self.io();
+        if data.len() > 4 {
+            io.bank_reads += 1;
+        }
+        data.copy_from_slice(&io.flash[offset..offset + data.len()]);
         Ok(())
     }
     fn replace(&self, offset: usize, data: &[u8]) -> Result<()> {
@@ -110,6 +119,10 @@ impl Store for Device {
         ) {
             return Err("power cut".into());
         }
+        if i.fault == Fault::StaleWifi && key.name == puck_profiles::wifi::KEY.name {
+            // Acknowledged write, but the previous record is still visible.
+            return Ok(());
+        }
         if let Some(data) = value {
             i.nvs.insert(key.name, data.to_vec());
         } else {
@@ -121,11 +134,31 @@ impl Store for Device {
         }
         Ok(())
     }
-    fn seal(&self, _: &str, _: &str, _: &str) -> Result<String> {
-        unreachable!()
+    // Opaque handles keep fixture passwords out of the simulated NVS records.
+    fn seal(&self, space: &str, context: &str, secret: &str) -> Result<String> {
+        let mut io = self.io();
+        let index = io.secrets.len();
+        io.secrets
+            .push((space.into(), context.into(), secret.into()));
+        Ok(format!("sealed:{index}"))
     }
-    fn open(&self, _: &str, _: &str, _: &str, _: usize) -> Result<Secret<String>> {
-        unreachable!()
+    fn open(
+        &self,
+        space: &str,
+        context: &str,
+        record: &str,
+        limit: usize,
+    ) -> Result<Secret<String>> {
+        let index = record
+            .strip_prefix("sealed:")
+            .and_then(|s| s.parse::<usize>().ok())
+            .ok_or("Invalid handle")?;
+        let io = self.io();
+        let (group, owner, secret) = io.secrets.get(index).ok_or("Missing handle")?;
+        if group != space || owner != context || secret.len() > limit {
+            return Err("Invalid context".into());
+        }
+        Ok(Secret::new(secret.clone()))
     }
 }
 impl Storage for Device {
@@ -239,8 +272,22 @@ fn save_without_staging() {
         );
         b.check();
     }
+    let damaged = board.fork();
+    let mut stale = damaged.boot();
+    damaged.io().flash[BANK + 12] ^= 1;
+    assert!(stale.save_edit(&edit).is_err());
+    assert_eq!(damaged.io().writes, 0);
+    assert_eq!(stale.document(), &old);
+
+    let before = board.io().bank_reads;
     wheel.save_edit(&edit).unwrap();
+    assert_eq!(
+        board.io().bank_reads - before,
+        1,
+        "one verification of the selected bank"
+    );
     assert_eq!(wheel.document(), &timed);
+    assert_eq!(board.boot().document(), &timed);
     assert_eq!(board.io().stages, 0);
 }
 #[test]
@@ -468,4 +515,36 @@ fn malformed_reset_targets_do_not_displace_the_current_pack() {
         assert!(b.boot().valid());
         b.check();
     }
+}
+
+// Keep using the same flash through alternating successful and torn writes.
+// Unlike a single-cut test this reuses whichever bank survived the last cut.
+#[test]
+fn soak_repeated_power_cuts_preserve_complete_settings() {
+    use Fault::*;
+    let (board, mut expected, _, pack) = state();
+    let mut committed = 0;
+    for step in 0..60 {
+        let fault = [Stage, None, Activate, Readback, Backup, None][step % 6];
+        let mut before = board.boot();
+        let mut draft = expected.clone();
+        draft["volume_ceiling_db"] = (-30 - step as i32 % 10).into();
+        draft["display"]["dark_after_seconds"] = (60 + 5 * step).into();
+        let text = draft.to_string();
+        let token = before.review_key(&text, &pack, Review::Editor).unwrap();
+        board.io().fault = fault;
+        let result = before.commit(&text, &pack, &token);
+        assert_eq!(result.is_ok(), fault == None, "step={step} {fault:?}");
+        drop(before);
+        board.io().fault = None;
+        if matches!(fault, None | Readback) {
+            expected = draft;
+            committed += 1;
+        }
+        let after = board.boot();
+        assert!(after.valid(), "step={step} {fault:?}");
+        assert_eq!(after.document(), &expected, "step={step} {fault:?}");
+        board.check();
+    }
+    assert_eq!(committed, 30);
 }

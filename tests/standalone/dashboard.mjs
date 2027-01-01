@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { element } from "../../modules/local_admin/tests/dial_dom.mjs";
 import { handsetDialog } from "../../modules/local_admin/tests/handset_dialog.mjs";
+import { preferencesTest } from "../../modules/local_admin/tests/preferences.mjs";
 
 function preview() {
     const pointer = (size) => ({
@@ -23,7 +24,7 @@ function preview() {
             this[name] = callback;
         },
     };
-    const nodes = { ".dialKnob": dial, svg, p: {}, output: {}, ".pageTabs": element() };
+    const nodes = { ".dialKnob": dial, svg, p: element(), output: {}, ".pageTabs": element() };
     return {
         ...element(),
         hidden: true,
@@ -49,10 +50,13 @@ export async function dashboardTest(room) {
     const build = html.match(/data-build="([0-9a-f]+)"/)[1];
     const scripts = (await room.http("/room.js?v=" + build)).content.toString().split(/\r?\n;\r?\n/);
     await handsetDialog(scripts.find((script) => script.includes("function setupHandsets(")));
+    await preferencesTest(scripts.find((script) => script.includes("function bindEditor(")));
     const live = scripts.filter((text) =>
-        /function (dialKnob|dialPreview|dialFeed|sendInput|dashboard)\(/.test(text),
+        /function (dialKnob|dialPreview|dialFeed|sendInput|dashboard|bindEditor|bindFirmware|bindGuide|bindPreview|bindHealth)\(/.test(
+            text,
+        ),
     );
-    assert.equal(live.length, 5);
+    assert.equal(live.length, 10);
     const display = preview();
     let reloads = 0,
         painted = 0,
@@ -72,15 +76,21 @@ export async function dashboardTest(room) {
                 nodes.set(id, {
                     ...element(),
                     dataset: {},
+                    // A close listener must not replace the dialog's close method.
+                    listeners: new Map(),
                     addEventListener(name, callback) {
-                        this[name] = callback;
+                        if (!this.listeners.has(name)) this.listeners.set(name, []);
+                        this.listeners.get(name).push(callback);
                     },
                     showModal() {
                         assert.ok(!this.open);
                         this.open = true;
                     },
                     close() {
+                        if (!this.open) return;
                         this.open = false;
+                        for (const handler of this.listeners.get("close") ?? []) handler();
+                        this.onclose?.();
                     },
                     toggleAttribute(name, on) {
                         this[name] = on;
@@ -332,6 +342,7 @@ export async function dashboardTest(room) {
         await room.until(() => interrupted.open, "lost input reply", 16000);
         assert.ok(accepted.options.signal.aborted);
         await pending;
+        assert.match(document.getElementById("feedback").textContent, /Check the device/);
         await browser.sendInput({ page: "shortcuts" });
         await browser.pollState();
         assert.equal(interrupted.open, false);

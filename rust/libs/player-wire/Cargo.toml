@@ -4,5 +4,5 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 publish = false
-description = "Bounded Android TV Remote and Cast packets for local media clients"
+description = "Bounded Android TV, Cast, webOS, HEOS and Panasonic player protocols"
 include = ["Cargo.toml", "README.md", "src/**", "examples/**", "tests/**"]

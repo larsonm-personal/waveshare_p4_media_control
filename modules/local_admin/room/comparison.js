@@ -75,7 +75,7 @@ function setupComparison(prefix, device, check) {
         reset.disabled = true;
         check.lock?.(true, true);
         try {
-            const sample = await check.read();
+            const sample = await check.read(samples.at(-1));
             const first = samples[0];
             if (first && JSON.stringify(check.context(first)) !== JSON.stringify(check.context(sample)))
                 throw Error(

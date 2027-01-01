@@ -1,10 +1,11 @@
 // Keep the addresses, station and sockets. A peer that accepts requests
 // but stops answering is a different failure from a connection close.
 import assert from "node:assert/strict";
+import { captureActions } from "./receiver.mjs";
 import { inspect } from "./outage.mjs";
 
 async function unansweredReads(room, { denon, ha, heos }) {
-    const record = (action) => room.api("denon-recording", { action });
+    const record = captureActions(room);
     const progress = (v) => v.denonRecording?.heos?.last?.position_ms;
     const outlet = (v) => v.readings.home_assistant?.sub_a?.state;
     await record("start-heos");

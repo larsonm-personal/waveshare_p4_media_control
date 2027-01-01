@@ -328,6 +328,29 @@ impl Pipe for Offline {
     }
 }
 
+fn wheel_at_limit(rig: &mut Rig<'_>, folder: &Path) {
+    settings::write(folder, &json!({}), Some((*factory().wheel).clone())).unwrap();
+    let path = folder.join(settings::LOCAL);
+    let mut app = App::new(&Launch::parse(&[]).unwrap(), &path, Offline, 0).unwrap();
+    app.tap(Tap::Key(Key::Settings), 1);
+    rig.render(&app.snapshot(1));
+    // Two half-steps make one detent. A whole revolution also counts even
+    // though both the ring angle and the visible list position stay put.
+    for (time, delta, expected) in [
+        (2, 60, Key::ScreenTimeout),
+        (3, 60, Key::None),
+        (4, 7200, Key::None),
+    ] {
+        assert_eq!(rig.display.touch(CX, CY - 90, true).dial_key(), Key::None);
+        if app.wheel(delta, time) {
+            rig.display.list_turned();
+        }
+        rig.render(&app.snapshot(time));
+        assert_eq!(rig.display.touch(CX, CY - 90, false).dial_key(), expected);
+    }
+    assert_eq!(rig.key(CX, CY - 90), Key::ScreenTimeout);
+}
+
 fn outlet_links(rig: &mut Rig<'_>, folder: &Path) {
     let local = folder.join(settings::LOCAL);
     let backup = folder.join(settings::PREVIOUS);
@@ -530,6 +553,7 @@ pub fn check(rig: &mut Rig<'_>, doc: &Json) {
     exercise(rig, doc.clone());
     theme(rig, doc.clone());
     reset(rig, &scratch("reset").0, doc.clone());
+    wheel_at_limit(rig, &scratch("wheel").0);
     outlet_links(rig, &scratch("outlets").0);
     center(rig, doc.clone());
     equipment(rig, doc.clone());

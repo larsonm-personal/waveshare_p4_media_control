@@ -1,8 +1,5 @@
 //! ESP-IDF parser and local GATT service for the offline probe only.
-use hid_input::{
-    REPORT_MAP,
-    player::{Identity, Link},
-};
+use hid_input::{Identity, REPORT_MAP, player::Link};
 use std::{ffi::c_void, sync::Mutex};
 
 type Handle = *mut c_void;

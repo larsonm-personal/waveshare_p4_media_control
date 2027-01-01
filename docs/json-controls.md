@@ -23,7 +23,7 @@ The [factory list](../rust/app/config/build.rs) names 20 dial files, including s
 | Home | Four ring actions, center transport, Full remote launcher, [per-scene changes](#change-home-buttons-by-scene), regions, [readouts and captions](../modules/page_config/README.md#readouts-and-list-layout), display flags and theme | Which scene is active, allowed actions, available player and live values |
 | [Favorites](../modules/page_config/README.md#favorites) | Four [ring buttons](../src/defaults/pages/favorites.json), title, Back caption, tap regions and readouts. Link from Home or a shortcut | Center Back, available actions and equipment status |
 | [Full remote picker](full-remotes.md#scene-remote-picker) | Role bindings, icons, captions, sectors and center Back in [handsets.json](../src/defaults/pages/handsets.json). Direct links from Home and shortcuts | Installed profiles, offline availability and saved views |
-| [Handset viewer](full-remotes.md#using-the-remote) | [Header, Back, zoom, feedback and scroll track](full-remotes.md#move-the-viewer-controls) in [handset.json](../src/defaults/pages/handset.json). Handset artwork, polygons, assignments, transport, app visibility and minimum button size remain separate | Zoom cycle, scroll limits, delivery results, hit testing and saved positions |
+| [Handset viewer](full-remotes.md#using-the-remote) | [Header, Close, zoom, feedback and scroll track](full-remotes.md#move-the-viewer-controls) in [handset.json](../src/defaults/pages/handset.json). Handset artwork, polygons, assignments, transport, app visibility and minimum button size remain separate | Zoom cycle, scroll limits, delivery results, hit testing and saved positions |
 | Scenes | Four tile sectors with fixed IDs or list positions, two navigation bars and links, center radius, All off, Cancel and Retry off | Navigation wins over sectors. The worker determines when a retry is possible. `select scene 2` follows list position |
 | Player keypad | All nine circle bindings, Done and transport actions, circle and bar positions and sizes, keyboard follow mode | Slot count, caption styling and player availability |
 | Settings | Ordered sections, [timer choices](../modules/page_config/README.md#timer-choices), row captions, list geometry, exit rectangle and bottom link | Availability, timer limits, scrolling and reset confirmation |
@@ -106,7 +106,7 @@ On USB, merge these fields into `pages/scenes.jsonc`. Keep the other region sett
 ```
 
 - In the example, the top of Home opens Keypad. Its player Home key sends `player.home` to the selected source. Done opens the puck's Home page.
-- The bottom of Home opens Scenes. The bottom of Scenes opens Settings. The Settings exit uses `page.back` to return to Scenes.
+- The bottom of Home opens Scenes. The bottom of Scenes opens Settings. The Settings exit uses `page.back` to return to the page that opened Settings.
 - On the factory wheel, `"select scene 2"` follows the second entry. You can combine numbered and fixed tiles if they point to different scenes. [Edit buttons > Scenes](../modules/page_config/README.md#scene-picker) can swap occupied tiles. Restore just the Scenes page to get the original assignments back.
 
 ## How the pages fit together

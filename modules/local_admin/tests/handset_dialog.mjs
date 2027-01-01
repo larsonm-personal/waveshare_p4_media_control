@@ -22,7 +22,10 @@ export async function handsetDialog(source) {
             });
         return nodes.get(name);
     };
-    let callbacks, reply, toast;
+    let callbacks, reply, toast, notify;
+    const loading = Promise.withResolvers();
+    let downloads = 0,
+        draws = 0;
     const install = runInNewContext(source + "\nsetupHandsets", {
         document: { querySelectorAll: () => [], addEventListener: idle },
         window: { addEventListener: idle },
@@ -39,9 +42,19 @@ export async function handsetDialog(source) {
             callbacks = args.at(-1);
             return { reset: idle, restore: idle, capture: idle };
         },
-        RemoteFace: { draw: idle, add: idle, select: idle },
-        api: async () => ({ revision: "a", profiles: { tv: { name: "TV", buttons: [] } } }),
-        sendInput: async (input) => {
+        RemoteFace: {
+            draw: () => {
+                ++draws;
+            },
+            add: idle,
+            select: idle,
+        },
+        api: async () => {
+            ++downloads;
+            return loading.promise;
+        },
+        sendInput: async (input, update) => {
+            notify = update;
             posts.push({ ...input });
             return reply ? reply.promise : "Accepted";
         },
@@ -51,7 +64,17 @@ export async function handsetDialog(source) {
     const key = { x: 240, y: 518 };
     await present(frame("1"));
     el("handsetDevice").value = "tv";
-    await el("openHandsets").onclick();
+    const first = el("openHandsets").onclick();
+    assert.ok(el("handsetDialog").open);
+    assert.equal(el("handsetDevice").disabled, true);
+    el("closeHandsets").onclick();
+    assert.ok(!el("handsetDialog").open);
+    const again = el("openHandsets").onclick();
+    loading.resolve({ revision: "a", profiles: { tv: { name: "TV", buttons: [] } } });
+    await Promise.all([first, again]);
+    assert.equal(downloads, 1);
+    assert.equal(draws, 1);
+    assert.equal(el("handsetDevice").disabled, false);
     assert.ok(el("handsetDialog").open);
     callbacks.press({});
     callbacks.cancel();
@@ -73,9 +96,15 @@ export async function handsetDialog(source) {
     reply = null;
     await callbacks.release(key);
     await callbacks.release(key);
+    notify("Sending key...", false);
+    assert.equal(toast, "Sending key...");
+    notify("Check the device", true);
+    assert.equal(toast, "Check the device");
     assert.deepEqual(posts, Array(2).fill({ handset: "tv", version: "2", revision: "a", ...key }));
     callbacks.press({});
     await present(frame("3", "b"));
+    notify("Late key", true);
+    assert.notEqual(toast, "Late key");
     assert.equal(el("handsetDialog").open, false);
     await callbacks.release(key);
     assert.equal(posts.length, 2);

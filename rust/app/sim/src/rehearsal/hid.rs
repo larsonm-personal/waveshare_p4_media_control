@@ -144,8 +144,16 @@ impl Model {
             self.linked = Peer::None;
         }
         let shield = self.pairing.linked(Shield);
-        if f.automatic && self.direct == Shield {
-            self.release(t);
+        let resumed = f.automatic && self.direct != Peer::None;
+        if resumed {
+            // The room can choose the very same player as direct mode.
+            // End that hold before routing the next independent press.
+            if self.direct == Shield {
+                self.release(t);
+            } else {
+                let release = self.keys.route(None);
+                self.deliver(release, now, t);
+            }
         }
         if f.automatic
             || self.pairing.open()
@@ -176,7 +184,8 @@ impl Model {
             self.direct == Shield
         };
         self.nav_route(shield, !self.pairing.open() && nav, t);
-        t.changed = expired
+        t.changed = resumed
+            || expired
             || countdown
             || clear
             || self.linked != previous
@@ -396,6 +405,60 @@ mod tests {
         assert!(!m.pairing.pending());
         assert_eq!(m.pairing.comparison(), "");
         assert!(!m.pairing.linked(Phone));
+    }
+
+    #[test]
+    fn receiver_recovery_releases_a_direct_hold_even_on_the_same_phone() {
+        let mut m = Model::default();
+        let online = Facts {
+            automatic: true,
+            connected: true,
+            playback: true,
+            parser: true,
+            active: Scene::Phone,
+            attached: Scene::Phone,
+            ..Default::default()
+        };
+        let missing = Facts {
+            automatic: false,
+            playback: false,
+            ..online
+        };
+        m.pairing.choose(Key::Row1, 1);
+        m.pairing.request(true);
+        m.pairing.choose(Key::Row3, 2);
+        m.pairing.choose(Key::Row3, 3);
+        m.pairing.choose(Key::Row2, 4);
+        m.pairing.test_clicker(NEXT);
+        m.pairing.choose(Key::Back, 5);
+        let mut step = |event, f, now| {
+            m.update(event, f, now)
+                .unwrap()
+                .effects()
+                .collect::<Vec<_>>()
+        };
+        let press = Effect::Media {
+            player: Scene::Phone,
+            key: Key::Play,
+        };
+        assert_eq!(step(Event::Sync, online, 6), []);
+        assert_eq!(step(Event::Sync, missing, 9000), []);
+        assert_eq!(step(Event::Report(NEXT), missing, 9001), []);
+        assert_eq!(step(Event::Report(UP), missing, 9002), []);
+        assert_eq!(step(Event::Press(Key::UseRemote), missing, 9003), []);
+        assert_eq!(step(Event::Sync, missing, 9004), []);
+        assert_eq!(step(Event::Report(NEXT), missing, 9005), [press]);
+        assert_eq!(
+            step(Event::Sync, online, 9006),
+            [Effect::Release(Scene::Phone)]
+        );
+        assert_eq!(step(Event::Report(NEXT), online, 9007), []);
+        assert_eq!(step(Event::Report(UP), online, 9008), []);
+        assert_eq!(step(Event::Report(NEXT), online, 9009), [press]);
+        assert_eq!(
+            step(Event::Report(UP), online, 9010),
+            [Effect::Release(Scene::Phone)]
+        );
     }
 
     #[test]

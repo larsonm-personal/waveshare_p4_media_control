@@ -1,5 +1,8 @@
 //! Project a coherent receiver, TV, player and playback snapshot for the dial.
+mod playing;
 mod receiver;
+use playing::Media;
+pub use playing::Playing;
 pub use puck_room::device::{CastMedia, Readings, ShieldReading, TvReading, cast_inactive};
 
 use avr_control::owned::Reading as Receiver;
@@ -17,14 +20,15 @@ pub struct Players {
     pub expired: bool,
     tv_off: bool,
     awake: bool,
-    foreground: bool,
-    cast: Option<Playback>,
+    app: String,
+    cast: Option<Media>,
+    pub playing: Option<Arc<Playing>>,
     pub ir_ready: bool,
     pub navigation: Route,
     pub issue: &'static str,
 }
 impl Players {
-    pub fn read(&mut self, c: &Config, f: &mut Face, readings: Readings<'_>, now: u64) {
+    pub fn read(&mut self, c: &Config, f: &mut Face, readings: Readings<'_>) {
         self.receive(f, readings.receiver, readings.receiver_stale, c.ceiling);
         self.source = if readings.inputs_expired {
             TvSource::default()
@@ -34,10 +38,8 @@ impl Players {
         self.expired = readings.receiver_expired;
         self.tv_off = readings.tv.on == Some(false);
         self.awake = readings.shield.on == Some(true);
-        self.foreground = readings.shield.foreground;
-        self.cast = readings
-            .cast
-            .and_then(|p| Playback::from_report(p.state, p.live, p.position, p.duration, now));
+        readings.shield.app.clone_into(&mut self.app);
+        self.cast = readings.cast.and_then(Media::new);
         self.ir_ready = readings.ir_ready;
     }
     pub fn update(
@@ -59,7 +61,7 @@ impl Players {
             app: self.source.app,
             expired: self.expired,
             awake: self.awake,
-            foreground: self.foreground,
+            foreground: !self.app.is_empty(),
             disc: keys(disc),
             roku: keys(roku),
         });
@@ -79,16 +81,7 @@ impl Players {
             PlayerFilter::default()
         };
         f.controls.playback = n.commands & routing::PLAYBACK != 0;
-        if !n.cast {
-            self.cast = None;
-        }
-        if let Some(clock) = self.cast {
-            f.show_playback(clock, clock.sampled_at);
-        } else {
-            f.playing = false;
-            f.progress = None;
-        }
-        f.playback_known = false;
         self.navigation = n;
+        self.present(f, changing);
     }
 }

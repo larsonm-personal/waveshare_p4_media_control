@@ -1,6 +1,8 @@
 use super::*;
 use ir_picker::{Action, Capture, Database, Picker};
+use serde::Deserialize;
 use serde::de::{self, MapAccess, Visitor};
+use std::collections::BTreeSet;
 use std::fmt;
 
 // A recording's insertion order is its position in the capture list.
@@ -11,6 +13,15 @@ struct Library {
     #[serde(deserialize_with = "presses")]
     commands: Vec<Capture>,
 }
+
+#[derive(Deserialize)]
+struct CaptureInfo {
+    boot: i32,
+    id: i32,
+    #[serde(default)]
+    similar: bool,
+}
+
 fn presses<'de, D: serde::Deserializer<'de>>(
     reader: D,
 ) -> std::result::Result<Vec<Capture>, D::Error> {
@@ -25,10 +36,27 @@ fn presses<'de, D: serde::Deserializer<'de>>(
             mut map: M,
         ) -> std::result::Result<Vec<Capture>, M::Error> {
             let mut captures = Vec::new();
+            let mut seen = BTreeSet::new();
             while let Some((name, entry)) = map.next_entry::<String, Json>()? {
                 if entry.contains("origin") {
                     continue;
                 }
+                let identity = if let Some(metadata) = entry.get("capture") {
+                    if !metadata.is_object() {
+                        return Err(de::Error::custom("Expected an IR capture object."));
+                    }
+                    let info = CaptureInfo::deserialize(metadata).map_err(de::Error::custom)?;
+                    if info.boot < 0 || info.id <= 0 {
+                        return Err(de::Error::custom("Invalid IR capture identity."));
+                    }
+                    let key = (info.boot as u32, info.id as u32);
+                    if info.similar || seen.contains(&key) {
+                        continue;
+                    }
+                    Some(key)
+                } else {
+                    None
+                };
                 let mut timings = Vec::new();
                 for (i, value) in entry["timings_us"].entries().iter().enumerate() {
                     let t = value.as_i64().unwrap_or_default();
@@ -43,7 +71,12 @@ fn presses<'de, D: serde::Deserializer<'de>>(
                     timings.pop();
                 }
                 if timings.len() >= 3 {
-                    captures.push(Capture::recorded(name, timings));
+                    let mut capture = Capture::recorded(name, timings);
+                    if let Some(key) = identity {
+                        seen.insert(key);
+                        capture.identity = Some(key);
+                    }
+                    captures.push(capture);
                 }
             }
             Ok(captures)
@@ -122,5 +155,55 @@ impl Browser for Guided {
                 Some(r) => Row::new(&r.title, &r.note, r.enabled()),
                 None => Row::default(),
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keep_one_answer_per_capture_without_merging_similar_buttons_after_reboot() {
+        let library: Library = serde_json::from_str(
+            r#"{"version":1,"commands":{
+            "first":{"timings_us":[500,-600,500],"capture":{"boot":20,"id":5,"similar":false}},
+            "alias":{"timings_us":[500,-600,500],"capture":{"boot":20,"id":5}},
+            "held":{"timings_us":[502,-605,499],"capture":{"boot":20,"id":6,"similar":true}},
+            "second":{"timings_us":[500,-600,500],"capture":{"boot":21,"id":5}},
+            "import":{"timings_us":[500,-600,500],"origin":{"database":"catalog"}},
+            "Press 8":{"timings_us":[600,-400,600,-50000]}
+        }}"#,
+        )
+        .unwrap();
+        let names: Vec<_> = library
+            .commands
+            .iter()
+            .map(|item| item.name.as_str())
+            .collect();
+        assert_eq!(names, ["first", "second", "Press 8"]);
+        let first = &library.commands[0];
+        let mut renamed = first.clone();
+        renamed.name = "new label".into();
+        assert!(first.same_press(&renamed));
+        let mut after_reboot = library.commands[1].clone();
+        after_reboot.name.clone_from(&first.name);
+        assert!(!first.same_press(&after_reboot));
+        assert_ne!(first, &after_reboot);
+        assert_eq!(library.commands.last().unwrap().timings, [600, 400, 600]);
+    }
+
+    #[test]
+    fn invalid_capture_identity_is_never_read_as_an_ordinary_recording() {
+        for capture in [
+            json!({"boot":1,"id":0}),
+            json!({"boot":-1,"id":1}),
+            json!({"boot":1,"id":2147483648u64}),
+            json!({"boot":2,"id":1,"similar":1}),
+            json!([1, 2, false]),
+            Json::Null,
+        ] {
+            let doc = json!({"version":1,"commands":{"sample":{"timings_us":[500,-600,500],"capture":capture}}});
+            assert!(serde_json::from_value::<Library>(doc).is_err());
+        }
     }
 }

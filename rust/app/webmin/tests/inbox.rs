@@ -106,3 +106,28 @@ fn failed_start_or_closed_listener_never_wakes_or_dispatches() {
         assert_eq!(result.unwrap_err().status, 503);
     }
 }
+
+#[test]
+fn an_early_reply_survives_and_an_occupied_slot_rejects_extra_work() {
+    let (inbox, client) = connect();
+    let mut controller = Controller::default();
+    let answer = client.call(
+        || {
+            // The controller can finish before the caller starts waiting.
+            // A second request cannot replace or stall the one in the queue.
+            let second: Answer<()> = client.call(
+                || panic!("occupied queue woke owner"),
+                |_| panic!("extra request ran"),
+            );
+            assert_eq!(second.unwrap_err().status, 503);
+            assert!(inbox.process(&mut controller));
+        },
+        |state| {
+            state.set(43);
+            Ok(state.get())
+        },
+    );
+    assert_eq!(answer.unwrap(), 43);
+    assert_eq!(controller.get(), 43);
+    assert!(!inbox.process(&mut controller));
+}

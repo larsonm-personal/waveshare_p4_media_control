@@ -3,9 +3,7 @@ import { resolve } from "node:path";
 
 const [folder, image, lvgl, output, panel] = process.argv.slice(2);
 if (!output)
-    throw new Error(
-        "Usage: node pack.mjs ESP_EMU_FOLDER IMAGE.bin LVGL_DIR OUTPUT.html [PANEL_DIR]",
-    );
+    throw new Error("Usage: node pack.mjs ESP_EMU_FOLDER IMAGE.bin LVGL_DIR OUTPUT.html [PANEL_DIR]");
 const pkg = resolve(folder, "www", "pkg");
 const fonts = resolve(lvgl, "scripts", "built_in_font", "font_license");
 const local = (name) => readFileSync(new URL(name, import.meta.url), "utf8");

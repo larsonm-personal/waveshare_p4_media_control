@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="referrer" content="no-referrer" />
+        <title>Connect Media puck</title>
+        <link rel="stylesheet" href="/setup.css" />
+        <script src="/setup.js" defer></script>
+    </head>
+    <body>
+        <main>
+            <header>
+                <span aria-hidden="true"></span>
+                Media puck
+            </header>
+            <div id="entry">
+                <h1>Connect to Wi-Fi</h1>
+                <p>
+                    Stay on the puck network even if your phone reports no internet. Check the certificate on
+                    the puck before typing your home password.
+                </p>
+                <form id="network" autocomplete="off" method="post">
+                    <label>
+                        Home Wi-Fi name
+                        <input
+                            id="ssid"
+                            type="text"
+                            maxlength="32"
+                            autocapitalize="none"
+                            spellcheck="false"
+                            required
+                        />
+                    </label>
+                    <label>
+                        Wi-Fi password
+                        <input
+                            id="password"
+                            type="password"
+                            minlength="8"
+                            maxlength="63"
+                            autocomplete="new-password"
+                            required
+                        />
+                    </label>
+                    <label class="reveal">
+                        <input id="reveal" type="checkbox" />
+                        Show password
+                    </label>
+                    <details>
+                        <summary>Network time</summary>
+                        <label>
+                            Time server IPv4 address
+                            <input
+                                id="clock"
+                                type="text"
+                                maxlength="15"
+                                placeholder="Use the router"
+                                autocapitalize="none"
+                                spellcheck="false"
+                            />
+                        </label>
+                        <p>Leave this blank to use the time server supplied by your router.</p>
+                    </details>
+                    <button id="review" type="submit" disabled>Review on the puck</button>
+                    <noscript>Enable JavaScript to use this form.</noscript>
+                </form>
+            </div>
+            <div id="approval" hidden>
+                <h1>Check the puck</h1>
+                <p>If the network name and code match, tap Save on the puck. Otherwise tap Cancel.</p>
+                <p id="selected"></p>
+                <output id="code" aria-label="Confirmation code"></output>
+                <p>
+                    The setup network will close. Reconnect your phone to your home Wi-Fi and open the Webmin
+                    address in Network info on the puck.
+                </p>
+            </div>
+            <p role="status" id="message"></p>
+            <button type="button" id="check" hidden>Check the result</button>
+            <footer>Setup ends after five minutes. To stop without saving, tap Cancel on the puck.</footer>
+        </main>
+    </body>
+</html>

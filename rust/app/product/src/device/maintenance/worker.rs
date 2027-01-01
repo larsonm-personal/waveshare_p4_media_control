@@ -62,7 +62,7 @@ impl Work {
     fn reply(&mut self, installed: bool) {
         let count = self.writer.received();
         #[cfg(feature = "board")]
-        if let Some(link) = &self.link {
+        if let Some(link) = &mut self.link {
             link.reply(installed, count);
         }
         #[cfg(feature = "ota")]
@@ -121,20 +121,21 @@ impl Work {
     }
     fn apply(&mut self) -> Result<Screen> {
         let edit = self.edit.take().ok_or("Nothing to save")?;
-        let wifi = matches!(edit, Change::Wifi(_));
+        let network = match &edit {
+            Change::Wifi(next) => Some(next.network.clone()),
+            _ => None,
+        };
         edit.apply(&mut *self.storage.lock().unwrap(), &mut self.account)
             .map_err(|e| {
-                if wifi {
+                if network.is_some() {
                     e
                 } else {
                     "Cannot save settings".into()
                 }
             })?;
         self.account.discard();
-        if wifi {
-            self.network = wifi::Settings::load(&Nvs)?
-                .ok_or("Cannot reload Wi-Fi")?
-                .network;
+        if let Some(network) = network {
+            self.network = network;
             if cfg!(feature = "ota") {
                 return Ok(Screen::Menu);
             }
@@ -151,7 +152,7 @@ impl Work {
             session.show(Screen::Reading);
             self.eject(session)
         } else {
-            let link = link::Tool::open()?;
+            let mut link = link::Tool::open()?;
             let review = link.receive(
                 &mut self.writer,
                 || session.cancelled(),

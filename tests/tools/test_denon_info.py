@@ -1,5 +1,6 @@
 """Compare observations without launching a room, emulator, or network peer."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -45,6 +46,22 @@ class NotesTests(unittest.TestCase):
                 denon_info.review([self.event], denon_info.marked([{**self.note, **edit}]))
         with self.assertRaises(ValueError):
             denon_info.review([self.event], denon_info.marked([self.note, self.note]))
+
+    def test_webmin_notes_require_same_recording_and_time(self):
+        data = b"recording"
+        notes = [{"reading": 1, "at_ms": 2500, "note": "INFO sound=Stereo"}]
+        document = {"sha256": hashlib.sha256(data).hexdigest(), "notes": notes}
+        events = [self.event]
+
+        def check(source):
+            return denon_info.review(events, denon_info.webmin_checks(document, source, events))
+
+        self.assertEqual(check(data)["counts"]["match"], 1)
+        with self.assertRaisesRegex(ValueError, "different receiver recording"):
+            check(b"another recording")
+        notes[0]["at_ms"] = 2501
+        with self.assertRaisesRegex(ValueError, "different time"):
+            check(data)
 
     def test_bad_observation_is_not_a_match(self):
         for text in ("db=nan", "muted=0", "channels=FR,FR", "codec=", "sound=x | SOUND=x", "format=PCM"):

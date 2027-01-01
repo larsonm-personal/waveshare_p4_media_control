@@ -5,6 +5,17 @@ use puck_dial::model::{HOME_SLOTS, TILE_SLOTS};
 use puck_policy::shortcuts::{Modifiers, Trigger};
 
 #[test]
+fn omitted_pages_match_the_factory_files() {
+    let stock = defaults();
+    let fallback = puck_config::Pages::default().write();
+    let pages = stock.as_object().unwrap();
+    assert_eq!(fallback.as_object().unwrap().len(), pages.len());
+    for (name, page) in pages {
+        assert_eq!(fallback.get(name), Some(page), "default page {name}");
+    }
+}
+
+#[test]
 fn empty_override_inherits_and_hidden_controls_survive_export() {
     let mut wheel = (*factory().wheel).clone();
     wheel["pages"]["home"]["by_scene"] = json!({

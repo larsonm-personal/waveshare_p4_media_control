@@ -73,6 +73,8 @@ struct MenuDriver<'a, 'b> {
     rig: &'a mut Rig<'b>,
     room: Dial,
     now: u64,
+    taps: u32,
+    detents: u32,
 }
 impl<'a, 'b> MenuDriver<'a, 'b> {
     fn new(
@@ -83,7 +85,13 @@ impl<'a, 'b> MenuDriver<'a, 'b> {
         let mut room = demo(cfg);
         room.browse(Box::new(browser));
         room.refresh(0);
-        Self { rig, room, now: 0 }
+        Self {
+            rig,
+            room,
+            now: 0,
+            taps: 0,
+            detents: 0,
+        }
     }
     fn capture(&mut self, name: &str) {
         self.rig.capture(&self.room.snapshot(self.now), name);
@@ -93,10 +101,12 @@ impl<'a, 'b> MenuDriver<'a, 'b> {
         let key = self.rig.key(CX, CY + y);
         assert_ne!(key, Key::None, "{} at {y}", self.room.face.menu.title);
         self.now += 1;
+        self.taps += 1;
         self.room.press(key, self.now);
     }
     fn turn(&mut self, steps: i32) {
         self.now += 1;
+        self.detents += steps.unsigned_abs();
         self.room.turn(steps, self.now);
     }
     fn back(&mut self, n: usize) {
@@ -123,6 +133,11 @@ impl<'a, 'b> MenuDriver<'a, 'b> {
     }
     #[cfg(feature = "beamhound")]
     fn browse(&mut self, brand: &str, kind: &str) {
+        self.candidates(brand, kind);
+        self.choose("Filter by button");
+    }
+    #[cfg(feature = "beamhound")]
+    fn candidates(&mut self, brand: &str, kind: &str) {
         self.choose("Choose by brand");
         self.choose(&brand[..1]);
         self.choose(brand);
@@ -130,7 +145,91 @@ impl<'a, 'b> MenuDriver<'a, 'b> {
         if self.room.face.menu.title == "Test suggested" {
             self.choose("See candidates");
         }
+    }
+}
+
+// A repeatable lower bound for a careful, one-direction search. Use the
+// same four visible rows and LVGL touch targets for both paths. Never send.
+#[cfg(feature = "beamhound")]
+impl MenuDriver<'_, '_> {
+    fn inspect_keys(&mut self, keys: [&str; 2]) -> Vec<String> {
+        let mut hits = Vec::new();
+        let count = self.room.face.list.count;
+        for row in 0..count {
+            if row >= self.room.face.list.first + ListWindow::VISIBLE {
+                self.turn(-1);
+            }
+            let window = self.room.face.list;
+            let slot = row - window.first;
+            let item = &self.room.face.menu.rows[slot];
+            if !item.opens
+                || matches!(
+                    item.title.as_str(),
+                    "Filter by button" | "Clear filters" | "Start again"
+                )
+                || item.note.ends_with("Raw Power only")
+            {
+                continue;
+            }
+            let model = item.title.clone();
+            self.tap(-90 + slot as i32 * 60);
+            assert_eq!(self.room.face.menu.title, "Profile preview");
+            assert_eq!(self.room.face.menu.rows[1].title, "Candidate only");
+            let mut seen = [false; 2];
+            loop {
+                let rows = &self.room.face.menu.rows;
+                for item in rows {
+                    if item.note == "Indexed button" {
+                        for (key, found) in keys.iter().zip(&mut seen) {
+                            *found |= item.title == *key;
+                        }
+                    }
+                }
+                if seen == [true, true] {
+                    hits.push(model.clone());
+                    break;
+                }
+                if self.room.face.list.first == self.room.face.list.last() {
+                    break;
+                }
+                self.turn(-1);
+            }
+            self.back(1);
+            assert_eq!(self.room.face.list, window, "Lost place after {model}");
+            assert_eq!(self.room.face.menu.rows[slot].title, model);
+        }
+        hits
+    }
+
+    fn travel(&mut self, brand: &str, kind: &str, keys: [&str; 2], expected: usize) {
+        let volume = self.room.face.volume.clone();
+        self.candidates(brand, kind);
+        let common = (self.detents, self.taps);
+        self.detents = 0;
+        self.taps = 0;
+        let all = self.inspect_keys(keys);
+        let browse = (self.detents, self.taps);
+        self.choose("Start again");
+        self.candidates(brand, kind);
+        self.detents = 0;
+        self.taps = 0;
         self.choose("Filter by button");
+        self.choose(keys[0]);
+        self.choose("Add a button");
+        self.choose(keys[1]);
+        let filter = (self.detents, self.taps);
+        let filtered = self.inspect_keys(keys);
+        assert_eq!(filtered.len(), expected);
+        assert_eq!(all, filtered);
+        // All remaining scroll must be on the results list, with no
+        // extra detents needed inside any filtered profile.
+        assert_eq!(self.detents - filter.0, self.room.face.list.last() as u32);
+        assert!(self.detents < browse.0 && self.taps < browse.1);
+        assert_eq!(self.room.face.volume, volume);
+        println!(
+            "{brand} travel (detents, taps) to list {common:?}, browse {browse:?}, filter {filter:?}, filter and check ({}, {}), {expected} sets",
+            self.detents, self.taps
+        );
     }
 }
 
@@ -225,6 +324,14 @@ fn guided(rig: &mut Rig<'_>, cfg: &Arc<Config>) {
 
 #[cfg(feature = "beamhound")]
 fn indexed(rig: &mut Rig<'_>, cfg: &Arc<Config>, path: &Path) {
+    for (brand, category, keys, count) in [
+        ("Panasonic", "Disc player / VCR", ["Menu", "Next"], 3),
+        ("Denon", "AV receiver / amp", ["Menu", "Info"], 1),
+        ("LG", "TV", ["Home", "Info"], 5),
+    ] {
+        let mut trial = MenuDriver::new(rig, cfg, Guided::load(Some(path), None).unwrap());
+        trial.travel(brand, category, keys, count);
+    }
     let mut menu = MenuDriver::new(rig, cfg, Guided::load(Some(path), None).unwrap());
     menu.browse("Panasonic", "Disc player / VCR");
     menu.choose("Menu");

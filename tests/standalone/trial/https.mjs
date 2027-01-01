@@ -124,11 +124,15 @@ try {
     await room.stop();
     const before = renewed.control.attempts;
     await boot(saved, 0);
-    await inspect(room, "clock required", checking, 20000);
+    const waiting = await inspect(room, "clock required", checking, 20000);
+    assert.deepEqual(waiting.checked, {}, "Boot uptime was presented as the last read date");
+    assert.equal(waiting.clock, "waiting");
     assert.equal(renewed.control.attempts, before);
     room.trial([0, 255, 0, 0, 0, 0]);
     await room.until(() => syncs > 0, "NTP query", 12000);
-    await inspect(room, "reading after time sync", (v) => reading(v) === "on", 30000);
+    const recovered = await inspect(room, "reading after time sync", (v) => reading(v) === "on", 30000);
+    assert.equal(recovered.clock, "set");
+    assert.ok(recovered.checked.home_assistant >= Date.UTC(2026, 0, 1) / 1000);
     assert.ok(renewed.control.attempts > before);
     for (const peer of peers.values()) assert.deepEqual(peer.writes, []);
     for (const secret of [token, replacement]) assert.ok(!room.board.serial.includes(secret));

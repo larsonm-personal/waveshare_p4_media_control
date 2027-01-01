@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { sendFile } from "../../emulator/ota_host.mjs";
-import { apply, board, chip, command, open, post, read, see, tap, wait } from "./ha_board.mjs";
+import { apply, board, chip, command, nvs, open, post, read, see, tap, wait } from "./ha_board.mjs";
 
 const report = runInNewContext(
     readFileSync(new URL("../../monitor/keyboard.js", import.meta.url), "utf8") + "\nkeyboardReport",
@@ -20,8 +20,26 @@ function menu() {
     see(/OTA state menu/);
     wait(200);
 }
-function room(layout) {
+function inputProfile(step) {
+    command("hid-profile " + step);
+    see(new RegExp("OTA input profile " + step + " passed"));
+    const storage = nvs();
+    for (const address of [
+        "87,87,87,87,87,87",
+        "88,88,88,88,88,88",
+        "93,93,93,93,93,93",
+        "94,94,94,94,94,94",
+    ]) {
+        assert.ok(!storage.includes(address) && !board.serial.includes(address));
+    }
+    if (step === "bind" || step === "replace") {
+        assert.ok(storage.includes('"hid_input":"sealed:v1:'));
+        assert.ok(storage.includes('"hid_output":"sealed:v1:'));
+    }
+}
+function room(layout, step) {
     menu();
+    inputProfile(step);
     tap(233, 380);
     see(/OTA state room/);
     command("kbd " + layout);
@@ -49,7 +67,8 @@ try {
     post({ ...pages, shortcuts: [...pages.shortcuts, duplicate] }, 422, "bind");
     assert.deepEqual(read("pages").pages, pages);
     tap(233, 354);
-    const key = room("array");
+    // Merely saving public shortcuts cannot enroll a keyboard.
+    const key = room("array", "bind");
     key();
     // One burst, as emitted by the panel when Ctrl is clicked before 1.
     send(report("array", [224]) + "\n" + report("array", chord));
@@ -77,6 +96,7 @@ try {
     // Read the exact Webmin bindings from USB, move the button and reboot.
     board.powerCycle();
     menu();
+    inputProfile("replace");
     board.serial = "";
     tap(233, 307);
     see(/OTA state armed 2 USB drive/);
@@ -100,13 +120,19 @@ try {
     apply();
     assert.deepEqual(read("pages").pages, changed);
     tap(233, 354);
-    const second = room("bitmap");
+    const second = room("bitmap", "forget");
     second();
     press(second);
     see(/Denon compression Medium confirmed/);
     tap(233, 55);
     see(/Denon compression Medium already set/);
     assert.equal(board.serial.match(/Sent Denon compression Medium/g)?.length, 1);
+    board.powerCycle();
+    menu();
+    inputProfile("empty");
+    console.log(
+        "Reboot and USB edits kept both sealed roles. Input loss released Phone and Shield. Forget survived reboot.",
+    );
     console.log("P4 shortcuts passed across Webmin, USB, reboot, held keys, report layouts and reconnect.");
 } finally {
     chip.free();

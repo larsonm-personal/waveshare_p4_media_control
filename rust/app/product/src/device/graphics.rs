@@ -8,6 +8,9 @@ use std::sync::{
 
 #[cfg(all(target_os = "espidf", feature = "panel-stats"))]
 mod sdk;
+#[cfg(all(target_os = "espidf", feature = "panel-stats"))]
+pub(crate) use sdk::{DisplaySpan, contact, publish};
+mod latency;
 
 #[derive(Default)]
 struct Lane {
@@ -57,15 +60,64 @@ struct Refreshes {
     over_30hz: u32,
 }
 
-#[derive(Default)]
-struct DisplayStats(Mutex<Refreshes>);
+// Enough for five seconds at 100 Hz. Never grow a sample buffer on the
+// display task. Counters still cover the entire interval if it runs long.
+const CAPACITY: usize = 512;
+
+struct Window {
+    total: Refreshes,
+    times: Vec<u32>,
+}
+
+impl Window {
+    fn new() -> Option<Self> {
+        let mut times = Vec::new();
+        times.try_reserve_exact(CAPACITY).ok()?;
+        Some(Self {
+            total: Refreshes::default(),
+            times,
+        })
+    }
+
+    // Called after the buffer swap, with no display lock held.
+    fn distribution(&mut self) -> Distribution {
+        distribution(&mut self.times, self.total.frames)
+    }
+}
+
+fn distribution(times: &mut [u32], count: u32) -> Distribution {
+    let n = times.len();
+    if n == 0 || n != count as usize {
+        return Distribution(None);
+    }
+    times.sort_unstable();
+    let median = times[(n - 1) / 2].midpoint(times[n / 2]);
+    Distribution(Some((median, times[(n * 95).div_ceil(100) - 1])))
+}
+
+struct Distribution(Option<(u32, u32)>);
+
+impl std::fmt::Display for Distribution {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            Some((median, p95)) => write!(f, "median={median} p95={p95}"),
+            None => f.write_str("median=- p95=-"),
+        }
+    }
+}
+
+struct DisplayStats(Mutex<Window>);
 
 impl DisplayStats {
     fn record(&self, bands: u32, pixels: u32, elapsed: u32, flush: u32, wait: u32) {
         if bands == 0 {
             return;
         }
-        let mut total = self.0.lock().unwrap();
+        let mut window = self.0.lock().unwrap();
+        if window.times.len() < CAPACITY {
+            window.times.push(elapsed);
+        }
+        let total = &mut window.total;
         total.frames += 1;
         total.bands += bands;
         total.pixels += u64::from(pixels);
@@ -77,8 +129,10 @@ impl DisplayStats {
         total.over_30hz += u32::from(elapsed > 1_000_000 / 30);
     }
 
-    fn take(&self) -> Refreshes {
-        std::mem::take(&mut *self.0.lock().unwrap())
+    fn take(&self, spare: &mut Window) {
+        spare.times.clear();
+        spare.total = Refreshes::default();
+        std::mem::swap(&mut *self.0.lock().unwrap(), spare);
     }
 }
 
@@ -88,17 +142,54 @@ mod tests {
 
     #[test]
     fn frame_budget_counts_nonempty_refreshes_without_splitting_bands() {
-        let stats = DisplayStats::default();
+        let stats = DisplayStats(Mutex::new(Window::new().unwrap()));
+        let mut window = Window::new().unwrap();
         stats.record(0, 0, 50_000, 10, 20);
         for us in [16_666, 16_667, 33_333, 33_334] {
             stats.record(2, 100, us, 10, 20);
         }
-        let r = stats.take();
+        stats.take(&mut window);
+        let r = &window.total;
         assert_eq!((r.frames, r.bands, r.pixels), (4, 8, 400));
         assert_eq!((r.elapsed, r.worst), (100_000, 33_334));
         assert_eq!((r.flush, r.wait), (40, 80));
         assert_eq!((r.over_60hz, r.over_30hz), (3, 1));
-        assert_eq!(stats.take().frames, 0);
+        assert_eq!(window.distribution().to_string(), "median=25000 p95=33334");
+        stats.take(&mut window);
+        assert_eq!(window.total.frames, 0);
+        assert_eq!(window.distribution().to_string(), "median=- p95=-");
+    }
+
+    #[test]
+    fn orders_only_the_finished_window_and_reuses_both_buffers() {
+        let stats = DisplayStats(Mutex::new(Window::new().unwrap()));
+        let mut window = Window::new().unwrap();
+        let spare = window.times.as_ptr();
+        for us in (1..=20).rev() {
+            stats.record(2, 100, us, 0, 0);
+        }
+        stats.take(&mut window);
+        stats.record(1, 10, u32::MAX, 0, 0);
+        assert_eq!(window.distribution().0, Some((10, 19)));
+        stats.take(&mut window);
+        assert_eq!(window.times.as_ptr(), spare);
+        assert_eq!(window.distribution().0, Some((u32::MAX, u32::MAX)));
+    }
+
+    #[test]
+    fn never_presents_a_prefix_as_the_whole_distribution() {
+        let stats = DisplayStats(Mutex::new(Window::new().unwrap()));
+        let mut window = Window::new().unwrap();
+        for count in [CAPACITY, CAPACITY + 1, 1] {
+            for us in 1..=count {
+                stats.record(1, 1, us as u32, 0, 0);
+            }
+            stats.take(&mut window);
+            assert_eq!(window.total.frames as usize, count);
+            assert_eq!(window.total.worst as usize, count);
+            assert_eq!(window.times.len(), count.min(CAPACITY));
+            assert_eq!(window.distribution().0.is_some(), count <= CAPACITY);
+        }
     }
 
     #[test]

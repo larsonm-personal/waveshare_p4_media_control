@@ -137,6 +137,9 @@ impl<'a> Display<'a> {
         let release = self.touch(x, y, false);
         if press != Tap::None { press } else { release }
     }
+    pub fn list_turned(&mut self) {
+        self.dial.surface.list_turned();
+    }
     pub fn cancel(&mut self) {
         self.dial.widget.cancel();
         self.back.cancel();

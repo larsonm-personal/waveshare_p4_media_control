@@ -134,11 +134,10 @@ pub struct Comparison {
 /// Evaluate a single observation. This cannot select a target, advance an
 /// active deadline, consume a pending acknowledgement or generate a request.
 pub fn compare(plan: Plan, seen: &Readings<'_>, facts: &AudioFacts<'_>, now: u64) -> Comparison {
-    let changes = |goal, actual| goal != Power::Unknown && goal != actual;
-    let guard = changes(plan.receiver, seen.receiver.value)
-        || (plan.linked && changes(plan.tv, seen.tv.value));
-    let input_current = seen.receiver.value == Power::On
-        && seen.input_time.at_least(seen.receiver.time.stable)
+    let path = plan.power_path(seen);
+    let guard = path.guard;
+    let input_current = path.receiver == Power::On
+        && seen.input_time.at_least(path.since)
         && seen.input_time.fresh(now, MAX_AGE)
         && !seen.input.is_empty();
     let input_matches = input_current && seen.input_matches();

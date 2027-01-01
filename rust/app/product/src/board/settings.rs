@@ -9,7 +9,7 @@ use crate::platform::flash::REMOTES;
 use crate::prelude::*;
 use puck_config::files::{self, Edit, Installed};
 use puck_policy::documents::FILES;
-use puck_profiles::{account, devices::Devices};
+use puck_profiles::{account, devices::Devices, reset};
 use puck_storage::handsets::{FACTORY, Library};
 use puck_storage::records::{self, ROLES};
 use puck_storage::wheel::{self, Review, Wheel};
@@ -24,6 +24,7 @@ pub struct Settings {
     pub positions: puck_controller::live::Positions,
     pub generation: u64,
     pub warning: String,
+    pub fingerprint: String,
 }
 
 fn public(wheel: &Json, template: bool) -> Result<Files> {
@@ -49,7 +50,13 @@ fn boot(storage: &mut Wheel<Nvs>) {
     });
 }
 impl Settings {
+    pub fn pending_reset() -> Result<Option<reset::Pending>> {
+        reset::resume(&Nvs, |key| Nvs.write(key, None, true), Nvs::forget_key)
+    }
+
     pub fn open() -> Result<Self> {
+        // Resume before loading network credentials or exposing the drive.
+        let reset = Self::pending_reset()?;
         let media = Media::mount()?;
         let saved = Devices::open(&Nvs)?;
         let mut wheel = Wheel::new(Nvs, Arc::new(REMOTES));
@@ -65,8 +72,11 @@ impl Settings {
             positions: Default::default(),
             generation: 1,
             warning: String::new(),
+            fingerprint: String::new(),
         };
-        if let Err(e) = settings.import() {
+        if let Some(request) = reset {
+            settings.complete_reset(request)?;
+        } else if let Err(e) = settings.import() {
             settings.warning = "Check the edited files. Using saved settings.".into();
             println!("OUTPUT USB settings rejected. Keeping the saved wheel.");
             let _ = e;
@@ -132,9 +142,27 @@ impl Settings {
         }
         self.media.publish(updates)
     }
-    fn prepare(
-        &self,
+    /// Only the referenced public profiles are needed to check a restore.
+    /// Keep private setup files and the drive itself on the room task.
+    pub fn artwork(&self, choices: &Json) -> Result<Files> {
+        let mut files = Files::new();
+        for role in ROLES {
+            if let Some(choice) = choices.get(role) {
+                for leaf in ["profile.jsonc", "face.svg"] {
+                    let path = format!("remotes/{}/{leaf}", choice["profile"].text());
+                    let data = self.media.files.get(&path).ok_or(
+                        "A remote is missing. Install its profile and face on this puck first.",
+                    )?;
+                    files.entry(path).or_insert_with(|| data.clone());
+                }
+            }
+        }
+        Ok(files)
+    }
+
+    pub fn prepare(
         choices: &Json,
+        files: &Files,
         replacements: &Files,
         bank: Option<records::Bank>,
     ) -> Result<Vec<u8>> {
@@ -148,7 +176,7 @@ impl Settings {
                 let path = format!("remotes/{}/{leaf}", choice["profile"].text());
                 let bytes = replacements
                     .get(&path)
-                    .or_else(|| self.media.files.get(&path))
+                    .or_else(|| files.get(&path))
                     .ok_or("Missing remote file")?;
                 Ok(std::str::from_utf8(bytes).map_err(|_| "Invalid remote file")?)
             };
@@ -172,7 +200,12 @@ impl Settings {
         let remotes = review || candidate["remotes"] != self.wheel()["remotes"];
         let mut w = self.storage.lock().unwrap();
         let pack = if remotes {
-            self.prepare(&candidate["remotes"], &replacements, w.bank())?
+            Self::prepare(
+                &candidate["remotes"],
+                &self.media.files,
+                &replacements,
+                w.bank(),
+            )?
         } else {
             Vec::new()
         };
@@ -286,6 +319,42 @@ impl Settings {
     }
     #[cfg(feature = "emulator")]
     pub fn restore(&mut self) -> Result<()> {
+        self.install_stock()
+    }
+
+    pub fn complete_reset(&mut self, request: reset::Pending) -> Result<()> {
+        self.saved = Devices::open(&Nvs)?;
+        self.fingerprint.clear();
+        self.positions = Default::default();
+        self.install_stock()?;
+        self.assistant_files(true)?;
+        #[cfg(feature = "board")]
+        {
+            // The active wheel and credentials are already reset. A full
+            // drive must not trap the next boot in a permanent reset loop.
+            // USB always prepares its entry files again before sharing.
+            if crate::device::usb::Volume::mount(true)
+                .and_then(|drive| drive.restore_files(&self.storage.lock().unwrap()))
+                .is_err()
+            {
+                self.warning = "Puck reset. Check the USB drive before using it.".into();
+            }
+        }
+        #[cfg(feature = "emulator")]
+        {
+            let mut form = Files::new();
+            form.insert(
+                puck_storage::drive::WIFI_FILE.into(),
+                puck_profiles::wifi::FORM.as_bytes().to_vec(),
+            );
+            self.media.publish(form)?;
+        }
+        request.complete(&Nvs)?;
+        Media::sync();
+        Ok(())
+    }
+
+    fn install_stock(&mut self) -> Result<()> {
         let mut w = self.storage.lock().unwrap();
         w.reset_stock()?;
         boot(&mut w);

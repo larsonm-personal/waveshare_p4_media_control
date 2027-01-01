@@ -148,7 +148,16 @@ impl Page {
             t.accent,
         );
         if enabled.lan {
-            self.line("Settings via LAN or USB", 125, t.label_size, t.secondary);
+            self.line(
+                if cfg!(feature = "board") {
+                    "Wi-Fi and local access"
+                } else {
+                    "Settings via LAN or USB"
+                },
+                125,
+                t.label_size,
+                t.secondary,
+            );
         } else {
             self.line(
                 "Settings and firmware via USB",
@@ -158,6 +167,11 @@ impl Page {
             );
         }
         self.buttons(pages, Id::Menu);
+        if cfg!(feature = "board")
+            && let Some(action) = self.buttons.iter_mut().find(|b| b.action == Action::Lan)
+        {
+            action.label = "Phone setup";
+        }
         self.buttons.retain(|b| match b.action {
             Action::Lan => enabled.lan,
             Action::Usb => enabled.usb,

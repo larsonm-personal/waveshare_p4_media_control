@@ -1,10 +1,11 @@
 """Run the real espp Python client against the signed, emulated P4."""
 
+import json
 import subprocess
 import sys
 from pathlib import Path
 
-from desktop.firmware.usb.upload import show_review, upload
+from desktop.firmware.usb.upload import ReviewLink, show_review, upload
 from hardware.release.verify import inspect_app
 from third_party.python.espp_ota import OtaError, frame, protocol
 
@@ -53,13 +54,49 @@ class Cable:
         return data
 
 
+def check_comparison(data, app, offer):
+    """An incorrect or malformed review must never reach the prompt."""
+    shown = []
+    monitor = ReviewLink(None, data, app, shown.append)
+    for changed in [
+        {"product": "Other"},
+        {"board": "Different board"},
+        {"profile": "Different profile"},
+        {"channel": "Other channel"},
+        {"kind": "Update" if offer["kind"] != "Update" else "Downgrade"},
+        {"sha256": "0" * 64},
+        {"bytes": len(data) + 1},
+        {"source": "USB drive"},
+        {"verification": "passed"},
+        {"proposed": {**offer["proposed"], "summary": "Other file"}},
+        {"proposed": {**offer["proposed"], "built": "Unknown date"}},
+        {"current": {**offer["current"], "build": "Invalid"}},
+        {"current": None},
+    ]:
+        try:
+            monitor.review(json.dumps({**offer, **changed}))
+        except OtaError:
+            assert not shown
+        else:
+            raise AssertionError("Incorrect USB comparison was displayed")
+    monitor.review(json.dumps(offer))
+    assert shown == [offer]
+    try:
+        monitor.review(json.dumps(offer))
+    except OtaError:
+        assert shown == [offer]
+    else:
+        raise AssertionError("Duplicate USB comparison was displayed")
+
+
 def exchange(board, file, action, lose_reply=False):
     data = file.read_bytes()
-    app = inspect_app(data, signed=True, trial=True)
+    app = inspect_app(data, signed=True, trial="ota-simulator")
     cable = Cable(board)
     print(f"\n{file.name}  {action}", flush=True)
 
     def on_review(offer):
+        check_comparison(data, app, offer)
         show_review(offer)
         assert cable.requests[-1] == protocol.MessageType.FINISH
         board.command(action)  # Test gesture, never part of the uploader.
@@ -99,11 +136,15 @@ def check(board, folder):
     cable = Cable(board)
     cable.write(protocol.make_begin(second.stat().st_size), 5000)
     assert protocol.parse_u32(frame.StreamParser().feed(cable.read(512, 5000))[0]) == 0
-    cable.write(protocol.make_data(second.read_bytes()[:4096]), 5000)
-    assert protocol.parse_u32(frame.StreamParser().feed(cable.read(512, 5000))[0]) == 4096
+    with second.open("rb") as image:
+        cable.write(protocol.make_data(image.read(4096)), 5000)
+        assert protocol.parse_u32(frame.StreamParser().feed(cable.read(512, 5000))[0]) == 4096
+        # Leave the next DATA frame one byte short, with flash already open.
+        # The next connection must start with a clean parser and writer.
+        cable.write(protocol.make_data(image.read(4096))[:-1], 5000)
     cable.connected = False
     assert board.command("back") == "USB link timed out"
-    print("Host boot confirmation refused. Disconnect released the writer.", flush=True)
+    print("Host boot confirmation refused. Mid-frame disconnect released the writer.", flush=True)
 
     exchange(board, second, "approve")
     exchange(board, first, "cancel")

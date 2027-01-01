@@ -1,6 +1,8 @@
 //! espp.ota transport framing. A single request may span many USB
 //! packets. Never accept a second request before the first reply.
+mod bulk;
 use super::{Result, Review, Source, Target, Writer};
+pub use bulk::{Bulk, receive_upload};
 const MAX: usize = 4096;
 const FRAME: usize = MAX + 15;
 const REJECT: &str = "USB frame rejected";

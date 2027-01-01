@@ -1,3 +1,8 @@
+#[cfg(feature = "hid")]
+mod input;
+#[cfg(feature = "hid")]
+mod output;
+
 use super::*;
 use account::{Access, Enrollment, Proposal};
 use assistant_client::{Choice, Choices};
@@ -12,6 +17,7 @@ struct Memory {
     values: RefCell<Vec<(String, String, String)>>,
     queries: Cell<usize>,
     unavailable: Cell<bool>,
+    reject_write: Cell<bool>,
     network: RefCell<Option<puck_policy::network::Station>>,
 }
 impl Store for Memory {
@@ -19,6 +25,9 @@ impl Store for Memory {
         Ok(self.records.borrow().get(key.name).cloned())
     }
     fn replace(&self, key: Record, bytes: Option<&[u8]>) -> Result<()> {
+        if self.reject_write.get() {
+            return Err("Test storage unavailable".into());
+        }
         if let Some(v) = bytes {
             self.records.borrow_mut().insert(key.name, v.to_vec());
         } else {
@@ -482,4 +491,153 @@ fn plain_tokens_require_the_original_ssid_and_subnet_on_every_use() {
     assert!(account.unlock(&db).is_ok());
     let exported = account::render(&db, &roles, false).unwrap();
     assert!(!exported.contains("fake.token") && !exported.contains("elsewhere"));
+}
+
+#[test]
+fn interrupted_reset_clears_only_the_owned_profiles_before_completion() {
+    let unrelated = Record::byte("other", "private");
+    for fault in 0..=6 {
+        let store = Memory::default();
+        let mut original = devices::Devices::open(&store).unwrap();
+        original.generate_login(&store, "home", &[1; 20]).unwrap();
+        for entry in [account::RECORD, wifi::KEY, unrelated] {
+            store.replace(entry, Some(&[1])).unwrap();
+        }
+        let remove = |key| store.replace(key, None);
+        assert!(
+            reset::resume(&store, remove, |_| panic!())
+                .unwrap()
+                .is_none()
+        );
+        reset::request(&store).unwrap();
+        let count = Cell::new(0);
+        let step = || {
+            let n = count.get();
+            count.set(n + 1);
+            if n == fault {
+                Err("power cut".into())
+            } else {
+                Ok(())
+            }
+        };
+        let first = reset::resume(
+            &store,
+            |entry| {
+                step()?;
+                remove(entry)
+            },
+            |_| step(),
+        );
+        assert_eq!(first.is_err(), fault < 6);
+        let mut retired = Vec::new();
+        let pending = reset::resume(&store, remove, |space| {
+            retired.push(space);
+            Ok(())
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(retired, ["wifi_key", "ha_key", "room_secrets"]);
+        assert!(store.read(wifi::KEY).unwrap().is_none());
+        assert!(store.read(account::RECORD).unwrap().is_none());
+        assert!(!devices::Devices::open(&store).unwrap().has_login());
+        pending.complete(&store).unwrap();
+        assert!(
+            reset::resume(&store, remove, |_| panic!())
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(store.read(unrelated).unwrap(), Some(vec![1]));
+    }
+}
+
+#[test]
+fn a_new_password_preserves_the_network_and_equipment() {
+    let store = Memory::default();
+    let mut devices = devices::Devices::open(&store).unwrap();
+    devices.generate_login(&store, "home", &[1; 20]).unwrap();
+    let old = devices.password(&store).unwrap();
+    devices
+        .save_peer(
+            &store,
+            crate::Pairing::Tv {
+                host: "192.0.2.5".into(),
+                pin: "test".into(),
+                key: Secret::new("paired".into()),
+            },
+        )
+        .unwrap();
+    devices.generate_login(&store, "home", &[2; 20]).unwrap();
+    let next = devices::Devices::open(&store).unwrap();
+    assert_ne!(next.password(&store).unwrap(), old);
+    assert_eq!(next.network(), "home");
+    assert_eq!(next.address(Endpoint::Tv), "192.0.2.5");
+}
+
+#[test]
+fn a_phone_password_is_literal_and_never_interpreted_as_an_import_handle() {
+    let store = Memory::default();
+    for value in ["plain:abc", "sealed:abc", "  space  "] {
+        let form = json!({"ssid":"  room ","password":value,"time_server":"192.0.2.3"});
+        let proposal = wifi::Settings::phone(form.to_string().as_bytes()).unwrap();
+        assert_eq!(*proposal.password, value);
+        assert_eq!(proposal.network, "  room ");
+        proposal.save(&store).unwrap();
+        let saved = wifi::Settings::load(&store).unwrap().unwrap();
+        assert_eq!(*saved.password, value);
+        assert!(saved.encrypted);
+        assert_eq!(saved.time_server, Some("192.0.2.3".parse().unwrap()));
+        assert!(
+            !String::from_utf8(store.read(wifi::KEY).unwrap().unwrap())
+                .unwrap()
+                .contains(value)
+        );
+    }
+    for bytes in [
+        r#"{"ssid":"","password":""}"#,
+        r#"{"ssid":"WiFi","password":"short"}"#,
+        r#"{"ssid":"WiFi","password":"abcdefgh","extra":true}"#,
+        r#"{"ssid":"WiFi","password":"abcdefgh","ssid":"other"}"#,
+        r#"{"ssid":"WiFi","password":"abcdefgh","time_server":"127.0.0.1"}"#,
+    ] {
+        assert!(wifi::Settings::phone(bytes.as_bytes()).is_err());
+    }
+    assert!(wifi::Settings::phone(&[b'x'; wifi::MAX + 1]).is_err());
+}
+
+#[test]
+fn setup_preferences_persist_independently_of_real_connections() {
+    use devices::{Devices, Equipment, Guide};
+    let db = Memory::default();
+    let mut saved = Devices::open(&db).unwrap();
+    assert_eq!(saved.guide(), None);
+    let mut progress = Guide {
+        selected: Equipment {
+            denon: true,
+            shield: true,
+            ..Equipment::default()
+        },
+        finished: false,
+    };
+    saved.save_guide(&db, progress).unwrap();
+    let mut saved = Devices::open(&db).unwrap();
+    assert_eq!(saved.guide(), Some(progress));
+    assert!(!saved.paired(Endpoint::Denon));
+    saved
+        .save_peer(
+            &db,
+            Pairing::Denon {
+                host: "192.0.2.4".into(),
+                model: "Denon".into(),
+            },
+        )
+        .unwrap();
+    progress.selected.denon = false;
+    progress.finished = true;
+    saved.save_guide(&db, progress).unwrap();
+    let saved = Devices::open(&db).unwrap();
+    assert_eq!(saved.guide(), Some(progress));
+    assert!(saved.paired(Endpoint::Denon));
+    let mut data = json!(progress.selected);
+    data.set("host", "must not be stored");
+    assert!(serde_json::from_value::<Equipment>(data).is_err());
 }

@@ -7,14 +7,21 @@ compile_error!("network trials are for ESP-EMU only");
 use super::*;
 use std::sync::atomic::AtomicU8;
 
-static NEXT: Mutex<Option<[u8; 5]>> = Mutex::new(None);
+enum Trial {
+    Lease([u8; 5]),
+    Heap(u8),
+}
+
+static NEXT: Mutex<Option<Trial>> = Mutex::new(None);
 static FAILURES: AtomicU8 = AtomicU8::new(1);
 
 pub(super) fn accept(packet: &[u8]) -> bool {
-    let Ok([0, host, mask, bars, fail, network]) = <[u8; 6]>::try_from(packet) else {
-        return false;
+    let trial = match *packet {
+        [0, host, mask, bars, fail, network] => Trial::Lease([host, mask, bars, fail, network]),
+        [0, b'H', id] => Trial::Heap(id),
+        _ => return false,
     };
-    *NEXT.lock().unwrap() = Some([host, mask, bars, fail, network]);
+    *NEXT.lock().unwrap() = Some(trial);
     WAKE.signal();
     true
 }
@@ -32,8 +39,21 @@ pub(super) fn attempt(page: &str) -> Result<()> {
 
 pub(super) fn poll(room: &mut Room, web: &mut inbox::Listener) -> Result<()> {
     let update = NEXT.lock().unwrap().take();
-    let Some([host, mask, bars, fail, network]) = update else {
-        return Ok(());
+    let [host, mask, bars, fail, network] = match update {
+        None => return Ok(()),
+        Some(Trial::Lease(args)) => args,
+        Some(Trial::Heap(id)) => {
+            use crate::platform::heap::Heap;
+            // Sample both pools together on the owner task, away from
+            // the UART and HTTP stacks. No changes to the release API.
+            let a = Heap::Internal.snapshot();
+            let b = Heap::Psram.snapshot();
+            println!(
+                "Trial heap {id} {} {} {} {} {} {} {} {}",
+                a.free, a.largest, a.minimum, a.blocks, b.free, b.largest, b.minimum, b.blocks
+            );
+            return Ok(());
+        }
     };
     if host == 255 {
         if !sdk::media_trial_time() {

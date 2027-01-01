@@ -12,7 +12,7 @@ const STALE: &str = "Reopen Edit buttons.";
 const BAD: &str = "Check the page actions and exits. Saved buttons are unchanged.";
 const CHANGED: &str = "The receiver or limit changed. Try again.";
 impl Room {
-    fn draft_version(&self) -> String {
+    pub(super) fn draft_version(&self) -> String {
         format!(
             "{}-{}-{}",
             self.settings.revision(),
@@ -29,11 +29,18 @@ impl Room {
         doc.set("revision", self.draft_version());
         Ok(doc)
     }
-    pub(super) fn volume_limit(&self) -> Json {
+    /// A restore or a replacement can produce the same address and
+    /// settings. Review changes in the current unlocked setup window.
+    pub(super) fn setup_revision(&self, window_id: u64) -> String {
+        format!("{}-{window_id}", self.draft_version())
+    }
+
+    pub(super) fn volume_limit(&self, window_id: u64) -> Json {
         let Some((host, model)) = self.settings.saved.receiver() else {
             return Json::Null;
         };
-        json!({"host": host, "model": model, "db": self.settings.wheel()["volume_ceiling_db"]})
+        let revision = self.setup_revision(window_id);
+        json!({"host": host, "model": model, "db": self.settings.wheel()["volume_ceiling_db"], "revision": revision})
     }
 }
 impl Client {
@@ -64,9 +71,8 @@ impl Client {
             (Payload::Data(Json::object()), Some(edit))
         };
         span.finish();
-        self.call(move |r| {
-            let mut span = timing::Span::new("publish");
-            span.acquired();
+        self.call_named("publish", move |r| {
+            r.authorize_browser(user, Access::Current)?;
             if r.in_setup() {
                 return Err(Problem::conflict("Finish setup on the puck."));
             }
@@ -92,7 +98,7 @@ impl Client {
                     403,
                 ));
             };
-            if !editor::matches_receiver(&r.volume_limit(), &previous) {
+            if !editor::matches_receiver(&r.volume_limit(window.id), &previous) {
                 return Err(Problem::conflict(CHANGED));
             }
             Ok((
@@ -111,9 +117,8 @@ impl Client {
             wheel["volume_ceiling_db"] = db.clone();
             Some(Edit::new(&base, &wheel)?)
         };
-        let response = self.call(move |r| {
-            let mut span = timing::Span::new("publish");
-            span.acquired();
+        let response = self.call_named("publish", move |r| {
+            r.authorize_browser(user, Access::Current)?;
             if r.in_setup() {
                 return Err(Problem::conflict("Finish setup on the puck."));
             }

@@ -1,3 +1,6 @@
+mod document;
+pub use document::{backup, document, prepare, summary};
+
 use super::{files::factory, pages::choices, roles::Roles, wheel::select};
 use crate::prelude::*;
 use avr_control::{Compression, Power, owned::Reading};
@@ -126,16 +129,20 @@ pub fn matches_receiver(current: &Json, previous: &Json) -> bool {
     let (Some(a), Some(b)) = (current.as_object(), previous.as_object()) else {
         return false;
     };
-    a.len() == 3
-        && b.len() == 3
-        && a.get("host") == b.get("host")
-        && a.get("model") == b.get("model")
+    a.len() == 4
+        && b.len() == 4
+        && ["revision", "host", "model"].iter().all(|&key| {
+            a.get(key)
+                .and_then(Json::as_str)
+                .is_some_and(|value| !value.is_empty())
+                && a.get(key) == b.get(key)
+        })
         && matches!((a.get("db"), b.get("db")), (Some(x), Some(y)) if same_ceiling(x, y))
 }
 #[cfg(test)]
 #[test]
 fn volume_form_survives_a_browser_round_trip() {
-    let current = json!({"host":"192.0.2.4","model":"AVR","db":-30.0});
+    let current = json!({"host":"192.0.2.4","model":"AVR","db":-30.0,"revision":"7-2-1-5"});
     let mut previous = current.clone();
     previous["db"] = json!(-30);
     assert!(matches_receiver(&current, &previous));
@@ -144,6 +151,11 @@ fn volume_form_survives_a_browser_round_trip() {
         assert!(!matches_receiver(&current, &previous));
     }
     previous["db"] = json!(-30);
+    for old in [json!("7-1-1-5"), json!("7-2-1-4"), json!(5), Json::Null] {
+        previous["revision"] = old;
+        assert!(!matches_receiver(&current, &previous));
+    }
+    previous["revision"] = current["revision"].clone();
     previous["host"] = json!("192.0.2.5");
     assert!(!matches_receiver(&current, &previous));
     assert!(!matches_receiver(&Json::Null, &Json::Null));

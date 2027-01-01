@@ -438,6 +438,10 @@ each invocation. It routes only to the in-process equipment fixtures.
 node tests/migration/timing.mjs $env:ESP_EMU_DIR $tracedImage --load --require-taps
 node tests/migration/motion.mjs $env:ESP_EMU_DIR $normalImage
 node tests/migration/motion.mjs $env:ESP_EMU_DIR $normalImage --separate
+node tests/migration/viewers.mjs $env:ESP_EMU_DIR $normalImage --state
+node tests/migration/viewers.mjs $env:ESP_EMU_DIR $normalImage --stall
+node tests/migration/viewers.mjs $env:ESP_EMU_DIR $tracedImage --timing
+node tests/migration/artwork.mjs $env:ESP_EMU_DIR $tracedImage denon-rc1262 --short
 python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $tracedImage --timing
 python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $normalImage --combined
 python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $tracedImage --combined --timing --dial
@@ -491,6 +495,16 @@ python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $tracedImage --c
   Each warm group has eight samples. Keep the cold, denied, lost and
   replaced-target samples. An intentional duplicate can count as an
   input, never as another approved dispatch.
+* The [six-viewer test](../tests/migration/viewers.mjs) signs in six times
+  over a shared connection, expands to six simultaneous reads and
+  reuses the warm pool. It then closes the pool, opens a new connection,
+  changes the page and verifies it from a different login. Use `--state`
+  for the full dashboard or omit it for the dial. Add `--timing` for
+  heap and stack on a current instrumented image. The [combined results](combined-load.md)
+  include the older C++ image and identify the harness used for each comparison.
+  On the current image, `--stall` also checks [an unfinished header and
+  two abandoned uploads](network-recovery.md#a-phone-stops-halfway-through-a-request)
+  against a fresh local swipe and a second signed-in reader.
 * `--combined` runs only the four-client test. Both browsers use the full
   state endpoint for a paired comparison with the original firmware.
   Add `--dial` to measure the dedicated viewer instead. `--timing` adds
@@ -507,8 +521,14 @@ elapsed ESP-EMU microseconds and elapsed host milliseconds since test
 submission. `combined.sent` is the guest interval to a parsed LG key,
 `reconnect` to a replacement key socket and `scroll.first` to changed
 DSI pixels from the swipe start. `interval` measures the time between
-successive input socket replacements, independent of when each drop
-was injected. `bytes` counts the JSON of drawing
+successive input socket replacements, including work before the next drop.
+The current harness records `control` from drop to a new control WebSocket
+and `registration` from there to the next request for an input socket.
+When control stays up both are absent. `retryWait` runs from the drop to
+that request. `setup` runs from the request to the peer accepting the
+input socket. `requestGap` is the interval between requests. All five
+are guest microseconds.
+`bytes` counts the JSON of drawing
 commands across four reads before compression. `missed` counts unread
 reports overwritten at injection. It can include intermediate motion.
 

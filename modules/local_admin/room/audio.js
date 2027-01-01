@@ -19,8 +19,8 @@ function compressionChoices(reason) {
 
 setupComparison("audio", "Denon", {
     contextOnly: ["choices", "channels", "hdmi_in", "hdr_in", "hdmi_out", "hdr_out"],
-    async read() {
-        const sample = await api("denon-audio", {});
+    async read(previous) {
+        const sample = await api("denon-audio", { after_ms: previous?.signal_ms });
         sample.labels = {
             sound: "Listening mode",
             channels: "Input channels",
@@ -49,8 +49,9 @@ setupComparison("audio", "Denon", {
                 input,
                 codec,
                 rate,
-                readings: samples.map(({ checked, settings, compression_limit }) => ({
+                readings: samples.map(({ checked, signal_ms, settings, compression_limit }) => ({
                     checked,
+                    signal_ms,
                     settings,
                     compression_limit,
                 })),

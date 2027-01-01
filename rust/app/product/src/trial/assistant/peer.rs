@@ -1,5 +1,8 @@
 use super::*;
-use crate::{admin::sdk::Request, trial::memory::SWITCHES};
+use crate::{
+    admin::sdk::{Interface, Request},
+    trial::memory::SWITCHES,
+};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 const IDS: [&str; 4] = [
@@ -36,7 +39,7 @@ fn state(i: usize) -> Json {
 pub fn start(actions: bool) -> Result<Server> {
     portal::network()?;
     let mut delayed = None;
-    Server::start(8444, true, portal::identity(), move |r| {
+    Server::start(8444, Interface::Loopback, portal::identity(), move |r| {
         serve(r, &mut delayed, actions)
     })
 }

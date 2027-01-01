@@ -35,7 +35,10 @@ impl Dial {
         let Some(Action::Shortcut(trigger)) = facts.input else {
             return None;
         };
-        if self.controls.pending() != Pending::Empty || self.shortcut_editor().capture(trigger) {
+        if self.face.view == View::ScenePreview
+            || self.controls.pending() != Pending::Empty
+            || self.shortcut_editor().capture(trigger)
+        {
             return None;
         }
         let (key, action) = room::shortcut(
@@ -116,6 +119,20 @@ impl Dial {
         facts: &Facts<'_>,
     ) -> bool {
         let now = facts.now;
+        if self.volume.session.waking() {
+            let turn = self.controls.take_turn();
+            if self.scene.pending()
+                || !self.face.on_ring()
+                || self.face.overlay.is_some()
+                || self.controls.pending() != Pending::Empty
+                || chosen.key != Key::None
+                || self.pending.action.is_some()
+                || compression.is_some()
+                || turn.is_some_and(|steps| !self.volume.session.adjust_wake(steps, now))
+            {
+                self.cancel_level(now);
+            }
+        }
         let received = &facts.received;
         let cfg = &self.model;
         let Chosen { key, button, .. } = chosen;
@@ -151,6 +168,7 @@ impl Dial {
                 self.delay = self.ir.until.saturating_sub(now);
             }
         }
+        let level_pressed = self.controls.pending() == Pending::Level;
         let level = if self.controls.pending() != Pending::Empty || self.controls.deadline() != 0 {
             let ctx = dial::Context {
                 screen: self.screen(),
@@ -171,6 +189,7 @@ impl Dial {
         };
         let reserved = matches!(level, Ok(Some(_)));
         let log = &mut self.scene.host.log;
+        let selected = choice.is_some();
         let satisfied = self.direct.update(
             ButtonUpdate {
                 selected: choice,
@@ -182,7 +201,8 @@ impl Dial {
             &mut self.pending,
             log,
         );
-        self.volume.handle(
+        self.feedback.direct(self.direct.status, selected);
+        let decision = self.volume.handle(
             volume::Update {
                 now,
                 completion: received.level,
@@ -194,6 +214,8 @@ impl Dial {
             log,
             &mut self.controls,
         );
+        self.feedback
+            .level(decision, level_pressed, self.controls.deadline() != 0);
         self.resume = !self.pending.stop_turns
             && self.controls.deadline() != 0
             && self.volume.session.operation() == 0
@@ -219,6 +241,9 @@ impl Dial {
                     _ => "",
                 });
             }
+        }
+        if f.view == View::Home && f.notice.is_empty() {
+            f.notice.push_str(self.players.media_label());
         }
         let wait = self.keyboard.remaining(now);
         if wait != 0 {
@@ -267,17 +292,30 @@ impl Dial {
                         label: transport.into(),
                         player,
                         key,
-                        show: false,
+                        ..Default::default()
                     };
                 } else {
                     self.pending.action = None;
+                    self.feedback.blocked("Check player route");
+                    return;
                 }
             } else if !self.pending.handset.is_empty() {
                 self.pending.origin = Origin {
                     label: std::mem::take(&mut self.handset_key),
-                    show: self.notify,
                     ..Default::default()
                 };
+            }
+            if matches!(
+                order,
+                Order::TvKey(_)
+                    | Order::ShieldKey(_)
+                    | Order::Infrared(_)
+                    | Order::TvInput(_)
+                    | Order::ReceiverInput(_)
+                    | Order::ReceiverMenu(_)
+            ) || order.routed()
+            {
+                self.pending.origin.notice = self.feedback.key();
             }
         }
     }

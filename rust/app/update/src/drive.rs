@@ -6,6 +6,16 @@ use std::{
     io::Read,
     path::Path,
 };
+
+// Match the single-block ESP-IDF release format in hardware/release/verify.py.
+// This catches partial copies. Only the target authenticates the signed app.
+const SECTOR: usize = 4096;
+const SIGNATURE_BLOCK: usize = 1216;
+
+fn signature_sector(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0xe7, 2]) && bytes[SIGNATURE_BLOCK..].iter().all(|&b| b == 0xff)
+}
+
 impl<T: Target> Writer<T> {
     /// Inspect the single visible image without opening a flash writer.
     pub fn inspect_drive(
@@ -72,26 +82,39 @@ impl<T: Target> Writer<T> {
         let mut f = File::open(path).map_err(|_| "Cannot open file")?;
         let length = usize::try_from(f.metadata().map_err(|_| "Incomplete file")?.len())
             .map_err(|_| "Invalid size")?;
-        if length == 0 {
-            return Err("Incomplete file".into());
-        }
         if approved.is_some_and(|a| a.file.length != length) {
             return Err("File changed".into());
+        }
+        if length < 2 * SECTOR || !length.is_multiple_of(SECTOR) {
+            return Err("Incomplete file".into());
         }
         if approved.is_some() {
             self.begin(length, Source::Drive)?;
         } else {
             self.preview(length)?;
         }
-        let mut data = vec![0; 4096];
+        let mut data = vec![0; SECTOR];
         let result = (|| {
-            loop {
-                let n = f.read(&mut data).map_err(|_| "Cannot read file")?;
-                if n == 0 {
-                    break;
+            // Reuse the transfer buffer for the last sector. A short FAT
+            // read can split a sector without ending the file.
+            for offset in (0..length).step_by(SECTOR) {
+                f.read_exact(&mut data).map_err(|e| match e.kind() {
+                    std::io::ErrorKind::UnexpectedEof => "Incomplete file",
+                    _ => "Cannot read file",
+                })?;
+                if offset + SECTOR == length && !signature_sector(&data) {
+                    return Err(if approved.is_some() {
+                        "File changed"
+                    } else {
+                        "Incomplete file"
+                    }
+                    .into());
                 }
-                self.write(&data[..n])?;
+                self.write(&data)?;
                 progress(self.received(), length)?;
+            }
+            if f.read(&mut data[..1]).map_err(|_| "Cannot read file")? != 0 {
+                return Err("File changed".into());
             }
             self.complete().map(Some)
         })();

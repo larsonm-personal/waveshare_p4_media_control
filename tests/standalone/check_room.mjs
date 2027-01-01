@@ -39,16 +39,97 @@ async function ready() {
     }
     throw new Error("Missing equipment monitoring");
 }
-async function tvKey(view, key = "UP", prefix = "lg-") {
-    const trial = await begin(s, prefix + (key === "UP" ? "up" : "settings"), 3001);
-    tv.log.trace = trial?.seen;
-    const input = {
+async function checkPicture() {
+    const requests = tv.log.requests.length;
+    const read = (status) => s.operation("picture", { group: "motion" }, status);
+    let mode = "cinema";
+    let changed = false;
+    tv.log.setting = (key, send) => {
+        if (key === "truMotionJudder") return send("error", {});
+        if (key === "truMotionBlur") {
+            if (changed) mode = "sports";
+            return send("response", { settings: { [key]: 3 } });
+        }
+        return send("response", { settings: { [key]: key === "pictureMode" ? mode : "smooth" } });
+    };
+    const first = await read();
+    assert.equal(first.tv.input, "HDMI_1");
+    assert.deepEqual(first.receiver, { input: "BD", hdmi_in: "2160p", hdr_in: "HDR10", hdmi_out: "1080p" });
+    assert.equal(first.settings.pictureMode.value, "cinema");
+    assert.equal(first.settings.truMotionBlur.value, 3);
+    assert.equal(first.settings.truMotionJudder.issue, "Not reported");
+    changed = true;
+    const mixed = await read(400);
+    assert.match(mixed.error, /preset|picture/i);
+    const second = await read();
+    assert.equal(second.settings.pictureMode.value, "sports");
+    assert.equal(second.receiver.input, first.receiver.input);
+
+    const normal = tv.log.setting;
+    let release;
+    tv.log.setting = (key, send) => {
+        if (key === "truMotionBlur") release = () => normal(key, send);
+        else normal(key, send);
+    };
+    const pending = read(400);
+    await s.until(() => release, "held LG setting");
+    async function receiverInput(input) {
+        denon.state.input = input;
+        await s.api("refresh", {});
+        for (let i = 0; i < 15; ++i) {
+            await s.advance(100);
+            const d = (await s.api("state")).readings.denon;
+            if (d?.input === input && d.signal?.hdmi_in === "2160p") return;
+        }
+        throw new Error("No Denon video diagnostics for " + input);
+    }
+    await receiverInput("BT");
+    release();
+    tv.log.setting = normal;
+    const interrupted = await pending;
+    assert.match(interrupted.error, /input|picture|source/i);
+    const phone = await read();
+    assert.deepEqual(phone.receiver, { input: "BT" });
+    await receiverInput("BD");
+    const restored = await read();
+    assert.deepEqual(restored.receiver, first.receiver);
+    assert.notEqual(restored.session, first.session, "Old comparison survived an input change and return");
+    assert.equal(tv.log.keys.length, 0);
+    for (const uri of tv.log.requests.slice(requests)) assert.match(uri, /getSystemSettings$/);
+    delete tv.log.setting;
+    console.log(
+        "LG picture report rejected a mixed preset, preserved partial results and accepted a fresh read.",
+    );
+}
+function tvPress(view, key) {
+    return {
         version: view.dial.version,
         handset: "tv",
         revision: view.dial.handsets.revision,
         x: key === "UP" ? 240 : 372,
         y: key === "UP" ? 518 : 876,
     };
+}
+async function fragmentedReport() {
+    const before = tv.log.keys.length;
+    const finish = tv.splitSource("com.webos.app.hdmi2");
+    await s.advance(220);
+    await s.api("input", tvPress(await ready(), "UP"));
+    await s.advance(650);
+    assert.equal(tv.log.keys.length, before, "Sent Up during a fragmented source change");
+    finish();
+    await s.advance(650);
+    const view = await ready();
+    assert.equal(view.readings.tv.app_id, "com.webos.app.hdmi2");
+    assert.equal(tv.log.keys.length, before, "A rejected Up was replayed on the new input");
+    await tvKey(view);
+    assert.equal(tv.log.keys.length, before + 1);
+    console.log("A partial LG source report blocked the old Up. A fresh press worked.");
+}
+async function tvKey(view, key = "UP", prefix = "lg-") {
+    const trial = await begin(s, prefix + (key === "UP" ? "up" : "settings"), 3001);
+    tv.log.trace = trial?.seen;
+    const input = tvPress(view, key);
     const count = tv.log.keys.length;
     const start = performance.now();
     const request = s.api("input", input);
@@ -109,8 +190,18 @@ async function reconnect() {
 async function cancelPairing(action) {
     const prompt = tv.log.approvals;
     tv.holdApproval(true);
-    const pending = await s.api("tv", { host: "192.0.2.20" });
+    const attempt = "lg-" + action;
+    const pending = await s.api("tv", { host: "192.0.2.20", attempt });
     await s.until(() => tv.log.approvals > prompt, "TV approval prompt");
+    if (action === "cancel") {
+        // A delayed cancellation from the same browser must not dismiss this prompt.
+        for (const stale of ["earlier", undefined]) {
+            await s.api("cancel-pairing", { device: "tv", attempt: stale });
+            const status = await s.api("operation", { ticket: pending.operation });
+            assert.equal(status.operation, pending.operation);
+        }
+        console.log("A stale or missing cancellation ID left the new TV prompt open.");
+    }
     if (action === "takeover") {
         const other = s.browser();
         await s.advance(1100);
@@ -127,7 +218,7 @@ async function cancelPairing(action) {
         await other("logout", {});
     } else if (action === "logout") await s.api("logout", {});
     else if (action === "disable") await s.api("allow-pairing", { allow: false });
-    else await s.api("cancel-pairing", { device: "tv" });
+    else await s.api("cancel-pairing", { device: "tv", attempt });
     tv.holdApproval(false);
     await s.advance(1100);
     if (action === "logout") {
@@ -153,7 +244,7 @@ async function editDuringApproval() {
     const original = JSON.stringify(pages);
     const prompt = tv.log.approvals;
     tv.holdApproval(true);
-    const { operation } = await s.api("tv", { host: "192.0.2.20" });
+    const { operation } = await s.api("tv", { host: "192.0.2.20", attempt: "edit" });
     await s.until(() => tv.log.approvals > prompt, "TV approval while editing");
     [pages.home.left, pages.home.right] = [pages.home.right, pages.home.left];
     await s.api("buttons", { action: "apply", revision, draft: JSON.stringify(pages) });
@@ -179,20 +270,23 @@ try {
     await s.advance(1100);
     await s.api("allow-pairing", { allow: true, password });
     console.log("Authenticated. Setup unlocked.");
-    await s.api("tv", { host: "198.51.100.3" }, 400);
-    await s.api("tv", { host: "192.0.2.20\u0000extra" }, 400);
+    await s.api("tv", { host: "192.0.2.20" }, 400);
+    await s.api("tv", { host: "192.0.2.20", attempt: "x".repeat(65) }, 400);
+    await s.api("tv", { host: "198.51.100.3", attempt: "outside" }, 400);
+    await s.api("tv", { host: "192.0.2.20\u0000extra", attempt: "invalid" }, 400);
     for (const action of ["cancel", "disable", "logout", "takeover"]) await cancelPairing(action);
     console.log("Cancel, closing setup, sign-out and a second browser rejected late TV approvals.");
     await editDuringApproval();
     const approvals = tv.log.approvals;
-    await s.operation("tv", { host: "192.0.2.20" });
+    await s.operation("tv", { host: "192.0.2.20", attempt: "approved" });
     console.log("Paired TV.");
     await s.operation("denon", { host: "192.0.2.10", model: "AVR-X3900H" });
     const state = await ready();
     assert.deepEqual(denon.state.writes, []);
     assert.equal(tv.log.approvals, approvals + 1);
     console.log("Receiver and TV readings live.");
-    await tvKey(state);
+    if (!process.argv.includes("--timing")) await checkPicture();
+    await tvKey(await ready());
     await tvKey(await ready(), "QMENU");
     const view = await s.api("state");
     assert.match(view.dial.output.at(-1), /API sent/);
@@ -212,6 +306,7 @@ try {
         }
         assert.equal(tv.log.inputs, connections, "Warm keys reopened the LG input socket");
     }
+    if (!process.argv.includes("--timing")) await fragmentedReport();
     await reconnect();
     console.log("Webmin input moved the DSI panel. A stale input was refused.");
     s.board.turn(-1);
@@ -240,18 +335,26 @@ try {
     await s.api("denon", { ...replacement, replace: "192.0.2.12" }, 409);
     assert.equal((await s.api("state")).volumeLimit.db, -40);
     const rejectOldReceiver = await pendingEdit();
-    const oldLimit = (await s.api("state")).volumeLimit;
+    const beforeReplacement = await s.api("state");
+    const oldLimit = beforeReplacement.volumeLimit;
+    const oldForget = { device: "denon", revision: beforeReplacement.guide.revision };
     const changed = await s.operation("denon", { ...replacement, replace: original.host });
     await rejectOldReceiver();
+    await s.api("forget", oldForget, 409);
+    await s.api("forget", { device: "denon" }, 409);
     await s.api("volume-limit", { previous: oldLimit, db: -36 }, 409);
     assert.deepEqual((await s.api("state")).volumeLimit, changed.volumeLimit);
     assert.equal(changed.volumeLimit.host, replacement.host);
     assert.equal(changed.volumeLimit.db, null);
     const restored = await s.operation("denon", { ...original, replace: replacement.host });
     assert.equal(restored.volumeLimit.db, null);
+    await s.api("volume-limit", { previous: state.volumeLimit, db: -40 }, 409);
     await s.api("volume-limit", { previous: restored.volumeLimit, db: -40 });
     await ready();
     console.log("Replacing a saved receiver required its current address and cleared its old limit.");
+    // The original host is back. An old request for that same host
+    // must not clear the replacement pairing or its new limit.
+    await s.api("forget", oldForget, 409);
     const rejectPreReset = await pendingEdit();
     const beforeReset = await s.api("state");
     assert.equal(beforeReset.volumeLimit.db, -40);
@@ -263,11 +366,20 @@ try {
     await tap(233, 263);
     const reset = await ready();
     await rejectPreReset();
-    assert.deepEqual(reset.volumeLimit, state.volumeLimit);
+    assert.deepEqual(reset.volumeLimit, { ...state.volumeLimit, revision: reset.volumeLimit.revision });
+    assert.notEqual(reset.volumeLimit.revision, state.volumeLimit.revision);
+    await s.api("volume-limit", { previous: state.volumeLimit, db: -40 }, 409);
     assert.equal(tv.log.approvals, approvals + 1);
     assert.equal(denon.state.writes.length, 1);
     assert.ok(!drive.get("room.jsonc").toString().includes('"volume_ceiling_db": -40'));
     console.log("Restore defaults required confirmation and preserved login and equipment.");
+    const cleared = await s.api("forget", { device: "denon", revision: reset.guide.revision });
+    assert.equal(cleared.connected.denon, false);
+    assert.ok(cleared.connected.tv);
+    await s.api("forget", { device: "tv", revision: reset.guide.revision }, 409);
+    console.log(
+        "Stale Forget kept both replacement receivers and the TV. A fresh request cleared only the receiver.",
+    );
     process.exit(0);
 } catch (error) {
     console.error(error, s?.board.serial.slice(-1900), tv.log.controls, tv.log.inputs, denon.state.reads);

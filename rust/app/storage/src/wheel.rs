@@ -9,10 +9,10 @@ use crate::prelude::*;
 use puck_config::{
     self as config, Config, Edit, Installed, LocalEdit, Shortcut, editor, files, settings, setup,
     validation,
-    wheel::{SwitchLink, merge, remove, scene_fields, select},
+    wheel::{SwitchLink, merge, remove},
 };
 use puck_dial::model::Settings;
-use puck_policy::documents::{MAX_RECORD, ROOM, Section};
+use puck_policy::documents::{MAX_RECORD, Section};
 use puck_profiles::{Kind, Record, Store, account::Account};
 use std::sync::Arc;
 
@@ -299,31 +299,6 @@ impl<S: Storage> Wheel<S> {
     pub fn section(&self, name: &str, devices: editor::Devices<'_>) -> Result<Json> {
         let wheel = self.document();
         Ok(match name {
-            "display" => wheel["display"].clone(),
-            "scenes" => {
-                let mut view = Json::object();
-                view["scenes"] = wheel["scenes"].clone();
-                view["bindings"] = scene_fields(wheel)?;
-                view["groups"] = Json::Array(
-                    wheel["subscenes"]
-                        .fields()
-                        .map(|(id, g)| json!({"id":id,"label":g["label"]}))
-                        .collect(),
-                );
-                view
-            }
-            "room" => {
-                let mut view = Json::object();
-                view["room"] = select(wheel, ROOM);
-                view["scenes"] = Json::Array(
-                    wheel["scenes"]
-                        .entries()
-                        .iter()
-                        .map(|s| json!({"id":s["id"],"label":s["label"]}))
-                        .collect(),
-                );
-                view
-            }
             "pages" => editor::editor(
                 wheel["pages"].clone(),
                 &wheel["scenes"],
@@ -333,7 +308,7 @@ impl<S: Storage> Wheel<S> {
                     ..devices
                 },
             ),
-            _ => return Err("Unknown settings section".into()),
+            _ => return editor::document(wheel, name),
         })
     }
     pub fn review_section(&self, section: &str, input: &str) -> Result<Option<String>> {

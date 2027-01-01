@@ -225,6 +225,8 @@ impl Scenes {
         let suffix = match self.host.progress().reason {
             Reason::Unavailable => " unavailable",
             Reason::Unlinked => " not linked",
+            Reason::Interlock => return format!("Check {}", self.problem(now)),
+            Reason::NotSent => return "Not sent".into(),
             Reason::Refused => " refused",
             Reason::Disconnected => " disconnected",
             Reason::Guard => {
@@ -265,6 +267,7 @@ impl Scenes {
             ..Default::default()
         };
         if p.status == Status::Confirmed {
+            let skipped = self.skip_notice(p.run);
             if t.playback == Scene::Shield && f.active == Scene::Shield && self.shield != Power::On
             {
                 let hint = if self.shield == Power::Off {
@@ -272,9 +275,19 @@ impl Scenes {
                 } else {
                     "Check Shield"
                 };
-                out.hint = hint.into();
+                out.hint = match skipped {
+                    Some(note) => format!("{hint}. {note}"),
+                    None => hint.into(),
+                };
                 if f.view == View::Home && f.notice.is_empty() {
                     f.notice = hint.into();
+                }
+            } else if let Some(note) = skipped {
+                out.hint = note.into();
+                if f.view == View::Home && now < p.notice_until {
+                    f.notice = note.into();
+                    f.warning = true;
+                    *notice = p.notice_until - now;
                 }
             } else if f.view == View::Home && now < p.notice_until {
                 f.notice = format!("{} ready", t.label);

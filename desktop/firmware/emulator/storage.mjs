@@ -3,6 +3,7 @@ import { flashLayout } from "./recovery.mjs";
 // It alone interprets the files and sends changes back over the virtual cable.
 import { randomBytes } from "node:crypto";
 
+const seedBytes = 48;
 const capacity = 2 * 1024 * 1024;
 // Reserve the rest of the boot block for station information and entropy.
 export const usbCapacity = capacity - 4096;
@@ -37,6 +38,7 @@ function files(bytes) {
 }
 
 export function storage({ station, entropy = randomBytes(20), drive = new Map(), saved, write, save }) {
+    let seedOffset;
     return {
         prepare(firmware) {
             const image = Buffer.alloc(size, 0xff);
@@ -46,13 +48,26 @@ export function storage({ station, entropy = randomBytes(20), drive = new Map(),
                 if (saved[key].length !== part.bytes) throw new Error("Invalid flash backing");
                 image.set(saved[key], part.offset);
             }
-            const data = [field(JSON.stringify(station)), field(randomBytes(48)), field(entropy)];
+            const network = field(JSON.stringify(station));
+            const data = [network, field(randomBytes(seedBytes)), field(entropy)];
             for (const [name, bytes] of drive) data.push(field(name), field(bytes));
             const block = field(Buffer.concat(data));
             if (block.length > capacity || firmware.length > size - capacity)
                 throw new Error("Virtual drive is too large");
             block.copy(image, size - capacity);
+            // Skip the block length, the station record and the seed length.
+            seedOffset = size - capacity + 4 + network.length + 4;
             return image;
+        },
+        restart(chip) {
+            // Unlike real hardware, a reset replays the virtual random
+            // source. Refresh only that field, leaving the flash contents,
+            // first-login fixture and attached USB files intact.
+            const flash = chip.flash_state();
+            if (seedOffset === undefined || flash.length !== size)
+                throw new Error("Missing virtual boot data");
+            flash.set(randomBytes(seedBytes), seedOffset);
+            chip.load_firmware(flash);
         },
         transfer(chip, address, count) {
             if (

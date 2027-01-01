@@ -1,5 +1,7 @@
 //! A panel and its LVGL event mailbox stay on the serialized display
 //! owner. No worker receives an LVGL pointer.
+#[cfg(any(feature = "board", feature = "live"))]
+mod card;
 mod password;
 use super::sdk::*;
 use crate::{
@@ -7,6 +9,8 @@ use crate::{
     platform::controls::{BoardDisplay, DisplayLock},
     prelude::*,
 };
+#[cfg(any(feature = "board", feature = "live"))]
+pub use card::Card;
 pub use password::PasswordCard;
 use puck_config::setup::{Action, Layout};
 use puck_update::{Boot, Identity, Target};
@@ -85,7 +89,7 @@ impl Startup {
     pub fn checking(&self) -> bool {
         self.started.is_some()
     }
-    fn tick(&mut self, _guard: &DisplayLock, ms: u64) -> Option<Command> {
+    pub(crate) fn tick(&mut self, _guard: &DisplayLock, ms: u64) -> Option<Command> {
         let waiting = ms.saturating_sub(self.started?);
         match puck_update::check_boot(
             waiting,
@@ -328,7 +332,7 @@ impl PanelView {
             if i == usize::MAX && session.screen() == Screen::Live {
                 session.cancel();
             } else if let Some(&key) = self.keys.get(i)
-                && let Some(job) = self.controls.press(session, key)
+                && let Some(job) = self.controls.press(session, key, ms, connected)
             {
                 return Some(job);
             }

@@ -26,13 +26,26 @@ while (Date.now() < deadline && log.length < 30000) {
     if (/Returned from app_main|Guru Meditation|abort\(\) was called|assert failed/.test(log)) break;
 }
 esp.free();
+// ESP-IDF 6.1 can log these two lines when the scripted peer closes
+// 109 bytes early. Only tolerate them during the one failed read.
+const short = /Panasonic short body begins\.\r?\n([\s\S]*?)Panasonic short body rejected\./;
+const expected =
+    /^E \(\d+\) (?:transport_base: tcp_read error, errno=Socket is not connected|HTTP_CLIENT: transport_read: error - 57347 \| ERROR)$/;
+const outside = log.replace(short, (_, during) =>
+    during
+        .split(/\r?\n/)
+        .filter((line) => !expected.test(line))
+        .join("\n"),
+);
 const steps = log.match(/Receiver got GET \/goform\/formiPhoneAppVolume\.xml\?1\+-45\.5 \(0 bytes\)/g) ?? [];
 if (
     steps.length !== 2 ||
     !log.includes("Read main-zone labels, visibility and assigned HDMI ports in standby.") ||
-    !log.includes("Denon loopback passed (36/36 requests)") ||
+    !log.includes("Denon loopback passed (48/48 requests)") ||
+    !log.includes("Panasonic status loopback passed (17/17 requests)") ||
     !log.includes("Returned from app_main") ||
-    /^E \(/m.test(log)
+    !short.test(log) ||
+    /^E \(/m.test(outside)
 ) {
     console.error("Expected all loopback checks and a clean return from app_main.");
     process.exitCode = 1;

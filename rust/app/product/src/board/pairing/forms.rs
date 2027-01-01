@@ -6,7 +6,7 @@ use equipment::ShieldAttempt;
 use puck_profiles::take_field;
 use puck_webmin::{Account, Inspect, Setup};
 
-fn audio(d: &Json, session: &str) -> Json {
+fn audio(d: &Json, session: &str, signal_at: u64) -> Json {
     let s = &d["signal"];
     let mut fields = Json::object();
     for key in [
@@ -27,7 +27,8 @@ fn audio(d: &Json, session: &str) -> Json {
         };
     }
     fields["sound"] = json!({ "value": d["sound"].text() });
-    json!({"checked":reports::seconds(),"session":session,"model":d["model"],"input":d["input"],
+    let checked = reports::observed_at(now().saturating_sub(signal_at));
+    json!({"checked":checked,"signal_ms":signal_at,"session":session,"model":d["model"],"input":d["input"],
         "codec":s["codec"].text(),"rate":s["rate"].text(),"compression_limit":d["compression_limit"].text(),"settings":fields})
 }
 
@@ -55,7 +56,24 @@ impl Room {
                     .receiver_report()
                     .filter(|r| r.contains("signal"))
                     .ok_or("No active receiver signal.")?;
-                Ok(audio(&receiver, self.settings.revision()))
+                // A zone-only refresh can carry older diagnostics. Only a new
+                // signal poll may advance the change or restore comparison.
+                let signal_at = self
+                    .devices
+                    .get(Endpoint::Denon)
+                    .filter(|link| self.watch && link.linked())
+                    .map(|link| link.sample.signal_at)
+                    .filter(|at| *at != 0)
+                    .ok_or("No active receiver signal.")?;
+                if form["after_ms"]
+                    .as_u64()
+                    .is_some_and(|after| signal_at <= after)
+                {
+                    return Err(Problem::conflict(
+                        "Waiting for fresh Denon audio settings. Try this reading again in a few seconds.",
+                    ));
+                }
+                Ok(audio(&receiver, self.settings.revision(), signal_at))
             }
         }
     }
@@ -66,10 +84,17 @@ impl Room {
         action: Setup,
         form: Json,
     ) -> Answer {
-        if browser.window.is_none() {
+        let Some(window) = browser.window else {
             return Err(Problem::new(
                 "Confirm the Webmin password to change equipment.",
                 403,
+            ));
+        };
+        if matches!(action, Setup::Forget | Setup::Assistant(Account::Forget))
+            && form["revision"] != self.setup_revision(window.id)
+        {
+            return Err(Problem::conflict(
+                "Setup changed. Check the saved connection again.",
             ));
         }
         let device = form["device"].text();
@@ -111,7 +136,7 @@ impl Room {
             Setup::Forget if device == "home_assistant" => {
                 self.assistant_setup(browser, Account::Forget, form)
             }
-            Setup::CancelPairing => self.cancel_pairing(browser, device),
+            Setup::CancelPairing => self.cancel_pairing(browser, device, form["attempt"].text()),
             Setup::Denon | Setup::Tv => {
                 let device = if action == Setup::Denon {
                     Endpoint::Denon
@@ -124,6 +149,7 @@ impl Room {
                     form["host"].text(),
                     form["model"].text(),
                     form["replace"].text(),
+                    form["attempt"].text(),
                 )
             }
             Setup::ShieldStart | Setup::Shield => {
@@ -159,25 +185,37 @@ impl Room {
         self.configure()?;
         Ok(self.dashboard(browser))
     }
-    fn cancel_pairing(&mut self, browser: &Browser, device: &str) -> Answer {
+    fn cancel_pairing(&mut self, browser: &Browser, device: &str, attempt: &str) -> Answer {
         let Some(device) = Endpoint::named(device) else {
             return Ok(Json::object());
         };
-        if device == Endpoint::Assistant {
-            self.pairings.enrollment = None;
+        // An old form can be cancelled after a new prompt has opened in the
+        // same browser. Never cancel a dial operation or an unrelated job.
+        if attempt.is_empty() {
+            return Ok(Json::object());
         }
-        if let Some(a) = self
-            .pairings
-            .attempt
-            .as_ref()
-            .filter(|a| a.source.owns(browser.id) && a.device == device)
+        if device == Endpoint::Assistant {
+            self.pairings
+                .enrollment
+                .take_if(|s| s.matches(browser.id, attempt));
+        }
+        // The Shield prompt outlives its start job, until a code is consumed.
+        let mut reset = false;
+        if device == Endpoint::Shield
+            && let Some(prompt) = self.pairings.shield_prompt.upgrade()
         {
-            if a.pending() {
-                self.bind(device);
+            if prompt.owner != browser.id || prompt.attempt != attempt {
+                return Ok(Json::object());
             }
+            reset = true;
+        }
+        if let Some(a) = self.pairings.attempt.as_ref().filter(|a| {
+            a.source == Requester::Web(browser.id) && a.device == device && a.form_id == attempt
+        }) {
+            reset |= a.pending();
             self.cancel_attempt();
         }
-        if device == Endpoint::Shield && self.pairings.shield_prompt {
+        if reset {
             self.bind(device);
         }
         Ok(Json::object())
@@ -202,6 +240,7 @@ impl Room {
         host: &str,
         model: &str,
         replace: &str,
+        attempt: &str,
     ) -> Answer {
         self.check_address(device, host, replace)?;
         let op = match device {
@@ -217,6 +256,12 @@ impl Room {
             Endpoint::Tv => Op::PairTv(host.into()),
             _ => return Err("Review change in Webmin.".into()),
         };
+        if device == Endpoint::Tv && matches!(source, Requester::Web(_)) {
+            if !(1..=64).contains(&attempt.len()) {
+                return Err("Start pairing again.".into());
+            }
+            return self.begin_form(source, device, Job::new(op), attempt);
+        }
         self.begin(source, device, Job::new(op))
     }
 
@@ -228,18 +273,31 @@ impl Room {
         if !(1..=64).contains(&attempt.len()) {
             return Err("Request a new code.".into());
         }
-        let request = Box::new(ShieldAttempt {
+        let request = ShieldAttempt {
             configuration: self.settings.generation,
             owner: browser.id,
             host: host.into(),
             attempt: attempt.into(),
-        });
-        let op = if start {
-            Op::StartShield(request)
-        } else {
-            Op::PairShield { request, code }
         };
-        self.begin(Requester::Web(browser.id), Endpoint::Shield, Job::new(op))
+        let source = Requester::Web(browser.id);
+        if start {
+            let request = Arc::new(request);
+            let prompt = Arc::downgrade(&request);
+            let result = self.begin_form(
+                source,
+                Endpoint::Shield,
+                Job::new(Op::StartShield(request)),
+                attempt,
+            )?;
+            self.pairings.shield_prompt = prompt;
+            Ok(result)
+        } else {
+            let op = Op::PairShield {
+                request: Box::new(request),
+                code,
+            };
+            self.begin_form(source, Endpoint::Shield, Job::new(op), attempt)
+        }
     }
     fn forget_device(&mut self, browser: &Browser, device: &str) -> Answer {
         let device = Endpoint::named(device)

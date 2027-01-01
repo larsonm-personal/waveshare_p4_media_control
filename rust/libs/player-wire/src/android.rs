@@ -2,8 +2,12 @@
 //! the length prefix. Keep the SDK identity and proof with the TLS client.
 use super::{Error, Message, Prefix::Varint, Result, packet};
 
+mod keyboard;
+pub use keyboard::{Focus, valid_text};
+
 const KEYS: u32 = 2;
-const REQUESTED: u32 = 1 | KEYS | 4 | 32; // ping, keys, foreground app, power
+const IME: u32 = 4;
+const REQUESTED: u32 = 1 | KEYS | IME | 32; // ping, keys, foreground app, power
 const SYSTEM: &[(&str, u8)] = &[
     ("up", 19),
     ("down", 20),
@@ -32,7 +36,11 @@ pub struct Status<'a> {
     pub app: &'a [u8],
     pub on: Option<bool>,
     pub revision: u32,
+    /// Input focus is narrower than the playback route. An edit
+    /// must not end observation of the same Cast session.
+    pub text_revision: u32,
     pub features: u32,
+    pub focus: Focus,
 }
 
 impl Status<'_> {
@@ -77,6 +85,7 @@ impl Status<'_> {
             if self.model != model || self.features != bits {
                 next.revision = next.revision.wrapping_add(1);
             }
+            next.focus = Focus::default();
             next.model = model;
             next.features = bits;
             packet(out, Varint, |w| {
@@ -100,25 +109,40 @@ impl Status<'_> {
             let id = Message(f.data).number(1)?;
             packet(out, Varint, |w| w.group(9, |w| w.number(1, id)))?
         } else {
-            if let Some(f) = msg.find(20)? {
-                let app = Message(f.data).nested(1)?.bytes(12)?;
-                if app != self.app {
-                    next.app = app;
-                    next.revision = next.revision.wrapping_add(1);
-                }
-            }
-            if let Some(f) = msg.find(40)? {
-                let on = Message(f.data).number(1)? != 0;
-                if self.on != Some(on) {
-                    next.on = Some(on);
-                    if !on {
-                        next.app = &[];
-                    }
-                    next.revision = next.revision.wrapping_add(1);
-                }
-            }
             0
         };
+        // A ping can arrive in the same message as a change of focus.
+        if let Some(f) = msg.find(20)? {
+            let field = Message(f.data);
+            let app = field.nested(1)?.bytes(12)?;
+            next.focus = Focus::from_app(field)?;
+            if app != self.app {
+                next.app = app;
+                next.revision = next.revision.wrapping_add(1);
+            }
+        }
+        if let Some(f) = msg.find(22)? {
+            next.focus.show(Message(f.data))?;
+        }
+        if msg.find(21)?.is_some() {
+            // Another edit can change the cursor or its owner even
+            // without a package change. Wait for a fresh field report.
+            next.focus = Focus::default();
+        }
+        if let Some(f) = msg.find(40)? {
+            let on = Message(f.data).number(1)? != 0;
+            if self.on != Some(on) {
+                next.on = Some(on);
+                next.revision = next.revision.wrapping_add(1);
+            }
+            if !on {
+                next.app = &[];
+                next.focus = Focus::default();
+            }
+        }
+        if next.revision != self.revision || next.focus != self.focus {
+            next.text_revision = self.text_revision.wrapping_add(1);
+        }
         Ok((next, size))
     }
 }

@@ -33,7 +33,7 @@ enum Page {
 enum Pending {
     Unchanged,
     Data(Json),
-    History(History),
+    Deferred(Box<dyn FnOnce() -> Json + Send>),
     Frame {
         data: Page,
         picture: Arc<Picture>,
@@ -46,7 +46,11 @@ pub struct Reply(Pending);
 
 impl Reply {
     pub(super) fn history(records: History) -> Self {
-        Self(Pending::History(records))
+        Self::deferred(move || records.project())
+    }
+
+    pub fn deferred(project: impl FnOnce() -> Json + Send + 'static) -> Self {
+        Self(Pending::Deferred(Box::new(project)))
     }
 
     pub fn finish(self) -> Result<Payload> {
@@ -62,7 +66,7 @@ impl Reply {
         match self.0 {
             Pending::Unchanged => Ok(Payload::Unchanged),
             Pending::Data(data) => Ok(Payload::Data(data)),
-            Pending::History(records) => Ok(Payload::Data(records.project())),
+            Pending::Deferred(project) => Ok(Payload::Data(project())),
             Pending::Frame {
                 data,
                 picture,
@@ -92,7 +96,7 @@ pub struct Snapshots {
 }
 
 impl Snapshots {
-    /// Control ownership and the scene clock can change without repainting.
+    /// Controls, the scene clock and key receipts can change without repainting.
     pub fn invalidate_controls(&mut self) {
         self.controls = None;
     }

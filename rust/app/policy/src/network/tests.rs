@@ -219,14 +219,20 @@ fn an_unusable_or_unapproved_lease_never_enters_the_room() {
     assert_eq!(radio.phase(), Phase::Waiting);
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Failure {
     Disconnect,
     ImmediateError,
     Silent,
 }
 
-fn trace(label: &str, failure: Failure, outages: &[(u64, u64)]) -> Vec<(u64, bool)> {
+#[derive(Debug, PartialEq)]
+struct Trace {
+    calls: Vec<u64>,
+    changes: Vec<(u64, bool)>,
+}
+
+fn run_trace(failure: Failure, outages: &[(u64, u64)], fixed_step: bool) -> Trace {
     let mut radio = Association::new("Room".into(), true);
     let mut fake = Fake::default();
     let mut online = false;
@@ -234,7 +240,10 @@ fn trace(label: &str, failure: Failure, outages: &[(u64, u64)]) -> Vec<(u64, boo
     let mut calls = Vec::new();
     let mut changes = Vec::new();
     let end = outages.last().map_or(20_000, |(_, t)| t + 55_000);
-    for ms in (0..=end).step_by(100) {
+    // The fixed reference visits every 100 ms. Otherwise only a driver
+    // event, an outage edge or the real policy's next check can wake us.
+    let mut ms = 0;
+    while ms <= end {
         let down = outages
             .iter()
             .any(|&(start, end)| (start..end).contains(&ms));
@@ -262,15 +271,122 @@ fn trace(label: &str, failure: Failure, outages: &[(u64, u64)]) -> Vec<(u64, boo
                 online = up;
             }
         }
+        if fixed_step {
+            ms += 100;
+            continue;
+        }
+        let mut next = radio.next_check();
+        if let Some(callback) = event {
+            next = next.min(callback);
+        }
+        for &(start, finish) in outages {
+            for edge in [start, finish] {
+                if edge > ms {
+                    next = next.min(edge);
+                }
+            }
+        }
+        assert!(next > ms, "radio stuck at {ms}");
+        ms = next;
     }
-    println!("{label} calls {calls:?}, changes {changes:?} final online {online}");
     assert!(online);
     assert!(
         calls
             .windows(2)
             .all(|pair| (1000..=45_000).contains(&(pair[1] - pair[0])))
     );
-    changes
+    Trace { calls, changes }
+}
+
+fn trace(label: &str, failure: Failure, outages: &[(u64, u64)]) -> Vec<(u64, bool)> {
+    let fast = run_trace(failure, outages, false);
+    assert_eq!(fast, run_trace(failure, outages, true), "{label}");
+    fast.changes
+}
+
+#[test]
+fn policy_time_radio_outages() {
+    for failure in [
+        Failure::Disconnect,
+        Failure::ImmediateError,
+        Failure::Silent,
+    ] {
+        trace("short drops", failure, &[(6000, 10000), (26000, 30000)]);
+        for duration in [600_000, 3_600_000, 86_400_000] {
+            for start in [0, 6000] {
+                let end = start + duration;
+                let run = run_trace(failure, &[(start, end)], false);
+                let &(returned, up) = run.changes.last().unwrap();
+                assert!(up && (end..=end + 47_000).contains(&returned));
+                if start == 0 {
+                    assert_eq!(run.changes, [(returned, true)]);
+                } else {
+                    assert_eq!(
+                        run.changes,
+                        [(2000, true), (start, false), (returned, true)]
+                    );
+                }
+                // Allow startup backoff, then 30 s between retries plus
+                // up to 15 s for a join that never calls back.
+                assert!(
+                    (duration / 46_000..=duration / 30_000 + 10)
+                        .contains(&(run.calls.len() as u64))
+                );
+                println!(
+                    "{failure:?} start={start} duration={duration} attempts={} transitions={:?}",
+                    run.calls.len(),
+                    run.changes
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn policy_time_watchdogs_and_lease_replacement() {
+    for address in [false, true] {
+        for offset in [-1, 0, 1] {
+            let mut radio = Association::new("Room".into(), true);
+            let mut fake = Fake::default();
+            radio.poll(0, false, &mut fake);
+            let deadline: u64 = if address {
+                fake.sample = Some(Station {
+                    address: [0; 4],
+                    ..station()
+                });
+                radio.poll(2000, false, &mut fake);
+                22000
+            } else {
+                15000
+            };
+            let at = deadline.checked_add_signed(offset).unwrap();
+            radio.poll(at, false, &mut fake);
+            assert_eq!(fake.cancels, usize::from(at >= deadline));
+            assert_eq!(fake.joins, 1);
+            assert!(radio.next_check() > at);
+        }
+    }
+    let mut radio = Association::new("Room".into(), true);
+    let mut fake = Fake::default();
+    radio.poll(0, false, &mut fake);
+    // A callback was lost while the owner was suspended. Sample first.
+    let day = 86_400_000;
+    for (at, last) in [(day, 8), (day + 2000, 9)] {
+        let lease = Station {
+            address: [192, 0, 2, last],
+            ..station()
+        };
+        fake.sample = Some(lease.clone());
+        assert_eq!(
+            radio.poll(at, false, &mut fake),
+            Some(Connection::Online {
+                station: lease,
+                rssi: -50
+            })
+        );
+        assert_eq!(radio.poll(at, false, &mut fake), None);
+    }
+    assert_eq!((fake.joins, fake.cancels), (1, 0));
 }
 
 #[test]

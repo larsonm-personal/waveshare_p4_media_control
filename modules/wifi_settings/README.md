@@ -2,6 +2,41 @@
 
 [Try the USB drive](../../desktop/firmware/README.md#usb-wi-fi-setup) on the signed P4 simulator. One FAT volume handles firmware, wheel settings, Wi-Fi and [Home Assistant](../ha_enrollment/README.md#shared-account-settings). Both credential files use the same [blank form reset](../../rust/app/profiles/src/lib.rs). The emulated P4 runs the filesystem, parser, approval screen, encryption and private storage. Use only made-up credentials in the simulator.
 
+## Phone setup
+
+Follow [First Wi-Fi connection](../../docs/live-room.md#first-wi-fi-connection).
+The Waveshare BSP uses [ESP-Extconn 0.3.3](https://components.espressif.com/components/espressif/esp-extconn/versions/0.3.3/readme).
+The board uses SoftAP mode with one client and a fresh WPA2 passphrase.
+Normal Webmin and the equipment clients disconnect first. The dial accepts
+**Cancel** while waiting up to ten seconds for the interface address and
+DHCP server. The private form opens only after both are ready. Reboot
+returns the radio to station mode. There is no bridge from the setup
+network to the household network.
+
+The [phone page](phone/setup.html) uses a temporary, same-origin cookie
+and the device certificate. Only the form, static assets and `/api/wifi`
+exist during setup. A single pending request holds the literal passphrase
+in memory until local approval, refusal or expiry. The phone sends a new
+24-digit hexadecimal request number in `X-Puck-Request` for each submission.
+A status read returns a pending comparison code only for that request.
+A different form sees a conflict even if it shares the setup cookie.
+No response contains the network name or password.
+
+**Check the result** reads status without resending the form. A reload
+in the same tab can also recover the code when session storage is enabled.
+Only the random request number goes into session storage. If the tab
+lost the number, cancel on the puck and reopen setup. Check the actual
+network name, clock source and code before approving.
+
+Phrases starting with `plain:` or `sealed:` are literal here.
+The [USB parser](../../rust/app/profiles/src/wifi.rs) owns the file syntax.
+The same protected store checks the saved record after a phone or USB edit.
+
+[Simulation checks](../../tests/standalone/check_provision.mjs) run the
+firmware listener and dial against the isolated test wire. They cover
+rejection, cancellation, a new network name and restart. Hardware radio,
+DHCP and first contact with a real phone remain board checks.
+
 ## File format
 
 Edit `wifi_password_entry.json` in the drive root. The puck creates it from the [blank template](wifi_password_entry.template.json). Fill in `ssid` and `password`, save and eject. Here is a [filled example](../../wifi.example.json).
@@ -48,9 +83,28 @@ The password is plaintext on the shared volume between saving and ejecting. If p
 
 The station needs to recover its passphrase after reboot. The [settings module](../../rust/app/profiles/src/wifi.rs) builds a fresh JSON document with the same SSID and a protected `password`. The [shared sealing code](../../rust/app/profiles/src/lib.rs) creates a random 256-bit symmetric key on the first approved save. It uses the SDK's PSA Crypto implementation of [authenticated encryption](https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html#modes) with AES-256-GCM. Each record contains a fresh 12-byte nonce, ciphertext and 16-byte authentication tag, encoded together after `sealed:v1:`. The visible SSID and any chosen time server are authenticated as associated data. Changing either needs a freshly entered passphrase.
 
-The key and settings are separate NVS entries. Before committing the new JSON value, the module reopens it using the stored key and verifies the result. Loading a saved plaintext value fails. A key loss requires a fresh passphrase. Settings and keys never belong in wheel exports, logs or firmware updates.
+The key and settings are separate NVS entries. Before committing the new JSON value, the module reopens it using the stored key and verifies the result. After writing, both phone and USB setup read back the protected record and compare the SSID, time server and password with the approved values. This also checks password-only changes. If verification fails, the puck cannot confirm the save. The write might already have taken effect. Reopen setup and submit the intended credentials again. Loading a saved plaintext value fails. A key loss requires a fresh passphrase. Settings and keys never belong in wheel exports, logs or firmware updates.
 
-The [webmin password](../local_admin/README.md#private-settings) stays a separate one-way hash. Changing Wi-Fi does not authorize web administration on a new network. The simulator uses a preset station for its existing LAN trials until a profile is saved. It then takes the SSID from the validated station configuration. A different SSID blocks the test listener. Restoring the sample makes that route available again.
+The [room firmware](../../rust/app/product/src/board/network.rs) starts
+Webmin only after the station joins the configured Wi-Fi. Saving a new
+network on the puck keeps the [Webmin login](../local_admin/README.md#private-settings).
+A network name reported by the radio alone cannot change that approval.
+The separate [USB simulator](../../rust/app/product/src/trial/portal/mod.rs)
+has a fixed test SSID for its listener. Restore the sample network to use it.
+
+### Check a network change on the board
+
+Use two isolated test networks, A and B, with the same subnet. Leave room
+equipment disconnected. Record only the test labels and outcomes.
+
+1. Save A on the puck and sign in from a phone. Switch off A and leave
+   B available. Network info should lose its Webmin address. Confirm the
+   puck has no lease on B. Restore A and check that a fresh login works.
+2. Submit B through phone setup and tap **Cancel** on the puck. Check that
+   A returns. Submit B again and tap **Save**. Join B on the phone, check
+   the certificate against the puck and sign in again.
+3. Restart with only A available. Check that A stays unused. Restore B
+   and verify the puck rejoins B with the same Webmin identity.
 
 ## Device integration
 
@@ -61,4 +115,4 @@ The simulator uses ordinary virtual NVS. Anyone who can inspect its flash can re
 - The [radio adapter](../../rust/app/product/src/board/wireless.rs) loads the settings. The [driver bridge](../../rust/bridge/station.c) selects `WIFI_STORAGE_RAM`, applies the configuration and clears the temporary buffer. Verify [recovery](../../docs/network-recovery.md#on-the-board) on the actual radio and check for a second stored copy of the passphrase.
 - Keep the USB drive reachable if the password is wrong. Saving confirms that the record can be read back. A successful network connection requires separate feedback.
 
-The [setup checks](../../desktop/firmware/tests/updates/check_wifi.mjs) exercise the screen, drive and two emulated pucks. The [update checks](../../desktop/firmware/tests/updates/check_ota.mjs) exercise persistence through slot changes, rollback and serial repair. [Physical tests](../../docs/backlog.md#physical-puck) remain open.
+The [drive tests](../../rust/app/storage/tests/activation/drive.rs) exercise a stale password, a failed read after commit and a successful retry without a radio. The [setup checks](../../desktop/firmware/tests/updates/check_wifi.mjs) exercise the screen, drive and two emulated pucks. The [update checks](../../desktop/firmware/tests/updates/check_ota.mjs) exercise persistence through slot changes, rollback and serial repair. [Physical tests](../../docs/backlog.md#physical-puck) remain open.

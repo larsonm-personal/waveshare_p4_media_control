@@ -13,6 +13,7 @@ pub struct AssistantSample {
     pub paused: bool,
     pub lighting: Option<Arc<[String]>>,
     pub switches: Vec<Observation>,
+    pub(crate) off: super::guard::OffReadings,
 }
 
 #[derive(Clone, Default)]
@@ -87,7 +88,8 @@ impl Sample {
     }
 
     pub fn shield(&mut self, r: &android::Reading, poll: bool, at: u64) {
-        if matches!(&self.snapshot, Snapshot::Shield(old) if old.revision == r.revision) {
+        if matches!(&self.snapshot, Snapshot::Shield(old) if old.revision == r.revision && old.text_revision == r.text_revision)
+        {
             self.heartbeat = poll && self.sampled != 0;
         } else {
             self.heartbeat = false;

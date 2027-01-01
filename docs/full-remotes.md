@@ -35,7 +35,7 @@ The P4 keeps the [approved pack in flash](#storage-and-rendering). An incomplete
 
 ## Using the remote
 
-In Webmin, tap the handset icon on the Denon, LG, Shield or Blu-ray card. A plus on the icon opens **Remote layouts** for equipment without a handset. Choose the Blu-ray layout there to add its card. **Full remotes** also opens the viewer and lets you switch handsets from the list at the top.
+In Webmin, tap the handset icon on the Denon, LG, Shield or Blu-ray card. A plus on the icon opens **Room tools > Remote layouts** for equipment without a handset. Choose the Blu-ray layout there to add its card. **Full remotes** also opens the viewer and lets you switch handsets from the list at the top.
 
 Drag or use the mouse wheel to scroll. The bar on the right shows your position. Pinch to zoom, or tap **Fit** to cycle through **1.5x**, **2x** and **Fit**. When enlarged, drag in any direction. Switch handsets or choose **Close** and reopen to return to the same spot. Each handset keeps its own view across Webmin reloads and puck restarts.
 
@@ -100,7 +100,7 @@ Device and command names are case-sensitive. Use up to 64 letters, digits, space
 
 ### Read installed IR keys
 
-In Webmin, open **Remote layouts**, choose **IR only** or **IP first, IR backup** and select an `infrared.*` emitter. With [puck_ir 0.2.0](../modules/closet_ir/home_assistant/README.md#upgrade-from-010) installed, tap **Read IR keys**. This reads the key file for that emitter without sending a command or changing any assignments.
+In Webmin, open **Remote layouts**, choose **IR only** or **IP first, IR backup** and select an `infrared.*` emitter. With [puck_ir 0.2.1](../modules/closet_ir/home_assistant/README.md#upgrade-from-010) installed, tap **Read IR keys**. This reads the key file for that emitter without sending a command or changing any assignments.
 
 1. Choose **Device name**. This applies to every IR button on the handset.
 2. Tap a button on the drawing and choose an **IR command**. Repeat for other buttons. Protected buttons keep IR disabled.
@@ -133,7 +133,7 @@ For a direct edit, merge the following into `remotes.tv` in `room.jsonc`. Use th
 
 A tap checks the current TV input. **Already set** skips the write. Otherwise the client requests the port once and waits up to three seconds for webOS to report it. **API confirmed** means the reported input matched. **API uncertain** means the request or confirmation was lost. Check the screen before tapping again. These LG input assignments never use IR or issue a Denon command. Check HDMI-CEC behavior in the room.
 
-The stock **Home Hub** key still requests the hub. The wheel center sends OK, the ring sends directions and turning the puck scrolls the drawing. The pictured **Back** sends a TV key. The fixed **Back** returns to the scene. These are short presses. Voice, pointer motion and held-button shortcuts still need separate support.
+The stock **Home Hub** key still requests the hub. The wheel center sends OK, the ring sends directions and turning the puck scrolls the drawing. The pictured **Back** sends a TV key. The fixed **Close** returns to the scene. These are short presses. Voice, pointer motion and held-button shortcuts still need separate support.
 
 ### Assign an LG wheel or TV key
 
@@ -144,7 +144,7 @@ Open **Remote layouts > LG TV** and choose either IP mode. Select a pictured but
 | TV wheel up, TV wheel down | `wheel_up`, `wheel_down` | One vertical [webOS scroll request](https://github.com/home-assistant-libs/aiowebostv/blob/main/aiowebostv/webos_client.py) over IP. Turning the puck or scrolling Webmin still moves the drawing. |
 | TV CC button | `tv_cc` | One [CC key](https://github.com/home-assistant-libs/aiowebostv/blob/main/aiowebostv/buttons.py) to the TV over IP. The TV may open a menu, toggle captions or ignore it. Use the player for subtitles drawn by a Shield or disc app. |
 | TV Home Hub | `home_hub` | Request Home Hub. On the MR23GN this is an optional IP assignment for the Input button. Choose a reported TV input to go directly to a port. |
-| TV Info, TV Exit | `info`, `exit` | A key on the LG. The fixed Back control still closes the remote locally. |
+| TV Info, TV Exit | `info`, `exit` | A key on the LG. The fixed Close control dismisses the remote locally. |
 | TV Play, TV Pause, TV Stop, TV Rewind, TV Fast forward | `play`, `pause`, `stop`, `rewind`, `forward` | One playback key addressed to the TV. Check how each app handles it. |
 
 **TV colors and numbers** offers `red`, `green`, `yellow`, `blue` and digits `0` through `9`. On layouts that already have these buttons, find them under **Handset keys**. The **TV inputs** group uses the paired TV's reported ports.
@@ -260,7 +260,7 @@ Turn the knob or drag the picture to scroll. Tap **1x** to cycle through **1.5x*
 
 A saved position belongs to the exact drawing. Replacing the artwork or loading an older position without an image digest opens the [default view](../rust/app/controller/src/live/panel/positions.rs). Scroll or zoom once to save a position for that drawing.
 
-Tap **Back** in the handset header or in the middle of the picker to return directly to the current scene. Opening a remote or going back sends no equipment command. The scene keeps running in the background. LG Home, for example, goes to the TV even in a Blu-ray scene.
+Tap **Close** in the handset header or **Back** in the middle of the picker to return directly to the current scene. Opening a remote or going back sends no equipment command. The scene keeps running in the background. LG Home, for example, goes to the TV even in a Blu-ray scene.
 
 #### Change the picker
 
@@ -270,9 +270,9 @@ For a file edit, change `pages/handsets.jsonc` on USB. Each tile takes a `handse
 
 #### Move the viewer controls
 
-In **Edit buttons > Handsets**, choose **Cycle zoom** for **Left** under **Viewer buttons**. Back moves to the right. Use **Preview draft > Viewer** to check both buttons, the title, scroll track and feedback area. The preview uses sample text and leaves the handset artwork out. Apply the change to use it on all full remotes. **Restore defaults > Viewer** resets just these controls. **Handsets** resets the picker separately.
+In **Edit buttons > Handsets**, choose **Cycle zoom** for **Left** under **Viewer buttons**. Close moves to the right. Use **Preview draft > Viewer** to check both buttons, the title, scroll track and feedback area. The preview uses sample text and leaves the handset artwork out. Apply the change to use it on all full remotes. **Restore defaults > Viewer** resets just these controls. **Handsets** resets the picker separately.
 
-For a file edit use `pages/handset.jsonc` on USB. The [factory page](../src/defaults/pages/handset.json) puts Back on the left. To swap sides, change these two fields.
+For a file edit use `pages/handset.jsonc` on USB. The [factory page](../src/defaults/pages/handset.json) puts Close on the left. To swap sides, change these two fields.
 
 ```json
 {
@@ -415,7 +415,7 @@ See the [IR candidate comparison](ir-catalog.md#compare-handset-keys) before lea
 
 ### Denon menu keys
 
-In either IP mode, the four arrows, Enter, Back, Info and Option go directly to the receiver. That brings the stock RC-1262 to 23 IP assignments out of 45 regions. **Back** on the illustrated handset sends Return to the Denon. The fixed **Back** control at the edge of the screen only closes the remote.
+In either IP mode, the four arrows, Enter, Back, Info and Option go directly to the receiver. That brings the stock RC-1262 to 23 IP assignments out of 45 regions. **Back** on the illustrated handset sends Return to the Denon. The fixed **Close** control at the edge of the screen only closes the remote.
 
 [Denon's command table](https://assets.denon.com/DocumentMaster/UK/AVRX3000_PROTOCOL_1020__V03.pdf#page=26) lists separate commands to open and close Setup. The puck cannot see which menu is on screen. The original Setup toggle keeps its learned IR command, if assigned.
 

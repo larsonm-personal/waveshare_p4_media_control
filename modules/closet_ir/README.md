@@ -103,8 +103,8 @@ Changed entries come first in the JSON report. Check `changes`, `added_aliases` 
 
 [The matcher](ir_match.py) uses Python 3.11+ and the standard library. It reads a pinned archive and a saved button library. It never fetches, connects to the blaster, sends a command or edits the library. Run `python -B -m modules.closet_ir.catalog_cli fetch` once if you do not have the cached ZIP.
 
-1. Use the learning steps below to save **two separate short presses of Info**, then **two of Back** in the same remote mode. Pick different keys if those are unavailable. Use a separate capture ID and local name for each press. The existing library stores waveforms without capture IDs, so verify the four IDs when saving.
-2. Run the following from the repository root, substituting the four names in A1 A2 B1 B2 order. The matcher rejects duplicate names and imported database entries.
+1. Use the learning steps below to save **two separate short presses of Info**, then **two of Back** in the same remote mode. Pick different keys if those are unavailable. Use a separate capture ID and local name for each press. Pause between presses. The receiver flags similar frames within 300 ms. New saves keep the receiver boot number, capture ID and available repeat flag in the private library. Only the checked waveform and carrier reach the transmitter.
+2. Run the following from the repository root, substituting the four names in A1 A2 B1 B2 order. The matcher rejects duplicate names, reused captures under different names, flagged repeats and imported database entries. A capture number can recur after a reboot. `capture_ids_checked` counts entries with a known boot and capture number. If fewer than four have IDs, check the original presses or record them again. The report and dial omit those identifiers.
 
 ```powershell
 python -B -m modules.closet_ir.ir_match denon.info_1 denon.info_2 denon.back_1 denon.back_2 --contains denon
@@ -126,7 +126,7 @@ python -B -m tools.ir_compare disc.menu_1 disc.menu_2 disc.back_1 disc.back_2 --
 ```
 
 - `search` is the ordinary two-key result, including ties. `--contains` restricts only that search. Each `--reference` names a profile and its exact A and B labels. The first example intentionally requests `RETURN` on RC-1075 to show a missing key.
-- `presses` shows the first mark and space in microseconds and the assumed carrier. A receiver capture cannot verify carrier frequency. The final idle gap is ignored. Set `--gap-us` only for a measured repeat separator. Inspect `gaps_us` alongside the per-segment lengths in `search.buttons`.
+- `presses` shows the first mark and space in microseconds and the assumed carrier. A receiver capture cannot verify carrier frequency. The final idle gap is ignored. Set `--gap-us` only for a measured repeat separator. Inspect `gaps_us` alongside the per-segment lengths in `search.buttons`. Each `later_frames` entry compares that segment with the first frame of the same press using the button's tolerance. An unequal length is never scored. A different full frame might be a second button. Repeat the capture before relying on the first-frame match.
 - `interior_pairs` counts pairs between the initial mark/space pair and final mark. This is a structural check only. `length_delta` counts extra or missing timings per press relative to that reference. A 99-timing capture against a 91-timing entry gives +8 and a null timing error. The tool never fits a common prefix or repairs a captured signal.
 
 Keep the comparison with your private remote model, mode and trial notes. [Catalog comparisons](../../docs/ir-catalog.md#compare-handset-keys) list useful starting points. No command is assigned or sent.
@@ -165,6 +165,8 @@ Check the newest entry's age, waveform and ID. Aim the same key twice and compar
 
 A submitted transmission does not establish that the target received it. Verify the INFO overlay or another independent observation. The CLI does not feed the live scene engine.
 
+A successful save replaces the library after the complete new file has been written and flushed. An interrupted save leaves the prior library in place. Use one writer at a time. The CLI does not merge concurrent edits.
+
 ## Test one saved button and keep the result
 
 Use the [trial journal](ir_trial.py) for a trial you want to review later. It works with a learned button or one imported from the catalog. Use a reversible overlay you can see. The following example assumes you saved `denon.info` and the handset is in Main mode. Substitute the actual button, appliance and remote mode.
@@ -194,6 +196,46 @@ The choices are `worked`, `wrong-effect`, `no-response` and `unsure`. Each appli
 
 The private `trials.local.sqlite3` journal lives beside the client. It stores the plan, expected node, timestamps in UTC, signal fingerprint, any catalog origin and the observation. Signal timings stay in `commands.local.json`. Keep both files private and leave credentials out of notes. Use `--journal PATH` and `--library PATH` before the action for alternate locations. Use `--expected-name NAME` during preparation to pin a different node and `--host HOST` after `test 1` to override its address. The one-attempt limit applies to one ID in one journal. Other journals, restored backups and direct sends are independent.
 
+## Compare two discrete receiver trials
+
+Use this offline review for **one known discrete Denon command**. Keep
+Info, menus, toggles, relative volume, play and pause as manual observations.
+The tool cannot determine a command's meaning from its waveform.
+
+Use separate trial IDs with the same button, appliance, remote mode and
+blaster. Independently check the front panel before and after each trial
+with the closet doors closed. Check once from a different state and once
+from the intended state. For power changes verify both protected outlets
+off and observe the configured delay and final recheck before either test.
+The flags below record what you saw. They cannot check those conditions
+for you. If a result is unclear, record `unsure` without the extra flags.
+
+For example, **after** two tests of discrete On, record and compare actual
+results using their trial numbers. These three commands do not transmit.
+
+~~~powershell
+python -B -m modules.closet_ir.ir_trial record 7 worked "Panel changed to On" --avr on --before standby --after on --doors-closed --outlets-off
+python -B -m modules.closet_ir.ir_trial record 8 worked "Panel stayed on" --avr on --before on --after on --doors-closed --outlets-off
+python -B -m modules.closet_ir.ir_trial assess 7 8
+~~~
+
+For standby use `--avr standby` and check the reverse starting states.
+For a fixed input, use `--avr input --input BD --before MPLAY --after BD
+--doors-closed` with the actual IDs. The other observation starts at BD.
+Use `assess 7` to inspect a single trial. The result includes the before
+and after readings and one of these findings.
+
+| Finding | Meaning |
+| --- | --- |
+| observed-pair | Both starting states reached the intended result in this setup. Review the observations before treating the command as repeat-safe. |
+| manual-only | A successful observation lacks the second starting state or discrete comparison. |
+| unverified | An outcome, signal, setup or target is missing or inconsistent. Check the journal. |
+
+A later failed or unresolved attempt with the same signal on the same
+setup invalidates earlier evidence, even under another button name.
+A plan or cancellation alone has no such effect. The report never grants
+automatic use, updates a binding or exports a learned frame.
+
 ## Build a private manual button pack
 
 Use the [pack exporter](ir_pack.py) to carry a few observed buttons in a Rust project. The exporter uses Python 3.11+ and the standard library. For a named pack it needs the saved command library and journal. To include the [Home positions](#bind-home-positions-to-a-manual-pack), also supply your layout and a cached archive for any catalog keys. The resulting module contains the selected signals and has no runtime dependency on Python, a catalog, a network or a PC.
@@ -208,9 +250,9 @@ python -B -m modules.closet_ir.ir_pack 2 5 --write modules\closet_ir\buttons.loc
 
 The preview shows the target, remote mode, command, source warnings and timing bytes in selection order. It omits the raw timings. Use `--library PATH` and `--journal PATH` to select other input files. **Keep the module and firmware private.** The module includes waveforms and local button names. It omits the node name, device descriptions, observations and credentials.
 
-- Each selected trial needs a `worked` observation and an unchanged normalized signal, carrier and saved origin. Choose one trial per local button name. A later failed or unresolved attempt for that name, target, mode and node blocks the previous result. The journal records the order in which attempts start. An untried plan or cancellation has no effect.
+- Each selected trial needs a `worked` observation and an unchanged normalized signal, carrier and saved origin. Choose one trial per local button name. A later failed or unresolved attempt with the same name or frame on that target, mode and node blocks the previous result, including attempts under an alias. The journal records the order in which attempts start. An untried plan or cancellation has no effect.
 - Older journals gain the ordering field on the next attempt. Previewing or packing leaves them unchanged. If an old success and failure share a timestamp and their order is unknown, use a fresh successful trial.
-- Repeating `--write` replaces the entire selection. Omit a number to remove a button. The exporter stages the new module beside the destination and replaces it only after the complete selection passes. A rejected command or failed replacement leaves the previous file in place. Rebuild after changing the selection. Check [saved imports](#review-saved-imports) separately before adopting a new catalog revision.
+- Repeating `--write` or [`--home-assistant`](home_assistant/README.md) replaces the entire selection. Omit a number to remove a button. The exporter stages the new file beside the destination and replaces it only after the complete selection passes and the data is flushed. A rejected command or failed replacement leaves the previous file in place. Rebuild after changing the selection. Check [saved imports](#review-saved-imports) separately before adopting a new catalog revision.
 - These are **manual buttons**. A successful trial says what happened once. The exporter has no transmitter, scene assignment, automatic retry or power authorization. Check warnings even for a working button. A toggle can work from just one starting state.
 
 Put `buttons.local.rs` next to the consuming Rust source. The lookup uses the exact local name and returns a reference to immutable data. A missing name returns `None`.
@@ -317,6 +359,14 @@ The client re-reads the frame and requires exactly one IR transmitter. It calls 
 | Roku | Try Home only on a model with an IR receiver. | Prefer [Roku ECP](https://developer.roku.com/dev/docs/external-control-api). [Simple IR remotes](https://support.roku.com/article/simple-remote-setup) need optical access. Some models require wireless remotes. |
 | NVIDIA Shield | Use Bluetooth HID or Android TV control. | The [SHIELD TV Pro remote](https://www.nvidia.com/en-us/shield/shield-tv-pro/) uses Bluetooth and can emit IR for other appliances. Capturing its volume key may teach a Denon or TV command. The AR01V3's RF433 radio cannot emulate Bluetooth. |
 | LG | Keep webOS as the default. | Check line of sight at the TV before considering IR. A closet-mounted emitter may never reach the panel. |
+
+### Direct ESPHome experiment on P4
+
+The [separate encrypted test](tests/direct/README.md) connects only to a
+synthetic blaster on loopback. It verifies the same message type, carrier,
+destination and timing bytes as the pinned desktop client. It includes the
+build commands, memory measurements and limits on what the test proves.
+The installed room still uses explicitly selected Home Assistant keys.
 
 ### Rules for future automatic fallback
 

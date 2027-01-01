@@ -97,8 +97,19 @@ impl Database {
         &mut self,
         mut load: impl FnMut() -> Result<Vec<Capture>> + 'static,
     ) -> Result<()> {
-        self.captures = load()?;
-        self.reload = Some(Box::new(load));
+        let mut checked = move || {
+            let batch = load()?;
+            let mut names = HashSet::new();
+            if batch
+                .iter()
+                .any(|press| press.name.trim().is_empty() || !names.insert(&press.name))
+            {
+                return Err("Each recording needs a distinct name.".into());
+            }
+            Ok(batch)
+        };
+        self.captures = checked()?;
+        self.reload = Some(Box::new(checked));
         Ok(())
     }
     pub fn profile(&self, id: u32) -> Option<Profile> {
@@ -126,6 +137,7 @@ impl Database {
             signals.push(Capture {
                 name,
                 button: Some(button),
+                identity: None,
                 timings: data.timings(i),
             });
         }

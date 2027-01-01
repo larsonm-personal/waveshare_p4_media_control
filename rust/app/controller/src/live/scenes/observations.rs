@@ -111,6 +111,7 @@ fn record<T: Default + PartialEq>(reading: &mut Reading<T>, value: T, at: Option
 /// The board records connection and poll times together, before entering the display lock.
 #[derive(Default)]
 pub struct ScenePoll {
+    pub sources: super::Sources,
     pub receiver: bool,
     pub television: bool,
     pub tv_power: bool,

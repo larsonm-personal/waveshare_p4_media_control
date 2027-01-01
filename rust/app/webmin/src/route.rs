@@ -6,11 +6,21 @@ use puck_policy::dial::browser::{REQUEST_LIMIT, Reject, Submission, submit};
 use zeroize::Zeroizing;
 
 const MAX_FORM: usize = 48 * 1024;
+/// Bound each binary request so a slow sender cannot monopolize the dashboard for a whole image.
+pub const IMAGE_BLOCK: usize = 64 * 1024;
 
 /// Large editor requests run on the HTTP task. All other requests can
 /// cross the task boundary as owned commands.
 pub enum Work {
     Buttons(Json),
+    Configuration(Json),
+    Firmware(Json),
+    Guide(Json),
+    Image {
+        transfer: String,
+        offset: usize,
+        bytes: Zeroizing<Vec<u8>>,
+    },
     VolumeLimit(Json),
     Room(Command),
 }
@@ -19,9 +29,16 @@ pub enum Command {
     Dial(Option<u64>),
     State,
     History,
+    Recovery,
+    ScenePreview(usize),
     ButtonForm,
     MissingPage,
     Input(Result<Submission, Reject>),
+    ShieldText {
+        version: u32,
+        revision: u32,
+        text: Zeroizing<String>,
+    },
     Logout,
     Pairing(bool),
     Post(Operation, Json),
@@ -33,6 +50,7 @@ pub enum Operation {
     RemoteView,
     RemotePosition,
     DenonRecording,
+    RouteRecording,
     Cast,
     Refresh,
     Watch,
@@ -78,9 +96,42 @@ pub enum Post {
     Logout,
     AllowPairing,
     Input,
+    ShieldText,
     Buttons,
+    Configuration,
+    Firmware,
+    Guide,
     VolumeLimit,
     Operation(Operation),
+}
+
+// No general JSON tree or user text in errors. Keep both the decoded
+// buffer and the one owned copy on the zeroizing request path.
+fn shield_text(bytes: &[u8]) -> Answer<Command> {
+    use puck_policy::dial::browser::version;
+    const INVALID: &str = "Invalid keyboard request.";
+    let mut data = Zeroizing::new([0u8; 256]);
+    let mut slots = [[0; 4]; 7];
+    let form = bounded_json::parse(
+        bytes,
+        &mut data[..],
+        &mut slots,
+        bounded_json::Options {
+            comments: false,
+            max_depth: 1,
+        },
+    )
+    .map_err(|_| INVALID)?;
+    let field = |name| form.get(name).and_then(|v| v.text()).ok_or(INVALID);
+    let text = field("text")?;
+    if form.count() != 3 || text.is_empty() || text.len() > 96 {
+        return Err(INVALID.into());
+    }
+    Ok(Command::ShieldText {
+        version: version(field("version")?).ok_or(INVALID)?,
+        revision: version(field("revision")?).ok_or(INVALID)?,
+        text: Zeroizing::new(text.to_owned()),
+    })
 }
 
 impl Post {
@@ -90,12 +141,17 @@ impl Post {
             "logout" => return Self::Logout,
             "allow-pairing" => return Self::AllowPairing,
             "input" => return Self::Input,
+            "shield-text" => return Self::ShieldText,
             "buttons" => return Self::Buttons,
+            "configuration" => return Self::Configuration,
+            "firmware" => return Self::Firmware,
+            "guide" => return Self::Guide,
             "volume-limit" => return Self::VolumeLimit,
             "dial" => Operation::Dial,
             "remote-view" => Operation::RemoteView,
             "remote-position" => Operation::RemotePosition,
             "denon-recording" => Operation::DenonRecording,
+            "route-recording" => Operation::RouteRecording,
             "cast" => Operation::Cast,
             "refresh" => Operation::Refresh,
             "watch" => Operation::Watch,
@@ -132,7 +188,7 @@ impl Post {
         content_type: &str,
         read: impl FnOnce(usize) -> Option<Zeroizing<Vec<u8>>>,
     ) -> Answer<Incoming<'static>> {
-        let limit = if self == Self::Input {
+        let limit = if matches!(self, Self::Input | Self::ShieldText) {
             REQUEST_LIMIT
         } else {
             MAX_FORM
@@ -165,8 +221,12 @@ impl Post {
                 }
             }
             Self::Buttons => Signed::Dispatch(Work::Buttons(form()?)),
+            Self::Configuration => Signed::Dispatch(Work::Configuration(form()?)),
+            Self::Firmware => Signed::Dispatch(Work::Firmware(form()?)),
+            Self::Guide => Signed::Dispatch(Work::Guide(form()?)),
             Self::VolumeLimit => Signed::Dispatch(Work::VolumeLimit(form()?)),
             Self::Operation(action) => Signed::Dispatch(Work::Room(Command::Post(action, form()?))),
+            Self::ShieldText => return Ok(Incoming::room(shield_text(&bytes)?)),
             Self::Input => {
                 // A JSON tree would discard duplicate fields. Defer reporting
                 // parser errors until the room has checked session ownership.
@@ -187,6 +247,7 @@ pub(super) enum Request<'a> {
 pub(super) enum Signed<'a> {
     Logout,
     Dial(&'a str),
+    Image,
     Pairing {
         allow: Option<bool>,
         password: Option<Zeroizing<String>>,
@@ -204,11 +265,29 @@ impl<'a> Incoming<'a> {
             "ready" => Self(Request::Ready),
             "dial" => Self(Request::Signed(Signed::Dial(if_none_match()))),
             "state" => Self::room(Command::State),
+            "recovery" => Self::room(Command::Recovery),
             "scene-history" => Self::room(Command::History),
+            _ if action.starts_with("scene-preview/") => {
+                match action.as_bytes().strip_prefix(b"scene-preview/") {
+                    Some([slot @ b'0'..=b'4']) => {
+                        Self::room(Command::ScenePreview(usize::from(*slot - b'0')))
+                    }
+                    _ => Self::room(Command::MissingPage),
+                }
+            }
             "buttons" => Self::room(Command::ButtonForm),
             _ => Self::room(Command::MissingPage),
         }
     }
+    /// Authenticate first. The server reads one bounded block only when
+    /// a session authorizes it. An image is never a JSON request.
+    pub fn image(len: usize, mime: &str) -> Answer<Self> {
+        if !(1..=IMAGE_BLOCK).contains(&len) || mime != "application/octet-stream" {
+            return Err("Expected a firmware block.".into());
+        }
+        Ok(Self(Request::Signed(Signed::Image)))
+    }
+
     fn room(command: Command) -> Self {
         Self(Request::Signed(Signed::Dispatch(Work::Room(command))))
     }

@@ -120,6 +120,65 @@ fn only_joined_application_can_supply_playback() {
 }
 
 #[test]
+fn cast_captions_are_per_item_and_preserve_unknown_selection() {
+    let read = |tracks: &str, active: &str| {
+        let raw = format!(r#"[{{"playerState":"PLAYING","media":{{{tracks}}}{active}}}]"#);
+        let mut doc = Document::default();
+        cast::playback(doc.read(raw.as_bytes()).unwrap())
+            .unwrap()
+            .captions
+    };
+    let tracks = r#""tracks":[{"trackId":1,"type":"AUDIO"},{"trackId":22,"type":"TEXT","subtype":"CAPTIONS"},{"trackId":3,"type":"TEXT","subtype":"SUBTITLES"},{"trackId":9,"type":"TEXT","subtype":"CHAPTERS"}]"#;
+    for (active, selected) in [
+        ("", None),
+        (r#","activeTrackIds":[]"#, Some(0)),
+        (r#","activeTrackIds":[1,9]"#, Some(0)),
+        (r#","activeTrackIds":[1,22]"#, Some(1)),
+        (r#","activeTrackIds":[22,3]"#, Some(2)),
+        (r#","activeTrackIds":[3,3]"#, None),
+        (r#","activeTrackIds":[99,22]"#, None),
+        (r#","activeTrackIds":["22"]"#, None),
+        (r#","activeTrackIds":false"#, None),
+    ] {
+        assert_eq!(
+            read(tracks, active),
+            Some(cast::Captions {
+                listed: 2,
+                selected
+            })
+        );
+    }
+    assert_eq!(
+        read(r#""tracks":[]"#, ""),
+        Some(cast::Captions {
+            listed: 0,
+            selected: None
+        })
+    );
+    for invalid in [
+        "",
+        r#""tracks":{}"#,
+        r#""tracks":[{"trackId":1,"type":"TEXT"}]"#,
+        r#""tracks":[{"trackId":1,"type":"AUDIO"},{"trackId":1,"type":"TEXT","subtype":"CAPTIONS"}]"#,
+        r#""tracks":[{"trackId":-1,"type":"VIDEO"}]"#,
+    ] {
+        assert_eq!(read(invalid, r#","activeTrackIds":[]"#), None);
+    }
+    let rows: Vec<_> = (0..33)
+        .map(|i| format!(r#"{{"trackId":{i},"type":"TEXT","subtype":"CAPTIONS"}}"#))
+        .collect();
+    let list = |n: usize| format!(r#""tracks":[{}]"#, rows[..n].join(","));
+    assert_eq!(
+        read(&list(32), r#","activeTrackIds":[0,31]"#),
+        Some(cast::Captions {
+            listed: 32,
+            selected: Some(2)
+        })
+    );
+    assert_eq!(read(&list(33), ""), None);
+}
+
+#[test]
 fn android_stale_key_and_short_output_do_not_send() {
     let s = Status {
         app: b"video",

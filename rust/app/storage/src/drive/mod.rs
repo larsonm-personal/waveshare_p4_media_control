@@ -37,10 +37,6 @@ impl Change {
         match self {
             Self::Wifi(next) => {
                 next.save(&wheel.storage).map_err(|_| "Cannot save Wi-Fi")?;
-                let saved = wifi::Settings::load(&wheel.storage)?.ok_or("Cannot reload Wi-Fi")?;
-                if saved.network != next.network || saved.time_server != next.time_server {
-                    return Err("Cannot reload Wi-Fi".into());
-                }
                 wheel.storage.report(Event::WifiSaved);
                 Ok(())
             }
@@ -94,7 +90,7 @@ impl<F: Filesystem> Drive<F> {
         self.filesystem.published(name, body, locked);
         Ok(())
     }
-    pub fn prepare(&self, wheel: &Wheel<impl Storage>) -> Result<Fingerprints> {
+    fn export_settings(&self, wheel: &Wheel<impl Storage>) -> Result<()> {
         self.entries(wheel, false)?;
         for name in ["pages", "pages/setup"] {
             self.directory(name).map_err(|_| "Cannot prepare pages")?;
@@ -135,6 +131,21 @@ impl<F: Filesystem> Drive<F> {
             )
             .map_err(|_| "Cannot prepare HA file")?;
         }
+        Ok(())
+    }
+
+    /// Rebuild the editable copies after the active wheel and credentials
+    /// have been reset. Scrub private entries before optional artwork. A
+    /// damaged disk can require separate repair and must not block boot.
+    pub fn restore_files(&self, wheel: &Wheel<impl Storage>) -> Result<()> {
+        self.export_settings(wheel)?;
+        self.publish_handsets(true, None)
+    }
+
+    pub fn prepare(&self, wheel: &Wheel<impl Storage>) -> Result<Fingerprints> {
+        // Repeat the credential scrub at every handoff, including after
+        // a reset interrupted by a full or unavailable volume.
+        self.export_settings(wheel)?;
         // Running out of space for optional examples must not hide the
         // drive or prevent repairing a conflicting user directory.
         if self.publish_handsets(false, None).is_err() {

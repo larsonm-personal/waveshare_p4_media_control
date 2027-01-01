@@ -42,7 +42,8 @@ class Touch {
 }
 
 export class PuckBoard {
-    constructor(chip, protocol, unpackFrame, uartPeer) {
+    constructor(chip, protocol, unpackFrame, uartPeer, extraI2c = []) {
+        this.extraI2c = extraI2c;
         this.uartPeer = uartPeer;
         this.chip = chip;
         this.protocol = protocol;
@@ -70,6 +71,8 @@ export class PuckBoard {
     attach() {
         const { chip, protocol } = this;
         this.touch = new Touch();
+        this.devices = new Map([...this.extraI2c, [0x5a, this.touch]]);
+        const sensors = Array.from(this.devices.keys(), (addr) => ({ i2c: { addr, sclPin: 8, sdaPin: 7 } }));
         this.pixels = new Uint8Array(side * side * 2);
         this.frames = this.pulses = 0;
         this.lastFrame = undefined;
@@ -83,7 +86,7 @@ export class PuckBoard {
             register: {
                 name: "puck",
                 protoVersion: protocol.ProtoVersion.PROTO_VERSION_CURRENT,
-                claims: [{ i2c: { addr: 0x5a, sclPin: 8, sdaPin: 7 } }, { dsi: { virtualChannel: 0 } }],
+                claims: [...sensors, { dsi: { virtualChannel: 0 } }],
             },
         });
         for (const pin of [cw, ccw, touchIrq, powerPin]) chip.gpio_set_input(pin, true);
@@ -103,12 +106,14 @@ export class PuckBoard {
             const { registerAck, busRequest, dsiEvent } = message;
             if (registerAck && !registerAck.accepted) throw new Error(registerAck.rejectReason);
             if (busRequest) {
+                const device = this.devices.get(busRequest.i2c.addr);
+                const connected = device?.connected ?? false;
                 this.send({
                     busReply: {
                         correlationId: busRequest.correlationId,
                         op: this.protocol.BusOp.BUS_OP_I2C,
-                        ack: this.touch.connected,
-                        data: this.touch.connected ? this.touch.transfer(busRequest.i2c) : undefined,
+                        ack: connected,
+                        data: connected ? device.transfer(busRequest.i2c) : undefined,
                     },
                 });
             }

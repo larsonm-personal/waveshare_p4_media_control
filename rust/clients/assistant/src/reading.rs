@@ -62,7 +62,8 @@ impl RequestError {
             Self::Entity(_)
             | Self::Transport(Error::Large)
             | Self::Response(Failure::Http(404) | Failure::WrongEntity) => RequestIssue::Missing,
-            Self::Response(Failure::Invalid | Failure::Http(500..)) => RequestIssue::Transient,
+            Self::Transport(Error::Cancelled)
+            | Self::Response(Failure::Invalid | Failure::Http(500..)) => RequestIssue::Transient,
             Self::Response(Failure::Http(_))
             | Self::Session(_)
             | Self::Transport(Error::Invalid) => RequestIssue::Setup,
@@ -72,7 +73,9 @@ impl RequestError {
         use http::Error;
         match self {
             Self::Response(failure) => failure.outcome(),
-            Self::Entity(_) | Self::Transport(Error::Large) => Outcome::StopEntity,
+            Self::Entity(_) | Self::Transport(Error::Cancelled | Error::Large) => {
+                Outcome::StopEntity
+            }
             Self::Session(_) | Self::Transport(Error::Certificate | Error::Invalid) => {
                 Outcome::StopSession
             }
@@ -92,6 +95,7 @@ impl fmt::Display for RequestError {
             Self::Response(Failure::Http(status)) => return write!(f, "HTTP {status}"),
             Self::Response(Failure::Invalid) => "Invalid response",
             Self::Response(Failure::WrongEntity) => "Wrong entity",
+            Self::Transport(Error::Cancelled) => "Command not sent",
             Self::Transport(Error::Large) => "Large response",
             Self::Transport(Error::Certificate) => "Check certificate",
             Self::Transport(Error::Timeout) => "Timed out",

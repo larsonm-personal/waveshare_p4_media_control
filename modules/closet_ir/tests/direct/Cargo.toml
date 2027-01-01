@@ -1,0 +1,30 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "ir-direct-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+doctest = false
+
+[features]
+baseline = []
+client = ["dep:esphome-client", "dep:tokio"]
+loopback = ["client", "dep:snow", "dep:puck-policy", "dep:avr-control"]
+
+[dependencies]
+puck-policy = { path = "../../../../rust/app/policy", optional = true }
+avr-control = { path = "../../../../rust/libs/avr-control", optional = true }
+esphome-client = { version = "=0.2.1", default-features = false, features = ["api-1-16"], optional = true }
+tokio = { version = "1.55", features = ["rt"], optional = true }
+snow = { version = "0.10", optional = true }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = "thin"
+opt-level = 3

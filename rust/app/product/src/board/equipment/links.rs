@@ -26,7 +26,6 @@ impl Links {
     pub fn values(&self) -> impl Iterator<Item = &Link> {
         self.0.iter().filter_map(Option::as_deref)
     }
-    #[cfg(any(feature = "board", feature = "network-trial"))]
     pub fn disconnect(&mut self) {
         for link in self.0.iter_mut().flatten() {
             link.configure(Subscription::Offline, false);
@@ -56,6 +55,9 @@ impl Room {
     }
 
     pub(in crate::board) fn bind(&mut self, id: Endpoint) {
+        if matches!(id, Endpoint::Tv | Endpoint::Denon | Endpoint::Shield) {
+            self.routes.clear();
+        }
         if self
             .pairings
             .attempt
@@ -75,7 +77,7 @@ impl Room {
                 self.level_evidence = Default::default();
                 self.capture.finish();
             }
-            Endpoint::Shield => self.pairings.shield_prompt = false,
+            Endpoint::Shield => self.pairings.shield_prompt = Default::default(),
             _ => {}
         }
         let subscription = match id {
@@ -87,6 +89,7 @@ impl Room {
         };
         if let Some(link) = self.devices.get_mut(id) {
             link.configure(subscription, self.watch);
+            self.recovery.bind(now(), id, link.linked());
         }
     }
 }

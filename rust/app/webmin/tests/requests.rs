@@ -289,6 +289,60 @@ fn bad_input_does_not_bypass_authentication_or_lose_duplicate_fields() {
 }
 
 #[test]
+fn keyboard_is_authenticated_bounded_and_has_one_destination() {
+    let mut sessions = Sessions::default();
+    let mut host = Host::default();
+    let request = || {
+        post(
+            "shield-text",
+            r#"{"version":"7","revision":"4","text":"caf\u00e9"}"#,
+        )
+    };
+    problem(
+        sessions.authorize(request(), "", 0, &mut host),
+        401,
+        "Sign in to Webmin.",
+    );
+    let id = login(&mut sessions, &mut host, "", 1);
+    let Decision::Dispatch(
+        _,
+        Work::Room(Command::ShieldText {
+            version,
+            revision,
+            text,
+        }),
+    ) = sessions.authorize(request(), &id, 2, &mut host).unwrap()
+    else {
+        panic!("expected keyboard input")
+    };
+    assert_eq!((version, revision, text.as_str()), (7, 4, "caf\u{e9}"));
+    for payload in [
+        r#"{"version":"7","revision":"4","text":"a","text":"b"}"#,
+        r#"{"version":"7","revision":"4","text":"","extra":"bogus"}"#,
+        r#"{"version":"7","text":"hello"}"#,
+        r#"{"version":"7","revision":4,"text":"hello"}"#,
+        r#"{"version":"07","revision":"4","text":"hello"}"#,
+        &format!(
+            r#"{{"version":"7","revision":"4","text":"{}"}}"#,
+            "a".repeat(97)
+        ),
+    ] {
+        assert!(
+            Post::named("shield-text")
+                .receive(payload.len(), "application/json", |_| Some(
+                    payload.as_bytes().to_vec().into()
+                ))
+                .is_err()
+        );
+    }
+    assert!(
+        Post::named("shield-text")
+            .receive(1025, "application/json", |_| panic!("must not read"))
+            .is_err()
+    );
+}
+
+#[test]
 fn route_classification_preserves_setup_gates_and_editor_ownership() {
     let mut sessions = Sessions::default();
     let mut host = Host::default();
@@ -331,4 +385,159 @@ fn route_classification_preserves_setup_gates_and_editor_ownership() {
         sessions.authorize(get("login"), &id, 3, &mut host),
         Ok(Decision::Dispatch(_, Work::Room(Command::MissingPage)))
     ));
+}
+
+#[test]
+fn an_update_block_needs_a_live_cookie_before_reading_the_image() {
+    let mime = "application/octet-stream";
+    for &(size, content_type) in &[
+        (0, mime),
+        (puck_webmin::IMAGE_BLOCK + 1, mime),
+        (8, "application/json"),
+    ] {
+        problem(
+            Incoming::image(size, content_type),
+            400,
+            "Expected a firmware block.",
+        );
+    }
+    let block = || Incoming::image(puck_webmin::IMAGE_BLOCK, mime).unwrap();
+    let mut sessions = Sessions::default();
+    let mut host = Host::default();
+    problem(
+        sessions.authorize(block(), "", 0, &mut host),
+        401,
+        "Sign in to Webmin.",
+    );
+    let cookie = login(&mut sessions, &mut host, "", 1);
+    assert!(matches!(
+        sessions.authorize(
+            post("firmware", r#"{"action":"open"}"#),
+            &cookie,
+            2,
+            &mut host
+        ),
+        Ok(Decision::Dispatch(_, Work::Firmware(_)))
+    ));
+    assert!(
+        matches!(sessions.authorize(block(), &cookie, 3, &mut host),Ok(Decision::Image(t)) if t.owner()==browser(1))
+    );
+    problem(
+        sessions.authorize(block(), &cookie, 3 + LIFETIME, &mut host),
+        401,
+        "Sign in to Webmin.",
+    );
+    assert_eq!(host.released, [browser(1)]);
+}
+
+#[test]
+fn policy_time_retry_idle_and_replaced_listener() {
+    use puck_webmin::inbox::Listener;
+    let mut listener = Listener::begin(true);
+    let mut attempts = 0;
+    for due in [0, 1000, 2000, 3000, 5000, 9000, 17000, 33000, 63000, 93000] {
+        if due > 0 {
+            assert_eq!(listener.poll::<()>(due - 1, || panic!("early retry")), None);
+        }
+        assert_eq!(
+            listener.poll(due, || {
+                attempts += 1;
+                Err(())
+            }),
+            Some(Err(()))
+        );
+        assert_eq!(
+            listener.poll::<()>(due + 1, || panic!("duplicate retry")),
+            None
+        );
+    }
+    let resume = 3_600_000;
+    assert_eq!(
+        listener.poll(resume, || {
+            attempts += 1;
+            Ok::<_, ()>(("192.0.2.8", Sessions::default()))
+        }),
+        Some(Ok(true))
+    );
+    assert_eq!(attempts, 11);
+    let Listener::Ready(("192.0.2.8", sessions)) = &mut listener else {
+        panic!("first lease")
+    };
+    let mut host = Host::default();
+    let cookie = login(sessions, &mut host, "", resume);
+    let day = 86_400_000;
+
+    problem(
+        sessions.authorize(get("state"), &cookie, day, &mut host),
+        401,
+        "Sign in to Webmin.",
+    );
+    assert_eq!(host.released, [browser(1)]);
+    // Replace the lease with a still-valid cookie as well.
+    let recent = login(sessions, &mut host, "", day);
+    assert_eq!(listener.poll::<()>(day, || panic!("idle restart")), None);
+    listener = Listener::Offline;
+    assert_eq!(listener.poll::<()>(day, || panic!("offline")), None);
+    listener = Listener::begin(false);
+    assert_eq!(
+        listener.poll(day, || Ok::<_, ()>(("192.0.2.9", Sessions::default()))),
+        Some(Ok(false))
+    );
+    let Listener::Ready(("192.0.2.9", replacement)) = &mut listener else {
+        panic!("second lease")
+    };
+    let fresh = login(replacement, &mut host, "", day + 1000);
+    problem(
+        replacement.authorize(get("state"), &recent, day + 1000, &mut host),
+        401,
+        "Sign in to Webmin.",
+    );
+    assert!(matches!(
+        replacement.authorize(get("state"), &fresh, day + 1000, &mut host),
+        Ok(Decision::Dispatch(_, Work::Room(Command::State)))
+    ));
+}
+
+#[test]
+fn policy_time_cookie_boundary() {
+    for now in [LIFETIME - 1, LIFETIME, LIFETIME + 1] {
+        let mut sessions = Sessions::default();
+        let mut host = Host::default();
+        let cookie = login(&mut sessions, &mut host, "", 0);
+        let result = sessions.authorize(get("state"), &cookie, now, &mut host);
+        if now < LIFETIME {
+            assert!(matches!(
+                result,
+                Ok(Decision::Dispatch(_, Work::Room(Command::State)))
+            ));
+            assert!(host.released.is_empty());
+        } else {
+            problem(result, 401, "Sign in to Webmin.");
+            assert_eq!(host.released, [browser(1)]);
+        }
+    }
+}
+
+#[test]
+fn recovery_requires_a_current_reader() {
+    let mut sessions = Sessions::default();
+    let mut host = Host::default();
+    let old = login(&mut sessions, &mut host, "", 0);
+    let new = login(&mut sessions, &mut host, &old, 1000);
+    for cookie in ["", old.as_str()] {
+        problem(
+            sessions.authorize(get("recovery"), cookie, 1001, &mut host),
+            401,
+            "Sign in to Webmin.",
+        );
+    }
+    assert!(matches!(
+        sessions.authorize(get("recovery"), &new, 1002, &mut host),
+        Ok(Decision::Dispatch(_, Work::Room(Command::Recovery)))
+    ));
+    problem(
+        sessions.authorize(get("recovery"), &new, 1003 + LIFETIME, &mut host),
+        401,
+        "Sign in to Webmin.",
+    );
 }

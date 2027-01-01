@@ -80,7 +80,9 @@ Use `snapshot(player)` for one reading. A missing or ambiguous selection raises 
 
 ## Check phone audio in the room
 
-For a side-by-side comparison, use [Compare HEOS playback](../../docs/live-room.md#check-denon-audio-settings) in Webmin. The one-minute recorder passes `--watch --host-player` to this module. It starts after the first active Denon poll and sends no playback keys.
+For a side-by-side comparison, use [Compare HEOS playback](../../docs/live-room.md#check-denon-audio-settings) in Webmin. The [P4 recorder](../../rust/app/product/src/board/capture.rs) starts its [HEOS worker](../../rust/app/equipment/src/drivers/heos.rs) on the first active Denon sample. The [Rust client](../../rust/clients/players/src/heos.rs) looks for one player advertising the receiver's address. The one-minute comparison runs on the puck and sends no playback keys. The [firmware trial](../../tests/standalone/check_heos.mjs) checks interruptions, player selection and stale progress with a local peer.
+
+For an independent comparison from a computer, run the Python reader with `--watch --host-player` and the numeric address. Its event log is separate from the puck's recording.
 
 The [HEOS-01 event test](tests/test_heos_status.py) reproduced a stale title with the pinned client. After Pause and Play, the clock cleared but the previous source ID and title remained until the media change event. An updated source without track details then cleared the title and artist. A subsequent position of zero with no duration supported elapsed time only.
 

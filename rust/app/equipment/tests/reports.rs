@@ -3,7 +3,7 @@
 use json_values::{Json, JsonExt, json};
 use player_clients::{android, cast, webos};
 use puck_config::files::factory;
-use puck_equipment::{DeviceReports, Sample, Snapshot};
+use puck_equipment::{DeviceReports, Sample, Snapshot, recovery::Health};
 use puck_policy::{assistant::Observation, room::Quality, scene::Power};
 use puck_profiles::Endpoint::*;
 use std::collections::BTreeMap;
@@ -17,6 +17,7 @@ fn playing(position_ms: u32) -> cast::Reading {
             duration_ms: Some(80000),
             live: false,
             codecs: "aac".to_owned(),
+            captions: None,
         }),
         ..Default::default()
     }
@@ -129,6 +130,7 @@ fn hidden_signals_and_outlets_recover_from_the_original_sample() {
     };
     q.unavailable[0] = 1;
     reports.update(&q, roles, lookup);
+    assert_eq!(reports.recovery_state(Assistant), (Health::Degraded, false));
     assert!(!reports.public()["denon"].contains("signal"));
     assert_eq!(
         reports.public()["home_assistant"][role]["state"],
@@ -137,6 +139,11 @@ fn hidden_signals_and_outlets_recover_from_the_original_sample() {
     q.signal = true;
     q.unavailable[0] = 0;
     let fresh = reports.update(&q, roles, lookup);
+    assert_eq!(reports.recovery_state(Denon), (Health::Reporting, false));
+    assert_eq!(
+        reports.recovery_state(Assistant),
+        (Health::Reporting, false)
+    );
     assert!(fresh.values && !fresh.source && !fresh.clock_only);
     assert_eq!(reports.public()["denon"]["signal"]["codec"], "PCM");
     assert_eq!(reports.public()["home_assistant"][role]["state"], "off");
@@ -195,6 +202,7 @@ fn input_labels_do_not_replace_keys_but_a_different_port_does() {
     tv.television(Some(&r), 1, true, 9);
     let label = reports.update(&q, &[], |id| (id == Tv).then_some(&tv));
     assert!(label.values && !label.source && !label.keys);
+    assert_eq!(reports.recovery_state(Tv), (Health::Reporting, false));
     tv.sampled = 0;
     let lost = reports.update(&q, &[], |id| (id == Tv).then_some(&tv));
     assert!(lost.keys && lost.values && lost.source);
@@ -208,7 +216,7 @@ fn changes_to_the_stream_or_transport_are_more_than_clock_ticks() {
         cast: true,
         ..Default::default()
     };
-    for change in 0..8 {
+    for change in 0..9 {
         let mut reports = DeviceReports::default();
         let start = media(playing(10));
         reports.update(&q, &[], |id| (id == Cast).then_some(&start));
@@ -220,14 +228,20 @@ fn changes_to_the_stream_or_transport_are_more_than_clock_ticks() {
             2 => p.duration_ms = Some(999),
             3 => p.position_ms = None,
             4 => p.live = true,
-            5 => r.active_input = Some(false),
-            6 => r.hdmi_standby = Some(true),
+            5 => {
+                p.captions = Some(cast::Captions {
+                    listed: 2,
+                    selected: Some(1),
+                })
+            }
+            6 => r.active_input = Some(false),
+            7 => r.hdmi_standby = Some(true),
             _ => r.playback = None,
         }
         let next = media(r);
         let flags = reports.update(&q, &[], |id| (id == Cast).then_some(&next));
         assert!(flags.values && !flags.clock_only, "case {change}");
-        if change >= 5 {
+        if change >= 6 {
             assert!(reports.for_dial().cast.is_none());
         }
     }
@@ -267,7 +281,7 @@ fn a_stale_or_failed_shield_cannot_authorize_a_control() {
     assert!(stale.shield && stale.values && stale.keys);
     assert_eq!(reports.shield_revision(), None);
     assert_eq!(reports.public()["shield"], json!({"stale":true}));
-    assert!(!reports.for_dial().shield.foreground);
+    assert!(reports.for_dial().shield.app.is_empty());
     assert!(reports.keys.shield.is_empty());
     q.shield = true;
     r.revision = 1;
@@ -286,4 +300,37 @@ fn a_stale_or_failed_shield_cannot_authorize_a_control() {
     assert_eq!(reports.shield_revision(), None);
     assert!(reports.keys.shield.is_empty());
     assert_eq!(reports.public()["shield"], json!({"error":"offline"}));
+}
+
+#[test]
+fn recovery_counts_only_known_switch_transitions() {
+    let mut reports = DeviceReports::default();
+    let roles = factory().model.switches();
+    let q = Quality {
+        assistant: true,
+        ..Default::default()
+    };
+    let mut sample = Sample {
+        sampled: 1,
+        ..Default::default()
+    };
+    for (power, health, changed) in [
+        (Power::Off, Health::Reporting, false),
+        (Power::On, Health::Reporting, true),
+        (Power::On, Health::Reporting, false),
+        (Power::Unknown, Health::Degraded, false),
+        (Power::Off, Health::Reporting, false),
+    ] {
+        sample.sampled += 1;
+        let at = sample.sampled;
+        sample.assistant_mut().switches = vec![Observation {
+            slot: 0,
+            power,
+            started: at,
+            received: at,
+            source: 7,
+        }];
+        reports.update(&q, roles, |id| (id == Assistant).then_some(&sample));
+        assert_eq!(reports.recovery_state(Assistant), (health, changed));
+    }
 }

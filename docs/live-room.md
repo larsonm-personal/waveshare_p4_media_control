@@ -15,7 +15,46 @@ model on a new connection. It can still
 If a press loses its reply, check the equipment before trying again.
 The puck will not replay the press. HEOS can rejoin a running comparison
 after a server restart. Lease loss ends the recording. Start a new
-comparison and choose **Start** again for Cast.
+comparison and choose **Watch Cast** again for Cast.
+
+If a connection to Home Assistant opens slowly, the puck checks that the
+command still applies before sending its data. Removing the account in
+that gap cancels the pending action. An earlier request may already have
+reached Home Assistant. Check the actual state before issuing another
+switch, lighting scene or infrared command.
+
+## First Wi-Fi connection
+
+Use a [provisioned board](../hardware/release/README.md#protected-storage).
+With no saved Wi-Fi, the puck opens **Setup & updates** after its boot
+checks. If the router or password changes, press **PWR** with the dial lit to return there.
+
+1. Choose **Phone setup > Set Wi-Fi > Start**. The puck disconnects from
+   its previous network. Wait for the network name and password to appear.
+   The private setup network accepts one phone for up to five minutes.
+2. On the phone join the displayed `Puck-` network. Include the hyphens in
+   its temporary password. Stay connected if the phone warns about internet
+   access. Open the HTTPS address displayed by the puck.
+3. Tap **Certificate** on the dial and compare all four rows with the
+   SHA-256 fingerprint in the browser certificate viewer. Stop on a
+   mismatch. Go back on the dial and enter the home Wi-Fi name and password
+   on the phone. Leave **Network time** blank for the router default.
+4. Select **Review on the puck**. Check the network, optional time server
+   and matching digits on the dial. Tap **Save** there within two minutes
+   and before the five-minute setup window expires. **Cancel** keeps the
+   previous network. The setup network closes and the puck restarts.
+   If the browser loses the reply, tap **Check the result** in the
+   original tab. Reloading that tab also works if the phone allows
+   session storage. A different form cannot recover the code. If the
+   original tab is gone or the details differ, cancel on the puck and
+   start again.
+5. Rejoin the home Wi-Fi on your phone. Use the Webmin address displayed
+   under **Settings > Network info**. Saving validates the fields. If the
+   router refuses the credentials, return to **PWR** and repeat setup.
+
+A [USB form](../modules/wifi_settings/README.md#file-format) is available
+on builds with USB enabled. The normal desktop emulator uses its virtual
+network. Only the separate network trial offers the phone setup test.
 
 ## Start the emulator
 
@@ -55,7 +94,10 @@ the current session running. Check `build/emulator/reload.log` for errors.
    Webmin cannot display the password.
 3. Open **https://PUCK-IP:18443/** at the address on the dial. The emulator
    also has an **Open Webmin** link. Each puck creates its own self-signed
-   certificate. Expect a browser warning on first use.
+   certificate. Before entering a password, compare the full SHA-256
+   fingerprint in the browser certificate viewer with the
+   [local fingerprint](#identity-and-access). If your phone cannot show
+   the certificate, use a browser with a certificate viewer.
 4. To connect a phone to the emulator, select **Share on Wi-Fi** and approve
    the Windows firewall prompt, or use **Media Puck - Share Webmin**. The local
    display and virtual USB controls stay on loopback. The temporary firewall
@@ -68,21 +110,86 @@ Sign out when finished. Webmin checks for changes while the dashboard is visible
 A background tab stops polling. After 15 minutes without requests, or after a
 puck restart, Webmin asks you to sign in again.
 
+### Identity and access
+
+On the physical screen, tap the password line in **Network info** and
+select **Identity and access**. On hardware, **PWR > Phone setup** also
+opens these options when the router is unavailable. These controls are
+absent from Webmin, including its dial viewer.
+
+- **Webmin certificate** shows the SHA-256 fingerprint of the first server
+  certificate. Compare all four rows in order. Colons, letter case and
+  spaces in the browser can differ. Stop on a mismatch.
+- **New Webmin password** signs out all browsers. Confirm **Replace** and
+  read the new password in **Network info**. The certificate, room and
+  equipment pairings stay in place.
+- **Factory reset** asks twice. **Continue** and **Erase** forget Wi-Fi,
+  the Webmin password and certificate, paired equipment, Home Assistant
+  assignments and the associated local secrets. The puck restores default
+  controls, remote choices and settings. Set up Wi-Fi again on hardware.
+  The emulator reconnects to its supplied test network and generates a
+  new login. A reset interrupted during storage changes resumes at boot.
+  Files outside the managed settings and factory remote profiles remain
+  on USB. Firmware and hardware provisioning stay in place. This is a
+  logical reset. Revoke any server-side tokens separately.
+  A full or damaged USB drive can retain old files even after the puck
+  resets. Keep the puck with you until you can check the drive. The next
+  handoff must restore both blank credential forms before sharing the
+  drive. If that fails, the drive stays offline.
+- **Restore defaults** in the normal settings menu only restores the
+  public room configuration and keeps access.
+
+## Set up a room
+
+1. At the first Webmin login, tap **Start setup**. Confirm the Webmin
+   password to unlock setup for five minutes. An existing room has
+   **Room guide** instead. You can also [pair just one device](#connect-the-room).
+2. Choose the equipment to include. Tap **Continue** to save this list
+   on the puck. Unchecking a device leaves its saved connection alone.
+3. Follow the prompts for each device. Use **Find** or type its address.
+   Check the model, TV prompt, Shield code or Home Assistant assignments
+   before saving. Wait for a fresh reading. **Skip for now** lets you
+   continue if the device is unavailable.
+4. Under **Make it your room**, review the [settings](#edit-settings).
+   Each editor saves separately. Leave volume and mute disabled until
+   you can choose a safe limit for the connected receiver.
+5. **Check your room** compares the latest readings with the saved
+   scenes and switch roles. **Read receiver inputs** requests a list
+   from the Denon and flags missing or hidden inputs. These checks
+   send no control commands. Confirm the actual cabling, TV inputs
+   and listening level separately before running a scene.
+6. Use **Back** to fix a link, then **Check again**. **Finish and lock**
+   closes setup even if some devices still need attention. You can
+   return to **Room guide** at any time.
+
+**Later** closes the guide. Use **Lock setup** to end access immediately.
+**Continue setup** resumes at the first selected device without a fresh
+reading or at the settings step. The checklist stores no pairing code,
+token or draft. If setup expires, unlock it again.
+After a router change check that the saved addresses are still correct.
+See [network recovery](network-recovery.md) before replacing a link.
+
 ## Connect the room
 
-Open **Pair equipment** in Webmin, confirm the password to unlock setup for
+Open **Room tools > Pair equipment** in Webmin, confirm the password to unlock setup for
 five minutes, and use **Scan for devices** or enter a local IPv4 address.
 Discovery reads advertisements. Selecting a device is a separate action.
 
 - **Denon** verifies the model and reads the main zone. Volume and mute stay
   disabled until you choose a ceiling under **Volume limit**. Confirm the
-  actual listening level before enabling it.
+  actual listening level before enabling it. If the Denon displays 0-98,
+  subtract 80 from a numeric listening level to enter dB. Check the
+  equivalent shown below the field and again before confirming. On this
+  scale 0 dB means 80, well above minimum. Leave controls disabled if
+  the level is uncertain. The puck limit does not change the receiver's
+  [startup level, mute or volume limit](https://manuals.denon.com/avrx3900h/na/en/GFNFSYwrfimgdw.php).
 - **LG** requests approval on the TV. Leave the TV on the intended network,
   accept the prompt there, and wait for confirmation. The session keeps an
   input socket open for button presses. The television chooses what to show
   in its prompt.
-- **Shield** uses Android TV Remote Service. Request a code, type the code
-  shown on the TV and confirm. The active app and receiver input determine
+- **Shield** uses Android TV Remote Service. Request a code and enter the
+  six characters shown on the TV in Webmin within 90 seconds. If the code
+  fails or expires, request a fresh one. The active app and receiver input determine
   whether the shared navigation buttons can follow the player.
 - **Home Assistant** uses the [token form](#connect-home-assistant). Other
   equipment has its own connection. Only actions with an HA dependency wait
@@ -98,6 +205,25 @@ current Webmin setup window. The password and any code stay private.
 Replacing a saved receiver requires its current address and clears the
 old receiver's volume limit. Confirm a suitable limit on the new one.
 
+### Confirm LG and Shield pairing
+
+Keep an existing LG connection. With the TV visible, open
+[Equipment status](#check-equipment-status) and compare the latest LG
+input or app with the screen. If the Shield runs through the receiver,
+the LG may report the receiver's HDMI port while the Shield reports an
+Android package name. Compare each with its own part of the route.
+
+For an unpaired Shield, use **Find Shield** while its screen is visible.
+Choose its Android TV Remote result and complete the code prompt above.
+If you cancel and start again, enter only the code from the new prompt.
+Record whether discovery or manual entry worked. Keep codes and keys
+out of the notes.
+
+Reopen Media Puck and wait for fresh readings from both devices without
+another approval. **Paired** alone confirms a saved link. Leave the
+screen comparison open if a reading is missing or expired. No power,
+input or playback command is needed for this check.
+
 ## Connect Home Assistant
 
 Select the advertised server or enter its origin. Use HTTPS when available.
@@ -105,11 +231,33 @@ Sending a token to an HTTP server requires explicit consent. Create a long-lived
 access token in your HA profile and enter it in the form. Choose the switch,
 light and scene assignments and review the reported states before saving.
 
+For multi-channel plugs, compare the full entity ID below each selector
+with the matching channel in Home Assistant. Select **Check states** to
+read the chosen channels without saving or switching a load. If a check
+fails, **Unchecked** means the reading is unknown. Retry the check before
+saving. If two channels look alike, confirm their wiring separately.
+
+After saving, reopen Webmin, unlock **Pair equipment** and expand
+**Connect Home Assistant**. Under **Saved channels**, compare each role,
+full entity ID and on/off reading with Home Assistant. You can do this
+without entering the token again or choosing **Find devices**. The list
+uses ordinary room updates. A draft stays separate until saved.
+
+If a reading is paused, expired, waiting or unavailable, wait for a fresh
+reading before confirming the assignment. Resume updates if needed.
+Matching on/off readings alone cannot distinguish two channels. Verify
+the channel suffix and the physical wiring separately. Closing setup
+hides the IDs.
+
 Verified HTTPS needs a valid clock. The physical puck requests an NTP
 server from DHCP. If the router does not supply one, set `wifi.time_server`
 in [Wi-Fi setup](../modules/wifi_settings/README.md#file-format).
+**Waiting for network time** means the puck has no plausible date yet.
+**Retrying network time setup** means the time service could not start.
+Webmin leaves reading times blank until it can display a calendar time.
+Local controls and reconnection timers keep using elapsed time.
 A refused token stops automatic polling. Restore access and select
-**Refresh** or save a replacement token.
+**Equipment status > Refresh** or save a replacement token.
 
 A plain HTTP token is bound to the approved server, SSID, subnet and mask.
 Enter it once more for an older HTTP account. A new puck IP on that same
@@ -123,13 +271,115 @@ a successful import. See [switch actions](switch-subscenes.md).
 
 ## Use the dial
 
-Tap the center for the selected player's Play/Pause. Use the remote button
-for a named handset. Presses on that handset target it directly. A shared
-player key checks the active route before sending. When using the optional
-**Watch Cast** control, a route change stops progress monitoring. This reader
-cannot start an application or playback.
+The live dial goes black after the **Screen off** interval (60 seconds
+by default). Polling and watching the dial in Webmin leave it dark.
+A tap on the puck or its Webmin picture only wakes it. Tap again to use
+the control. On hardware, a short **PWR** press while dark wakes the dial.
+Press **PWR** with the dial already lit to open maintenance.
 
-**Remote layouts** shows the [handset library](full-remotes.md).
+A turn on a dark list scrolls once. On Home or Favorites it wakes the
+screen, reads the receiver again and applies the change relative to the
+current level. The 1.2-second limit starts with the first turn. Stale
+data, a different input or a lost connection cancels the turn. Check
+the receiver before trying again. Turning while the receiver is in
+standby does not start a scene.
+
+The panel scans a black frame while the processor and Wi-Fi stay awake.
+The live build saves the deep sleep preference but leaves CPU sleep off
+until the physical wake inputs are qualified.
+
+In Webmin, use the four tabs below the dial for **Home**, **Scenes**,
+**Keypad** and **Settings**. **Full remotes** opens a scrollable handset.
+**Room tools** holds pairing, discovery and editors. Use **Equipment status**
+to refresh or pause observations. **Lock setup** remains visible while setup
+is open. Closing a remote while its artwork loads cancels the visit.
+
+On the puck, open **Scenes** at the bottom of Home, then tap Settings.
+The stock Settings footer takes you back to the page you came from.
+**Network info** shows the Webmin address. Go back to return to the same
+part of the settings list. The handset header's **Close** and the keypad's
+**Done** stay local. The pictured **Back** and **Home** keys go to the device.
+
+Tap the center for the selected player's Play/Pause. Webmin shows the
+available playback keys below the dial. A shared player key checks the
+active route before sending. Use **Full remotes** to control a named
+device directly. If a held button changes target, release it and check
+the new player before tapping again.
+
+### After a press
+
+The highlight follows your finger. Look for the result on the dial, next
+to the phone control or on the handset. You can navigate while waiting.
+
+| Message | What to do |
+| --- | --- |
+| Sending, setting or checking | Wait for the result. Tapping again can issue a second action. |
+| Sent or accepted | Check the device. An IR send or a service acknowledgement alone cannot confirm a state change. |
+| Confirmed or already set | A reading matched the target or the device confirmed the command. |
+| Blocked | Check the indicated condition. For example, open **Volume limit** under **Denon receiver** to enable volume and mute. |
+| Cancelled, uncertain or interrupted | Look at the equipment or a fresh reading before trying again. A write may already have reached it. |
+
+Tap a dimmed ring control once for a hint. The hint sends no command.
+Webmin follows the latest press from that browser. If another control
+replaces its pending result, check the actual state before trying again.
+
+### Playback and signal
+
+On the phone, expand **Source and signal** to compare the receiver input,
+listening mode, audio and video with the Shield app and any reported Cast
+codecs. An app can be open while nothing is playing. The player buttons
+work independently of playback observation.
+
+For an existing Shield Cast session, choose **Watch Cast**. The dial and
+phone use reported positions, including pauses and backward seeks. A live
+stream or a missing duration can leave the progress bar blank. Native
+apps may provide no Cast data. Changing the app or route stops watching.
+Choose **Watch Cast** again for the new session. Watching cannot start an
+app or send playback commands. HEOS comparison data stays in the recording
+requested by its owner.
+
+On the Phone route, **Source and signal** can still show the receiver
+input, audio and listening mode with the TV off. The dial drops HDMI
+details on Bluetooth even if the receiver continues to report them.
+Selecting Bluetooth alone cannot confirm a connected phone, playback
+or its position. Receiver recordings keep the original diagnostics for
+comparison with INFO. A switch of input ends the HEOS comparison. To
+observe the new input, save the first report and start another comparison.
+
+### Type a short search on Shield
+
+After pairing the Shield, select its input on the receiver. Open a
+search box on the TV. In signed-in Webmin, use **Home** or **Keypad**
+with the dial awake. Look below **Use keyboard** for **Send text to
+Shield** and compare the app name with the TV. If the player reports
+no active app or no usable keyboard and field counters, this section
+stays hidden. Use the physical remote instead.
+
+Type a short search and tap **Send** once. The limit is 96 UTF-8 bytes,
+so accented letters and emoji can use more than one byte. Avoid passwords
+and other private information. The puck sends one insertion. Check the
+field on the TV before using Select or Next. The app can ignore the
+insertion. There is no automatic Enter or retry. If the reply is lost,
+inspect the TV before trying again.
+
+Webmin clears a draft when the field or control version changes or the
+tab is hidden. The puck rechecks the receiver and the paired Shield
+before sending. The status is visible to the submitting login for up
+to 30 seconds. It contains a request ID and delivery state. The puck
+keeps the text out of equipment history and saved settings. The
+destination app and the phone keyboard have their own history settings.
+
+This is an emulator-tested feature. For a room trial, use a harmless
+word on an empty search field. Check the foreground package, accents,
+cursor placement and whether the original remote and TV keyboard still
+work after leaving the search screen. Change scenes with a draft open
+and verify nothing appears on either player. Check the known
+[Android TV keyboard limitations](https://www.home-assistant.io/integrations/androidtv_remote/#sending-text-input)
+before relying on a particular app.
+
+### Layouts and defaults
+
+**Room tools > Remote layouts** shows the [handset library](full-remotes.md).
 Choose a controller, its handset, API or IR mode, and any per-button changes.
 **Edit buttons** works on the same page definitions as the dial. Previewing a
 change leaves the running dial and USB files alone. Applying it saves the
@@ -139,35 +389,292 @@ edited pages. Reopen the editor if another tab saved a newer version.
 the public wheel, including the volume ceiling and stock remotes. The Webmin password,
 Wi-Fi and equipment pairings are kept.
 
+## Check equipment status
+
+Open **Equipment status** in Webmin to see each saved connection, including
+devices outside the current network and expired or paused readings. The list
+uses ordinary room updates. Opening it starts no scan. **Review** opens that
+device's connection settings after setup confirmation. **Resume updates**
+restarts paused monitoring.
+
+A server can be reachable while an individual Home Assistant switch is
+unavailable. Check the switch list and preview the scene you want. Cast
+appears during observation or after an interruption. A HEOS comparison
+appears only for the browser that started the recording. Its status
+describes the comparison, not the receiver's power.
+
+## Check wiring from a phone
+
+Sign in to Webmin and open **Equipment status > Check wiring**. Choose
+one scene, including All off. Setup can stay locked. Changing the
+selection here only reads the plan. To review the order of commands
+and conditional power guards, use [Preview a scene](#run-a-scene).
+
+1. Compare **Configured route** with **Current readings**. A blank target
+   leaves that choice unspecified. Several players may share the TV
+   input carrying the receiver output. A foreground app may be built
+   into the TV. The dial player is inferred from the route. Check the
+   actual picture and sound before drawing conclusions.
+2. Choose **Read receiver inputs** for a main-zone snapshot. Match the
+   source ID before checking its label, visibility and HDMI assignment.
+   Labels can repeat. No HDMI assigned can be correct for audio-only
+   sources. An unknown assignment means the list did not establish it.
+   Use [Compare TV and receiver inputs](#compare-the-tv-and-receiver)
+   to leave this view and mark a starting point before changing anything
+   with the original remotes.
+3. Check each **Switch role** separately. Numbers follow the configured
+   list even when two labels look alike. An on or off reading cannot
+   identify the physical load. Confirm channels and a safe receiver
+   limit in person. For missing or expired evidence, return to
+   **Equipment status** and check the connection or refresh readings.
+4. Optionally choose what you saw and heard. This choice stays on the
+   phone only while this route is open. Changing scenes, closing the
+   view or losing the session clears it. Nothing is saved to settings,
+   exported or added to a worksheet.
+
 ## Run a scene
 
-Open the scene picker at the bottom of Home. The scene lists the selected
-receiver input and the switch actions defined in [room settings](json-controls.md).
+Open **Scenes** at the bottom of Home. A tile starts a scene and the center
+starts **All off** when available. Tap **Preview** first to check without
+sending any commands. Scroll with the dial or a finger, then use **Previews**
+and **Scenes** to go back. The gear beside Preview opens Settings.
+
+On a phone, **Preview a scene** opens a separate read-only view. Choose
+a saved scene or **All off**. Review the receiver, TV, switch groups,
+waits and sound changes in order. The preview uses existing reports.
+A guard can depend on a future power change. A linked TV change requires
+a new receiver check. The puck checks the route, limits and current
+equipment again when you actually start a scene.
+
+See [room settings](json-controls.md) for switch assignments.
 Use **Check scene inputs** in Webmin to compare assigned sources against the
 receiver before starting a scene. Switching sources can leave shared outlets on.
 Cancel stops subsequent steps. An action already sent may still take effect.
-Download a scene report to see the most recent 96 observations and decisions.
-The history is cleared on reboot.
+
+If a receiver change is visible during the final check, the puck can
+stop a pending write. **Not sent** means the puck stopped the command.
+Check the actual input, volume and switches before choosing again.
+An earlier step may already have turned the subwoofers off. **Result
+unknown** means a request may have reached the device. Wait for a new
+reading before deciding whether to retry.
+
+Open the latest result below **Preview a scene** for the two most recent
+attempts. It lists matches at the last check, skipped steps, actions whose
+outcome is still unknown and what to check next. The most recent confirmed
+scene can show later differences, such as a new HDMI input. A difference
+does not identify who or what made the change. The puck leaves it alone.
+
+For a long list Webmin shows eight names and the number left in each
+category. If the same switch appears before and after routing, the result
+identifies which step was skipped. A later confirmed state still counts
+when checking for changes. A skipped final step has no confirmed state
+to compare.
+
+Download a scene report from **Equipment log** for the most recent 96
+observations and decisions. It uses numbers to identify switches.
+Result summaries and history stay in memory and clear on reboot.
 
 ## Compare the TV and receiver
 
-**Compare TV and receiver inputs** marks a starting point and shows the
-latest readings from each device. Use **Check picture settings** with one
-LG setting at a time. Compare the original, changed and restored value on
-the same input. This test only reads the TV.
+Open **Compare TV and receiver inputs** with room updates running. Select
+the action to try with the original remote and choose **Mark start**.
+Wait until the countdown appears before pressing the remote. The panel
+only records observations. It sends no equipment commands.
+
+- Start in a built-in TV app. Switch to the receiver's HDMI port and
+  compare the LG input ID, app and sound output. Then make a separate
+  recording while changing the receiver source. Does the TV stay on the
+  same HDMI port?
+- When the room is ready for a power test, try each direction separately.
+  Start with TV standby or TV on, then repeat with receiver standby or
+  receiver on. Leave time for a second input change. Do not infer that
+  the reverse direction works or that HDMI control caused a change.
+- For a paired Shield, note the actual network connection separately.
+  At Home compare Android TV power, Denon input and the physical display.
+  While an existing session is available use **Watch Cast** to include
+  HDMI active and standby. Repeat for sleep and wake. Missing flags are
+  unknown. After a session ends, select **Watch Cast** again when available.
+
+For a subtitle trial, choose **Check subtitles during dialogue** and mark
+the start. Use the original remote to change the subtitle setting. Tap
+**I see subtitles** or **No subtitles visible** while someone is speaking.
+Repeat on a second title. Record the player and app separately. A screen
+mark records your observation and sends no player command.
+
+During **Watch Cast**, compare the number of caption and subtitle tracks
+listed and selected. Zero selected requires an explicit selection list.
+An omitted list means unknown. A forced track can be selected even when
+the normal subtitle option is off. Native apps may draw subtitles without
+reporting any tracks. The [evidence and limits](button-actions.md#device-research)
+apply only to this Cast session.
+
+Tap **I see a dark screen** or **Picture is stable** when you see it.
+Choose **Save report** before closing the panel or choosing **Start over**.
+Keep the downloaded file private. It includes model, input and app IDs.
+
+The puck stores four initial readings in RAM (TV, receiver, Shield and
+Cast), then up to 48 changes and screen marks over two minutes. Each
+`timeline.events` entry gives the elapsed time in `at_ms` when the puck saw
+the report or received the mark. This includes polling and reaction delays.
+The puck can catch a standby report between browser updates. A transition
+between equipment samples can still be missed. Loss of contact alone
+cannot confirm power off.
+
+If the puck sees the TV become unavailable or its reading expire, the
+panel shows the first interruption and the preceding TV power report.
+This stays visible after reconnection. In the download, `timeline.tv_gap`
+records the interruption type and elapsed `at_ms` from the start.
+`previous_on` is `false` for reported standby and `true` for on. If the
+preceding state was unknown, the field is absent. A dark screen mark or
+a lost connection alone never counts as a standby report.
+
+The phone adds the planned action, initial and latest browser readings
+and the first TV interruption it saw (`tvGap`). When available,
+`tvGap.previous` gives the preceding power and reading time. The panel
+labels this browser observation separately when no puck gap is available.
+The two observations can differ because the phone samples less often.
+
+Save from the same session within five minutes of starting. Logging out, pausing
+updates, changing the paired equipment or losing the puck's network
+connection can clear the recording sooner.
+
+Use **Check picture settings** with one LG setting at a time. Choose
+TruMotion, Upscaling or Brightness and record the signal displayed on
+the TV. Read the original, make one change with the TV remote, read the
+change and restore the original on the TV. Use **Check restore** before
+saving the report. The puck only reads the TV.
+
+The puck reads the picture preset before and after the group. It rejects
+a changed preset or a source change during a read. Returning to the same
+input after a reported switch also ends the comparison. Restore the
+original setting on the original input and start over. A missing value
+means the TV did not report that control. Check the preset on the TV
+when it is missing. These are separate readings, so they can miss changes
+the equipment never reports.
+
+The receiver fields show the reported HDMI resolution and range when
+available. Bluetooth can leave old HDMI readings in receiver diagnostics,
+so this comparison omits them on that input. Use the TV menu to check
+what is actually on screen. Menu notes stay in the tab and its download.
 
 ## Check Denon audio settings
+
+Use **Check audio settings** to compare one change at a time. Keep the
+same input and soundtrack throughout. Choose **Read original** and note
+the setting in the Denon menu. After making the change, wait for the
+receiver card to update and choose **Read change**. Restore the original
+value on the receiver, then choose **Check restore**. The comparison
+uses regular diagnostic polls. If Webmin asks for a fresh reading, wait
+a few seconds and retry the same button without repeating the change.
+**Save report** keeps the settings and sample times. The comparison
+itself sends no control commands.
 
 Compare the reported fields against the receiver's INFO screen. Start
 **Record receiver readings** for a minute of status samples. **Compare HEOS
 playback** optionally connects to the HEOS player at the same receiver address.
-**Review readings** displays the timeline in the browser. **Save JSONL** exports
-it for offline analysis. No audio, URLs or track titles are captured.
+If the main zone is in standby, the puck waits up to ten minutes for it to
+turn on. Choose **Finish now** to end a recording early. **Review readings**
+shows each sample number, elapsed time and reported input. While the receiver
+is on, compare its level and mute state with the front panel. A blank field
+means the receiver did not report it.
+
+When comparing HEOS, a paused position can remain still. Resuming clears
+the paused clock until the next progress event. Stop clears it and ignores
+late progress. A reported zero position is valid. A zero duration is unknown.
+Track changes clear the former source and position. If a previous media query
+is still in flight, the puck drains its reply and asks once about the latest
+track. If the old reply fails to arrive within five seconds of the change,
+the recorder marks a gap and looks up the player again. An ambiguous address
+leaves the observer disconnected. Keep phone progress unconfirmed until the
+observations agree with the actual phone.
+
+Compare **Input codec**, **Input channels** and **Sample rate** with the
+incoming signal on INFO. **Listening mode** is the receiver's processing
+choice. It can stay the same when the incoming format changes. Compare
+**HDMI in** and **HDMI out** independently, including **Range in** and
+**Range out** when reported. A resolution alone cannot establish HDR.
+A level or player check can read only the main zone. The timeline leaves
+the codec and HDMI fields empty on that row, even if the dial can still
+show recent diagnostics. A reply taking six seconds or more is expired.
+
+Enter a private note under the matching reading. To compare on the phone,
+start the note with `INFO `, for example `INFO codec=PCM | channels=FR,FL`.
+**INFO field names** lists the supported observations. Webmin checks each
+entered value locally. It ignores channel order and distinguishes a
+difference from an unavailable field. Compare the input with the alias in
+the recording. Keep personal labels in ordinary notes.
+
+Choose **Save notes** and **Save JSONL**
+before leaving, signing out or the recording expiring. Notes stay in the
+browser until exported or cleared. The recording contains no audio, URLs
+or track titles. Tabs signed in together can share a recording. A
+replacement clears the previous review and notes. A delayed Finish,
+Discard or download for the older run cannot act on its replacement.
+
+Optional Windows check with the native replay tool built in the checkout
+and both original downloads in the current directory.
+
+```powershell
+python tools/denon_info.py receiver.local.jsonl --notes denon-notes.local.json
+```
+
+For example, a stereo signal processed in surround mode could have a note
+like `INFO codec=PCM | channels=FL,FR | rate=48 kHz | sound=Dolby Surround`.
+For video, use fields such as `INFO hdmi_in=2160p | hdr_in=HDR10 | hdmi_out=2160p | hdr_out=SDR`.
+Combine fields in one note per reading and omit anything you cannot verify.
+
+The tool checks the recording checksum and reading times. It compares only
+fields marked with `INFO ` and skips ordinary notes. Keep both files private.
 
 ## Edit settings
 
+Open **Room tools > Puck settings** in Webmin on a phone or computer. **Buttons** opens
+the same direct page and shortcut editor as **Edit buttons** on the dashboard.
+For **Display**, **Scenes** or **Room**, confirm your Webmin password when
+prompted. This unlocks setup for five minutes. While the puck checks the
+password, **Skip action** dismisses the original request. The puck may
+still unlock setup. Use **Lock setup** to close that window. An earlier
+reply cannot confirm a later prompt. If you tap two sections while the
+first is loading, only the last one opens.
+
+Use **Preview draft** for a read-only copy or **Check draft** for room rules. The live room keeps its
+saved settings during preview. **Edit JSON** exposes the full section.
+
+Choose **Review on puck**, compare the summary and six digits on both screens
+and tap **Save** on the physical screen. A dial drawn by Webmin cannot approve
+the request. **Cancel** on either screen discards it. The shorter of two
+minutes and the remaining setup time applies. Changing networks, locking
+setup or signing out ends review. A lost reply triggers a status check.
+If the result is still unknown, reopen the editor and check the saved values
+before trying again.
+
+### Backup and restore
+
+Use **Room tools > Puck settings > Backup and restore > Download backup**. The JSON file
+contains the public room definition, display theme, pages, shortcuts, scenes
+and names of the remote profiles. Treat room names and commands as private.
+The file contains no Wi-Fi login, Webmin identity, equipment credentials,
+Home Assistant account or token, setup checklist, panel history, artwork
+or firmware. It cannot grant permission to adjust volume.
+
+Restoring a backup clears the volume limit, including on the same receiver.
+An older form cannot turn volume and mute back on. If you restore settings,
+replace a receiver or reopen setup while editing, check the receiver and
+enter the intended limit again in the current form.
+
+Choose a file in the same panel to check it before asking for approval.
+Closing **Puck settings** clears the selection and drops any pending preview
+or backup download. Reopen it and choose the file again to continue.
+The file can be at most 16,640 bytes. Install referenced profiles and
+artwork on the destination first. Review the sections and tap **Restore**
+on the puck. The public settings change together. If necessary re-pair
+the equipment, check switch assignments and set a **Volume limit** for
+this receiver. A backup from another puck cannot authenticate to any service.
+
+### USB editing
+
 On hardware, [protected storage](../hardware/release/README.md) must be provisioned before saving credentials. Use **Setup & updates** to offer the USB drive. Edit the live
-JSONC files, eject and review the changes on the puck. Wi-Fi provisioning
+JSONC files, eject and review the changes on the puck. USB Wi-Fi setup
 uses `wifi_password_entry.json`. The local setup screen stays available
 even when the station cannot connect. See the [Wi-Fi format](../modules/wifi_settings/README.md).
 
@@ -184,12 +691,59 @@ one, or add a handset. Never share a flash snapshot or a filled credential file.
 
 ## Firmware updates
 
-For a development build the source watcher reloads the new firmware. This
-ends browser sessions and keeps the protected flash. The [offline update
-exercise](firmware-updates.md) covers USB file copy, the USB tool and browser
-upload using disposable equipment. The live Webmin server has no firmware
-upload route yet. Physical USB and recovery checks are tracked in the
-[backlog](backlog.md#firmware-updates).
+1. Download the signed app file for this board and its storage profile to
+   your phone. Plug the puck into power. The release ZIP, a merged factory
+   image and the USB drive backup are unsuitable here.
+2. Stop equipment operations and finish any USB or pairing work. In
+   **Room tools > Puck settings** select **Firmware and updates** and unlock setup.
+   Read the installed version and build. Choose the signed .bin file.
+3. Tap **Ask to upload**. Compare the matching code on your phone and
+   on the puck. Tap **Allow** on the puck. Stay on this page during
+   transfer. Either side can still cancel.
+4. Compare both versions and builds and the SHA-256 digest on both
+   screens. A rebuild or downgrade is labeled. Treat the proposed details
+   as unverified until the signature check completes. Tap **Install** on
+   the puck only if you expect this change. It will verify the signature
+   before switching the startup slot. Leave power connected.
+5. After restart, sign in again. Reopen **Firmware and updates** to check
+   the running build. If the last reply was lost, check the display and
+   running version before starting another transfer. A failed first boot
+   can return to the previous firmware.
+
+The [live update flow](firmware-updates.md#lan-administration) is available
+on signed board builds. An upload writes the inactive slot, so even a
+cancelled transfer can replace an older fallback image there. The ordinary
+development emulator reloads source builds and has uploads disabled. Use
+the [signed live emulator](firmware-updates.md#signed-live-test) to test
+the actual update path. For USB checks use
+the [separate rehearsal](firmware-updates.md#signed-simulator-results).
+[FW-04](backlog.md#firmware-updates) covers the installed board.
+
+## Phone and board acceptance check
+
+Use a spare [provisioned board](../hardware/release/README.md#protected-storage),
+test accounts and reversible settings. Keep a known-good signed release and
+a recovery package available. Complete the prerequisites in
+[SETUP-03](backlog.md#live-webmin-and-first-setup), then turn off the PC.
+Mark each result separately. Skip any destructive check on a configured
+household device. Leave interrupted boot tests to a prepared bench.
+
+| Step | What to check |
+| --- | --- |
+| First power | The dial offers setup. The temporary network appears only after a local request. Check the password, URL and certificate on the dial. Confirm the phone receives an address and can reach only the setup form. |
+| Cancel and expire | Cancel an offer and let a second invitation expire. Both close the temporary network. The next invitation has a new password. An existing home network still works. |
+| Change routers | Try an incorrect passphrase, correct it from **PWR** and join the test network. Rejoin on the phone. Verify the Webmin certificate and use the password from **Network info**. |
+| Set up a room | Pair one device, decline another, leave the guide and reboot. Resume from the phone. Compare addresses, receiver inputs and switch roles with the actual room. Verify the room check leaves power, sources and volume alone. |
+| Save and recover | Download a backup, save a harmless display change and reject a different edit. Check both after reboot. Preview and restore the backup. Check pairings and artwork remain. Set the receiver limit again only after confirming the current listening level. |
+| Recover access | Replace the Webmin password on the dial. Check that other tabs are signed out, the old password fails and the same certificate and device links remain. |
+| Update | Cancel a signed transfer, then request a fresh one. Verify the local code and digest on both screens. After approval check the installed build, saved login and room after restart. Use [FW-04](backlog.md#firmware-updates) for negative cases. |
+| Start over | On the spare puck only, cancel reset once, then complete both confirmation screens. Check the room returns to the default, the old login and links are absent, and the next setup uses a new certificate. |
+
+Record the board revision, firmware version and profile, phone and browser
+versions, outcome and any visible error for each step. Keep passwords,
+addresses, keys, credentials, fingerprints and private screenshots out
+of the results. The [outage checks](network-recovery.md#on-the-board)
+cover service recovery separately.
 
 ## Code layout
 

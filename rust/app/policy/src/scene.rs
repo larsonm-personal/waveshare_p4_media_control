@@ -1,6 +1,8 @@
 //! Product ordering on top of the reusable guard and retry primitives.
 //! Resolved targets are borrowed by revision. No labels or transport handles
 //! live in the runner, and a poll can produce at most one write.
+mod power;
+pub use power::PowerPath;
 mod command;
 pub use command::{Command, Device, OutletCommand, Task};
 mod audio;
@@ -263,23 +265,19 @@ impl Sequence {
 
     fn route(&self, p: Plan, w: &impl World, now: u64) -> Decision {
         let s = w.seen();
-        let check_tv = p.linked && p.tv != Power::Unknown;
-        let avr = if check_tv && !s.receiver.time.at_least(s.tv.time.stable) {
-            Power::Unknown
-        } else {
-            s.receiver.value
-        };
+        let path = p.power_path(&s);
+        let avr = path.receiver;
         let tv = s.tv.value;
-        let change_tv = p.tv != Power::Unknown && tv != p.tv;
-        let change_avr = p.receiver != Power::Unknown && avr != p.receiver;
-        let linked = change_tv && check_tv;
+        let linked = path.linked_change;
+        let change_avr = path.change_receiver;
+        let change_tv = path.change_tv;
         if avr == Power::Unknown && (change_avr || linked || p.check_input) {
             return Decision::missing(Device::Receiver);
         }
         if linked && tv == Power::Unknown {
             return Decision::missing(Device::Tv);
         }
-        let first = change_avr && (p.receiver == Power::Off || !linked);
+        let first = path.receiver_first;
         if first || change_tv {
             if !first && tv == Power::Unknown {
                 return Decision::missing(Device::Tv);
@@ -304,11 +302,7 @@ impl Sequence {
                 return quiet;
             }
         }
-        let since = if check_tv {
-            s.receiver.time.stable.max(s.tv.time.stable)
-        } else {
-            s.receiver.time.stable
-        };
+        let since = path.since;
         if p.check_input {
             if avr != Power::On {
                 return Decision::missing(Device::Receiver);

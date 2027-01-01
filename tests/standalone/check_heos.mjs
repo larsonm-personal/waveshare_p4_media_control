@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { openRoom, password } from "./board.mjs";
 import { player } from "./heos.mjs";
 import { inspect, outage } from "./outage.mjs";
-import { receiver } from "./receiver.mjs";
+import { receiver, captureActions } from "./receiver.mjs";
 
 const [folder, image] = process.argv.slice(2);
 const host = "192.0.2.10";
@@ -15,7 +15,7 @@ const link = outage(music.server);
 const room = await openRoom(folder, image, {
     route: (ip, port) => (ip === host ? { 8080: denon.target, 1255: music.target }[port] : undefined),
 });
-const record = (action) => room.api("denon-recording", { action });
+const record = captureActions(room);
 const event = (v) => v.denonRecording?.heos?.last;
 const seen = (state) => inspect(room, state, (v) => event(v)?.state === state);
 
@@ -45,6 +45,8 @@ async function discovery() {
     const gap = await seen("UNAVAILABLE");
     await link.start();
     const late = await position(500);
+    assert.equal(gap.denonRecording.heos.health, "unavailable");
+    assert.equal(late.denonRecording.heos.health, "observing");
     assert.ok(event(gap).at_ms < event(late).at_ms);
     assert.equal(event(late).state, "PAUSED");
     const events = await finish();
@@ -119,6 +121,49 @@ async function reports() {
     );
 }
 
+async function transitions() {
+    setup.state = "pause";
+    await record("start-heos");
+    await position(8200);
+    music.state("play");
+    const resumed = event(await seen("PLAYING"));
+    assert.equal(resumed.position_ms, undefined, "Resume reused the paused clock");
+    music.progress(0, 0);
+    const live = event(await position(0));
+    assert.equal(live.duration_ms, undefined, "Unknown duration was reported as zero");
+    music.state("stop");
+    music.progress(9700);
+    await seen("STOPPED");
+    await room.advance(600);
+    const stopped = event(await room.api("state"));
+    assert.equal(stopped.state, "STOPPED");
+    assert.equal(stopped.position_ms, undefined, "Progress after Stop revived the clock");
+    const events = await finish();
+    assert.ok(!events.some((v) => v.state === "STOPPED" && v.position_ms !== undefined));
+
+    setup.holdMedia = true;
+    const count = () => music.requests.filter((v) => v === "player/get_now_playing_media").length;
+    const before = count();
+    await record("start-heos");
+    await seen("PAUSED");
+    await room.until(() => count() > before, "first HEOS metadata query");
+    music.change();
+    music.change();
+    await inspect(room, "second HEOS change", (v) => event(v)?.media_revision === 2);
+    music.media(17); // Reply to the first track, after two changes.
+    await room.until(() => count() > before + 1, "coalesced HEOS metadata query");
+    await room.advance(500);
+    const waiting = event(await room.api("state"));
+    assert.equal(waiting.source_id, undefined, "Old media attached to a different track");
+    assert.equal(count(), before + 2);
+    music.media(29);
+    await inspect(room, "current HEOS source", (v) => event(v)?.source_id === 29);
+    const updates = await finish();
+    assert.ok(!updates.some((v) => v.media_revision && v.source_id === 17));
+    delete setup.holdMedia;
+    console.log("Resume and Stop retired old positions. Only the current HEOS track supplied a source.");
+}
+
 async function stopCases() {
     for (const end of ["discard", "finish", "route", "watch", "logout"]) {
         setup.hold = "list";
@@ -147,7 +192,9 @@ async function stopCases() {
     await record("start-heos");
     await position(8200);
     await room.advance(61000);
-    assert.equal((await room.api("state")).denonRecording.phase, "ready");
+    const finished = (await room.api("state")).denonRecording;
+    assert.equal(finished.phase, "ready");
+    assert.equal(finished.heos.health, "ended");
     const requests = music.requests.length;
     await room.advance(9000);
     assert.equal(music.requests.length, requests);
@@ -167,6 +214,7 @@ try {
     await inspect(room, "receiver", (v) => v.readings.denon?.db === -45);
     await discovery();
     await reports();
+    await transitions();
     await stopCases();
     process.exit(0);
 } catch (error) {

@@ -1,7 +1,10 @@
 //! One synchronous request at a time from an HTTP handler to its controller.
 //! The listener and the queue belong to the same network lease.
 use crate::{Answer, Problem};
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{
+    Arc, Condvar, Mutex,
+    mpsc::{self, Receiver, SyncSender},
+};
 
 type Call<C> = Box<dyn FnOnce(&mut C) + Send>;
 
@@ -36,6 +39,36 @@ impl<C, Server> Inbox<C, Server> {
     }
 }
 
+// ESP-IDF starts and deletes a new HTTP task on each lease. A blocking
+// std channel receive parks the calling thread and keeps a thread-local
+// wait context. The HTTP task is not a Rust thread. Keep the wait state
+// with this one request instead, including on listener shutdown.
+struct Slot<T> {
+    result: Mutex<Option<Answer<T>>>,
+    ready: Condvar,
+}
+
+struct Reply<T> {
+    slot: Arc<Slot<T>>,
+    result: Option<Answer<T>>,
+}
+impl<T> Reply<T> {
+    fn finish(mut self, result: Answer<T>) {
+        self.result = Some(result);
+    }
+}
+impl<T> Drop for Reply<T> {
+    fn drop(&mut self) {
+        // A queued call discarded with its lease still owns the only reply.
+        let result = self
+            .result
+            .take()
+            .unwrap_or_else(|| Err(Problem::new("Webmin closed.", 503)));
+        *self.slot.result.lock().unwrap() = Some(result);
+        self.slot.ready.notify_one();
+    }
+}
+
 impl<C> Client<C> {
     /// Wake the controller only after a successful enqueue. Only owned
     /// results may leave the controller. Never retry a dropped operation.
@@ -44,14 +77,24 @@ impl<C> Client<C> {
         wake: impl FnOnce(),
         work: impl FnOnce(&mut C) -> Answer<T> + Send + 'static,
     ) -> Answer<T> {
-        let (tx, rx) = mpsc::sync_channel(1);
+        let slot = Arc::new(Slot {
+            result: Mutex::new(None),
+            ready: Condvar::new(),
+        });
+        let reply = Reply {
+            slot: Arc::clone(&slot),
+            result: None,
+        };
         self.0
-            .send(Box::new(move |controller| {
-                let _ = tx.send(work(controller));
-            }))
+            .try_send(Box::new(move |controller| reply.finish(work(controller))))
             .map_err(|_| Problem::new("Webmin unavailable. Check network settings.", 503))?;
         wake();
-        rx.recv().map_err(|_| Problem::new("Webmin closed.", 503))?
+        let result = slot.result.lock().unwrap();
+        let mut received = slot
+            .ready
+            .wait_while(result, |value| value.is_none())
+            .unwrap();
+        received.take().unwrap()
     }
 }
 

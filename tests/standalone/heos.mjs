@@ -43,8 +43,12 @@ export async function player(host, setup = {}) {
                         assert.equal(query, "pid=" + pid);
                         // Progress alone cannot satisfy a missing first state.
                         subscribed = { socket, send, pid };
+                        if (setup.holdMedia) break;
                         send(command, query, { sid: 17, song: "private-title" });
-                        send("event/player_now_playing_progress", `pid=${pid}&cur_pos=${position}&duration=10240`);
+                        send(
+                            "event/player_now_playing_progress",
+                            `pid=${pid}&cur_pos=${position}&duration=10240`,
+                        );
                         send("event/player_now_playing_progress", "pid=9&cur_pos=1234&duration=44444");
                         break;
                     default:
@@ -64,9 +68,18 @@ export async function player(host, setup = {}) {
             const prefix = '{"heos":{"command":"event/player_now_playing_progress","message":"pid=';
             subscribed.socket.end(prefix + subscribed.pid);
         },
-        progress(position) {
+        state(state) {
+            subscribed.send("event/player_state_changed", "pid=" + subscribed.pid + "&state=" + state);
+        },
+        change() {
+            subscribed.send("event/player_now_playing_changed", "pid=" + subscribed.pid);
+        },
+        media(sid) {
+            subscribed.send("player/get_now_playing_media", "pid=" + subscribed.pid, { sid });
+        },
+        progress(position, duration = 10240) {
             if (!subscribed || subscribed.socket.destroyed) return false;
-            const progress = `pid=${subscribed.pid}&cur_pos=${position}&duration=10240`;
+            const progress = `pid=${subscribed.pid}&cur_pos=${position}&duration=${duration}`;
             subscribed.send("event/player_now_playing_progress", progress);
             return true;
         },

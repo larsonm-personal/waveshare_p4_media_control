@@ -182,8 +182,23 @@ function checkHandsets() {
     console.log("Reboot preserved edits, an incomplete pair and a private folder.");
 }
 
+function refusePartial(ready) {
+    command("eject");
+    see(/OTA error Incomplete file/);
+    assert.doesNotMatch(board.serial, /OTA offer|OTA state review|OTA state installing/);
+    checkOutsideDrive(ready, snapshot());
+    wait(180);
+    tap(233, 337);
+    selectDrive();
+}
+
 function checkTransfers() {
     const ready = snapshot();
+    // A truncated copy can still have the complete release record.
+    // Even an exact sector boundary must not make it to the Install button.
+    sendFile(chip, candidate.subarray(0, 8192));
+    see(/OTA state copied/);
+    refusePartial(ready);
     sendFile(chip, candidate, "full");
     see(/OTA error Drive full/);
     assert.doesNotMatch(board.serial, /OTA state copied|OTA offer|OTA state installing/);
@@ -204,20 +219,51 @@ function checkTransfers() {
     assert.doesNotMatch(board.serial, /OTA offer|OTA state installing/);
     selectDrive();
     assert.doesNotMatch(board.serial, /OTA offer/);
+    // Eject with no new copy. The incomplete file is still on the volume.
+    refusePartial(ready);
 
     sendFile(chip, candidate);
     see(/OTA state copied/);
     assert.doesNotMatch(board.serial, /OTA offer/);
-    command("eject");
-    see(/OTA state review/);
-    see(/OTA offer/);
-    checkOutsideDrive(ready, snapshot());
-    wait(180);
+    const digest = createHash("sha256").update(candidate).digest("hex");
+    function reviewCopy() {
+        command("eject");
+        see(/OTA state review/);
+        see(/OTA monitor .+\r?\n/);
+        assert.ok(board.serial.includes(digest), "Review did not match the full copy");
+        assert.doesNotMatch(board.serial, /OTA state installing/);
+        checkOutsideDrive(ready, snapshot());
+        wait(180);
+    }
+    reviewCopy();
     tap(310, 342);
     see(/OTA cancelled/);
     see(/OTA state menu/);
     checkOutsideDrive(ready, snapshot());
-    console.log("An interrupted copy stayed inactive. Only a fresh copy and eject reached review.");
+
+    // The complete image remains after cancellation. Restarting or sharing
+    // the drive cannot replace a fresh eject and local decision.
+    board.powerCycle();
+    see(/OTA state menu/);
+    assert.doesNotMatch(board.serial, /OTA offer|OTA state installing/);
+    selectDrive();
+    assert.doesNotMatch(board.serial, /OTA offer/);
+    reviewCopy();
+    board.allowRestart = true;
+    tap(233, 401);
+    see(/OTA confirmed ota_1/);
+    const build = candidate.subarray(176, 182).toString("hex");
+    assert.ok(board.serial.includes(" " + build + " ota_1 pending=1"));
+
+    // Ejecting the unchanged file a third time must not reinstall it.
+    see(/OTA state menu/);
+    const installed = snapshot();
+    selectDrive();
+    command("eject");
+    see(/OTA error Already installed/);
+    assert.doesNotMatch(board.serial, /OTA offer|OTA state installing/);
+    checkOutsideDrive(installed, snapshot());
+    console.log("Partial copies stayed inactive. A fresh review installed the retained file only once.");
 }
 
 try {

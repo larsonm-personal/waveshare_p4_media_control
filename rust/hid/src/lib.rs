@@ -4,11 +4,20 @@
 mod descriptor;
 use descriptor::{Decoder, Family};
 pub use media_keys;
+pub mod host;
+pub mod output;
 pub mod player;
 #[cfg(any(test, feature = "fixtures"))]
 pub mod sample;
 #[cfg(test)]
 mod tests;
+
+/// The bonded identity reported by the stack, independent of the current address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Identity {
+    pub kind: u8,
+    pub address: [u8; 6],
+}
 
 pub const MEDIA_ID: u8 = 1;
 pub const NAVIGATION_ID: u8 = 2;

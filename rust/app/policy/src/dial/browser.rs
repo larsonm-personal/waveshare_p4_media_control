@@ -70,6 +70,7 @@ use puck_dial::{menu::Tab, model::Key};
 pub enum Action {
     Gesture(Gesture),
     Page(Tab),
+    Playback(Key),
     TvKey(&'static str),
     ShieldKey(&'static str),
     Handset {
@@ -180,6 +181,13 @@ pub fn submit(bytes: &[u8]) -> Result<Submission, Reject> {
         }
         2 if has("guide") => Action::Guide(flag("guide")?),
         2 if has("follow") => Action::Follow(flag("follow")?),
+        2 if has("playback") => {
+            let key = Key::command_key(text("playback")?);
+            if key.player_bit() & crate::routing::PLAYBACK == 0 {
+                return Err(invalid);
+            }
+            Action::Playback(key)
+        }
         3 if has("remote") => {
             let key = text("key")?;
             let command = WEB_KEYS

@@ -27,18 +27,29 @@ fn serve(main: TcpListener, menu: TcpListener) -> usize {
     let lower = sample::level("-45.5", "BD");
     let remote = sample::level("-47.0", "BD");
     use Response::{Chunked, Delayed, Lost, Missing, Ok};
+    // Every response closes the socket. A fresh model check must precede
+    // each zone, diagnostics and command request, even after a good reply.
     let script = [
         (IDENTITY, Ok(sample::MODEL)), // Wrong model. No zone query should follow.
         (IDENTITY, Ok(sample::MODEL)),
         (MAIN_ZONE, Ok(sample::DISC)),
+        (IDENTITY, Ok(sample::MODEL)),
         (DIAGNOSTICS, Chunked(sample::INFO)),
+        (IDENTITY, Ok(sample::MODEL)),
         (MAIN_ZONE, Ok(sample::DISC)),
+        (IDENTITY, Ok(sample::MODEL)),
         (MAIN_ZONE, Ok(sample::DISC)),
+        (IDENTITY, Ok(sample::MODEL)),
         (DIAGNOSTICS, Chunked(sample::INFO)),
+        (IDENTITY, Ok(sample::MODEL)),
         (MAIN_ZONE, Ok(sample::PLAYER)),
+        (IDENTITY, Ok(sample::MODEL)),
         (MAIN_ZONE, Ok(sample::PLAYER)),
+        (IDENTITY, Ok(sample::MODEL)),
         (DIAGNOSTICS, Missing),
+        (IDENTITY, Ok(sample::MODEL)),
         (MAIN_ZONE, Ok(sample::PLAYER)),
+        (IDENTITY, Ok(sample::MODEL)),
         (MAIN_ZONE, Ok(b"<rx>")),
         (IDENTITY, Ok(sample::MODEL)),
         (MAIN_ZONE, Ok(sample::STANDBY)),
@@ -58,12 +69,15 @@ fn serve(main: TcpListener, menu: TcpListener) -> usize {
         (MAIN_ZONE, Delayed(&initial)),
         (IDENTITY, Ok(sample::MODEL)),
         (MAIN_ZONE, Ok(&initial)),
+        (IDENTITY, Ok(sample::MODEL)),
         (STEP_DOWN, Ok(b"")),
+        (IDENTITY, Ok(sample::MODEL)),
         (MAIN_ZONE, Ok(&lower)),
         (IDENTITY, Ok(sample::MODEL)),
         (MAIN_ZONE, Ok(&initial)),
         (IDENTITY, Ok(sample::MODEL)),
         (MAIN_ZONE, Ok(&initial)),
+        (IDENTITY, Ok(sample::MODEL)),
         (STEP_DOWN, Lost), // Applied, but no reply.
         (IDENTITY, Ok(sample::MODEL)),
         (MAIN_ZONE, Ok(&lower)),
@@ -203,6 +217,11 @@ pub extern "C" fn app_main() {
     read();
     step();
     let count = server.join().unwrap();
-    assert_eq!(count, 36);
-    println!("Denon loopback passed ({count}/36 requests)");
+    assert_eq!(count, 48);
+    println!("Denon loopback passed ({count}/48 requests)");
+    #[cfg(feature = "disc")]
+    {
+        disc_client::loopback();
+        println!("Panasonic status loopback passed (17/17 requests)");
+    }
 }

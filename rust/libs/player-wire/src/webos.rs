@@ -82,6 +82,7 @@ pub enum Query {
     Listen,
     Pointer,
     Switch,
+    Preset,
     Picture,
     Press,
 }
@@ -107,15 +108,9 @@ fn button(out: &mut impl Write, name: &str) -> fmt::Result {
 
 fn picture(group: &str) -> &'static [&'static str] {
     match group {
-        "motion" => &[
-            "pictureMode",
-            "truMotionMode",
-            "truMotionJudder",
-            "truMotionBlur",
-        ],
-        "upscaling" => &["pictureMode", "superResolution", "ai_Picture"],
+        "motion" => &["truMotionMode", "truMotionJudder", "truMotionBlur"],
+        "upscaling" => &["superResolution", "ai_Picture"],
         "brightness" => &[
-            "pictureMode",
             "backlight",
             "brightness",
             "peakBrightness",
@@ -183,8 +178,12 @@ impl Query {
                     r#"{{"id":"switch{serial}","payload":{{"inputId":"{value}"}},"type":"request","uri":"ssap://tv/switchInput"}}"#
                 )?;
             }
-            Self::Picture => {
-                let entries = picture(value);
+            Self::Preset | Self::Picture => {
+                let entries = if matches!(self, Self::Preset) {
+                    &["pictureMode"][..]
+                } else {
+                    picture(value)
+                };
                 let key = *entries.get(index).ok_or(fmt::Error)?;
                 let category = if key.starts_with("ai_") {
                     "aiPicture"

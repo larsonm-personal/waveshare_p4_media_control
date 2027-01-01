@@ -58,6 +58,9 @@ async function turn(steps, lose = false) {
     );
     await room.advance(200);
     state.trace = null;
+    const receipt = (await room.api("dial")).dial.feedback;
+    assert.equal(receipt.state, lose ? "uncertain" : "confirmed");
+    assert.equal(receipt.text, lose ? "Check level first" : "Level confirmed");
     assert.equal(state.writes.length, previous + 1);
     assert.equal(state.db, target);
     assert.ok(trace.guard <= trace.headers && trace.headers <= trace.body);
@@ -100,6 +103,14 @@ try {
     board.turn(-1);
     await room.until(() => state.resume, "pending preflight");
     pending?.seen("guard");
+    const waiting = (await room.api("dial")).dial;
+    assert.equal(waiting.feedback.state, "pending");
+    // A menu remains available during a blocked preflight.
+    const settings = await room.api("input", { version: waiting.version, page: "settings" });
+    assert.equal(settings.dial.page, "settings");
+    assert.equal(settings.receipt, undefined);
+    assert.equal(settings.dial.feedback.id, waiting.feedback.id);
+    await room.api("input", { version: settings.inputVersion, page: "home" });
     const changed = await room.api("volume-limit", { previous, db: -31 });
     assert.equal(changed.volumeLimit.db, -31);
     state.hold = false;
@@ -117,14 +128,19 @@ try {
         const view = (await room.api("state")).dial;
         const start = board.serial.length;
         const count = state.writes.length;
-        await room.api("input", {
+        const accepted = await room.api("input", {
             version: view.version,
             handset: "receiver",
             revision: view.handsets.revision,
             x,
             y: 891,
         });
+        assert.equal(accepted.dial.feedback.state, "pending");
+        assert.equal(accepted.dial.feedback.id, accepted.receipt);
         await room.until(() => board.serial.slice(start).includes(result), result);
+        const final = (await room.api("dial")).dial.feedback;
+        assert.equal(final.id, accepted.receipt);
+        assert.equal(final.state, "confirmed");
         await room.advance(120);
         assert.equal(state.writes.length, count + 1);
     }

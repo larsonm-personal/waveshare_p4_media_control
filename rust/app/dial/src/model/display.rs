@@ -53,6 +53,9 @@ impl Default for Power {
     }
 }
 impl Power {
+    pub fn dark_deadline(&self, cfg: &Settings) -> Option<u64> {
+        (self.screen == Screen::Awake).then(|| self.last_input.saturating_add(cfg.dark_after))
+    }
     pub fn update(&mut self, now: u64, active: bool, cfg: &Settings) {
         if self.screen == Screen::Asleep {
             return;

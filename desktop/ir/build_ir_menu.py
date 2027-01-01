@@ -5,12 +5,12 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
-from modules.closet_ir import catalog_cli
+from modules.closet_ir import catalog_cli, ir_library
 from third_party.python import openinfrared
 
 from . import ir_match_menu, ir_review_menu, ir_trial_menu
 from .ir_functions import by_function, words
-from .ir_rows import item, key_item, profile_menu, write_menu
+from .ir_rows import check_destination, check_notice, item, key_item, profile_menu, write_menu
 
 # Catalog paths identify code families, not the equipment installed in the room.
 ROOM = [
@@ -128,6 +128,39 @@ def directory(db, stream):
     return item("Browse by brand", f"All {len(profiles):,} profiles", categories)
 
 
+def build(db, output):
+    """Check all destinations before streaming the large brand directory."""
+    brands = output.with_name("brands.jsonl")
+    check_destination(output, "OpenInfrared", "IR remotes")
+    check_notice(output, db.license_bytes())
+    if output.resolve() == brands.resolve() or brands.is_symlink():
+        raise ValueError("Choose separate files for the menu and the brand directory")
+    if brands.exists():
+        error = "Choose a separate folder for the brand directory"
+        try:
+            with brands.open("rb") as stream:
+                first = json.loads(stream.readline())
+        except ValueError as exc:
+            raise ValueError(error) from exc
+        if (
+            not isinstance(first, dict)
+            or set(first) != {"title", "note", "items"}
+            or not isinstance(first["note"], str)
+            or not first["note"].endswith(" profiles")
+            or not isinstance(first["items"], list)
+        ):
+            raise ValueError(error)
+
+    menu = room_menu(db)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with ir_library.replacing(brands) as stream:
+        menu["items"].append(directory(db, stream))
+        menu["items"].append(ir_match_menu.examples(db))
+        menu["items"].append(ir_trial_menu.examples())
+        menu["items"].append(ir_review_menu.examples())
+    write_menu(db, menu, output)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, help="Use this verified local ZIP, without downloading")
@@ -136,14 +169,7 @@ def main():
     if not args.archive:
         openinfrared.fetch()
     with catalog_cli.pinned(args.archive) as db:
-        menu = room_menu(db)
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        with args.output.with_name("brands.jsonl").open("wb") as stream:
-            menu["items"].append(directory(db, stream))
-        menu["items"].append(ir_match_menu.examples(db))
-        menu["items"].append(ir_trial_menu.examples())
-        menu["items"].append(ir_review_menu.examples())
-        write_menu(db, menu, args.output)
+        build(db, args.output)
     print(f"Offline menu: {args.output}")
 
 

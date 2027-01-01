@@ -81,6 +81,29 @@ impl PlayerView {
         }
     }
 
+    pub(crate) fn disc_reading(
+        &mut self,
+        reading: Option<disc_client::Reading>,
+        start: u64,
+        now: u64,
+    ) {
+        let sample = Box::new(Sample {
+            read_ms: Some(now.saturating_sub(start)),
+            unavailable: reading.is_none(),
+            playback: reading
+                .map(|r| Media {
+                    state: r.state.label().into(),
+                    position_ms: r.position_ms,
+                    duration_ms: r.duration_ms,
+                    ..Default::default()
+                })
+                .unwrap_or_default(),
+            ..Default::default()
+        });
+        self.playback = sample.player(self.kind, now);
+        self.latest = Some(sample);
+    }
+
     pub fn finish(&mut self) {
         self.stopped = true;
     }

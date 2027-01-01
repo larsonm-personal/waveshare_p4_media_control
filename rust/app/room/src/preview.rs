@@ -3,11 +3,16 @@
 use super::*;
 use avr_control::{Command as Avr, owned::Reading as Receiver};
 use puck_config::{Config, SceneTarget, roles::Target};
-use puck_policy::scene::Comparison;
+use puck_policy::scene::{Comparison, Links, Plan, Stage, World};
+
 use std::borrow::Cow;
+
+mod inspection;
+pub use inspection::*;
 
 #[derive(Debug, Clone)]
 pub struct Goal<'a> {
+    pub subject: Subject,
     pub phase: &'static str,
     pub property: &'a str,
     pub expected: &'a str,
@@ -18,6 +23,7 @@ pub struct Goal<'a> {
 
 impl<'a> Goal<'a> {
     fn power(
+        subject: Subject,
         phase: &'static str,
         name: &'a str,
         goal: Power,
@@ -33,6 +39,7 @@ impl<'a> Goal<'a> {
             "no reading"
         };
         Self {
+            subject,
             phase,
             property: name,
             expected: power(goal),
@@ -61,6 +68,7 @@ impl<'a> Goal<'a> {
             ""
         };
         Self {
+            subject: Subject::Setting(setting),
             phase: "audio",
             property,
             expected: audio_value(value),
@@ -76,9 +84,15 @@ impl<'a> Goal<'a> {
 }
 
 impl<'a> Snapshot<'a> {
-    fn switch_goals(&self, rows: &mut Vec<Goal<'a>>, phase: &'static str, list: &[Target]) {
+    fn switch_goals(&self, rows: &mut Vec<Goal<'a>>, stage: Stage, list: &[Target]) {
+        let phase = match stage {
+            Stage::Entry => "before",
+            Stage::Guard => "power guard",
+            Stage::After => "after_route",
+        };
         for task in list {
             let mut row = Goal::power(
+                Subject::Switch(stage, *task),
                 phase,
                 &self.cfg.switches()[task.slot].id,
                 on(task.on),
@@ -113,6 +127,7 @@ impl<'a> Snapshot<'a> {
         };
         Goal {
             phase: "route",
+            subject: Subject::Input,
             property: "receiver.input",
             expected: public_route(&self.target.input),
             observed: public_route(input),
@@ -147,6 +162,7 @@ impl<'a> Snapshot<'a> {
         };
         Goal {
             phase: "route",
+            subject: Subject::Port,
             property: "tv.input",
             expected: &self.target.tv_input,
             observed,
@@ -167,6 +183,7 @@ impl<'a> Snapshot<'a> {
             };
             rows.push(Goal {
                 phase: "after_route",
+                subject: Subject::Codec,
                 property: "signal.codec",
                 expected: &rule.equals,
                 observed: if choice.observed.is_empty() {
@@ -203,27 +220,51 @@ pub fn preview<'a>(
         state,
         now,
     };
-    let compared = snapshot.compare(receiver);
-    let mut rows = Vec::new();
-    snapshot.switch_goals(&mut rows, "before", &target.switches.before);
-    if compared.guard {
-        snapshot.switch_goals(&mut rows, "power guard", &cfg.plan.before_power_change);
-    }
-    for (name, expected, reading) in [
-        ("receiver.power", target.receiver, &state.receiver),
-        ("tv.power", target.tv, &state.tv),
-    ] {
-        if expected != Power::Unknown {
-            rows.push(Goal::power("route", name, expected, reading, now));
+    let plan = snapshot.plan(cfg.linked_tv).expect("validated timing");
+    snapshot.goals(plan, receiver, snapshot.compare(receiver))
+}
+
+impl<'a> Snapshot<'a> {
+    fn goals(&self, plan: Plan, receiver: &'a Receiver, compared: Comparison) -> Vec<Goal<'a>> {
+        let t = self.target;
+        let path = plan.power_path(&self.seen());
+        let mut rows = Vec::new();
+        self.switch_goals(&mut rows, Stage::Entry, &t.switches.before);
+        if compared.guard {
+            self.switch_goals(&mut rows, Stage::Guard, &self.cfg.plan.before_power_change);
         }
+        let mut devices = [
+            (
+                Subject::Receiver,
+                "receiver.power",
+                t.receiver,
+                &self.state.receiver,
+            ),
+            (Subject::Tv, "tv.power", t.tv, &self.state.tv),
+        ];
+        if !path.receiver_first && path.change_tv {
+            devices.reverse();
+        }
+        for (subject, name, expected, reading) in devices {
+            if expected == Power::Unknown {
+                continue;
+            }
+            let mut goal = Goal::power(subject, "route", name, expected, reading, self.now);
+            if subject == Subject::Receiver && path.receiver != reading.at(self.now) {
+                goal.matches = None;
+                goal.observed = "unknown";
+                goal.note = "read again after TV change".into();
+            }
+            rows.push(goal);
+        }
+        if plan.check_input {
+            rows.push(self.receiver_input(&compared));
+        }
+        if plan.check_port {
+            rows.push(self.television_input(&compared));
+        }
+        self.switch_goals(&mut rows, Stage::After, &t.switches.after_route);
+        self.audio_goals(&mut rows, receiver, &compared);
+        rows
     }
-    if !target.input.is_empty() {
-        rows.push(snapshot.receiver_input(&compared));
-    }
-    if !target.tv_input.is_empty() {
-        rows.push(snapshot.television_input(&compared));
-    }
-    snapshot.switch_goals(&mut rows, "after_route", &target.switches.after_route);
-    snapshot.audio_goals(&mut rows, receiver, &compared);
-    rows
 }

@@ -4,12 +4,30 @@ use super::{Sample, Snapshot};
 use crate::prelude::*;
 use denon_client::{Power, Reading};
 use puck_room::device::public_reading;
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 #[derive(Clone, PartialEq)]
 pub struct ReceiverSample {
     pub model: Arc<str>,
     pub reading: Arc<Reading>,
+}
+
+impl Sample {
+    /// A level or player preflight may carry the last diagnostics for
+    /// display. A recording can only claim what the worker read this time.
+    pub fn recorded_receiver(&self) -> Option<Cow<'_, Reading>> {
+        let reading = &self.receiver()?.reading;
+        Some(
+            if reading.signal.is_some() && self.signal_at != self.sampled {
+                Cow::Owned(Reading {
+                    zone: reading.zone.clone(),
+                    signal: None,
+                })
+            } else {
+                Cow::Borrowed(reading)
+            },
+        )
+    }
 }
 
 #[derive(Default)]
@@ -212,6 +230,9 @@ mod tests {
         );
         let source = current.source;
         let pending = current.receiver().unwrap().clone();
+        assert!(
+            matches!(current.recorded_receiver(), Some(Cow::Borrowed(r)) if r.signal.is_some())
+        );
 
         poll.publish(
             &mut current,
@@ -242,6 +263,9 @@ mod tests {
         let changed = &current.receiver().unwrap().reading;
         assert_eq!(changed.zone.db, Some(-41.));
         assert_eq!(changed.signal.as_ref().unwrap().codec, "PCM");
+        let recorded = current.recorded_receiver().unwrap();
+        assert_eq!(recorded.zone.db, Some(-41.));
+        assert!(recorded.signal.is_none());
 
         // A full poll refreshes even identical diagnostics.
         poll.publish(
@@ -253,6 +277,7 @@ mod tests {
             Some(1),
         );
         assert_eq!(current.signal_at, 3250);
+        assert!(current.recorded_receiver().unwrap().signal.is_some());
         assert_eq!(
             poll.publish(
                 &mut current,

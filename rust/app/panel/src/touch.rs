@@ -196,7 +196,17 @@ impl TouchSurface {
         self.contact
             .browser(self.surface(), start, end, |p| self.map.pick(p))
     }
+    /// A list turn retires a queued press and its highlight even when the
+    /// list is already at its limit. Keep the page so a drag can continue.
+    pub fn list_turned(&mut self) {
+        if self.map.scroll.is_some() && !self.map.inert {
+            self.bindings_changed();
+        }
+    }
     pub fn turn(&mut self, steps: i32) -> Motion {
+        if steps != 0 {
+            self.list_turned();
+        }
         self.contact.turn(self.surface(), steps)
     }
     pub fn at(&self, x: i32, y: i32) -> Key {

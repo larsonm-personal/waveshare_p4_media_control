@@ -1,4 +1,9 @@
 function(puck_link_rust package)
+    puck_link_rust_in("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.." "${package}" ${ARGN})
+endfunction()
+
+# Optional SDK probes keep their dependency locks outside the product workspace.
+function(puck_link_rust_in workspace package)
     # ESP-IDF owns startup and the final ELF. Cargo owns the application,
     # dependency graph, static web assets and the target's standard library.
     get_filename_component(rust "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/.." ABSOLUTE)
@@ -28,7 +33,7 @@ function(puck_link_rust package)
             "${cargo}" "+${toolchain}" build ${libc_flags} --locked --release
             -p "${package}" --lib --features "${selected}" --target "${target}"
             -Z build-std=std,panic_abort -Z build-std-features=backtrace-trace-only
-        WORKING_DIRECTORY "${rust}" VERBATIM)
+        WORKING_DIRECTORY "${workspace}" VERBATIM)
     add_dependencies(${COMPONENT_LIB} puck_firmware)
     # Put the application before IDF's archives. At the end of its link line
     # the adapter objects referencing Rust callbacks would already be skipped.

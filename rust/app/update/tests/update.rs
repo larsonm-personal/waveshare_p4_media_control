@@ -1,3 +1,5 @@
+#[path = "update/bulk.rs"]
+mod bulk;
 use puck_update::{wire::*, *};
 use sha2::Digest as _;
 struct Digest(sha2::Sha256);
@@ -50,6 +52,7 @@ struct Flash {
     deny: bool,
     open: bool,
     aborted: usize,
+    detach_on_write: Option<std::rc::Rc<std::cell::Cell<bool>>>,
 }
 impl Target for Flash {
     type Digest = Digest;
@@ -74,6 +77,9 @@ impl Target for Flash {
     fn write(&mut self, bytes: &[u8]) -> Result<()> {
         assert!(self.open);
         self.image.extend_from_slice(bytes);
+        if let Some(unplug) = self.detach_on_write.take() {
+            unplug.set(true);
+        }
         Ok(())
     }
     fn verify_and_select(&mut self) -> Result<()> {
@@ -296,6 +302,185 @@ fn matching_bytes_from_another_source_do_not_reuse_a_review() {
     assert_eq!(writer.target().aborted, 1);
 }
 
+// Synthetic application followed by one ESP-IDF signature sector. The
+// mock target handles verification separately from the drive format check.
+fn drive_image() -> Vec<u8> {
+    let mut bytes = binary("1.1.0", 2);
+    bytes.resize(3 * 4096, 0);
+    bytes.extend_from_slice(&[0xe7, 2]);
+    bytes.resize(3 * 4096 + 1216, 0x55);
+    bytes.resize(4 * 4096, 0xff);
+    bytes
+}
+
+#[test]
+fn a_release_header_alone_cannot_offer_an_interrupted_copy() {
+    use std::fs;
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("partial-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("update.bin");
+    let image = drive_image();
+    let mut writer = Writer::new(Flash::default());
+    for size in [PREFIX, 4096, 8192, image.len() - 4096, image.len() - 1] {
+        fs::write(&path, &image[..size]).unwrap();
+        assert_eq!(
+            writer.inspect_drive(&dir, |_, _| Ok(())).unwrap_err(),
+            "Incomplete file",
+            "size {size}"
+        );
+    }
+    for offset in [image.len() - 4096, image.len() - 4095, image.len() - 1] {
+        let mut damaged = image.clone();
+        damaged[offset] ^= 1;
+        fs::write(&path, damaged).unwrap();
+        assert_eq!(
+            writer.inspect_drive(&dir, |_, _| Ok(())).unwrap_err(),
+            "Incomplete file"
+        );
+    }
+    fs::write(&path, &image).unwrap();
+    // EOF must agree with the original directory entry even when the
+    // file grows just as the last complete sector has been read.
+    let result = writer.inspect_drive(&dir, |n, total| {
+        if n == total {
+            use std::io::Write;
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap()
+                .write_all(&[0])
+                .unwrap();
+        }
+        Ok(())
+    });
+    assert_eq!(result.unwrap_err(), "File changed");
+    fs::write(&path, &image).unwrap();
+    let review = writer.inspect_drive(&dir, |_, _| Ok(())).unwrap().unwrap();
+    assert_eq!(review.file.length, image.len());
+    assert!(writer.target().image.is_empty());
+    assert_eq!(writer.target().aborted, 0);
+    let mut changed = image;
+    *changed.last_mut().unwrap() = 0;
+    fs::write(&path, changed).unwrap();
+    assert_eq!(
+        writer
+            .stage_drive(&dir, &review, |_, _| Ok(()))
+            .unwrap_err(),
+        "File changed"
+    );
+    assert_eq!(writer.target().aborted, 1);
+    assert!(!writer.target().open && !writer.target().selected);
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn stick_preview_expires_even_when_the_mount_path_is_reused() {
+    use puck_update::stick::StickMount;
+    use std::fs;
+
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("stick-{}", std::process::id()));
+    let path = dir.join("update.bin");
+    let running = Flash::default().current().unwrap();
+    let progress = |_, _| Ok(());
+    let mut image = drive_image();
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(&path, &image).unwrap();
+
+    // A late request must not touch the replacement, even if it is readable.
+    let stale = StickMount::new(&dir);
+    stale.remove();
+    let result = stale.preview::<Digest>(running.clone(), 3, |_, _| panic!("read after removal"));
+    assert!(matches!(result, Err(e) if e == "Stick removed"));
+
+    for cutoff in (4096..=image.len()).step_by(4096) {
+        let mount = StickMount::new(&dir);
+        let mut last = 0;
+        let result = mount.preview::<Digest>(running.clone(), 3, |n, _| {
+            last = n;
+            if n == cutoff {
+                mount.remove();
+            }
+            Ok(())
+        });
+        assert!(matches!(result, Err(e) if e == "Stick removed"));
+        assert_eq!(last, cutoff);
+    }
+
+    // A cancelled request can be retried on the same stick.
+    let first = StickMount::new(&dir);
+    let cancelled = first.preview::<Digest>(running.clone(), 3, |_, _| Err("Cancelled".into()));
+    assert!(matches!(cancelled, Err(e) if e == "Cancelled"));
+    let old = first
+        .preview::<Digest>(running.clone(), 3, progress)
+        .unwrap();
+    let original = old.describe().unwrap();
+    first.remove();
+    assert_eq!(old.describe().unwrap_err(), "Stick removed");
+
+    image[PREFIX + 1] ^= 1;
+    fs::write(&path, &image).unwrap();
+    let second = StickMount::new(&dir);
+    let new = second.preview::<Digest>(running, 3, progress).unwrap();
+    let replacement = new.describe().unwrap();
+    assert_eq!(original["bytes"], replacement["bytes"]);
+    assert_ne!(original["sha256"], replacement["sha256"]);
+    assert_eq!(
+        replacement["sha256"],
+        format!("{:x}", sha2::Sha256::digest(&image))
+    );
+    assert_eq!(replacement["verification"], "pending");
+    assert_eq!(old.describe().unwrap_err(), "Stick removed");
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn removable_preview_never_opens_a_flash_writer() {
+    use std::fs;
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("removable-{}", std::process::id()));
+    let path = dir.join("update.bin");
+    let image = drive_image();
+    let previous = binary("0.1.0", 3);
+    let mut reader = Writer::new(Flash {
+        image: previous.clone(),
+        ..Default::default()
+    });
+    let progress = |_, _| Ok(());
+    // The mount path is absent before insertion and after removal.
+    assert!(reader.inspect_drive(&dir, progress).is_err());
+    fs::create_dir(&dir).unwrap();
+    fs::write(&path, &image).unwrap();
+    // Simulate a host disconnect notification at each read boundary,
+    // including the last chunk before a review can be published.
+    for cutoff in [1, 4097, image.len()] {
+        let result = reader.inspect_drive(&dir, |n, _| {
+            if n >= cutoff {
+                return Err("Removed".into());
+            }
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err(), "Removed");
+    }
+    let review = reader.inspect_drive(&dir, progress).unwrap().unwrap();
+    assert_eq!(
+        review.file.digest,
+        <[u8; 32]>::from(sha2::Sha256::digest(&image))
+    );
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(&dir).unwrap();
+    assert!(reader.inspect_drive(&dir, progress).is_err());
+    // Preview alone must not leave an installable receipt.
+    assert!(reader.install(&review).is_err());
+    let flash = reader.target();
+    assert_eq!(flash.image, previous);
+    assert!(!flash.open && !flash.selected);
+    assert_eq!(flash.aborted, 0);
+}
+
 #[test]
 fn drive_approval_requires_the_original_uninterrupted_file() {
     use std::fs;
@@ -304,7 +489,7 @@ fn drive_approval_requires_the_original_uninterrupted_file() {
     fs::create_dir(&dir).unwrap();
     let mut writer = Writer::new(Flash::default());
     let progress = |_, _| Ok(());
-    let image = binary("1.1.0", 2);
+    let image = drive_image();
     fs::write(dir.join(".ignored.bin"), &image).unwrap();
     assert!(writer.inspect_drive(&dir, progress).unwrap().is_none());
     let path = dir.join("puck.BIN");
@@ -314,8 +499,19 @@ fn drive_approval_requires_the_original_uninterrupted_file() {
 
     let second = dir.join("other.bin");
     fs::write(&second, &image).unwrap();
+    assert!(writer.inspect_drive(&dir, progress).is_err());
     assert!(writer.stage_drive(&dir, &approved, progress).is_err());
     fs::remove_file(second).unwrap();
+    fs::remove_file(&path).unwrap();
+    assert!(writer.stage_drive(&dir, &approved, progress).is_err());
+    fs::write(&path, &image[..image.len() - 1]).unwrap();
+    assert_eq!(
+        writer.stage_drive(&dir, &approved, progress).unwrap_err(),
+        "File changed"
+    );
+    assert!(writer.target().image.is_empty());
+    assert!(!writer.target().open);
+    assert_eq!(writer.target().aborted, 0);
     let mut changed = image.clone();
     changed[PREFIX + 9] ^= 1;
     fs::write(&path, changed).unwrap();

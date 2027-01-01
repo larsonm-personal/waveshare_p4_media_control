@@ -96,7 +96,7 @@ unsafe extern "C" {
     pub fn knob_board_display_brightness_set(percent: i32) -> i32;
     pub fn knob_board_display_lock(timeout: i32) -> bool;
     pub fn knob_board_display_unlock();
-    pub fn nvs_flash_init() -> i32;
+    pub safe fn media_storage_init() -> i32;
     pub fn heap_caps_malloc_extmem_enable(limit: usize);
     pub fn lv_timer_ready(timer: Handle);
     #[cfg(feature = "timing")]

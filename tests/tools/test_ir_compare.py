@@ -81,6 +81,40 @@ class ComparisonTests(unittest.TestCase):
         self.assertEqual(after["search"]["buttons"][0]["frame_lengths"], [[91], [91, 3]])
         self.assertEqual(after["references"][0]["A"]["max_error_us"], [4, 4])
 
+        tail = after["presses"]["A2"]["later_frames"]
+        self.assertEqual(tail[0]["status"], "Different length")
+        self.assertIsNone(tail[0]["max_error_us"])
+
+    def test_later_frames_expose_a_second_key_without_changing_the_first_frame_match(self):
+        press = self.commands[NAMES[0]]["timings_us"]
+        same = self.commands[NAMES[1]]["timings_us"][:-1]
+        other = self.commands[NAMES[2]]["timings_us"][:-1]
+        press[-1:] = [-25000, *same, -26500, *other, -65000]
+        report = self.compare("--gap-us", "20000")
+        row = report["presses"]["A1"]
+        self.assertEqual(row["gaps_us"], [25000, 26500])
+        one, two = row["later_frames"]
+        self.assertEqual(one["status"], "Within tolerance")
+        self.assertEqual(one["max_error_us"], 8)
+        self.assertEqual(two["status"], "Different timings")
+        self.assertEqual(two["interior_pairs"], 44)
+        self.assertEqual(report["references"][0]["A"]["max_error_us"], [4, 4])
+        self.assertNotIn("timings_us", json.dumps(report))
+
+    def test_a_repeat_renamed_in_the_library_is_not_independent_evidence(self):
+        metadata = {"boot": 879012, "id": 17, "similar": False}
+        self.commands[NAMES[0]]["capture"] = metadata
+        self.commands[NAMES[1]]["capture"] = metadata.copy()
+        with self.assertRaisesRegex(ValueError, "same capture"):
+            self.compare()
+        self.commands[NAMES[1]]["capture"]["id"] = 18
+        report = self.compare()
+        self.assertEqual(report["search"]["capture_ids_checked"], 2)
+        self.assertNotIn("879012", json.dumps(report))
+        self.commands[NAMES[1]]["capture"]["similar"] = True
+        with self.assertRaisesRegex(ValueError, "repeat"):
+            self.compare()
+
     def test_imported_and_reused_entries_are_refused(self):
         self.commands[NAMES[0]]["origin"] = {"database": "Example"}
         with self.assertRaisesRegex(ValueError, "learned"):

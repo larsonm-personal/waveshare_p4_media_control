@@ -15,31 +15,45 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from esptool import FatalError
 
 from .bundle import serial_parts, write_serial
+from .storage import board_profile, check_storage
 from .verify import STAMP, describe, inspect_app, validate_text, verify
 
 BOARD = Path(__file__).resolve().parents[1]
 OUT = BOARD / "build-release"
 
 
-def build_app(out, version, note, *, trial=False, graphics="off"):
+def board_output(slot):
+    board_profile(slot)
+    return OUT if slot is None else BOARD / f"build-release-hmac-{slot}"
+
+
+def build_app(out, version, note, *, trial=None, graphics="off", hmac_slot=None):
     validate_text(version, note)
+    expected = board_profile(hmac_slot)
+    if trial and hmac_slot is not None:
+        raise ValueError("Simulator builds cannot select a hardware slot")
     out.mkdir(exist_ok=True)
     # The same version may be rebuilt without CMake reconfiguration.
     stamp = datetime.now(UTC).strftime(STAMP)
     header = f'#define PUCK_BUILD_UTC "{stamp}"\n#define PUCK_BUILD_NOTE {json.dumps(note)}\n'
     (out / "release_info.h").write_text(header, encoding="ascii")
     idf = Path(os.environ["IDF_PATH"]) / "tools/idf.py"
-    profile = "PUCK_OTA_DEMO" if trial else "PUCK_BOARD_RELEASE"
+    profiles = {
+        None: ["PUCK_BOARD_RELEASE"],
+        "ota-simulator": ["PUCK_OTA_DEMO"],
+        "live-trial": ["PUCK_LIVE_ROOM", "PUCK_LIVE_UPDATE_TRIAL"],
+    }
     subprocess.run(
         [
             sys.executable,
             idf,
             "-B",
             out.name,
-            "-D",
-            f"{profile}=ON",
+            *(flag for name in profiles[trial] for flag in ("-D", f"{name}=ON")),
             "-D",
             f"PUCK_GRAPHICS={graphics}",
+            "-D",
+            f"PUCK_HMAC_SLOT={'none' if hmac_slot is None else hmac_slot}",
             "-D",
             f"PUCK_OTA_VERSION={version}",
             "build",
@@ -49,6 +63,8 @@ def build_app(out, version, note, *, trial=False, graphics="off"):
     )
     data = (out / "media_puck.bin").read_bytes()
     app = inspect_app(data, signed=False, trial=trial)
+    if not trial and app.profile != expected:
+        raise ValueError("Storage profile does not match this release")
     if (app.version, app.built, app.note) != (version, stamp, note):
         raise ValueError("Embedded release details do not match this build")
     if app.elf != sha256((out / "media_puck.elf").read_bytes()).digest():
@@ -56,7 +72,7 @@ def build_app(out, version, note, *, trial=False, graphics="off"):
     return app, data
 
 
-def check_config(out):
+def check_config(out, hmac_slot=None):
     config = json.loads((out / "config/sdkconfig.json").read_text())
     required = {
         "IDF_TARGET": "esp32p4",
@@ -74,10 +90,11 @@ def check_config(out):
     for name, value in required.items():
         if config.get(name) != value:
             raise ValueError(f"Unexpected board configuration for {name}")
+    check_storage(config, hmac_slot)
     return config
 
 
-def check_board_inputs(out):
+def check_board_inputs(out, *, graphics="off"):
     """Keep the virtual board and its example credentials out of signed board builds."""
     project = json.loads((out / "project_description.json").read_bytes())
     try:
@@ -94,8 +111,17 @@ def check_board_inputs(out):
     if bridge / "cable.c" in sources:
         raise ValueError("Emulator UART adapter in board release")
     features = (generated / "puck-features.txt").read_text().strip().split(",")
-    if sorted(features) != ["board", "graphics"]:
+    expected = ["board", "graphics"]
+    instrumented = graphics != "off"
+    if instrumented:
+        expected.append("panel-stats")
+    if sorted(features) != expected:
         raise ValueError("Unexpected Rust features for board release")
+    if (board / "main/physical/graphics.c" in sources) != instrumented:
+        raise ValueError("Unexpected panel instrumentation in board sources")
+    cache = (generated / "CMakeCache.txt").read_text(encoding="utf-8").splitlines()
+    if f"PUCK_GRAPHICS:STRING={graphics}" not in cache:
+        raise ValueError("Unexpected board graphics variant")
     trial = board.parent / "tests"
     # IDF lists EMBED_TXTFILES as generated assembly, including the SDK
     # simulator's example keys and the isolated recovery trust root.
@@ -116,14 +142,15 @@ def check_keys(key, public_key):
         raise ValueError("Signing key does not match the trusted public key")
 
 
-def package(version, note, key, public_key, dest, *, graphics="off"):
+def package(version, note, key, public_key, dest, *, graphics="off", hmac_slot=None):
     check_keys(key, public_key)
-    app, data = build_app(OUT, version, note, graphics=graphics)
-    config = check_config(OUT)
-    check_board_inputs(OUT)
+    out = board_output(hmac_slot)
+    app, data = build_app(out, version, note, graphics=graphics, hmac_slot=hmac_slot)
+    config = check_config(out, hmac_slot)
+    check_board_inputs(out, graphics=graphics)
     if not config.get("NVS_ENCRYPTION"):
         print("Protected storage disabled. This image cannot save or use Wi-Fi credentials.", file=sys.stderr)
-    parts = serial_parts(OUT)
+    parts = serial_parts(out)
 
     # Sign exactly the bytes inspected, even if another build starts.
     with TemporaryDirectory() as tmp:
@@ -150,6 +177,8 @@ def package(version, note, key, public_key, dest, *, graphics="off"):
         raise ValueError("Signed app differs from the build")
 
     prefix = f"media-puck-{version}-{app.build}"
+    if hmac_slot is not None:
+        prefix += f"-hmac-{hmac_slot}"
     dest.mkdir(parents=True, exist_ok=True)
     image, recovery = dest / (prefix + ".bin"), dest / (prefix + "-serial.zip")
     if image.exists() or recovery.exists():
@@ -176,9 +205,23 @@ if __name__ == "__main__":
         default="off",
         help="Instrument a physical display trial (normally off)",
     )
+    parser.add_argument(
+        "--hmac-slot",
+        type=int,
+        choices=range(6),
+        help="Use this already provisioned and protected HMAC_UP slot for encrypted settings",
+    )
     args = parser.parse_args()
     try:
         destination = "releases" if args.graphics == "off" else "graphics-" + args.graphics
-        package(args.version, args.note, args.key, args.public_key, OUT / destination, graphics=args.graphics)
+        package(
+            args.version,
+            args.note,
+            args.key,
+            args.public_key,
+            board_output(args.hmac_slot) / destination,
+            graphics=args.graphics,
+            hmac_slot=args.hmac_slot,
+        )
     except (OSError, ValueError, TypeError, FatalError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Release failed. {error}\n")

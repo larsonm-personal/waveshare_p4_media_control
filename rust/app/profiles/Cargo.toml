@@ -5,7 +5,11 @@ edition = "2024"
 publish = false
 description = "Private enrollment, stored peer profiles and worker subscriptions"
 
+[features]
+hid = ["dep:hid-input"]
+
 [dependencies]
+hid-input = { path = "../../hid", optional = true }
 puck-config = { path = "../config" }
 puck-policy = { path = "../policy" }
 assistant-client = { path = "../../clients/assistant" }
@@ -16,6 +20,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 zeroize = "1.8"
 subtle = { version = "2", default-features = false }
+
+[dev-dependencies]
+hid-input = { path = "../../hid", features = ["fixtures"] }
 
 [target.'cfg(not(target_os = "espidf"))'.dependencies]
 sha2 = "0.10"

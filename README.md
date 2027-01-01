@@ -2,7 +2,9 @@
 
 **The puck runs the room.** The Waveshare board and ESP-EMU use the same P4 controller for the dial, HTTPS Webmin, discovery, pairing, settings, scenes and equipment protocols. A physical puck needs no desktop software. Real-board commissioning is still unverified.
 
-**Use live equipment.** Open **Media Puck** or run `.\run.ps1`. Follow the [first-run guide](docs/live-room.md) to open the local display, reveal the generated password and sign in. This is a fresh device. Previous prototype passwords and equipment links are not imported.
+**Set up a board from a phone.** Start with [protected storage](hardware/release/README.md#protected-storage). Follow [First Wi-Fi connection](docs/live-room.md#first-wi-fi-connection) and [Set up a room](docs/live-room.md#set-up-a-room). **Puck settings** brings together [editing and backups](docs/live-room.md#edit-settings) and [signed updates](docs/live-room.md#firmware-updates).
+
+**Use live equipment in ESP-EMU.** Open **Media Puck** or run `.\run.ps1`. Follow the [first-run guide](docs/live-room.md) to open the local display, reveal the generated password and sign in. This is a fresh device. Previous prototype passwords and equipment links are not imported.
 
 **Pair equipment** in Webmin can look for a Denon, LG, Shield and Home Assistant on the configured Wi-Fi. Confirm the intended address and follow each prompt. The dial also supports discovery. Use the phone for text entry.
 
@@ -515,11 +517,11 @@ The demo shows playing, paused, elapsed time without a duration, stopped, standb
 
 ![Simulated Blu-ray playback and Denon signal on the same dial](docs/screenshots/players/disc-room.png)
 
-For a live check, follow the [module setup](modules/panasonic_bluray/README.md#setup-and-offline-checks) and replace the example address. Use the first command for the player alone. The second also needs the local Denon settings and its exact **Input** label in place of `BD`.
+For a live check, run the [native viewer](modules/panasonic_bluray/README.md#native-viewer) in the folder containing `puck.exe`. Replace the example address with the player's local IPv4 address. The second command also needs the local Denon settings and its exact **Input** label in place of `BD`.
 
 ```powershell
-.\modules\panasonic_bluray\.venv\Scripts\python.exe -B desktop\players\disc_view.py --host disc.example.test
-.\modules\panasonic_bluray\.venv\Scripts\python.exe -B desktop\players\disc_view.py --host disc.example.test --denon-input BD
+.\puck.exe --panasonic 192.168.1.20
+.\puck.exe --panasonic 192.168.1.20 --denon-input BD
 ```
 
 The dial uses measured disc positions and shows remaining time only with a valid title length. A failed read clears playback and leaves receiver polling active. No remote keys are sent. The installed player's capabilities are still unverified.

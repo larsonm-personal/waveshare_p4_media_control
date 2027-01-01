@@ -168,7 +168,7 @@ impl Picker {
             "No assignment or transmission",
             Action::Info,
         ));
-        let keys = BTreeSet::from_iter(e.keys(id));
+        let mut keys = BTreeSet::from_iter(e.keys(id));
         if keys.is_empty() {
             self.rows.push(Row::new(
                 "Raw Power only",
@@ -176,6 +176,17 @@ impl Picker {
                 Action::Info,
             ));
             return;
+        }
+        // Keep the model, warning and up to two requested buttons on
+        // the first dial page. Only show keys actually in this profile.
+        for key in &self.wanted {
+            if keys.remove(key) {
+                self.rows.push(Row::new(
+                    ffi::button_name(*key),
+                    "Indexed button",
+                    Action::Info,
+                ));
+            }
         }
         let set = e.set(id);
         for &other in self.db.candidates() {

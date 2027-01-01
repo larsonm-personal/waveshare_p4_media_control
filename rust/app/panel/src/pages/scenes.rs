@@ -84,6 +84,28 @@ impl Page<'_> {
             (actions.top_bar, actions.top),
             (actions.bottom_bar, actions.bottom),
         ];
+        // Split the drawing, but keep the full Settings hit area behind
+        // Preview. Both rectangles exclude their edges, so splitting both
+        // hit areas would send a tap on the seam to the scene underneath.
+        let mut draw_bars = bars;
+        let preview = if self.face.has_scene_preview {
+            draw_bars
+                .iter_mut()
+                .find(|(_, k)| *k == Key::Settings)
+                .map(|(bar, _)| {
+                    let Rect(x, y, w, h) = *bar;
+                    let left = x - w / 2;
+                    let gear = 52.min(w / 3);
+                    let width = w - gear;
+                    *bar = Rect(left + width + gear / 2, y, gear, h);
+                    Rect(left + width / 2, y, width, h)
+                })
+        } else {
+            None
+        };
+        if let Some(r) = preview {
+            p.hit(Key::PreviewScenes, r.zone());
+        }
         // Navigation is above the tiles. Reserve even disabled bars and hub.
         for (r, k) in bars {
             p.hit(k, r.zone())
@@ -105,9 +127,14 @@ impl Page<'_> {
         if only {
             return;
         }
-        for (r, k) in bars {
+        if let Some(r) = preview {
+            self.navigation_bar(p, r, &["Preview"]);
+        }
+        for (r, k) in draw_bars {
             let parts = if k == Key::Home {
                 [glyphs::HOME, "   Home"]
+            } else if preview.is_some() {
+                [glyphs::SETTINGS, ""]
             } else {
                 [glyphs::SETTINGS, "   Settings"]
             };

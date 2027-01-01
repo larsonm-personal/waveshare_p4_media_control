@@ -187,9 +187,11 @@ pub fn check(rig: &mut Rig<'_>) {
     let d = &mut trial.dial;
     d.turn(-30, 21);
     let write = d.dispatch(22).unwrap();
-    assert!(write.before.db == Some(-45.) && write.deadline - 22 == 2999);
+    assert!(write.before().db == Some(-45.) && write.deadline - 22 == 2999);
     assert_eq!(
-        Command::SetVolume(write.db).path(&mut [0; 192]).unwrap(),
+        Command::SetVolume(write.target_db())
+            .path(&mut [0; 192])
+            .unwrap(),
         "/goform/formiPhoneAppVolume.xml?1+-45.5"
     );
     d.turn(-2, 23);

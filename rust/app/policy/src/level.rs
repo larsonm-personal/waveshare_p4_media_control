@@ -6,6 +6,12 @@ pub use confirmed_volume::{Command, Level};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
     Turn(i32),
+    /// A relative change from the first dark-screen detent. If the worker
+    /// is busy, its time in the queue comes out of the same wake budget.
+    WakeTurn {
+        steps: i32,
+        at: u64,
+    },
     ToggleMute,
 }
 
@@ -35,6 +41,8 @@ pub enum Stop {
 pub enum Decision {
     None,
     Write(Command),
+    /// Zero requests fresh state before applying a wake turn. Positive
+    /// attempts are readbacks after a write.
     Read(u8),
     Confirmed,
     Stop(Stop),
@@ -50,7 +58,7 @@ pub struct Reading {
 #[derive(Debug, Clone, Copy)]
 struct Pending {
     dial: Dial,
-    command: Command,
+    command: Option<Command>,
     initial: Reading,
     ceiling: i32,
     issued: u64,
@@ -68,12 +76,13 @@ impl Control {
     }
 
     pub fn deadline(&self) -> Option<u64> {
-        self.pending.as_ref()?.dial.deadline()
+        let p = self.pending.as_ref()?;
+        Some(p.dial.deadline()?.min(p.issued.saturating_add(TIMEOUT_MS)))
     }
 
     pub fn initial(&self) -> Option<(Level, Command)> {
         let p = self.pending.as_ref()?;
-        Some((p.initial.level, p.command))
+        Some((p.initial.level, p.command?))
     }
 
     pub fn request(
@@ -100,21 +109,38 @@ impl Control {
             return Decision::Stop(Stop::Limit);
         };
         dial.observe(initial.level, initial.started, now);
-        match input {
-            Input::Turn(steps) => dial.turn(steps, now),
-            Input::ToggleMute => dial.set_muted(!initial.level.muted, now),
-        };
-        let Some(command) = dial.next(now, Batch::Complete) else {
-            return Decision::Stop(Stop::Limit);
-        };
-        self.pending = Some(Pending {
+        let mut pending = Pending {
             dial,
-            command,
+            command: None,
             initial,
             ceiling,
             issued: now,
             retries: 0,
-        });
+        };
+        match input {
+            Input::WakeTurn { steps, at } => {
+                if at > now || now - at >= TIMEOUT_MS {
+                    return Decision::Stop(Stop::Expired);
+                }
+                if !pending.dial.wake_turn(steps, at) {
+                    return Decision::Stop(Stop::Unavailable);
+                }
+                pending.issued = at;
+                self.pending = Some(pending);
+                return Decision::Read(0);
+            }
+            Input::Turn(steps) => pending.dial.turn(steps, now),
+            Input::ToggleMute => pending.dial.set_muted(!initial.level.muted, now),
+        };
+        self.write(pending, now)
+    }
+
+    fn write(&mut self, mut pending: Pending, now: u64) -> Decision {
+        let Some(command) = pending.dial.next(now, Batch::Complete) else {
+            return Decision::Stop(Stop::Limit);
+        };
+        pending.command = Some(command);
+        self.pending = Some(pending);
         Decision::Write(command)
     }
 
@@ -146,6 +172,12 @@ impl Control {
         p.dial.observe(read.level, read.started, now);
         if p.dial.confirmed().is_none() {
             return Decision::Stop(Stop::Expired);
+        }
+        if p.command.is_none() {
+            // Preserve the detent's deadline. The worker still checks this
+            // new level and source immediately before the single write.
+            p.initial = read;
+            return self.write(p, now);
         }
         if p.dial.waiting() {
             if p.retries == 2 {

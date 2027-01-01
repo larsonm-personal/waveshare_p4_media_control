@@ -46,9 +46,7 @@ def declarations(files):
     # leaves this deliberately small C-compatible subset, stop the build.
     signatures = {}
     tags = {}
-    signature = re.compile(
-        r"\s*\(([^()]*)\)\s*(?:->\s*((?:\*(?:mut|const)\s+)*\w+))?\s*[;{]"
-    )
+    signature = re.compile(r"\s*\(([^()]*)\)\s*(?:->\s*((?:\*(?:mut|const)\s+)*\w+))?\s*[;{]")
     for source in files:
         rust = re.sub(r"//[^\n]*", "", source.read_text(encoding="ascii"))
         for declaration in re.finditer(r"\bconst\s+(MEDIA_(?:LV|USB)_[A-Z]+_\w+)\b([^;]*);", rust):
@@ -60,7 +58,7 @@ def declarations(files):
             if not value:
                 raise ValueError(f"Expected a u32 {kind} tag for {name}")
             number = int(value[1])
-            if name in registered or number in registered.values() or number > 0xffffffff:
+            if name in registered or number in registered.values() or number > 0xFFFFFFFF:
                 raise ValueError(f"Invalid or duplicate {kind} tag {name}")
             registered[name] = number
             header.append(f"#define {name} {number}u")
@@ -109,7 +107,9 @@ def font_sizes(source):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
-    parser.add_argument("--scope", choices=("product", "panel", "http", "players", "hid"), default="product")
+    parser.add_argument(
+        "--scope", choices=("product", "panel", "http", "players", "hid", "bluedroid"), default="product"
+    )
     args = parser.parse_args()
     args.folder.mkdir(exist_ok=True, parents=True)
     players = HERE.parent / "clients/players/src"
@@ -118,6 +118,9 @@ def main():
     http_api = [transport / "http/esp.rs"]
     panel = HERE.parent / "app/panel/src/lvgl/sdk.rs"
     header = args.folder / "media_sdk.h"
+    if args.scope == "bluedroid":
+        emit(header, declarations([HERE.parent / "probes/src/bluedroid.rs"]))
+        return
     if args.scope == "hid":
         emit(header, declarations([HERE.parent / "probes/src/hid/sdk.rs"]))
         return

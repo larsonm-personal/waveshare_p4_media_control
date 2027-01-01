@@ -2,6 +2,8 @@
 //! A freshness change can hide a source without modifying the worker's copy.
 //! Only a dashboard request needs a public JSON document.
 mod public;
+mod routes;
+use super::recovery::Health;
 use super::{Endpoint, Sample, Snapshot, receiver::Displayed};
 use Endpoint::{Assistant, Cast, Denon, Shield, Tv};
 use player_clients::{android, cast, webos};
@@ -11,6 +13,7 @@ use puck_policy::{
     scene::Power,
 };
 use puck_room::device::{CastMedia, DeviceKeys, Readings, ShieldReading, TvReading, cast_inactive};
+pub use routes::{RouteLog, ScreenMark};
 use std::sync::Arc;
 
 #[derive(Default, PartialEq)]
@@ -23,6 +26,15 @@ enum Status<T> {
 }
 
 impl<T> Status<T> {
+    fn health(&self) -> Health {
+        match self {
+            Self::Missing => Health::Waiting,
+            Self::Stale => Health::Stale,
+            Self::Failed(_) => Health::Failed,
+            Self::Ready(_) => Health::Reporting,
+        }
+    }
+
     fn current(&self) -> Option<&T> {
         match self {
             Self::Ready(value) => Some(value),
@@ -59,6 +71,7 @@ fn visible<'a, T>(
 
 #[derive(Default, PartialEq)]
 struct Outlets {
+    degraded: bool,
     notice: Option<&'static str>,
     paused: bool,
     lighting: Option<Arc<[String]>>,
@@ -73,6 +86,7 @@ pub struct DeviceReports {
     cast: Status<Arc<cast::Reading>>,
     assistant: Status<Outlets>,
     initialized: bool,
+    changed: [bool; Endpoint::ALL.len()],
     pub keys: DeviceKeys<'static>,
 }
 
@@ -87,6 +101,28 @@ pub fn availability(q: &Quality) -> [(Endpoint, bool); 5] {
 }
 
 impl DeviceReports {
+    /// The existing projection already distinguishes a failed fresh
+    /// sample from an expired one. Never copy a failure message to history.
+    pub fn recovery_state(&self, id: Endpoint) -> (Health, bool) {
+        let state = match id {
+            Denon => match self.receiver {
+                Displayed::Missing => Health::Waiting,
+                Displayed::Stale => Health::Stale,
+                Displayed::Unavailable => Health::Failed,
+                Displayed::Current { .. } => Health::Reporting,
+            },
+            Tv => self.tv.health(),
+            Shield => self.shield.health(),
+            Cast => self.cast.health(),
+            Assistant => match self.assistant.current() {
+                Some(a) if a.degraded => Health::Degraded,
+                _ => self.assistant.health(),
+            },
+            Endpoint::Discovery => Health::Waiting,
+        };
+        (state, self.changed[id as usize])
+    }
+
     /// A Cast position step is the only visible update that may keep
     /// pending controls. A simultaneous key or source change takes priority.
     pub fn update<'a>(
@@ -101,6 +137,7 @@ impl DeviceReports {
             ..Changes::default()
         };
         self.initialized = true;
+        self.changed.fill(false);
         let receiver = self
             .receiver
             .next(current(Denon), quality.receiver, quality.signal);
@@ -148,6 +185,17 @@ impl DeviceReports {
             }
             changes.keys = true;
         }
+        self.changed[Denon as usize] =
+            self.receiver
+                .reading()
+                .zip(next.reading())
+                .is_some_and(|(a, b)| {
+                    let (a, b) = (&a.zone, &b.zone);
+                    a.power != b.power
+                        || (!a.input.is_empty() && !b.input.is_empty() && a.input != b.input)
+                        || a.db.zip(b.db).is_some_and(|(x, y)| x != y)
+                        || a.muted.zip(b.muted).is_some_and(|(x, y)| x != y)
+                });
         changes.source |= self.receiver.source_changed(&next);
         changes.values = true;
         self.receiver = next;
@@ -191,6 +239,14 @@ impl DeviceReports {
                     || (a.on == Some(true)
                         && (a.sound != b.sound || a.inputs.get(&a.input) != b.inputs.get(&b.input)))
             });
+        self.changed[Tv as usize] = old.zip(new).is_some_and(|(a, b)| {
+            a.on.zip(b.on).is_some_and(|(x, y)| x != y)
+                || (a.on == Some(true)
+                    && b.on == Some(true)
+                    && !a.input.is_empty()
+                    && !b.input.is_empty()
+                    && a.input != b.input)
+        });
         self.tv = next;
     }
 
@@ -221,6 +277,10 @@ impl DeviceReports {
                 .current()
                 .zip(new)
                 .is_some_and(|(a, b)| a.model != b.model);
+        self.changed[Shield as usize] = self.shield.current().zip(new).is_some_and(|(a, b)| {
+            a.on.zip(b.on).is_some_and(|(x, y)| x != y)
+                || (!a.app.is_empty() && !b.app.is_empty() && a.app != b.app)
+        });
         self.shield = next;
     }
 
@@ -266,18 +326,42 @@ impl DeviceReports {
                 {
                     return;
                 }
+                let switches: Vec<_> = visible().map(|(id, p)| (id.clone(), p)).collect();
+                let degraded = r.paused
+                    || r.notice.is_some()
+                    || switches.iter().any(|(_, power)| *power == Power::Unknown);
                 Status::Ready(Outlets {
+                    degraded,
                     notice: r.notice,
                     paused: r.paused,
                     lighting: r.lighting.clone(),
-                    switches: visible().map(|(id, p)| (id.clone(), p)).collect(),
+                    switches,
                 })
             }
         };
         if self.assistant != view {
+            self.changed[Assistant as usize] = self
+                .assistant
+                .current()
+                .zip(view.current())
+                .is_some_and(|(a, b)| {
+                    a.switches
+                        .iter()
+                        .zip(&b.switches)
+                        .any(|((left, x), (right, y))| {
+                            left == right && *x != Power::Unknown && *y != Power::Unknown && x != y
+                        })
+                });
             self.assistant = view;
             changes.values = true;
         }
+    }
+
+    pub fn shield_keyboard(&self) -> Option<&android::Reading> {
+        self.shield
+            .current()
+            .filter(|r| r.typing())
+            .map(|r| r.as_ref())
     }
 
     pub fn shield_revision(&self) -> Option<u32> {
@@ -302,7 +386,7 @@ impl DeviceReports {
             .current()
             .map_or_else(ShieldReading::default, |r| ShieldReading {
                 on: r.on,
-                foreground: !r.app.is_empty(),
+                app: &r.app,
             });
         let cast = self
             .cast
@@ -311,6 +395,7 @@ impl DeviceReports {
             .and_then(|r| r.playback.as_ref())
             .map(|p| CastMedia {
                 state: p.state,
+                codecs: &p.codecs,
                 live: p.live,
                 position: p.position_ms.map(u64::from),
                 duration: p.duration_ms.map(u64::from),
@@ -331,6 +416,13 @@ impl DeviceReports {
     }
 }
 
+fn cast_captions(reading: &cast::Reading) -> Option<cast::Captions> {
+    if cast_inactive(reading.active_input, reading.hdmi_standby) {
+        return None;
+    }
+    reading.playback.as_ref()?.captions
+}
+
 fn position_only(old: &Status<Arc<cast::Reading>>, new: &Status<Arc<cast::Reading>>) -> bool {
     let (Some(a), Some(b)) = (old.current(), new.current()) else {
         return false;
@@ -347,6 +439,7 @@ fn position_only(old: &Status<Arc<cast::Reading>>, new: &Status<Arc<cast::Readin
         position_ms,
         duration_ms,
         codecs,
+        captions,
     } = after;
     before.position_ms.is_some()
         && position_ms.is_some()
@@ -354,4 +447,5 @@ fn position_only(old: &Status<Arc<cast::Reading>>, new: &Status<Arc<cast::Readin
         && before.live == *live
         && before.duration_ms == *duration_ms
         && before.codecs == *codecs
+        && before.captions == *captions
 }

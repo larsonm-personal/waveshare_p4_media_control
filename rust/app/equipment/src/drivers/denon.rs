@@ -35,9 +35,7 @@ impl Avr {
         else {
             return Outcome::Blocked;
         };
-        if job.expires <= now()
-            || check.cancelled()
-            || matches!(cmd, Command::Compression(_)) && shown.signal.is_none()
+        if job.expires <= now() || check.cancelled() || cmd.needs_signal() && shown.signal.is_none()
         {
             return Outcome::Blocked;
         }

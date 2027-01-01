@@ -6,6 +6,8 @@ The [Rust command and readback library](../../rust/libs/avr-control/) and the [R
 
 `denon_read.exe --zone HOST` reads power, input, volume, mute and listening mode. `denon_read.exe HOST` also asks for audio and HDMI details while the receiver reports an active input. Both accept `HOST [MODEL [PORT]]` and default to `AVR-X3900H` on port 8080. The standalone reader and `puck.exe --denon` never write. Use `puck.exe --denon-demo` to try controls against an in-memory receiver.
 
+For the [receiver identity trial](../../docs/network-recovery.md#a-different-receiver-at-the-saved-address), use `denon_read.exe --compare-interface HOST [MODEL [PORT]]`. It reads only Deviceinfo and holds a reference in memory. Enter `=` to recheck the original host or type another host at the same port. Press Enter on an empty line to finish. Results report only same, different or inconclusive. This research tool does not change the puck's approved receiver.
+
 **`denon_set.exe` changes an already-on X3900H.** Changing sources can make existing playback audible. Start at a comfortable level. The program checks the model and current setting, skips an already satisfied request, sends at most one change, then reads back up to four times. It exits with an error if it cannot confirm the result. A changed setting may still have taken effect. Check the receiver before repeating it.
 
 Run `denon_set.exe HOST SETTING VALUE`. Use only on a trusted LAN.
@@ -21,6 +23,29 @@ Run `denon_set.exe HOST SETTING VALUE`. Use only on a trusted LAN.
 
 [Dynamic Compression](https://manuals.denon.com/AVRX3900H/na/en/GFNFSYvdfworfs.php) depends on the incoming soundtrack and the surround settings. [Audyssey Dynamic Volume](https://manuals.denon.com/AVRX3900H/na/en/GFNFSYphwaueoj.php) is a separate loudness adjustment. The receiver can disable settings for particular inputs, speaker setups or modes. Missing settings stay unavailable. Selecting Auto can result in the receiver reporting a specific decoder, so the tool may be unable to confirm Auto by name.
 
+The guarded sender reads the main zone again immediately before a change.
+Wake needs two standby readings. The receiver can omit other fields in
+standby. Powering down requires the same active source, listening mode,
+volume and mute as the snapshot that authorized shutdown. A new input
+selection is skipped if its native ID or alias already matches. These
+checks cover changes visible in the last read. Signal-dependent commands
+also need the same codec, compression, Loudness Management, Dynamic EQ
+and Dynamic Volume readings. Already matched or unsupported targets are
+skipped. HDMI timing and sample-rate changes alone do not block them. The receiver provides no
+atomic compare and set, so a physical remote can still race the final
+HTTP request. Read the actual state after dispatch, even on a lost reply.
+
+The command itself is in the first line of the GET request. When the
+client still owns a verified persistent connection it can send immediately.
+After a close, or when the platform cannot prove socket reuse, the
+[guarded sender](../../rust/clients/denon/src/command.rs) opens one
+plain IPv4 connection to the selected endpoint, rechecks the original
+deadline and cancellation, then makes one write. This avoids a stale
+command after a slow reconnect. A short write or missing reply leaves
+the result uncertain. The response uses `httparse`, an 8 KiB header
+limit, the ordinary body limit and one two-second read budget. Fixed
+length and chunked replies finish without waiting for socket closure.
+
 The console setter omits volume, mute and power. The Rust API includes all three. The calling application owns the volume ceiling, main-zone checks and subwoofer timing before power changes.
 
 ## Build
@@ -33,7 +58,7 @@ cargo build --locked --release -p denon-client --bin denon_read --bin denon_set
 ~~~
 
 The full CMake build copies the same tools to the native output directory.
-Windows uses WinHTTP. The P4 uses ESP-IDF's HTTP client. Both parse the
+Windows reads use WinHTTP. The P4 reads use ESP-IDF's HTTP client. Both parse the
 same [XML responses](../../rust/clients/denon/src/reply.rs) with roxmltree.
 
 ### Use in another remote
@@ -108,11 +133,13 @@ Select **ESP32-P4** in [Espressif's browser emulator](https://espressif.github.i
 node check.mjs PATH_TO_ESP_EMU_FOLDER build/loopback-merged.bin
 ```
 
-Expect **Denon loopback passed (36/36 requests)**. The first 18 requests check model identity, split HTTP chunks, PCM stereo with HDR10 input and unknown output range, a source change, missing diagnostics, recovery into standby after malformed XML and a main-zone inventory with renamed and hidden inputs. A second HTTP server on port 11080 supplies assigned and unassigned HDMI inputs.
+Expect **Denon loopback passed (48/48 requests)**. The first 27 requests check model identity, split HTTP chunks, PCM stereo with HDR10 input and unknown output range, a source change, missing diagnostics, recovery into standby after malformed XML and a main-zone inventory with renamed and hidden inputs. A second HTTP server on port 11080 supplies assigned and unassigned HDMI inputs.
 
 The remaining requests check a changed model, a remote volume change and deadlines expiring before or during the final check. Two independent trials start at -45.0 dB. Each sends exactly one empty-body `GET /goform/formiPhoneAppVolume.xml?1+-45.5` and reads back -45.5 dB. The first receives an empty HTTP 200. In the second the server deliberately closes the socket without a reply, so a warning from `httpd_uri` is expected. The emulator may also warn about PVT calibration at boot.
 
-The native baseline passed all 36 requests on ESP-IDF 5.5.4 and 6.1.0 with esp-emu 1.5.0. The Rust port passed all 36 on 6.1.0. The [read-only Waveshare receiver](../../desktop/firmware/README.md#read-only-denon) and the [one-step rehearsal](../../desktop/firmware/README.md#one-denon-step) use 6.1.0 with the board drivers. The client sets the XML content type before attaching the body. During the first test on 6.1.0, setting the body after a GET with no content type failed before sending the main-zone query. Radio, LAN timing and physical screen behavior still need a board trial.
+The same test image also runs the [Panasonic observer](../panasonic_bluray/README.md#native-viewer) with a separate local peer. Expect **Panasonic status loopback passed (17/17 requests)** after the receiver result. The peer intentionally declares 128 bytes and sends 19. On ESP-IDF 6.1 the two TCP and HTTP read errors during that short reply are expected. The next poll must recover. A receiver-only Cargo build remains independent of the disc client.
+
+The native baseline passed all 36 requests on ESP-IDF 5.5.4 and 6.1.0 with esp-emu 1.5.0. The Rust port passed the original 36 on 6.1.0. The current trial closes every response and checks 12 additional model requests. All 48 passed on 6.1.0. The [read-only Waveshare receiver](../../desktop/firmware/README.md#read-only-denon) and the [one-step rehearsal](../../desktop/firmware/README.md#one-denon-step) use 6.1.0 with the board drivers. The client sets the XML content type before attaching the body. During the first test on 6.1.0, setting the body after a GET with no content type failed before sending the main-zone query. Radio, LAN timing and physical screen behavior still need a board trial.
 
 ## Compare saved readings with the front panel
 

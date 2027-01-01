@@ -23,6 +23,7 @@ class EmitterTests(unittest.IsolatedAsyncioTestCase):
             async_send_command=self.send,
             async_get_emitters=lambda _: ["infrared.den", "infrared.spare", "infrared.empty"],
         )
+        self.infrared = infrared
         imports = {
             "homeassistant.auth.permissions.const": SimpleNamespace(POLICY_CONTROL="control"),
             "homeassistant.components": SimpleNamespace(infrared=infrared),
@@ -77,6 +78,32 @@ class EmitterTests(unittest.IsolatedAsyncioTestCase):
         self.user.permissions.check_entity.return_value = False
         self.assertEqual(await self.list_commands(self.call), {"error": "denied"})
         self.send.assert_not_awaited()
+
+    async def test_emitter_lost_during_authorization_is_not_sent_or_retried(self):
+        self.call.data.update(device="disc", command="play")
+        for loss in ("unavailable", "missing", "not_emitter"):
+            with self.subTest(loss=loss):
+                self.infrared.async_get_emitters = lambda _: ["infrared.den"]
+                self.hass.states.get.return_value = SimpleNamespace(state="unknown")
+
+                async def authorize(_user, change=loss):
+                    if change == "not_emitter":
+                        self.infrared.async_get_emitters = lambda _: []
+                    elif change == "missing":
+                        self.hass.states.get.return_value = None
+                    else:
+                        self.hass.states.get.return_value.state = "unavailable"
+                    return self.user
+
+                self.hass.auth.async_get_user.side_effect = authorize
+                with self.assertRaisesRegex(ValueError, "unavailable"):
+                    await self.press(self.call)
+                self.send.assert_not_awaited()
+        self.hass.auth.async_get_user.side_effect = None
+        self.infrared.async_get_emitters = lambda _: ["infrared.den"]
+        self.hass.states.get.return_value = SimpleNamespace(state="unknown")
+        await self.press(self.call)
+        self.send.assert_awaited_once()
 
     async def test_one_permitted_command(self):
         self.call.data.update(device="disc", command="play")

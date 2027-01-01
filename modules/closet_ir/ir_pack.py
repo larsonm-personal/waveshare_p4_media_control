@@ -4,17 +4,8 @@ import argparse
 import json
 import sqlite3
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 
-from . import ir_button, ir_library, ir_trial
-
-
-def earlier_attempt(other, trial):
-    # Old journals have only second-resolution timestamps. An unresolved
-    # tie cannot tell us that the successful attempt superseded the failure.
-    if other.get("attempt_order") and trial.get("attempt_order"):
-        return other["attempt_order"] < trial["attempt_order"]
-    return other["attempted_utc"] < trial["attempted_utc"]
+from . import ir_button, ir_library, ir_trial, waveform
 
 
 def select(numbers, library, journal):
@@ -34,15 +25,8 @@ def select(numbers, library, journal):
         if current != command:
             raise ValueError(f"{name} or its source changed since trial {number}. Test it again.")
 
-        # A new plan or cancellation alone says nothing about the appliance.
-        for other in history:
-            if not other["attempted_utc"] or other["state"] == "worked":
-                continue
-            if earlier_attempt(other, trial):
-                continue
-            if other["command"]["name"] == name and all(
-                other[field] == trial[field] for field in ("target", "mode", "node")
-            ):
+        for other in ir_trial.related_attempts(history, [trial]):
+            if other["state"] != "worked" or not (other["observation"] or "").strip():
                 raise ValueError(f"{name}: trial {other['id']} is later or tied and has no confirmed success")
         selected[name] = (trial, signal)
     if not selected:
@@ -157,16 +141,24 @@ def render(selected, home=None):
 def write_pack(path, selected, home=None):
     if not path.name.endswith(".local.rs"):
         raise ValueError("Use a private output name such as buttons.local.rs")
-    data = render(selected, home).encode("utf-8")
-    temporary = None
+    ir_library.replace_file(path, render(selected, home).encode("utf-8"))
+
+
+def emitter_file(path):
+    """A library, a room layout and an emitter file can all end in .local.json."""
     try:
-        with NamedTemporaryFile(dir=path.parent, suffix=".local.rs.tmp", delete=False) as temp:
-            temporary = Path(temp.name)
-            temp.write(data)
-        temporary.replace(path)
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+        groups = ir_button.read_layout(path)
+        if not isinstance(groups, dict) or not groups:
+            return False
+        for keys in groups.values():
+            if not isinstance(keys, dict) or not keys:
+                return False
+            for frame in keys.values():
+                if waveform.checked_signal(frame) != frame:
+                    return False
+    except ValueError:
+        return False
+    return True
 
 
 def write_ha(path, selected):
@@ -175,11 +167,13 @@ def write_ha(path, selected):
         raise ValueError("Use a private output name such as closet.local.json")
     if len({trial["node"] for trial, _ in selected.values()}) != 1:
         raise ValueError("Choose trials from one IR transmitter per file")
+    if path.exists() and not emitter_file(path):
+        raise ValueError("Destination is not an emitter file. Choose a separate .local.json file.")
     groups = {}
     for name, (_, signal) in selected.items():
         device, command = name.split(".", 1)
         groups.setdefault(device, {})[command] = signal
-    path.write_text(json.dumps(groups, indent=2) + "\n", encoding="utf-8")
+    ir_library.replace_file(path, (json.dumps(groups, indent=2) + "\n").encode("utf-8"))
 
 
 def main(argv=None):

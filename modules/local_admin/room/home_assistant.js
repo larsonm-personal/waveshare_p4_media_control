@@ -1,12 +1,53 @@
 /* global action, current, el, report, show, value, write */
-/* exported bindHomeAssistant */
+/* exported bindHomeAssistant, showSavedLinks */
 
 "use strict";
+
+// Compare the installed bindings with ordinary room readings. Never use
+// discovery results, unsaved picker values or the last Check states reply.
+let lastChannels;
+function showSavedLinks(data) {
+    const saved = data.pairing && data.profile?.ha?.switches;
+    const health = data.health?.devices.home_assistant;
+    const readings = data.readings?.home_assistant;
+    const channels = Object.entries(saved || {}).map(([role, id]) => {
+        const state = readings?.[role]?.state;
+        let status = "Unavailable";
+        if (!data.watch.active || health === "paused") status = "Paused";
+        else if (health === "stale" || readings?.stale) status = "Expired";
+        else if (health === "waiting") status = "Waiting";
+        else if (health === "reporting" && (state === "on" || state === "off")) status = state;
+        return { role, label: data.roles[role], id, status };
+    });
+    const when = channels.length && health === "reporting" && data.checked.home_assistant;
+    write("channelTime", when ? "Read " + new Date(when * 1000).toLocaleTimeString() : "");
+    // Preserve a phone's text selection while polling unchanged assignments.
+    const key = JSON.stringify(channels);
+    if (lastChannels === key) return;
+    lastChannels = key;
+    const list = el("savedChannels");
+    list.replaceChildren();
+    for (const { role, label, id, status } of channels) {
+        const row = document.createElement("li");
+        const badge = document.createElement("strong");
+        badge.textContent = status;
+        badge.classList.toggle("warning", status !== "on" && status !== "off");
+        const entity = document.createElement("code");
+        entity.textContent = id;
+        row.append(badge, label && label !== role ? label + " | " + role : role, entity);
+        list.append(row);
+    }
+    show("savedLinks", channels.length > 0);
+}
 
 // The shared pairing flow owns cancellation, address confirmation and timeouts.
 // Only this form handles the token and maps equipment roles to HA entity IDs.
 function bindHomeAssistant(request, cancel) {
+    // Each channel appears in multiple role pickers. Keep one reading per entity.
+    const readings = new Map();
+
     function clearChoices() {
+        readings.clear();
         cancel();
         show("assign", false);
         el("switches").replaceChildren();
@@ -50,22 +91,26 @@ function bindHomeAssistant(request, cancel) {
     }
 
     // Native selectors can truncate the channel suffix on narrow screens.
-    function showSelectedLinks(states = {}) {
+    function showSelectedLinks() {
         for (const row of el("switches").children) {
             const picker = row.querySelector("select");
-            const option = picker.selectedOptions[0];
-            if (states[row.dataset.role]) option.dataset.state = states[row.dataset.role];
-            row.querySelector("code").textContent = picker.value === "keep" ? "" : picker.value;
-            const state = option.dataset.state || "";
+            const id = picker.value === "keep" ? "" : picker.value;
+            row.querySelector("code").textContent = id;
+            const state = id ? readings.get(id) || "Unchecked" : "";
             const badge = row.querySelector(".link-state");
             badge.textContent = state;
-            badge.classList.toggle("warning", state === "unavailable" || state === "unknown");
+            badge.classList.toggle(
+                "warning",
+                state === "unavailable" || state === "unknown" || state === "Unchecked",
+            );
         }
     }
 
     function showChoices({ choices, assigned, accessories, lighting = {} }) {
         const names = Object.keys(choices).sort((a, b) => choices[a].label.localeCompare(choices[b].label));
         el("switches").replaceChildren();
+        readings.clear();
+        for (const id of names) readings.set(id, choices[id].state);
         for (const [role, label] of Object.entries({ ...current.roles, ...lighting })) {
             const scene = Object.hasOwn(lighting, role);
             const available = scene ? ["ready"] : ["on", "off"];
@@ -83,7 +128,6 @@ function bindHomeAssistant(request, cancel) {
                 if (id.startsWith("light.") && !accessories.includes(role)) continue;
                 const item = choices[id];
                 const option = new Option(item.label === id ? id : item.label + " | " + id, id);
-                option.dataset.state = item.state;
                 option.disabled = id !== assigned[role] && !available.includes(item.state);
                 picker.add(option);
             }
@@ -122,6 +166,8 @@ function bindHomeAssistant(request, cancel) {
             return "Choose a device to check first.";
         const origin = value("origin");
         el("linkFields").disabled = true;
+        readings.clear();
+        showSelectedLinks();
         try {
             const result = await request(preview ? "check-links" : "assign", {
                 origin,
@@ -130,7 +176,11 @@ function bindHomeAssistant(request, cancel) {
             });
             if (!result) return undefined;
             if (preview) {
-                showSelectedLinks(result.states);
+                for (const [role, state] of Object.entries(result.states)) {
+                    const id = switches[role] || lighting_scenes[role];
+                    if (id && id !== "keep") readings.set(id, state);
+                }
+                showSelectedLinks();
                 return "Checked at " + new Date().toLocaleTimeString() + ". No changes saved.";
             }
             chooseServer(origin.replace(/\/$/, ""), "Saved server");

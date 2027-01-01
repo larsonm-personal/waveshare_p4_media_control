@@ -1,13 +1,10 @@
 //! Bring Webmin and equipment subscriptions up together on a usable lease.
 //! A lease change retires the previous browser and its pending approvals.
 use super::*;
+use puck_equipment::recovery::{Retry, Web};
 use puck_profiles::account::Access;
 
 static LEASE: Mutex<Option<Station>> = Mutex::new(None);
-
-pub(super) fn update_lease(station: &Station) {
-    *LEASE.lock().unwrap() = Some(station.clone());
-}
 
 pub(super) fn local(host: &str) -> bool {
     LEASE
@@ -23,21 +20,43 @@ impl Access for Nvs {
     }
 }
 
+impl Settings {
+    // A radio observation cannot authorize a new network. The board radio
+    // gets its configuration from the locally approved Wi-Fi record.
+    fn station_approved(&self) -> bool {
+        let sta = &self.media.station;
+        #[cfg(feature = "board")]
+        let configured = self.media.radio.configured();
+        // The virtual cable supplies the initial fixture before phone setup.
+        // Subsequent leases must match the saved login until a local save.
+        #[cfg(feature = "emulator")]
+        let wifi = match puck_profiles::wifi::Settings::load(&Nvs) {
+            Ok(wifi) => wifi,
+            Err(_) => return false,
+        };
+        #[cfg(feature = "emulator")]
+        let configured = match &wifi {
+            Some(settings) => &settings.network,
+            None if self.saved.has_login() => self.saved.network(),
+            None => &sta.ssid,
+        };
+        sta.lan(configured).is_some()
+    }
+}
+
 impl Room {
     pub(super) fn setup(&mut self) -> Result<()> {
+        let approved = self.settings.station_approved();
         let media = &mut self.settings.media;
         let saved = &mut self.settings.saved;
-        let sta = &media.station;
-        // The first login needs the boot seed at most once. Drop it as
-        // soon as a stored login exists, including on subsequent boots.
         if saved.has_login() {
             media.login_seed = None;
-        } else if !sta.ssid.is_empty() {
-            let seed = media.login_seed.as_ref().ok_or("No first login seed")?;
-            saved.generate_login(&Nvs, &sta.ssid, seed)?;
-            media.login_seed = None;
         }
-        if sta.lan(saved.network()).is_none() {
+        if !approved {
+            *LEASE.lock().unwrap() = None;
+            media.station = Station::default();
+            media.bars = None;
+            self.recovery.lease(now(), false);
             self.network = NetworkInfo {
                 #[cfg(feature = "emulator")]
                 hint: "Connect to the configured Wi-Fi".into(),
@@ -47,25 +66,37 @@ impl Room {
             };
             return Ok(());
         }
+        let sta = &media.station;
+        if !saved.has_login() {
+            let seed = media.login_seed.as_ref().ok_or("No first login seed")?;
+            saved.generate_login(&Nvs, &sta.ssid, seed)?;
+            media.login_seed = None;
+        } else if saved.network() != sta.ssid {
+            saved.allow_network(&Nvs, &sta.ssid)?;
+        }
+        *LEASE.lock().unwrap() = Some(sta.clone());
         self.network = NetworkInfo {
             ssid: sta.ssid.clone(),
             ip: sta.host(),
             bars: media.bars,
             ..NetworkInfo::default()
         };
+        self.recovery.lease(now(), true);
         self.connect_equipment()
     }
 
-    pub(super) fn listener(&self, first: bool) -> inbox::Listener {
+    pub(super) fn listener(&mut self, first: bool) -> inbox::Listener {
         if self.network.ip.is_empty() {
             inbox::Listener::Offline
         } else {
+            self.recovery.listener(now(), Web::Starting);
             inbox::Listener::begin(first)
         }
     }
 
     pub(super) fn start_web(&mut self, web: &mut inbox::Listener) {
-        let Some(result) = web.poll(now(), || {
+        let t = now();
+        let Some(result) = web.poll(t, || {
             #[cfg(feature = "network-trial")]
             recovery::attempt(self.frame.page)?;
             inbox::open(&mut self.settings)
@@ -76,12 +107,13 @@ impl Room {
         let first = match result {
             Ok(first) => first,
             Err(reason) => {
-                let hint = match reason.as_str() {
-                    "Cannot start HTTPS" => "Retrying HTTPS listener",
-                    "Invalid identity" => "Check Webmin identity",
-                    "Network not approved" => "Check Wi-Fi approval",
-                    _ => "Retrying Webmin setup",
+                let (retry, hint) = match reason.as_str() {
+                    "Cannot start HTTPS" => (Retry::Https, "Retrying HTTPS listener"),
+                    "Invalid identity" => (Retry::Identity, "Check Webmin identity"),
+                    "Network not approved" => (Retry::Approval, "Check Wi-Fi approval"),
+                    _ => (Retry::Setup, "Retrying Webmin setup"),
                 };
+                self.recovery.listener(t, Web::Retry(retry));
                 // Never log a private profile or material from a failed TLS setup.
                 if self.network.hint != hint {
                     self.record(hint);
@@ -90,6 +122,7 @@ impl Room {
                 return;
             }
         };
+        self.recovery.listener(t, Web::Ready);
         self.network.hint.clear();
         self.network.webmin = format!("https://{}:{}", self.network.ip, crate::admin::web::PORT);
         if first {
@@ -104,6 +137,13 @@ impl Room {
         let radio = &mut self.settings.media.radio;
         if let Some((station, bars)) = wireless::poll(radio, now()) {
             let hint = wireless::hint(radio);
+            let media = &mut self.settings.media;
+            if station != media.station {
+                media.clock = Default::default();
+            }
+            if !station.ssid.is_empty() {
+                media.clock.poll(now(), || sdk::media_wifi_clock());
+            }
             self.apply_lease(web, station, bars, hint)?;
         }
         Ok(())
@@ -130,6 +170,9 @@ impl Room {
             return Ok(());
         }
         let t = now();
+        if station.ssid.is_empty() {
+            self.recovery.lease(t, false);
+        }
         // Revoke the old subscription generations before waiting for the
         // server task. A direct address or mask change is a full disconnect.
         self.controls.fetch_add(1, Ordering::AcqRel);
@@ -138,6 +181,7 @@ impl Room {
         *LEASE.lock().unwrap() = None;
         self.devices.disconnect();
         self.capture.discard();
+        self.routes.clear();
         self.watch_cast(false).map_err(|p| p.message)?;
         self.end_setup();
         self.cancel_attempt();
@@ -162,7 +206,6 @@ impl Room {
         // Drop the request receiver before joining the TLS task, so a
         // handler awaiting a controller response is released immediately.
         *web = inbox::Listener::Offline;
-        update_lease(&station);
         self.settings.media.station = station;
         self.settings.media.bars = bars;
         self.network = NetworkInfo {
@@ -170,21 +213,12 @@ impl Room {
             ..NetworkInfo::default()
         };
         if !self.settings.media.station.ssid.is_empty() {
-            #[cfg(feature = "board")]
-            if !sdk::media_wifi_clock() {
-                self.record("Check network time settings for HTTPS.");
-            }
             let first = !self.settings.saved.has_login();
-            let ssid = &self.settings.media.station.ssid;
-            let allowed = if !first && self.settings.saved.network() != ssid {
-                self.settings.saved.allow_network(&Nvs, ssid)
-            } else {
-                Ok(())
-            };
-            if let Err(error) = allowed.and_then(|_| self.setup()) {
+            if let Err(error) = self.setup() {
+                self.recovery.setup_failed(now());
                 // Leave a new lease eligible on the next radio observation.
                 self.settings.media.station = Station::default();
-                update_lease(&self.settings.media.station);
+                *LEASE.lock().unwrap() = None;
                 self.devices.disconnect();
                 self.network = NetworkInfo {
                     hint: "Retrying network setup".into(),

@@ -1,13 +1,12 @@
 """Render private trial results as an offline, read-only dial menu."""
 
 import argparse
-import json
 import sqlite3
 from pathlib import Path
 
 from modules.closet_ir import ir_trial
 
-from .ir_rows import field, item
+from .ir_rows import field, item, write_page
 
 
 def review(trial):
@@ -90,8 +89,7 @@ def write_menu(journal, directory):
     if not rows:
         rows.append(item("No trials yet", "Prepare a test with ir_trial"))
     page = {"version": 1, "source": "IR trials", **item("IR trials", "Read only", rows)}
-    directory.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(page, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_page(page, output)
     return output
 
 

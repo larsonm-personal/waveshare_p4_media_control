@@ -44,7 +44,7 @@ pub struct ViewerLayout {
 impl Default for ViewerLayout {
     fn default() -> Self {
         Self {
-            back: "Back".into(),
+            back: "Close".into(),
             title: At(0, -156, 88),
             header_height: 108,
             left: Rect(-96, -156, 100, 48),

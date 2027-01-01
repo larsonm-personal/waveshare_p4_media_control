@@ -52,7 +52,7 @@ impl<'a> Recorded<'a> {
             },
             shield: ShieldReading {
                 on: shield["on"].as_bool(),
-                foreground: !shield["app_id"].text().is_empty(),
+                app: shield["app_id"].text(),
             },
             cast: if media.is_object()
                 && !cast_inactive(
@@ -61,6 +61,7 @@ impl<'a> Recorded<'a> {
                 ) {
                 Some(CastMedia {
                     state: media["state"].text(),
+                    codecs: media["codecs"].text(),
                     live: media["stream_type"] == "LIVE",
                     position: media["position_ms"].as_u64(),
                     duration: media["duration_ms"].as_u64(),
@@ -108,14 +109,14 @@ mod tests {
         let mut face = Face::default();
         let mut value = json!({"denon":{"on":true,"input":"BD","db":-40,"muted":true,"sound":"STEREO","signal":{"codec":"PCM","channels":["FL","FR"],"dynamic_eq":true,"rate":"48 kHz"}}});
         let devices = Recorded::new(&value);
-        players.read(cfg, &mut face, devices.readings(), 0);
+        players.read(cfg, &mut face, devices.readings());
         let first = Arc::as_ptr(devices.receiver.as_ref().unwrap());
-        players.read(cfg, &mut face, devices.readings(), 0);
+        players.read(cfg, &mut face, devices.readings());
         assert_eq!(first, Arc::as_ptr(players.receiver.as_ref().unwrap()));
         let previous = players.receiver.clone().unwrap();
         value["denon"]["db"] = json!(-42.5);
         value["denon"]["signal"] = json!({"codec":"DTS","channels":["C"]});
-        players.read(cfg, &mut face, Recorded::new(&value).readings(), 0);
+        players.read(cfg, &mut face, Recorded::new(&value).readings());
         let current = players.receiver.as_ref().unwrap();
         assert!(!Arc::ptr_eq(&previous, current));
         assert_eq!(previous.zone.db, Some(-40.));
@@ -126,10 +127,10 @@ mod tests {
         assert!(signal.sample_rate.is_empty());
         assert_eq!(signal.dynamic_eq, None);
         value["denon"]["signal"]["compression"] = json!("unknown");
-        players.read(cfg, &mut face, Recorded::new(&value).readings(), 0);
+        players.read(cfg, &mut face, Recorded::new(&value).readings());
         assert!(players.receiver.as_ref().unwrap().signal.is_none());
         value["denon"]["muted"] = Json::Null;
-        players.read(cfg, &mut face, Recorded::new(&value).readings(), 0);
+        players.read(cfg, &mut face, Recorded::new(&value).readings());
         assert!(!face.controls.volume);
         assert!(players.receiver.is_none());
         assert_eq!(face.volume, "-42.5");

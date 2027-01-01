@@ -7,10 +7,14 @@ use puck_panel::{Presenter, ViewerFrame};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn seconds() -> u64 {
-    SystemTime::now()
+    observed_at(0)
+}
+
+pub fn observed_at(age_ms: u64) -> u64 {
+    let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+        .unwrap_or_default();
+    puck_policy::network::observed_seconds(elapsed.as_secs(), age_ms)
 }
 
 pub(super) fn finish(reply: Reply) -> Answer<Payload> {
@@ -72,6 +76,7 @@ impl Room {
         let (mut connected, mut checked, mut addresses) =
             (Json::object(), Json::object(), Json::object());
         let t = now();
+        let calendar = seconds();
         for id in Endpoint::PAIRABLE {
             let name = id.key();
             let link = self.devices.get(id).filter(|d| d.linked());
@@ -81,10 +86,13 @@ impl Room {
                     addresses.set(name, d.subscription.address());
                 }
                 if d.sample.sampled != 0 {
-                    checked.set(
-                        name,
-                        seconds().saturating_sub(t.saturating_sub(d.sample.sampled) / 1000),
+                    let date = puck_policy::network::observed_seconds(
+                        calendar,
+                        t.saturating_sub(d.sample.sampled),
                     );
+                    if date != 0 {
+                        checked.set(name, date);
+                    }
                 }
             }
         }
@@ -102,29 +110,56 @@ impl Room {
             "message":self.message,
             "remoteError":self.settings.warning
         });
+        result["scenes"] = self.dial.scene.catalog();
+        result["sceneResults"] = self.dial.scene.results(t);
+        result.set("sceneRevision", self.draft_version());
         result["readings"] = self.reports.public();
         if self.blocked_http {
             result["readings"]["home_assistant"] = json!({
                 "error": "Saved HTTP access blocked. Return to the approved Wi-Fi and subnet or review the server and enter a token."
             });
         }
+        result["health"] = self.health_report(&result["readings"]);
+        result["guide"] = self.guide_header(browser.window, &result["health"]["devices"]);
         result["connected"] = connected;
+        result.set("clock", if calendar == 0 { "waiting" } else { "set" });
+        #[cfg(feature = "board")]
+        if self.settings.media.clock.retrying() {
+            result.set("clock", "retrying");
+        }
         result["checked"] = checked;
+        self.keyboard_report(browser.id, t, &mut result);
         result["dial"] = view;
+        if let Some(summary) = self.routes.status(browser.id, t) {
+            result["routeRecording"] = summary;
+        }
         if self.capture.active() {
             result["denonRecording"] = self.capture.status(browser.id);
         }
-        if browser.window.is_some() {
+        if let Some(window) = browser.window {
             let origin = addresses["home_assistant"].text();
             result["profile"]["ha"] =
                 json!({"origin":origin,"enrolled":self.blocked_http || !origin.is_empty()});
             result["savedAddresses"] = addresses;
             result["pairingSeconds"] = json!({"tv":120,"shield":90,"home_assistant":300});
-            result["volumeLimit"] = self.volume_limit();
+            result["volumeLimit"] = self.volume_limit(window.id);
+            // Like saved addresses, entity IDs belong only to the unlocked
+            // browser. Use the worker's active bindings, never a draft or
+            // the editable USB copy, and keep holes in the role order.
             let mut roles = Json::object();
-            for role in self.settings.installed.model.switches() {
+            let mut switches = Json::object();
+            let assistant = self.devices.get(Endpoint::Assistant);
+            for (slot, role) in self.settings.installed.model.switches().iter().enumerate() {
                 roles.set(&role.id, role.label.as_str());
+                if let Some(link) = assistant
+                    && let equipment::Subscription::Assistant(account) = &link.subscription
+                    && let Some(Some(bound)) = account.switches.get(slot)
+                    && bound.role == role.id
+                {
+                    switches.set(&role.id, bound.entity.as_str());
+                }
             }
+            result["profile"]["ha"]["switches"] = switches;
             result["roles"] = roles;
         }
         result

@@ -7,6 +7,8 @@ use puck_webmin::{Command, Operation};
 
 pub(super) enum Access {
     Current,
+    Observe,
+    Status,
     Logout,
     Pairing(bool),
 }
@@ -34,6 +36,7 @@ impl Room {
         {
             return Err(Problem::new("Unlock setup first.", 403));
         }
+        let previous = self.frame.feedback.as_ref().map(|n| n.id);
         self.advance(
             Update {
                 input: Some(input.action),
@@ -48,6 +51,11 @@ impl Room {
             "pairing":browser.window.is_some(),
             "inputVersion":header["version"]
         });
+        if let Some(n) = &self.frame.feedback
+            && Some(n.id) != previous
+        {
+            result.set("receipt", n.id);
+        }
         result["dial"] = header;
         if !self.pairings.open_form.is_empty() {
             result.set("setupDevice", self.pairings.open_form.as_str());
@@ -67,7 +75,14 @@ impl Room {
         if self.capture.active() && t >= self.capture.deadline() {
             self.capture.tick(t);
         }
+        self.routes.expire(t);
         if matches!(access, Access::Logout) {
+            if self.text_receipt.as_ref().is_some_and(|r| r.browser == id) {
+                self.text_receipt = None;
+            }
+            if self.routes.owns(id) {
+                self.routes.clear();
+            }
             if Some(id) == self.control_browser {
                 self.control_browser = None;
                 controls::takeover();
@@ -86,7 +101,13 @@ impl Room {
             }
             return Ok(Browser { id, window: None });
         }
-        if self.in_setup() {
+        if self.in_setup()
+            || self.card.visible()
+                && !matches!(
+                    access,
+                    Access::Observe | Access::Status | Access::Pairing(false)
+                )
+        {
             return Err(Problem::conflict("Finish setup on the puck."));
         }
         if let Access::Pairing(allow) = access {
@@ -109,17 +130,38 @@ impl Room {
     pub(super) fn web_reply(&mut self, id: BrowserId, command: Command) -> Answer<Reply> {
         let access = match command {
             Command::Logout => Access::Logout,
+            Command::State
+            | Command::Dial(_)
+            | Command::History
+            | Command::Recovery
+            | Command::ScenePreview(_) => Access::Observe,
             Command::Pairing(allow) => Access::Pairing(allow),
             _ => Access::Current,
         };
         let browser = self.authorize_browser(id, access)?;
         let data = match command {
+            Command::Recovery => return Ok(Reply::deferred(self.recovery.snapshot(now()))),
             Command::History => return Ok(self.history_reply()),
+            Command::ScenePreview(slot) => {
+                let mut plan = self
+                    .dial
+                    .scene
+                    .preview(slot, now())
+                    .ok_or_else(|| Problem::new("Choose an installed scene.", 404))?;
+                plan.set("revision", self.draft_version());
+                plan["version"] = self.public_frame()["version"].clone();
+                plan
+            }
             Command::Dial(seen) => return self.dial_reply(&browser, seen),
             Command::State | Command::Pairing(_) => self.dashboard(&browser),
             Command::Logout => Json::object(),
             Command::ButtonForm => self.button_form()?,
             Command::Input(input) => self.input(&browser, input)?,
+            Command::ShieldText {
+                version,
+                revision,
+                text,
+            } => self.type_text(browser.id, version, revision, text)?,
             Command::MissingPage => return Err(Problem::new("Unknown Webmin page.", 404)),
             Command::Post(action, form) => self.post(&browser, action, form)?,
         };
@@ -154,6 +196,7 @@ impl Room {
                 }
             }
             Operation::DenonRecording => return self.recording(browser, &form),
+            Operation::RouteRecording => return self.route_recording(browser.id, &form),
             Operation::Cast => {
                 match form["action"].text() {
                     "start" => self.watch_cast(true)?,
@@ -179,6 +222,7 @@ impl Room {
                 let active = form["active"].as_bool().ok_or("Expected a watch status.")?;
                 if self.watch != active {
                     self.watch = active;
+                    self.recovery.watch(now(), active);
                     self.cancel_attempt();
                     self.pairings.enrollment = None;
                     self.cursor.disconnected();

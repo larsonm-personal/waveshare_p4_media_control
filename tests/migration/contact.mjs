@@ -80,3 +80,17 @@ export async function trackContact(room, actions, during, settle = 350, onFrame)
                 : undefined,
     };
 }
+
+// Keep the local gesture identical under an equipment and a browser stall.
+export async function settingsSwipe(room, during) {
+    const slide = Array.from({ length: 10 }, (_, i) => [40 * i, { x: 232, y: 315 - 17 * i }]);
+    slide.push([400, null]);
+    const scroll = await trackContact(room, slide, during);
+    // A press ring is insufficient. Require movement on the center row,
+    // all ten positions and the release.
+    assert.ok(scroll.center, "Settings did not scroll");
+    assert.equal(scroll.missed, 0, "missed local sample");
+    assert.equal(scroll.reads, slide.length, "expected each contact and the release");
+    assert.equal(room.board.touch.unread, false);
+    return scroll;
+}

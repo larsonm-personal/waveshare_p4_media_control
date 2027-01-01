@@ -89,6 +89,7 @@ impl<P: Pipe> App<P> {
             }
             Mode::Observe => Screen::Observe(Observer::new(&doc)?),
             Mode::Player(_)
+            | Mode::Panasonic { .. }
             | Mode::Watch { .. }
             | Mode::Follow { .. }
             | Mode::Tv

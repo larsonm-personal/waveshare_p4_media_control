@@ -163,13 +163,22 @@ impl Content<'_> {
                     self.app.turn(steps, t);
                 }
             },
-            WM_MOUSEWHEEL => self.app.wheel(i32::from((w >> 16) as i16), t),
+            WM_MOUSEWHEEL => {
+                if self.app.wheel(i32::from((w >> 16) as i16), t) {
+                    self.display.list_turned();
+                }
+            }
             WM_KILLFOCUS => self.app.cancel(t),
             WM_KEYDOWN => {
                 let Some(key) = stroke(w) else {
                     return false;
                 };
-                return self.app.key(key, l & (1 << 30) != 0, modified(), t);
+                let before = self.app.rotation();
+                let handled = self.app.key(key, l & (1 << 30) != 0, modified(), t);
+                if self.app.rotation() != before {
+                    self.display.list_turned();
+                }
+                return handled;
             }
             _ => return false,
         }

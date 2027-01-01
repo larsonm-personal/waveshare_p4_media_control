@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:net";
 import { createStack } from "../../third_party/web/network.mjs";
+import { storage } from "../../desktop/firmware/emulator/storage.mjs";
 import { link } from "../../desktop/firmware/emulator/network.mjs";
 import { resolver } from "../../desktop/firmware/emulator/resolver.mjs";
 
@@ -53,12 +54,25 @@ for (const ip of peers.keys()) {
     assert.equal(answer.subarray(-4).join("."), ip);
 }
 
-const host = await link({ guest, gateway, prefix: 24, route: (ip, port) => port === 8123 && peers.get(ip) });
+const station = { ip: guest, gateway, ssid: "Test network" };
+const media = storage({ station, drive: new Map([["puck.json", Buffer.from("{}")]]) });
+const host = await link({
+    guest,
+    gateway,
+    prefix: 24,
+    storage: media,
+    route: (ip, port) => port === 8123 && peers.get(ip),
+});
 const stack = await createStack({ initializeLoopback: false });
 const tun = await stack.interfaces.createTun({ ip: guest + "/24" });
 const input = tun.writable.getWriter();
 let partial = "";
+let flash = media.prepare(Buffer.from("app"));
 const wire = host.attach({
+    flash_state: () => Buffer.from(flash),
+    load_firmware(next) {
+        flash = next;
+    },
     uart_input(line) {
         partial += line.toString().slice(1).trim();
         if (line[0] === 61) {
@@ -68,6 +82,17 @@ const wire = host.attach({
         queueMicrotask(() => wire.receive("IP ready\n"));
     },
 });
+// Initial attachment keeps the prepared image. Later resets replace
+// only the virtual seed, preserving the current flash and drive bytes.
+const initial = flash;
+wire.reset();
+assert.equal(flash, initial);
+flash[0x9000] = 12;
+wire.reset();
+const seed = flash.length - 2 * 1024 * 1024 + 12 + Buffer.byteLength(JSON.stringify(station));
+assert.ok(flash.subarray(0, seed).equals(initial.subarray(0, seed)));
+assert.ok(!flash.subarray(seed, seed + 48).equals(initial.subarray(seed, seed + 48)));
+assert.ok(flash.subarray(seed + 48).equals(initial.subarray(seed + 48)));
 wire.receive("IP ready\n");
 void tun.readable.pipeTo(
     new WritableStream({

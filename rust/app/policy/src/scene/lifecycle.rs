@@ -24,6 +24,8 @@ pub enum Reason {
     Disconnected,
     Changed,
     Guard,
+    Interlock,
+    NotSent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +33,9 @@ pub enum Receipt {
     Sent,
     Uncertain,
     Unchanged,
+    Interlock(u8),
     Refused,
+    NotSent,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -179,6 +183,15 @@ pub struct Lifecycle {
     checking: Option<Dispatch>,
 }
 
+/// The first decision for a new selection. It has no run, ticket or
+/// reservation, and cannot be submitted to a worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Inspection {
+    pub next: Decision,
+    pub reason: Reason,
+    pub prior: bool,
+}
+
 impl Lifecycle {
     /// Allocate retry state when the role list is installed, before input.
     pub fn for_outlets(count: usize) -> Self {
@@ -207,8 +220,28 @@ impl Lifecycle {
         self.sequence.current
     }
 
+    /// An optional switch can be skipped independently on both sides
+    /// of the route change. Guards are required and never get skipped.
+    pub fn skipped_outlet(&self) -> Option<(Stage, OutletCommand)> {
+        let action = self.current();
+        if action.phase != Phase::Skipped {
+            return None;
+        }
+        let stage = if self.sequence.entry {
+            Stage::Entry
+        } else {
+            Stage::After
+        };
+        Some((stage, action.command.outlet()?))
+    }
+
     pub fn pending(&self) -> bool {
         self.progress.status == Status::Pending
+    }
+
+    /// A receipt alone cannot certify a state change.
+    pub fn verifying(&self) -> bool {
+        self.checking.is_some()
     }
 
     pub fn assignment(&self, now: u64) -> Option<crate::assistant::Intent> {
@@ -326,13 +359,46 @@ impl Lifecycle {
                     occupied: false,
                 });
             }
+            Receipt::Interlock(slot) => self.stop(
+                Reason::Interlock,
+                Command::Outlet(OutletCommand::new(slot, false)),
+            ),
+            Receipt::NotSent => self.stop(Reason::NotSent, command),
             Receipt::Refused => self.stop(Reason::Refused, command),
             Receipt::Unchanged => {}
         }
         true
     }
 
-    pub fn poll(
+    /// Evaluate the same interlocks and observation barrier as a replacement.
+    /// Use a private set of retry counters. Never advance the running window.
+    pub fn inspect(
+        &self,
+        plan: Plan,
+        world: &impl World,
+        now: u64,
+        audio: &AudioFacts<'_>,
+        links: Links<'_>,
+    ) -> Inspection {
+        if self.progress.offline {
+            return Inspection {
+                next: Decision::new(Phase::Failed, Command::None),
+                reason: Reason::Disconnected,
+                prior: false,
+            };
+        }
+        let mut probe = Self::for_outlets(self.sequence.outlets.len());
+        probe.checking = self.inherited(now);
+        probe.sequence.start(plan, world, now);
+        probe.decide(world, now, Command::None, audio, Some(links));
+        Inspection {
+            next: probe.current(),
+            reason: probe.progress.reason,
+            prior: probe.checking.is_some(),
+        }
+    }
+
+    fn decide(
         &mut self,
         world: &impl World,
         now: u64,
@@ -376,6 +442,23 @@ impl Lifecycle {
             self.stop(Reason::Unlinked, cmd);
             return Some(branch);
         }
+        Some(branch)
+    }
+
+    pub fn poll(
+        &mut self,
+        world: &impl World,
+        now: u64,
+        waiting: Command,
+        audio: &AudioFacts<'_>,
+        links: Option<Links<'_>>,
+    ) -> Option<Branch> {
+        let plan = self.sequence.plan?;
+        let branch = self.decide(world, now, waiting, audio, links)?;
+        if self.progress.status == Status::Blocked {
+            return Some(branch);
+        }
+        let decision = self.current();
         let progress = &mut self.progress;
         progress.ticket = 0;
         progress.wake = 0;

@@ -68,6 +68,7 @@ export function summarize(events) {
             "tick",
             "input",
             "api",
+            "work",
             "dial",
             "state",
             "display",

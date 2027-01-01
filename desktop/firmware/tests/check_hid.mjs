@@ -148,6 +148,33 @@ function checkShieldSubscription() {
     assert.doesNotMatch(board.serial.slice(before), /to Phone|Android TV Remote/);
 }
 
+function checkDirectPhone() {
+    const before = board.serial.length;
+    const output = () => board.serial.slice(before);
+    const count = (match) => [...output().matchAll(match)].length;
+    peer("receiver"); // Leave the LAN and both Bluetooth connections intact.
+    wait(5500);
+    assert.match(lastState(), /online receiver-off.*\|Routing paused\|/);
+    peer("tap");
+    tap(233, 233);
+    assert.match(lastState(), /\|Phone\|Phone remote/);
+    assert.doesNotMatch(output(), /Sent /);
+    peer("hold");
+    assert.equal(count(/Sent Play\/Pause to Phone/g), 1);
+    assert.equal(count(/Released key on Phone/g), 0);
+    peer("receiver");
+    wait(900);
+    assert.doesNotMatch(lastState(), /Phone remote|Routing paused/);
+    assert.equal(count(/Released key on Phone/g), 1);
+    peer("hold"); // Only the physical release. Recovery already sent neutral.
+    assert.equal(count(/Sent Play\/Pause to Phone/g), 1);
+    assert.equal(count(/Released key on Phone/g), 1);
+    peer("tap");
+    assert.equal(count(/Sent Play\/Pause to Phone/g), 2);
+    assert.equal(count(/Released key on Phone/g), 2);
+    assert.doesNotMatch(output(), /Sent Denon| to Shield|TV power/);
+}
+
 function checkDirectShield() {
     const before = board.serial.length;
     const choose = () => {
@@ -324,6 +351,7 @@ try {
     peer("hold"); // Release after reconnect must not re-send the key.
     assert.equal(board.serial.match(/Sent Play\/Pause/g)?.length, 3);
 
+    checkDirectPhone();
     tap(233, 411); // Scenes
     tap(233, 411); // Settings in this build opens Bluetooth
     row(2);

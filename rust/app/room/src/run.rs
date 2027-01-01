@@ -23,6 +23,7 @@ pub struct Host {
     pub seen: State,
     pub target: SceneTarget,
     pub branch: String,
+    pub codec_skipped: bool,
     pub routes: Routes,
     pub routed: Scene,
     pub player: PlayerReport,
@@ -43,6 +44,7 @@ impl Host {
             seen: State::default(),
             target: SceneTarget::default(),
             branch: String::new(),
+            codec_skipped: false,
             routed: Scene::Off,
             player: PlayerReport::default(),
             evidence: Evidence::default(),
@@ -151,6 +153,7 @@ impl Host {
             self.branch.clear();
         }
         self.evidence = Evidence::default();
+        self.codec_skipped = false;
         self.routed = Scene::Off;
         let event = if retry {
             "Manual retry of "
@@ -290,6 +293,7 @@ impl Host {
                 choice.describe()
             );
             self.log.line(now, &self.branch);
+            self.codec_skipped = branch == Branch::Skip;
             if branch != Branch::Fail {
                 choice.apply(&mut self.target.audio);
                 self.target.codec = None;

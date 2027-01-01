@@ -1,6 +1,7 @@
 //! Blocking receiver client for the device worker and desktop probes.
 //! Commands have a separate dispatch path and are never retried.
 #![forbid(unsafe_code)]
+mod command;
 mod xml;
 pub use avr_control::{Command, Compression, DynamicVolume, Input, MenuKey, Power, SoundMode};
 use media_transport::{
@@ -21,16 +22,22 @@ pub use avr_control::owned::{
     InputInfo, Reading, SendResult, Signal, VolumeReply, VolumeWrite, Zone,
 };
 
+/// Blocking receiver client. Keep it on one worker and clear any stale
+/// display when a read fails. Commands use a separate dispatch path.
 pub struct Receiver {
     client: Client,
     host: String,
+    port: u16,
     expected: String,
     verified: Option<u64>,
 }
 impl Receiver {
+    /// Use an approved endpoint and an exact, nonempty model name.
+    /// Identical models cannot be distinguished by this check alone.
     pub fn new(host: &str, model: &str, port: u16) -> Self {
         Self {
             host: host.into(),
+            port,
             expected: model.into(),
             client: Client::new(Server::new(host, port, false)),
             verified: None,
@@ -63,6 +70,12 @@ impl Receiver {
     pub fn probe(host: &str) -> Option<String> {
         model(&Self::new(host, "", 8080).query(IDENTITY)?)
     }
+    /// Compare only explicitly selected receivers in a read-only bench trial.
+    /// Always use a fresh connection and check the model in this response.
+    pub fn sample_interface(host: &str, model: &str, port: u16) -> Option<InterfaceSample> {
+        let mut receiver = Self::new(host, model, port);
+        interface(&receiver.identify()?)
+    }
     fn identify(&mut self) -> Option<Vec<u8>> {
         if self.expected.is_empty() {
             return None;
@@ -84,6 +97,10 @@ impl Receiver {
         Some(())
     }
     pub fn inputs(&mut self, menu_port: u16) -> Option<Vec<InputInfo>> {
+        // This occasional user request always reads Deviceinfo. Start it on
+        // a fresh connection because the receiver may have closed the idle
+        // polling socket while the user was setting up other equipment.
+        self.reset();
         let device = self.identify()?;
         let Some(mut entries) = self
             .query(INPUT_SETTINGS)
@@ -110,8 +127,8 @@ impl Receiver {
     ) -> VolumeReply {
         let write = job.map(|step| {
             self.send_if_unchanged(
-                Command::SetVolume(step.db),
-                &step.before,
+                Command::SetVolume(step.target_db()),
+                step.before(),
                 step.deadline,
                 cancelled,
                 None,
@@ -125,6 +142,9 @@ impl Receiver {
         VolumeReply { zone, write }
     }
 
+    /// Read power, source, volume, mute and listening mode. `None` means
+    /// no usable reading, including a model mismatch or interrupted reply.
+    /// Only a valid response can establish standby.
     pub fn read_zone(&mut self) -> Option<Zone> {
         let reused = self.session().is_some();
         self.verify()?;
@@ -242,14 +262,7 @@ impl Receiver {
         let Some(current) = self.read_zone() else {
             return Skipped;
         };
-        if current.power != expected.power {
-            return Skipped;
-        }
-        if let Command::Power(goal) = command {
-            if current.power == goal {
-                return Skipped;
-            }
-        } else if !current.same_control_state(expected) {
+        if !current.view().allows_write(expected.view(), command) {
             return Skipped;
         }
         if command.needs_signal() {
@@ -257,8 +270,9 @@ impl Receiver {
                 return Skipped;
             };
             if !expected.same_control_state(&live.zone)
-                || live.matches(command).is_none()
-                || signal.is_some_and(|s| live.signal.as_ref().map(|v| &v.codec) != Some(&s.codec))
+                || !live
+                    .view()
+                    .allows_audio_write(signal.map(Signal::view), command)
             {
                 return Skipped;
             }
@@ -270,6 +284,15 @@ impl Receiver {
         if now() >= deadline || cancelled() {
             return Skipped;
         }
-        self.dispatch(path, || {})
+        if self.session().is_some() {
+            // IDF still has the checked socket. The next request uses
+            // it directly, without waiting on a new TCP handshake.
+            self.dispatch(path, || {})
+        } else {
+            // A close-only receiver or an opaque connection pool needs
+            // a last veto after connecting, before sending even the URL.
+            self.reset();
+            command::send(&self.host, self.port, path, deadline, cancelled)
+        }
     }
 }

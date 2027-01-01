@@ -11,6 +11,9 @@ use puck_dial::model::Scene;
 use puck_policy::scene::MAX_AGE;
 use puck_room::{Command, Host, Log, Manual, Phase, Power, preview};
 
+#[path = "scene/inspection.rs"]
+mod inspection;
+
 fn config() -> Config {
     let mut cfg = (*factory().model).clone();
     cfg.plan = Default::default();

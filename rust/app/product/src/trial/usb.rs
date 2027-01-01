@@ -97,34 +97,38 @@ fn send_bulk(data: &[u8]) {
     }
     println!("OTA bulk {out}");
 }
-pub fn cable(work: &mut Work, session: &Session) -> Result<Screen> {
-    let mut upload = Upload::default();
-    let mut last = now();
-    let mut buf = [0; 512];
-    println!("OTA bulk ready");
-    while !session.cancelled() {
-        // SAFETY: The text console pauses while this worker owns UART0.
-        let n = unsafe { sdk::media_bulk_read(buf.as_mut_ptr(), buf.len()) };
-        if n == 0 {
-            if now() - last > 5000 {
-                return Err("USB link timed out".into());
-            }
-            task::pause(1);
-            continue;
-        }
-        last = now();
-        let reply = upload.receive(&mut work.writer, &buf[..n]);
-        if reply.is_empty() {
-            continue;
-        }
-        send_bulk(&reply);
-        let Some(length) = upload.pending() else {
-            let review = upload.into_review()?;
-            work.finish = Some(Box::new(|ok, n| send_bulk(&wire::finish_reply(ok, n))));
-            session.state().review = Some(Arc::new(review));
-            return Ok(Screen::Review);
-        };
-        session.progress(work.writer.received(), length)?;
+struct Cable<'a>(&'a Session);
+
+impl wire::Bulk for Cable<'_> {
+    fn now(&self) -> u64 {
+        now()
     }
-    Err("Transfer cancelled".into())
+    fn check(&self) -> Result<()> {
+        if self.0.cancelled() {
+            Err("Transfer cancelled".into())
+        } else {
+            Ok(())
+        }
+    }
+    fn read(&mut self, buffer: &mut [u8]) -> usize {
+        // SAFETY: the text console pauses while this worker owns UART0.
+        unsafe { sdk::media_bulk_read(buffer.as_mut_ptr(), buffer.len()) }
+    }
+    fn pause(&mut self) {
+        task::pause(1);
+    }
+    fn send(&mut self, reply: &[u8], _drain: bool) -> Result<()> {
+        send_bulk(reply);
+        Ok(())
+    }
+}
+
+pub fn cable(work: &mut Work, session: &Session) -> Result<Screen> {
+    println!("OTA bulk ready");
+    let review = wire::receive_upload(&mut Cable(session), &mut work.writer, 5000, |n, total| {
+        session.progress(n, total)
+    })?;
+    work.finish = Some(Box::new(|ok, n| send_bulk(&wire::finish_reply(ok, n))));
+    session.state().review = Some(Arc::new(review));
+    Ok(Screen::Review)
 }

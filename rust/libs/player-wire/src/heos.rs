@@ -9,6 +9,7 @@ pub enum Change {
     Discover,
     Subscribe,
     Refresh,
+    AwaitMedia,
     Registered,
     State,
     Position,
@@ -26,8 +27,19 @@ enum State {
     Stopped,
 }
 
+// A media reply names a player but has no track revision. Allow at most
+// one outstanding query and drain its reply before requesting a new one.
+#[derive(Default, Clone, Copy)]
+enum MediaRequest {
+    #[default]
+    Idle,
+    Current,
+    Obsolete,
+}
+
 #[derive(Default, Clone, Copy)]
 pub struct HeosPlayer {
+    media: MediaRequest,
     state: State,
     revision: u32,
     source: Option<i64>,
@@ -88,17 +100,17 @@ impl HeosPlayer {
             .get("payload")
             .ok_or(Error::Invalid)?
             .items()
-            .filter(|v| v.string("ip") == Some(host))
-            .filter_map(|v| v.decimal("pid"))
-            .filter(|s| s.parse::<i64>().is_ok() || s.parse::<u64>().is_ok());
-        if let Some(pid) = matches.next() {
+            .filter(|v| v.string("ip") == Some(host));
+        if let Some(pid) = matches.next().and_then(|v| v.decimal("pid")) {
             if matches.next().is_none()
                 && self.state == State::Discovering
+                && (pid.parse::<i64>().is_ok() || pid.parse::<u64>().is_ok())
                 && pid.len() <= self.pid.len()
             {
                 self.pid[..pid.len()].copy_from_slice(pid.as_bytes());
                 self.size = pid.len() as u8;
                 self.state = State::Unknown;
+                self.media = MediaRequest::Current;
                 return Ok(Change::Subscribe);
             }
         }
@@ -111,10 +123,10 @@ impl HeosPlayer {
     pub fn accept<'a>(&mut self, host: &str, packet: impl Json<'a>) -> Result<Change> {
         let header = packet.get("heos").ok_or(Error::Invalid)?;
         let cmd = header.string("command").ok_or(Error::Invalid)?;
-        if header
+        let failed = header
             .get("result")
-            .is_some_and(|v| v.text() != Some("success"))
-        {
+            .is_some_and(|v| v.text() != Some("success"));
+        if failed && cmd != "player/get_now_playing_media" {
             return Ok(Change::Ignore);
         }
         if cmd == "player/get_players" {
@@ -134,39 +146,58 @@ impl HeosPlayer {
         }
         match cmd {
             "player/get_play_state" | "event/player_state_changed" => {
+                let old = self.state;
                 self.state = match field(query, "state") {
                     Some("play") => State::Playing,
                     Some("pause") => State::Paused,
                     Some("stop") => State::Stopped,
                     _ => return Ok(Change::Ignore),
                 };
-                if self.state == State::Stopped {
+                if self.state == State::Stopped
+                    || old == State::Paused && self.state == State::Playing
+                {
                     self.clear_position();
                 }
                 return Ok(Change::State);
             }
             "event/player_now_playing_progress" => {
+                if self.state == State::Stopped {
+                    return Ok(Change::Ignore);
+                }
                 let Some(n) = milliseconds(query, "cur_pos") else {
                     return Ok(Change::Ignore);
                 };
                 self.position = Some(n);
-                self.duration = milliseconds(query, "duration");
+                self.duration = milliseconds(query, "duration").filter(|&v| v != 0);
                 return Ok(Change::Position);
             }
             "event/player_now_playing_changed" => {
                 self.revision = self.revision.wrapping_add(1);
                 self.clear_position();
                 self.source = None;
-                return Ok(Change::Refresh);
+                if matches!(self.media, MediaRequest::Idle) {
+                    self.media = MediaRequest::Current;
+                    return Ok(Change::Refresh);
+                }
+                self.media = MediaRequest::Obsolete;
+                return Ok(Change::AwaitMedia);
             }
             "player/get_now_playing_media" => {
-                if let Some(id) = packet
+                match self.media {
+                    MediaRequest::Idle => return Ok(Change::Ignore),
+                    MediaRequest::Obsolete => {
+                        self.media = MediaRequest::Current;
+                        return Ok(Change::Refresh);
+                    }
+                    MediaRequest::Current => self.media = MediaRequest::Idle,
+                }
+                if failed {
+                    return Ok(Change::Ignore);
+                }
+                self.source = packet
                     .get("payload")
                     .and_then(|v| v.decimal("sid"))
-                    .and_then(|n| n.parse().ok())
-                {
-                    self.source = Some(id);
-                }
+                    .and_then(|n| n.parse().ok());
             }
             _ => return Ok(Change::Ignore),
         }

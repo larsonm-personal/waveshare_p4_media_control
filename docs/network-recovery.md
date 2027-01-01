@@ -31,6 +31,88 @@ are separate prototypes with their own retry policies.
 | HEOS | During a comparison reconnects and finds the player again. Records a gap while Denon continues. | Start a new comparison after logout, lease loss, a route change or the end of the recording. |
 | Cast | Drops unavailable playback on a failed status read, disconnect or route change. | Select **Start** once the intended player and app are back. |
 
+## Recovery history on the puck
+
+The [room task](../rust/app/product/src/board/mod.rs) owns a
+[64-entry history](../rust/app/equipment/src/recovery.rs) in RAM. It is
+available to the controller even when Webmin is down or no browser is
+connected. Each entry uses milliseconds since boot. Older entries are
+overwritten in order. The overwrite count, listener retry count and
+per-service totals survive eviction. A reboot or simulated factory reset
+clears them all. No history is written to flash.
+
+- The [station owner](../rust/app/product/src/board/network.rs) distinguishes
+  loss, return, direct lease replacement and setup failure. The existing
+  full station comparison catches an address or mask change on the same
+  network. Webmin records start, ready, offline and retry. Retry reasons
+  distinguish HTTPS startup, identity, approval and other setup failures.
+  Repeated identical failures add to the retry count without filling the ring.
+- [Observation](../rust/app/product/src/board/observations.rs) uses the
+  same freshness and failure decisions as the room. Pausing observation
+  retires the current readings. A new binding starts with a fresh baseline.
+  The recorder distinguishes waiting, reporting, stale, failed and
+  degraded service. An unavailable switch can degrade Home Assistant
+  while other devices continue reporting.
+- Only typed transitions and counts are retained. No names, addresses,
+  keys, configuration data, media text, control values or error strings
+  enter the record. The ring reserves storage once and removes the oldest
+  row before inserting into a full ring. Recording adds no worker lock,
+  network request, retry timer or allocation on the steady path.
+
+| Per-worker count | Interpretation |
+| --- | --- |
+| Queued | A control send accepted by the worker queue. Excludes busy refusals, polls, reads, route checks, guards and setup. A scene may queue several sends. |
+| Reports | Worker results collected from the current subscription. Retiring a queue can leave a submission without a report. |
+| Uncertain / rejected | Subsets of reports with unknown delivery or a blocked/refused result. |
+| Changes | Updates with at least one observed transition between known values. Includes receiver power, input, level or mute, TV power or input, Shield power or app, and switch state. |
+
+A delivery report alone cannot establish an equipment change. An observed
+change may have another cause. Recovery from an unknown value, a renamed
+input, a diagnostic refresh or a Cast clock tick adds no change. Counts
+are per worker, so player commands sent via Home Assistant count there.
+
+The [dial reply](../rust/app/product/src/board/reports.rs) has no history
+reader. Its [snapshot encoder](../rust/app/controller/src/view/snapshots.rs)
+takes presentation data only. Fresh, cached and unchanged dial checks run
+alongside the [recovery tests](../rust/app/equipment/src/recovery/tests.rs).
+From `rust` run the following with cached dependencies.
+
+~~~powershell
+cargo test --locked --offline -p puck-controller -p puck-equipment -p puck-webmin --lib --test equipment --test reports --test requests
+~~~
+
+### Collect a report from a phone
+
+1. With the PC off, sign in to Webmin over HTTPS. Open **Equipment status**
+   and choose **Recovery report**. Save a baseline with **Download fresh JSON**.
+   Keep the file on the phone. The report omits identifiers and control values
+   but can still reveal activity patterns.
+2. Close the report and reproduce the interruption. Note the elapsed time
+   and what you see on the puck and equipment. The puck keeps recording
+   without the phone. Avoid Refresh or a second command while checking
+   automatic recovery.
+3. After service returns, check Network info on the puck for the current
+   address. Sign in again, reopen the report and download before rebooting.
+   Each download reads a new snapshot and updates the display. A hidden
+   tab or interrupted dashboard discards the displayed copy.
+4. Compare worker totals only within one boot. Check for missing rows and
+   look at the earliest retained time. JSON events run oldest first, the
+   phone shows the newest first. Subtract event times to estimate observed
+   gaps. A station return, a ready HTTPS listener and a reporting worker
+   can occur at different times. A poll may detect a failure late or miss
+   it entirely. If Webmin never returns, record the visible symptoms.
+   Rebooting to restore access loses the evidence.
+
+Each explicit read uses authenticated `GET /api/recovery`. No setup grant
+is required. The room copies the [typed snapshot](../rust/app/equipment/src/recovery/report.rs)
+and the web task builds JSON. The [dashboard test](../modules/local_admin/tests/check_dashboard.mjs)
+checks late replies and interrupted downloads. Run the
+[receiver case](../tests/standalone/trial/recovery-report.mjs) with the
+[standalone runner](../desktop/firmware/README.md#run-one-affected-check)
+and `--recovery hardware/build-recovery/fixtures --case recovery-report`.
+It uses a disposable station and receiver, refuses the old session and
+checks for unexpected requests with polling paused.
+
 ## Losing the Wi-Fi lease
 
 The [station policy](../rust/app/policy/src/network/association.rs) has one
@@ -47,6 +129,14 @@ saved settings when initialization needs another try. The
 [SDK adapter](../rust/bridge/station.c) remembers completed initialization
 steps. Wi-Fi credentials stay out of the scheduling state. An unexpected
 SSID, unusable address or invalid mask cannot open the room.
+
+The [room controller](../rust/app/product/src/board/network.rs) checks the
+lease against the configured network before making local addresses available
+to equipment clients or updating Webmin's saved network. An unexpected SSID
+leaves both offline, even at the old address. A Wi-Fi change saved on the
+puck lets Webmin follow the new network once the station joins it. Sign in
+again with the existing Webmin password. Plain HTTP access to Home Assistant
+still requires its own matching network and subnet.
 
 ### Changing the lease without going offline
 
@@ -69,7 +159,7 @@ release does nothing, then checks the first fresh tap.
 ### Browser connected to the puck
 
 The [dashboard](../modules/local_admin/room/room.js) allows six seconds for
-each API request, including the response body. This covers setup, sign-in,
+each ordinary API request, including the response body. This covers setup, sign-in,
 handset lookup, state, dial reads and input. A long pairing operation can
 continue while its separate status checks succeed. The state and dial
 feeds each allow one current read.
@@ -81,6 +171,114 @@ pending gesture on interruption. A failed POST is never replayed. A 401
 on a current dashboard read requires a login. A late reply from a
 previous session cannot log out the new one. If the address changed,
 use the one displayed on the puck.
+
+### A phone stops halfway through a request
+
+The puck serves HTTPS on one task. It can keep six sockets open, but a
+partial request can hold up another phone. The
+[listener](../rust/bridge/web.c) allows two seconds of inactivity on a
+receive. The first read starts a four-second window shared by headers
+and ordinary body reads. Firmware blocks get a longer window after the
+headers. The next request gets a fresh window. Both the station and
+setup listeners also configure a three-second handshake timeout. IDF
+checks it between socket waits, so the measured hold can be longer.
+An idle connection between requests does not occupy the handler.
+
+A [body read failure](../rust/app/product/src/admin/sdk.rs) stops dispatch.
+The handler can send an error with `Connection: close`. It then tells
+ESP-IDF to close that socket. Returning success here used to make
+ESP-IDF wait for the rest of the body a second time during cleanup.
+Other sessions remain valid. Neither side resubmits a command.
+
+Repeat with the [six-session test](../tests/migration/viewers.mjs) and
+the [ordinary merged image](benchmarks.md#equipment-and-contention).
+
+~~~powershell
+node tests/migration/viewers.mjs $env:ESP_EMU_DIR $normalImage --stall
+~~~
+
+NET-08 compared ordinary merged images `d3b82a7c3091a8ab` and
+`61201473f053dbbd` (SHA-256 prefixes) on ESP-EMU 1.5.0. The rows below
+are one run per image, in guest milliseconds. The header case starts
+80 ms after sending the incomplete header. The body case starts with
+two warm TLS sockets and a complete JSON command on each, both missing
+the last two declared bytes. A third request reads the dial after 100 ms.
+
+| Observation | Before | After |
+| --- | ---: | ---: |
+| First local change during header wait | 34 | 33 |
+| Other viewer response during header wait | 4,929 | 1,930 |
+| First incomplete body rejected | 5,010 | 2,010 |
+| Dial request finished after both bodies started | 10,020 | 2,025 |
+| Second incomplete body rejected | 15,021 | 4,021 |
+| Complete POST with two 1,200 ms gaps | 2,415 | 2,430 |
+
+Both swipes moved Settings 153 units and consumed all 11 reports.
+Neither partial command changed the page. The new run returned 400 for
+both, closed both by 4,031 ms and accepted the complete command on the
+same login. The [body test](../tests/migration/uploads.mjs) now checks
+closure as well as replies. The earlier image exceeds its time budget.
+
+The [slow viewer check](../tests/migration/delays.mjs) holds one
+connection while a second requests a full dial. Run with `--delays --stall`
+on the same command above. NET-11 compared recovery images
+`5a006de88f9d1dbd` and `8f3ebbb7fac8ec15` with disposable flash. Six
+logins first read concurrently. The test then reopens one warm reader,
+adds one held connection and releases it after five 1,300 ms gaps unless
+the puck closes it first. Headers and bodies get one more space per gap.
+The body already contains valid JSON but lacks its promised tail.
+
+| Held phase | Other dial before (ms) | Other dial after (ms) | Held socket closed after change (ms) |
+| --- | ---: | ---: | ---: |
+| Idle after TLS | 10 | 10 | 6,639 |
+| Waiting for TLS handshake | 6,545 | 3,906 | 4,016 |
+| Application paused while receiving one dial | 10 | 11 | 6,645 |
+| Header in progress | 6,549 | 3,909 | 4,014 |
+| Body in progress | 6,635 | 3,919 | 4,019 |
+
+These are single observations in guest time. The reader starts 100 ms
+into the hold. Its interval ends after decoding a usable dial on its
+existing socket. The held socket interval includes cleanup. Only the
+healthy connection remained after each case. The local Settings swipe
+moved the center row in 81 to 86 ms and consumed all 11 reports including
+release at 400 ms. Each case then accepted fresh input. Two abandoned
+bodies returned 400 and closed within 4,031 ms. The valid POST with two
+1,200 ms gaps succeeded in 2,410 ms.
+
+A repeat with handler timing enabled on recovery image
+`a76546bbba3d5a9e` recorded 4,002 ms inside the partial body handler.
+No other held phase reached one second inside a handler. The handshake
+and header waits occur before dispatch. The trial logs durations only.
+
+The [SDK adapter](../rust/bridge/web.c) keeps the same TLS task, stack
+and six-connection limit. The P4 link map adds 384 static bytes for
+24 possible lwIP descriptors. Each slot borrows the SDK TLS pointer
+until close. The receive callback uses the smaller of the idle wait
+and remaining time, checking elapsed time again after the TLS read.
+Four seconds leaves about two seconds for a queued dial and accommodates
+the measured slow POST. A 64 KiB firmware block has 23 seconds to
+preserve slow transfers within the phone's 25-second wait. The
+[dashboard test](../modules/local_admin/tests/check_dashboard.mjs)
+expires both browser timers without sleeping and checks that a lost
+reply cannot cause another POST.
+
+For a short [signed transfer check](../tests/standalone/check_firmware.mjs)
+use the live update trial image and its matching signed files.
+
+~~~powershell
+node tests/standalone/check_firmware.mjs $env:ESP_EMU_DIR hardware/build-live-update/board-merged.bin --first-block
+~~~
+
+The authorized block missing its last eight bytes returned 400 and
+left the offset at zero. Sending all 65,536 bytes with four 1,200 ms
+gaps succeeded in 5,102 guest ms. A duplicate offset was refused and
+the writer stayed at 65,536. The short check cancels staging there.
+
+The paused application still had room in the transport buffers for
+one dial. This case does not measure a full TCP send window. Multiple
+delays in sequence, a long authorized upload or a blocked send can
+still outlast another phone's wait. Check state before issuing another
+command. NET-05 and FW-04 cover real radio behavior and upload speed.
 
 ## Six independent server failures
 
@@ -96,13 +294,35 @@ keep-alive drop can restart a read. The separate preflight on a volume
 command checks the target, cancellation, current level and original deadline.
 A lost reply leaves a write uncertain. It never triggers a duplicate step.
 
+**Read receiver inputs** in the room guide and **Check scene inputs**
+on the dashboard each start a fresh
+connection for the model and input list. The receiver may have closed the
+idle polling connection while you set up another device. The
+[room guide test](../tests/standalone/check_guide.mjs) closes that connection
+before requesting the list. This check sends no control commands.
+
 Some servers close even the identification response. Perform one model
 check immediately before the operation in that case. Requiring a persistent
 connection would lock those receivers out or produce a loop of identity
 requests. Two separate HTTP requests cannot prove that a responder did
-not change between them. The supported device information in the fixtures
-provides only the model. Reserve the receiver's IP in
-DHCP and check the actual receiver after equipment changes.
+not change between them. Reserve the receiver's IP in DHCP and check the
+actual receiver after equipment changes.
+
+The installed AVR-X3900H returned one direct `Device_Info/MacAddress`
+element in standby. Two fresh reads agreed. This tests repeatability on
+one interface only. A different interface on the same unit could have a
+different address. The field is optional and unauthenticated. The puck
+still checks the model and requires manual verification.
+
+For NET-05, run the [read-only tool](../modules/denon/README.md#windows-tools)
+on the approved host. Keep that process open across a planned restart.
+Recheck the original address, then enter the new address after a DHCP change.
+Compare a second unit of the same model separately if available. Each line
+starts a fresh connection. A missing, ambiguous or invalid field, unexpected
+model or failed read leaves the reference unchanged. Keep only the comparison
+outcomes and interface type. Do not share the terminal session or raw replies.
+The [loopback trial](../modules/denon/tests/http_test.py) covers replacement,
+unavailable data and recovery with only Deviceinfo reads.
 
 ### A silent connection and a delayed TV key
 
@@ -113,6 +333,23 @@ A matching pong or validated inbound message supplies evidence. Writing to
 a socket or polling an empty queue cannot renew it. On reconnection it
 uses the saved identity and obtains current foreground app and input
 information. It must hear back on the input connection to enable keys.
+
+WebSocket pongs can arrive inside a fragmented message. A pong in that
+interval cannot renew the socket deadline or clear a pending source
+change. The worker keeps polling without updating the timestamp on the
+previous observation. A stalled message therefore expires even when the peer still
+answers pings. In the [firmware test](../tests/standalone/check_room.mjs),
+an Up pressed between halves of a foreground report stayed unsent on
+both inputs. A fresh press on the new input arrived once.
+
+There are two retry paths. If the TV is on and its control connection is
+healthy but the input socket is missing, the client can ask for the input
+socket again after five seconds. A socket error during polling tears down
+both connections. The [equipment worker](../rust/app/equipment/src/drivers/players.rs)
+then schedules another poll after three seconds. It must reconnect, register
+and request the input socket again. Time between new sockets also includes
+the time a test spends using a working connection. See the
+[separate measurements](combined-load.md#lg-reconnects).
 
 For a button it sends both challenges together and allows up to 450 ms
 in the equipment worker for the matching replies. Losing either answer
@@ -250,6 +487,9 @@ python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR hardware/build-l
   [scene check](../tests/standalone/check_scenes.mjs) includes a failed
   outlet guard before dispatch.
 
+For repeated failures and heap measurements in a single boot, see the
+[endurance checks](endurance.md).
+
 ### All six clients during two lease interruptions
 
 The following second image enables a test-only link adapter, lease
@@ -273,13 +513,24 @@ separate responders sharing a port and filters the simulated DNS answers.
 The [HTTPS case](../tests/standalone/trial/https.mjs) changes DNS answers,
 starts with an unset clock, supplies time, and tests expiration, wrong
 hostname, untrusted issuer, a new valid certificate and credential
-revocation. Count authenticated requests at each server. A failed
+revocation. Before time arrives, check that `clock` is `waiting` and
+`checked` is empty. After the simulated time reply, expect `set` and a
+dated Home Assistant reading. The date check only suppresses timestamps
+earlier than the device certificate's 2026 start. It cannot establish the
+accuracy of a time source. The [time service](../rust/app/policy/src/network/clock.rs)
+retries a failed start at station checks with the usual backoff up to
+30 seconds. After a successful start the SDK owns synchronization.
+Count authenticated requests at each server. A failed
 certificate check must send no HTTP request.
 
 The [lease test](../tests/standalone/trial/leases.mjs) runs Denon, LG,
 Shield, HA, HEOS and Cast together. It changes signal strength, drops
 the lease twice with an incomplete HTTPS request and a held switch read,
-changes the address directly, narrows the mask and switches Wi-Fi names.
+changes the address directly and narrows the mask. It then changes Wi-Fi
+names through the phone form and local Save button in both directions.
+The [setup test](../tests/standalone/check_provision.mjs) also changes
+just the reported SSID before and after a save. Neither unapproved
+observation should cause a Webmin startup attempt.
 Check startup and rejoin listener failures, independent local touch
 and receiver reads, one successful start per lease, invalid old cookies,
 fresh readings and no unintended writes. HEOS and Cast require new starts
@@ -300,6 +551,11 @@ NVS. That build cannot save or unlock real credentials. Complete BOARD-03f
 with protected storage before testing a live station. Capture
 elapsed times, state changes and command counts without account names,
 tokens or device identifiers. A clean recovery leaves no pending controls.
+
+Use the [phone procedure](#collect-a-report-from-a-phone) for before and
+after snapshots. Observe radio rejoin, dial responsiveness, physical
+equipment changes and any duplicate actions directly. Neither the counters
+nor the emulator can establish those outcomes.
 
 1. Boot with the access point off. Also interrupt a running session.
    Restore after a minute, then ten minutes. Delay DHCP and try a bad

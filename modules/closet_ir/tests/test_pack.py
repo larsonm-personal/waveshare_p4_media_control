@@ -45,6 +45,45 @@ class PackTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ir_pack.write_ha(path, selected)
 
+    def test_emitter_update_survives_interruption_and_replaces_the_whole_set(self):
+        path = self.folder / "closet.local.json"
+        both = ir_pack.select([1, 2], self.library, self.journal)
+        one = ir_pack.select([1], self.library, self.journal)
+        ir_pack.write_ha(path, both)
+        previous = path.read_bytes()
+        for destination, method in ((Path, "replace"), (ir_library.os, "fsync")):
+            with (
+                self.subTest(method=method),
+                patch.object(destination, method, side_effect=OSError("interrupted")),
+                self.assertRaises(OSError),
+            ):
+                ir_pack.write_ha(path, one)
+            self.assertEqual(path.read_bytes(), previous)
+            self.assertFalse(list(self.folder.glob("*.tmp")))
+        ir_pack.write_ha(path, one)
+        self.assertEqual(json.loads(path.read_bytes()), {"disc": {"info": one["disc.info"][1]}})
+
+    def test_emitter_is_never_written_over_the_command_library_or_settings(self):
+        config = self.folder / "config.local.json"
+        config.write_text('{"pages":{"home":{}}}', encoding="ascii")
+        for path in (config, self.library):
+            with self.subTest(path=path.name):
+                original = path.read_bytes()
+                with self.assertRaisesRegex(ValueError, "emitter file"):
+                    ir_pack.main(
+                        [
+                            "1",
+                            "--library",
+                            str(self.library),
+                            "--journal",
+                            str(self.journal),
+                            "--home-assistant",
+                            str(path),
+                        ]
+                    )
+                self.assertEqual(path.read_bytes(), original)
+        self.assertFalse(list(self.folder.glob("*.tmp")))
+
     def test_preview_and_selected_export(self):
         before = self.library.read_bytes(), self.journal.read_bytes()
         result = self.pack(2, 1)
@@ -83,7 +122,7 @@ class PackTests(unittest.TestCase):
         module = self.output.read_text()
         self.assertEqual(module.count("&BUTTONS[1]"), 2)
         self.assertEqual(module.count("static FRAME_"), 2)
-        self.assertIn(r'Back \"A\"', module)
+        self.assertIn(r"Back \"A\"", module)
         self.assertNotIn("-6000,", module)
         self.assertNotIn("Quiet", module)
         home["top"]["ir"] = signal

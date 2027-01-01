@@ -13,7 +13,7 @@ pub fn hid() {
             if line.starts_with("t ") {
                 trace.touch(line);
             } else if line.starts_with("k ") {
-                trace.dial.turn(amount(line), t);
+                trace.view.turn(&mut trace.dial, amount(line), t);
             } else if line == "w" {
                 trace.time += 125;
                 trace.dial.tick(trace.time);
@@ -127,7 +127,7 @@ impl Trace<'_, Step> {
                 self.dial.record(zone.clone(), self.time, self.time);
             }
             _ if line.starts_with("k ") => {
-                self.dial.turn(amount(line), self.time);
+                self.view.turn(&mut self.dial, amount(line), self.time);
             }
             _ => {
                 self.touch(line);

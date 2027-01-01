@@ -76,7 +76,8 @@ pub enum Zone {
     Rectangle(Point, i32, i32),
     /// Top-left inclusive, bottom-right exclusive.
     Row(Point, Point),
-    /// [inner, outer) and [start, end), possibly crossing zero.
+    /// `[inner, outer)` pixels and `[start, end)` degrees clockwise from
+    /// twelve o'clock. A start greater than the end crosses zero.
     Sector(i32, i32, i32, i32),
 }
 
@@ -97,6 +98,8 @@ impl Zone {
         }
     }
 
+    /// Use the same origin for the zone and the contact. Invalid zones
+    /// or points outside the supported coordinate range always miss.
     pub fn contains(self, p: Point) -> bool {
         if !bounded(p) || !self.valid() {
             return false;

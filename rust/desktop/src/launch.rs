@@ -25,6 +25,10 @@ pub enum Mode {
     Hid,
     Observe,
     Player(PlayerKind),
+    Panasonic {
+        address: std::net::Ipv4Addr,
+        input: Option<String>,
+    },
     Watch {
         kind: PlayerKind,
         input: String,
@@ -140,6 +144,35 @@ impl Launch {
             [] => Self::new(room, Wheel, "Media puck"),
             ["--observe"] => Self::new(Observe, Connection, "Home Assistant"),
             ["--denon"] => Self::new(Denon(None), Connection, "Denon"),
+            ["--panasonic", host, extra @ ..] => {
+                let address = host
+                    .parse::<std::net::Ipv4Addr>()
+                    .ok()
+                    .filter(|ip| ip.is_private() || ip.is_link_local() || ip.is_loopback())
+                    .ok_or("Use the local IPv4 address of one player.")?;
+                if let ["--denon-input", input] = extra {
+                    if input.trim().is_empty() {
+                        return Err("Specify the exact receiver input.".into());
+                    }
+                    Self::new(
+                        Panasonic {
+                            address,
+                            input: Some((*input).into()),
+                        },
+                        Connection,
+                        "Denon and Panasonic",
+                    )
+                } else {
+                    return Self::viewer(
+                        Panasonic {
+                            address,
+                            input: None,
+                        },
+                        "Panasonic playback",
+                        extra,
+                    );
+                }
+            }
             ["--tv-feed"] => Self::new(Tv, Connection, "LG and Denon"),
             ["--shield-feed"] => Self::new(Shield(None), Source::None, "Paired Android TV remote"),
             ["--hid-demo"] => Self::new(Hid, Factory, "Offline Bluetooth media keys"),
@@ -256,6 +289,27 @@ mod tests {
     fn launch(args: &[&str]) -> Launch {
         Launch::parse(args).unwrap()
     }
+    #[test]
+    fn panasonic_reads_only_the_selected_connection() {
+        let direct = launch(&["--panasonic", "192.168.1.20"]);
+        assert_eq!(direct.source, Source::None);
+        assert!(matches!(direct.mode, Mode::Panasonic { input: None, .. }));
+        let linked = launch(&["--panasonic", "10.0.0.25", "--denon-input", "BD"]);
+        assert_eq!(linked.source, Source::Connection);
+        assert!(matches!(linked.mode,Mode::Panasonic{input:Some(s),..} if s=="BD"));
+        assert!(Launch::parse(&["--panasonic", "10.0.0.25", "--denon-input", " "]).is_err());
+        for bad in [
+            "",
+            "http://10.0.0.20",
+            "0.0.0.0",
+            "224.0.0.1",
+            "203.0.113.2",
+            "10.0.0.20:80",
+        ] {
+            assert!(Launch::parse(&["--panasonic", bad]).is_err());
+        }
+    }
+
     #[test]
     fn files_are_opt_in() {
         assert_eq!(launch(&[]).source, Source::Wheel);

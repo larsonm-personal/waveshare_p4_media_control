@@ -1,4 +1,4 @@
-"""Exercise the compiled WinHTTP reader against a loopback AVR."""
+"""Exercise the compiled WinHTTP tools against a loopback AVR."""
 
 import subprocess
 import sys
@@ -36,6 +36,11 @@ class AVR(BaseHTTPRequestHandler):
             return self.reply("<ok/>")
         if self.path != MODEL:
             return self.send_error(404)
+        if self.server.case == "interfaces":
+            model, field = self.server.samples.pop(0)
+            return self.reply(
+                f"<Device_Info><ModelName>{model}</ModelName><MacAddress>{field}</MacAddress></Device_Info>"
+            )
         # Change the source after the diagnostic readback but before the write guard.
         if self.server.case == "switch_before" and self.server.requests.count(ZONE) == 2:
             self.server.source = "MPLAY"
@@ -112,6 +117,42 @@ with ThreadingHTTPServer(("127.0.0.1", 0), AVR) as server:
     server.loudness, server.dynamiceq = "1", "0"
     Thread(target=server.serve_forever, daemon=True).start()
     try:
+        model = "AVR-X3900H"
+        first, second = "02AABBCCDD01", "02AABBCCDD02"
+        server.case, server.requests = "interfaces", []
+        server.samples = [
+            (model, first),
+            (model, first.lower()),
+            (model, second),
+            ("OTHER", first),
+            (model, ""),
+            (model, first),
+        ]
+        reader = [sys.argv[1], "--compare-interface", "127.0.0.1", model, str(server.server_port)]
+        run = subprocess.run(
+            reader,
+            input="=\n127.0.0.1\n=\n=\n=\n\n=\n",
+            timeout=10,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        if server.requests != [MODEL] * 6 or server.samples:
+            raise AssertionError(server.requests)
+        results = [line.split()[0].rstrip(".") for line in run.stdout.splitlines()[2:]]
+        if results != ["Same", "Different", "Inconclusive", "Inconclusive", "Same"]:
+            raise AssertionError(results)
+        if any(
+            secret in (run.stdout + run.stderr).upper()
+            for secret in (first, second, "127.0.0.1", "<DEVICE_INFO>")
+        ):
+            raise AssertionError("private interface data in output")
+        server.samples = [(model, "")]
+        server.requests = []
+        run = subprocess.run(reader, input="=\n", check=False, timeout=10, capture_output=True, text=True)
+        if run.returncode != 1 or server.requests != [MODEL]:
+            raise AssertionError("missing field allowed a comparison")
+
         for case in (
             "on",
             "off",

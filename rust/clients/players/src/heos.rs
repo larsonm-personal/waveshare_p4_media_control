@@ -1,9 +1,12 @@
 //! One read-only connection, selected by address. A reconnect starts with
 //! an empty frame buffer, a new player list and no previous playback state.
+mod device;
 use super::*;
 use crate::value::Document;
+pub use device::Device;
 pub use player_wire::heos::Progress;
 use player_wire::heos::{Change, HeosPlayer};
+use std::io::{self, Read, Write};
 
 const ANSWER: u64 = 5_000;
 const QUIET: u64 = 8_000;
@@ -17,18 +20,18 @@ pub enum Gap {
 }
 pub type Report = std::result::Result<Progress, Gap>;
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 enum Stage {
-    #[default]
     Listing,
     Initial,
     Listening,
     Checking,
+    Closed,
 }
 
-#[derive(Default)]
-pub struct Observer {
-    socket: platform::Socket,
+/// One subscription. Drop the observer after a terminal gap.
+pub struct Observer<S = Device> {
+    socket: S,
     player: HeosPlayer,
     pending: Vec<u8>,
     host: String,
@@ -38,15 +41,35 @@ pub struct Observer {
     state: bool,
     next: u64,
     position_at: Option<u64>,
+    drain_by: Option<u64>,
 }
 
-impl Observer {
-    pub fn open(address: &str, cancelled: &impl Fn() -> bool) -> Result<Self> {
-        let mut client = Self {
-            host: address.into(),
-            ..Self::default()
-        };
-        client.socket.tcp(address, 1255)?;
+impl<S: Read + Write> Observer<S> {
+    fn new(host: &str, socket: S) -> Self {
+        Self {
+            socket,
+            player: HeosPlayer::default(),
+            pending: Vec::new(),
+            host: host.into(),
+            document: Document::default(),
+            stage: Stage::Listing,
+            registered: false,
+            state: false,
+            next: 0,
+            position_at: None,
+            drain_by: None,
+        }
+    }
+
+    /// Start a read-only session on a fresh connected stream. Supply the
+    /// exact address advertised by the player. Discovery selects by address,
+    /// never by the first player or a previously observed player ID.
+    ///
+    /// Keep I/O bounded. Short read timeouts and `WouldBlock` mean idle,
+    /// `Ok(0)` means EOF. Writes (including flush) must complete within the
+    /// caller's budget. Use a new stream and observer after any [Gap].
+    pub fn connected(address: &str, socket: S, cancelled: &impl Fn() -> bool) -> Result<Self> {
+        let mut client = Self::new(address, socket);
         client.send(Change::Discover, cancelled)?;
         client.next = now() + ANSWER;
         Ok(client)
@@ -61,10 +84,13 @@ impl Observer {
         if cancelled() {
             return Err(Fault::Cancelled);
         }
-        if length == 0 || self.socket.write(&packet[..length])? != length {
-            return Err(Fault::Closed);
+        if length == 0 {
+            return Err(Fault::Invalid);
         }
-        Ok(())
+        self.socket
+            .write_all(&packet[..length])
+            .and_then(|()| self.socket.flush())
+            .map_err(|_| Fault::Closed)
     }
 
     fn accept(
@@ -92,8 +118,12 @@ impl Observer {
             Change::Registered => self.registered = true,
             Change::State => self.state = true,
             Change::Position => self.position_at = Some(at),
+            Change::AwaitMedia => {
+                // Repeated track changes must not postpone rediscovery.
+                self.drain_by.get_or_insert(at + ANSWER);
+            }
             Change::Refresh => {
-                self.position_at = None;
+                self.drain_by = None;
                 self.send(change, cancelled).map_err(|_| Gap::Unavailable)?;
             }
             Change::Report if self.player.progress().is_some_and(|p| !p.matched) => {
@@ -101,6 +131,9 @@ impl Observer {
             }
             Change::Report => {}
             Change::Status | Change::Discover => return Err(Gap::Unavailable),
+        }
+        if self.player.progress().is_some_and(|p| p.position.is_none()) {
+            self.position_at = None;
         }
         if !self.state || !self.registered {
             return Ok(false);
@@ -131,7 +164,15 @@ impl Observer {
         &mut self,
         cancelled: &impl Fn() -> bool,
     ) -> std::result::Result<Option<Progress>, Gap> {
-        self.poll_at(now(), cancelled)
+        let result = if self.stage == Stage::Closed || cancelled() {
+            Err(Gap::Unavailable)
+        } else {
+            self.poll_at(now(), cancelled)
+        };
+        if result.is_err() {
+            self.stage = Stage::Closed;
+        }
+        result
     }
 
     fn poll_at(
@@ -139,11 +180,14 @@ impl Observer {
         at: u64,
         cancelled: &impl Fn() -> bool,
     ) -> std::result::Result<Option<Progress>, Gap> {
+        if self.drain_by.is_some_and(|limit| at >= limit) {
+            return Err(Gap::Unavailable);
+        }
         if at >= self.next {
             match self.stage {
                 Stage::Listing => return Err(Gap::DiscoveryTimeout),
                 Stage::Initial => return Err(Gap::StateTimeout),
-                Stage::Checking => return Err(Gap::Unavailable),
+                Stage::Closed | Stage::Checking => return Err(Gap::Unavailable),
                 Stage::Listening => {
                     self.send(Change::Status, cancelled)
                         .map_err(|_| Gap::Unavailable)?;
@@ -154,13 +198,21 @@ impl Observer {
         }
         let mut block = [0; 1024];
         let mut search = self.pending.len().saturating_sub(1);
-        let n = self
-            .socket
-            .read(&mut block, 0, 1000)
-            .map_err(|_| Gap::Unavailable)?;
-        if n == 0 {
-            return Ok(None);
-        }
+        let n = match self.socket.read(&mut block) {
+            Ok(0) => return Err(Gap::Unavailable),
+            Ok(n) if n <= block.len() => n,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                        | io::ErrorKind::Interrupted
+                ) =>
+            {
+                return Ok(None);
+            }
+            _ => return Err(Gap::Unavailable),
+        };
         let mut received = false;
         self.pending.extend_from_slice(&block[..n]);
         while let Some(pos) = self.pending[search..].windows(2).position(|v| v == b"\r\n") {

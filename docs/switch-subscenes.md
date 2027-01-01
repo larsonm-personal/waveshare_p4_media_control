@@ -228,6 +228,12 @@ The [scene test](../tests/standalone/check_scenes.mjs) runs the live P4 firmware
 - Switch from Disc to Shield. The route changes while the two active outlets stay on.
 - Reboot with the same virtual flash. All three links must resume without starting a scene.
 
+The [receiver power check](../tests/standalone/check_receiver_power.mjs) holds the final Denon status read open. If either protected switch reports on in that window, the puck must withhold standby. Try the first switch while the second reply is still pending, then the second after a full poll. A later off report does not rearm the stopped request. A new selection with both readings still off must work, including when the receiver applies standby but drops the reply.
+
+The [firmware guard](../rust/app/equipment/src/guard.rs) follows only the switches required before receiver or linked TV power changes. A new reading can revoke permission before the worker publishes the complete poll. A lost account, changed connection or expired original reading also stops the write. The puck cannot detect an unreported change or recall a command already sent.
+
+If a required outlet stops reporting off during this check, the dial names the outlet, for example **Check Plug B**. Look for that plug and **Power command withheld** in scene history. The puck remembers which reading stopped the command even if the outlet has since changed again. Check the load and fresh readings before starting another shutdown.
+
 ## One implementation and a baseline
 
 The Windows app, console planner and P4 demo now tick one [scene controller](../modules/room_sim/README.md). The [host comparison](../rust/app/room/tests/sequence/feedback.rs) interrupts shutdown while a plug request is outstanding and again on the last tick before receiver standby. Both hosts keep the accepted write and cancel the pending standby. The planner resolves each group once at load time and passes indexed targets to the same controller. The [Rust scene planner](../rust/app/policy/src/scene.rs) has no JSON, Home Assistant or rendering dependencies.

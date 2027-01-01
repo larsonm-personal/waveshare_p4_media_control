@@ -1,7 +1,7 @@
 {
   "domain": "puck_ir",
   "name": "Media Puck IR",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "documentation": "https://www.home-assistant.io/integrations/infrared/",
   "dependencies": ["infrared"],
   "iot_class": "local_push",

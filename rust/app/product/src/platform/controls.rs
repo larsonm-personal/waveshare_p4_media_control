@@ -1,5 +1,9 @@
 use super::sdk::*;
-use crate::{device::timing::Span, prelude::*};
+#[cfg(feature = "panel-stats")]
+use crate::device::graphics::DisplaySpan as Span;
+#[cfg(not(feature = "panel-stats"))]
+use crate::device::timing::Span;
+use crate::prelude::*;
 use std::{
     ptr::{self, NonNull},
     sync::{
@@ -32,6 +36,8 @@ pub fn steps() -> i32 {
 }
 pub(super) fn edge(step: i32) {
     // Interrupt handler. Only lock-free atomics, no allocation or logging.
+    #[cfg(feature = "panel-stats")]
+    crate::device::input_stats::EDGES.record(step, super::micros() as u32);
     if step == 0 {
         POWER.store(true, Release);
     } else {
@@ -70,8 +76,16 @@ pub struct DisplayLock {
     _span: Span,
 }
 impl DisplayLock {
+    #[cfg(feature = "panel-stats")]
+    pub(crate) fn acquired_at(&self) -> u64 {
+        self._span.acquired_at()
+    }
+
     pub fn take() -> Self {
+        #[cfg(not(feature = "panel-stats"))]
         let mut span = Span::new("display");
+        #[cfg(feature = "panel-stats")]
+        let mut span = Span::new();
         // SAFETY: -1 requests the board's recursive lock without a timeout.
         // Return a non-Send guard only once this task owns the lock.
         assert!(unsafe { knob_board_display_lock(-1) });
@@ -122,8 +136,7 @@ pub fn start(power_key: bool) -> Result<BoardDisplay> {
     if unsafe { knob_board_display_brightness_set(40) } != 0 {
         return Err("Display unavailable".into());
     }
-    // SAFETY: initialize default storage before publishing the startup result.
-    if unsafe { nvs_flash_init() } != 0 {
+    if media_storage_init() != 0 {
         return Err("Cannot start settings storage".into());
     }
     Ok(BoardDisplay(display))

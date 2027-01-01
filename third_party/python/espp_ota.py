@@ -3,8 +3,8 @@
 import hashlib
 import importlib.util
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.request import urlopen
 from zipimport import zipimporter

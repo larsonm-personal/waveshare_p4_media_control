@@ -125,9 +125,12 @@ impl Linked {
                     client.disconnect();
                 }
                 let reply = match req.operation {
-                    Operation::Write(on) => {
-                        Completion::Write(service_outcome(client.write(&Nvs, &req.entity, on)))
-                    }
+                    Operation::Write(on) => Completion::Write(service_outcome(client.write(
+                        &Nvs,
+                        &req.entity,
+                        on,
+                        &|| true,
+                    ))),
                     Operation::Read { label } => Completion::Read {
                         label,
                         reply: client.read(&Nvs, &req.entity),
@@ -224,7 +227,7 @@ impl sim::SwitchPort for Linked {
         let role = role.to_owned();
         let result = task::start("ha_scene", 24576, 4, move || {
             let outcome = match account.connect(&Nvs) {
-                Ok(mut c) => service_outcome(c.activate_scene(&Nvs, &role)),
+                Ok(mut c) => service_outcome(c.activate_scene(&Nvs, &role, &|| true)),
                 Err(_) => Outcome::StopSession,
             };
             let _ = tx.send(outcome);

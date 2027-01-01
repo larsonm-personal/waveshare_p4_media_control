@@ -70,3 +70,23 @@ pub fn poll(radio: &mut Association, now: u64) -> Option<(Station, Option<u8>)> 
         Connection::Online { station, rssi } => Some((station, Some(bars(rssi)))),
     }
 }
+
+pub fn start_access_point(name: &str, password: &str) -> bool {
+    // SAFETY: both text slices remain valid for the synchronous SDK copy.
+    unsafe { media_wifi_ap(name.as_ptr(), name.len(), password.as_ptr(), password.len()) }
+}
+
+pub fn access_point(name: &str) -> Option<Station> {
+    let mut address = [0; 4];
+    let mut mask = [0; 4];
+    // SAFETY: both outputs have exactly four bytes and are disjoint.
+    if !unsafe { media_wifi_ap_read(address.as_mut_ptr(), mask.as_mut_ptr()) } {
+        return None;
+    }
+    Some(Station {
+        interface: "ap".into(),
+        ssid: name.into(),
+        address,
+        mask,
+    })
+}

@@ -33,7 +33,7 @@ try {
     await room.api("login", { password });
     await room.advance(1100);
     await room.api("allow-pairing", { allow: true, password });
-    await room.operation("tv", { host: "192.0.2.20" });
+    await room.operation("tv", { host: "192.0.2.20", attempt: "pair-tv" });
     await room.operation("denon", { host: "192.0.2.10", model: "AVR-X3900H" });
     await room.advance(1400);
     await second("login", { password });

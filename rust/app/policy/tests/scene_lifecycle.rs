@@ -85,6 +85,30 @@ fn poll(c: &mut Lifecycle, room: &Room, now: u64) -> Decision {
 }
 
 #[test]
+fn a_local_guard_stops_the_run_without_claiming_a_device_refusal() {
+    for (event, reason) in [
+        (Receipt::NotSent, Reason::NotSent),
+        (Receipt::Refused, Reason::Refused),
+    ] {
+        let mut c = Lifecycle::default();
+        let room = Room::default();
+        let p = plan(Power::Off);
+        assert_eq!(c.select(OFF, false, p, &room, 10), Some(1));
+        poll(&mut c, &room, 10);
+        let ticket = c.progress().ticket;
+        assert!(c.receipt(ticket, event, 15));
+        assert_eq!(c.progress().status, Status::Blocked);
+        assert_eq!(c.progress().reason, reason);
+        assert!(!c.receipt(ticket, Receipt::Sent, 16));
+        assert!(
+            c.poll(&room, 500, Command::default(), &AudioFacts::default(), None)
+                .is_none()
+        );
+        assert_eq!(c.select(OFF, true, p, &room, 501), Some(2));
+    }
+}
+
+#[test]
 fn duplicate_does_not_refund_attempts_and_cancel_wins_at_deadline() {
     let mut c = Lifecycle::default();
     let room = Room::default();

@@ -6,7 +6,9 @@ mod console;
 mod discovery;
 mod drive;
 mod host;
+mod input;
 mod memory;
+mod player;
 mod portal;
 mod room;
 mod sdk;
@@ -150,7 +152,7 @@ impl Trial {
         }
         if steps != 0 {
             if room {
-                changed |= self.room.dial.turn(steps, time);
+                changed |= self.screen.turn(&mut *self.room.dial, steps, time);
             } else {
                 self.panel.turn(steps);
             }

@@ -187,7 +187,8 @@ impl Heartbeat {
 struct WebSocket {
     health: Heartbeat,
     channel: platform::Socket,
-    fragment: Vec<u8>,
+    // Some(empty) is meaningful for an empty, non-final first frame.
+    fragment: Option<Vec<u8>>,
     remaining: usize,
 }
 
@@ -233,7 +234,11 @@ impl WebSocket {
         let (n, size, fin) = match self.channel.receive(&mut chunk, wait_ms)? {
             Frame::Idle => return Ok(None),
             Frame::Pong(serial) => {
-                self.health.reply(now(), serial);
+                // A peer can answer pings in the middle of a fragmented
+                // message. That must not keep an unfinished report alive.
+                if self.fragment.is_none() {
+                    self.health.reply(now(), serial);
+                }
                 return Ok(None);
             }
             Frame::Chunk { n, size, fin } => (n, size, fin),
@@ -241,12 +246,16 @@ impl WebSocket {
         if self.remaining == 0 {
             self.remaining = size;
         }
-        if n > self.remaining || self.remaining > MAX - self.fragment.len() {
+        let fragment = self.fragment.get_or_insert_default();
+        if n > self.remaining || self.remaining > MAX - fragment.len() {
             self.close();
             return Err(Fault::Invalid);
         }
-        self.fragment.extend_from_slice(&chunk[..n]);
+        fragment.extend_from_slice(&chunk[..n]);
         self.remaining -= n;
-        Ok((self.remaining == 0 && fin).then(|| mem::take(&mut self.fragment)))
+        if self.remaining == 0 && fin {
+            return Ok(self.fragment.take());
+        }
+        Ok(None)
     }
 }

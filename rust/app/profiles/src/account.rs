@@ -23,7 +23,7 @@ pub const TOKEN_TEMPLATE: &str =
     include_str!("../../../../modules/ha_enrollment/home_assistant_token_entry.template.json");
 pub const ENTRY_LIMIT: usize = 2048;
 pub const RECORD: Record = Record::blob("ha_cfg", "account_v1", 12288);
-const SPACE: &str = "ha_key";
+pub(super) const SPACE: &str = "ha_key";
 
 pub trait Access: Store {
     /// Only a live station can authorize a local, unencrypted origin.
@@ -190,23 +190,41 @@ impl SwitchClient {
         let token = self.token(store)?;
         self.session.read(&token, id)
     }
-    pub fn write(&mut self, store: &impl Access, id: &str, on: bool) -> ServiceResult {
+    pub fn write(
+        &mut self,
+        store: &impl Access,
+        id: &str,
+        on: bool,
+        allowed: &dyn Fn() -> bool,
+    ) -> ServiceResult {
         if !self.account.linked(id) {
             return Err(RequestError::Entity("Unlinked switch"));
         }
         let token = self.token(store)?;
-        self.session.write(&token, id, on, || {})
+        self.session.write(&token, id, on, allowed, || {})
     }
-    pub fn activate_scene(&mut self, store: &impl Access, role: &str) -> ServiceResult {
+    pub fn activate_scene(
+        &mut self,
+        store: &impl Access,
+        role: &str,
+        allowed: &dyn Fn() -> bool,
+    ) -> ServiceResult {
         let Some(id) = self.account.lighting.get(role).filter(|v| ha::scene(v)) else {
             return Err(RequestError::Entity("Unlinked scene"));
         };
         let token = self.token(store)?;
-        self.session.write(&token, id, true, || {})
+        self.session.write(&token, id, true, allowed, || {})
     }
-    pub fn ir(&mut self, store: &impl Access, id: &str, group: &str, key: &str) -> ServiceResult {
+    pub fn ir(
+        &mut self,
+        store: &impl Access,
+        id: &str,
+        group: &str,
+        key: &str,
+        allowed: &dyn Fn() -> bool,
+    ) -> ServiceResult {
         let token = self.token(store)?;
-        self.session.ir(&token, id, group, key)
+        self.session.ir(&token, id, group, key, allowed)
     }
     pub fn commands(&mut self, store: &impl Access, id: &str) -> Option<http::Response> {
         let token = self.account.unlock(store).ok()?;

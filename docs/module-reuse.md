@@ -32,6 +32,7 @@ lifetimes, credentials, clocks and the network interface.
 | --- | --- | --- |
 | [Nine leaf libraries](../rust/libs/) | Safe Rust, no std, no SDK, no product include or build script | `python -B rust/check.py` |
 | [Network clients](../rust/clients/) and [HID](../rust/hid/) | Explicit local crates and registry dependencies. Host and P4 transports are selected by target. | `python -B tests/module_reuse/export.py` |
+| [Independent applications](#independent-applications) | A zone display, a HEOS indicator and a round photo booth timer. Each has its own Cargo root. | `python -B tests/module_reuse/export.py --app booth` and the two checks below |
 | [Dial](../rust/app/dial/) and [panel](../rust/app/panel/) | Dial, touch regions, panel and `itoa`. The optional graphics feature uses external LVGL. | `python -B tests/module_reuse/export.py --face` |
 | [Read-only receiver monitor](../rust/app/monitor/) | Dial, touch regions and receiver values. The example needs no equipment or configuration. | `cargo run --manifest-path rust/Cargo.toml --locked -p puck-monitor --example observer` |
 | [Desktop views](../rust/desktop/) | Panel, configuration, simulator, receiver monitor, public defaults and host adapters. No live controller, product or SDK build. | `python -B tests/module_reuse/export.py --desktop` |
@@ -216,6 +217,91 @@ disconnection and late replies without physical equipment.
    puck consumers before considering a split. Review the upstream licenses,
    name and public API before any release.
 
+## Independent applications
+
+Run one example from the repository root. The default export also runs
+all three. Use the pinned [Rust toolchain](../rust/rust-toolchain.toml)
+and a populated Cargo cache. Rust 1.99.1 and Python 3.11 were used on
+Windows. These are edition 2024 applications and consume the local 0.1.0
+crates. The examples need no room setup or credentials.
+
+~~~powershell
+python -B tests/module_reuse/export.py --app zone
+python -B tests/module_reuse/export.py --app progress
+python -B tests/module_reuse/export.py --app booth
+~~~
+
+Each [application](../tests/module_reuse/apps/) has its own Cargo root.
+The [exporter](../tests/module_reuse/export.py) follows the local paths
+in its manifest and copies that source set to a temporary directory
+outside the checkout. The copy contains no parent Cargo workspace, product
+crates, SDK or room settings. Cargo prunes a copy of the project lockfile
+offline. The program runs with `--locked`. The commands leave the original
+lockfile and the user's equipment alone.
+
+### A receiver display
+
+[Zone display](../tests/module_reuse/apps/zone/src/main.rs) uses
+`denon_client::Receiver::new(host, expected_model, port)` and
+`read_zone()`. It reads an active input at -43 dB, loses a reply partway
+through the body, rejects an unexpected model and reads standby after
+the intended receiver returns. Clear the display on `None`. Only a valid
+zone can report standby. A model match cannot distinguish two units of
+the same model.
+
+The example uses WinHTTP and an ephemeral IPv4 loopback port. Its server
+accepts only an identity read and the read-only zone POST. It checks every
+request in order. WinHTTP cannot guarantee reuse of a physical connection,
+so the client identifies the receiver again on every sample. Enable the
+`fixtures` feature for this synthetic server. An ESP-IDF application uses
+the HTTP adapter and supplies its own approved receiver address.
+
+### A playback indicator
+
+[Playback indicator](../tests/module_reuse/apps/progress/src/main.rs)
+passes a recorded `Read + Write` stream to
+`player_clients::heos::Observer::connected`. It checks the exact discovery,
+subscription and read requests. The receiver is the second entry in the
+list. The first session ends mid-line. A new observer discovers a different
+player ID at the same address, with no inherited position or duration.
+
+On ESP-IDF use `Observer::open` to connect to port 1255. On other hosts
+provide a fresh connected stream with short, bounded I/O. The caller
+chooses the address, cancellation rule and retry schedule. Call `poll`
+periodically. `Ok(None)` means no complete update, including idle or
+fragmented input. `Ok(Some(progress))` is a report. An error ends the
+session. Clear the indicator, drop the observer and reconnect only if
+observation is still wanted. Discovery and initial state have separate
+five-second deadlines. A quiet subscription checks the state after eight
+seconds. No playback commands are sent.
+
+### A round photo booth timer
+
+[Photo booth](../tests/module_reuse/apps/booth/src/main.rs) combines
+`touch_regions::controls` and `guarded_sequence`. The application picks
+the sector labels, clockwise angles, center-relative pixels, contact
+policy and monotonic milliseconds. Touch and release must hit the same
+button. The center cancels a pending countdown. A new shot has a new
+ticket, so stale focus and file events cannot complete it.
+
+The booth requires two or five seconds of stable focus and a sample
+started at or after the end of that interval. `hold` checks the interval,
+`Window` bounds the operation and `Budget` allows one exposure. Missing
+file confirmation never causes another exposure. No display library,
+transport, allocator feature or room model is needed by the two crates.
+The intended input, focus state and file receipt belong to the booth.
+AV routes and equipment policy stay in the puck.
+
+### Before a separate release
+
+Keep these packages private here. Preserve the source history and
+authorship of each crate. Decide its license and attribution with the
+owners. Review any copied fixtures, protocol references, adapters and
+third-party notices with the exact dependency versions selected for the
+release. Use synthetic examples and exclude household data, vendor artwork,
+credentials and local build output. Test the packaged sources in the puck
+and the independent application after replacing local paths.
+
 ## Headless examples
 
 From `rust/` run these examples with no equipment or network access.
@@ -240,12 +326,13 @@ checks the generated header, C adapter and real transport together.
 | Consumer | Local packages alongside the client | Platform |
 | --- | --- | --- |
 | `denon-client` | `avr-control` and `media-transport` with `http` | [Request adapter](../rust/bridge/http.c) on ESP-IDF or WinHTTP on Windows |
+| `disc-client` | `player-wire` and `media-transport` with `http` | Same request adapter. Read-only Panasonic status, with a separate [loopback check](../rust/clients/disc/src/tests.rs). |
 | `assistant-client` | `home-observer`, `json-values` with `packet`, `bounded-json` and `media-transport` with `http` | Same request adapter. The application supplies the trusted server and token. |
 | `player-clients` | `player-wire`, `json-values` with `packet`, `bounded-json` and `media-transport` | [Stream and identity adapter](../rust/bridge/identity.c) on ESP-IDF or recorded replies for host tests |
 
 Cargo selects the registry dependencies from each manifest. The receiver
-uses `roxmltree` and has no JSON dependency. A player-only build has no
-WinHTTP or ESP HTTP adapter. The receiver and Home Assistant probes can
+uses `roxmltree` and `httparse` and has no JSON dependency. A `player-clients`
+build has no WinHTTP or ESP HTTP adapter. The three HTTP clients can
 share `puck_sdk_headers(http)`. Use `puck_sdk_headers(players)` with only
 the streaming adapter. Use `product` for the full puck.
 

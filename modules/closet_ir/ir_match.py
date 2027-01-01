@@ -128,21 +128,38 @@ def parser(*, archive=None):
     return cli
 
 
-def run(db, args):
-    from .ir_library import load
+def from_library(db, args):
+    """Keep all four identity checks and the comparison on the same snapshot."""
+    from .ir_library import capture_record, load
 
     commands = load(args.library)
     if len(set(args.captures)) != 4:
-        raise ValueError("Use four separately saved presses in order A1 A2 B1 B2")
+        raise ValueError("Use four distinct, separately saved presses in order A1 A2 B1 B2")
+    seen = set()
     signals = []
     for name in args.captures:
         if name not in commands:
             raise ValueError(f"Unknown IR command {name}")
         entry = commands[name]
-        if isinstance(entry, dict) and entry.get("origin", {}).get("database"):
-            raise ValueError(f"{name} is a catalog import. Use a learned button.")
-        signals.append(entry)
-    return search(db, signals, contains=args.contains, gap_us=args.gap_us, tolerance_us=args.tolerance_us)
+        if not isinstance(entry, dict) or "origin" in entry:
+            raise ValueError("Use locally learned buttons instead of a catalog import.")
+        if "capture" in entry:
+            record = capture_record(entry["capture"])
+            identity = record["boot"], record["id"]
+            if identity in seen:
+                raise ValueError("Two buttons use the same capture. Learn four separate presses.")
+            if record.get("similar"):
+                raise ValueError("Possible repeat. Pause and learn another short press.")
+            seen.add(identity)
+        signals.append(checked_signal(entry))
+    report = search(db, signals, contains=args.contains, gap_us=args.gap_us, tolerance_us=args.tolerance_us)
+    report["capture_ids_checked"] = len(seen)
+    return report, signals
+
+
+def run(db, args):
+    report, _ = from_library(db, args)
+    return report
 
 
 if __name__ == "__main__":

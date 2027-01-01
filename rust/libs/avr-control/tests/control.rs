@@ -53,6 +53,103 @@ fn names_and_aliases_do_not_accept_raw_paths() {
 }
 
 #[test]
+fn wake_requires_two_standby_reads_and_shutdown_respects_manual_changes() {
+    let off = Zone::parse("OFF", "", "", "", "").unwrap();
+    let standby = Zone::parse("STANDBY", "GAME1", "-20", "ON", "Auto").unwrap();
+    let on = Zone::parse("ON", "GAME1", "-20", "ON", "Auto").unwrap();
+    let wake = Command::Power(Power::On);
+    let sleep = Command::Power(Power::Standby);
+    assert!(off.allows_write(standby, wake));
+    assert!(on.allows_write(on, sleep));
+    assert!(!off.allows_write(standby, sleep));
+    assert!(!on.allows_write(on, wake));
+    for cmd in [wake, sleep] {
+        assert!(!off.allows_write(on, cmd));
+        assert!(!on.allows_write(off, cmd));
+    }
+    for changed in [
+        Zone { input: "BD", ..on },
+        Zone { input: "", ..on },
+        Zone {
+            mode: "Direct",
+            ..on
+        },
+        Zone {
+            volume_db: Some(-21.0),
+            ..on
+        },
+        Zone {
+            volume_db: None,
+            ..on
+        },
+        Zone {
+            muted: Some(false),
+            ..on
+        },
+        Zone { muted: None, ..on },
+    ] {
+        assert!(!changed.allows_write(on, sleep));
+        assert!(!on.allows_write(changed, sleep));
+    }
+    let game = Command::Input(Input::Game);
+    assert!(!on.allows_write(on, game));
+    let disc = Zone { input: "BD", ..on };
+    assert!(!disc.allows_write(on, game));
+    assert!(disc.allows_write(disc, game));
+}
+
+#[test]
+fn audio_preflight_requires_the_original_controls_and_an_unmet_target() {
+    let snapshot = Signal {
+        codec: "DTS",
+        compression: Some(Compression::Low),
+        dynamic_volume: Some(DynamicVolume::Off),
+        loudness: Some(true),
+        dynamic_eq: Some(false),
+    };
+    let mut now = Reading {
+        zone: Zone::parse("ON", "BD", "-22", "OFF", "Auto").unwrap(),
+        signal: Some(snapshot),
+    };
+    for cmd in [
+        Command::Compression(Compression::High),
+        Command::SetLoudness(false),
+        Command::SetDynamicEq(true),
+    ] {
+        assert!(now.allows_audio_write(Some(snapshot), cmd));
+        assert!(!now.allows_audio_write(None, cmd));
+        for old in [
+            Signal {
+                codec: "DTS-HD",
+                ..snapshot
+            },
+            Signal {
+                compression: Some(Compression::Off),
+                ..snapshot
+            },
+            Signal {
+                loudness: None,
+                ..snapshot
+            },
+            Signal {
+                dynamic_eq: Some(true),
+                ..snapshot
+            },
+            Signal {
+                dynamic_volume: None,
+                ..snapshot
+            },
+        ] {
+            assert!(!now.allows_audio_write(Some(old), cmd));
+        }
+    }
+    assert!(!now.allows_audio_write(Some(snapshot), Command::DynamicVolume(DynamicVolume::Off)));
+    assert!(!now.allows_audio_write(Some(snapshot), Command::Compression(Compression::Automatic)));
+    now.signal = None;
+    assert!(!now.allows_audio_write(None, Command::SetLoudness(false)));
+}
+
+#[test]
 fn standby_partial_and_stale_signals_cannot_confirm_changes() {
     assert!(Zone::parse("on", "BD", "1", "OFF", "auto").is_none());
     let zone = Zone::parse("ON", "BD", "-31.5", "ON", "Auto").unwrap();

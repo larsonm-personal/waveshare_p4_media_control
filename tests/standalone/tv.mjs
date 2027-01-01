@@ -10,6 +10,7 @@ export async function television(identity, host = "192.0.2.20") {
     const server = new WebSocketServer({ server: https });
     const log = { approvals: 0, resumptions: 0, keys: [], inputs: 0, controls: 0, errors: [], requests: [] };
     let reject = false,
+        decline = false,
         hold = false,
         approve,
         paused,
@@ -22,6 +23,7 @@ export async function television(identity, host = "192.0.2.20") {
         socket.once("close", () => frozen.delete(socket));
     }
     let appId = "com.webos.app.hdmi1";
+    let power = "Active";
     https.on("tlsClientError", (e) => log.errors.push(e.code));
     server.on("connection", (socket, req) => {
         socket.on("error", () => {});
@@ -38,6 +40,7 @@ export async function television(identity, host = "192.0.2.20") {
         }
         assert.equal(req.url, "/");
         ++log.controls;
+        log.controlOpen?.();
         socket.on("message", (frame) => {
             const { type, id, payload, uri } = JSON.parse(frame.toString());
             const send = (type, data, ref = id) =>
@@ -58,6 +61,10 @@ export async function television(identity, host = "192.0.2.20") {
                 } else {
                     log.approvals++;
                     send("response", { pairingType: "PROMPT" });
+                    if (decline) {
+                        send("error", {});
+                        return;
+                    }
                     if (hold) {
                         approve = () => {
                             if (socket.readyState === socket.OPEN)
@@ -70,9 +77,10 @@ export async function television(identity, host = "192.0.2.20") {
                 return;
             }
             log.requests.push(uri);
-            if (uri.endsWith("getPointerInputSocket"))
+            if (uri.endsWith("getPointerInputSocket")) {
+                log.inputRequest?.();
                 send("response", { socketPath: `wss://${host}:3001/input/fixture` });
-            else if (uri.endsWith("getPowerState")) send("response", { state: "Active" });
+            } else if (uri.endsWith("getPowerState")) send("response", { state: power });
             else if (uri.endsWith("getForegroundAppInfo")) send("response", { appId });
             else if (uri.endsWith("getExternalInputList"))
                 send("response", {
@@ -89,9 +97,11 @@ export async function television(identity, host = "192.0.2.20") {
                 appId = "com.webos.app.hdmi" + payload.inputId.slice(-1);
                 send("response", { returnValue: true });
                 send("response", { appId }, "foreground");
-            } else if (uri.endsWith("getSystemSettings"))
-                send("response", { settings: { [payload.keys[0]]: "auto" } });
-            else send("error", {});
+            } else if (uri.endsWith("getSystemSettings")) {
+                const key = payload.keys[0];
+                if (log.setting) log.setting(key, send);
+                else send("response", { settings: { [key]: "auto" } });
+            } else send("error", {});
         });
     });
     https.listen(0, "127.0.0.1");
@@ -100,6 +110,9 @@ export async function television(identity, host = "192.0.2.20") {
         log,
         server: https,
         target: { host: "127.0.0.1", port: https.address().port },
+        denyApproval(on) {
+            decline = on;
+        },
         rejectKey(on) {
             reject = on;
         },
@@ -122,6 +135,34 @@ export async function television(identity, host = "192.0.2.20") {
                 }
                 frozen.clear();
             };
+        },
+        splitSource(id) {
+            const socket = [...server.clients].find(
+                (s) => s.channel === "control" && s.readyState === s.OPEN,
+            );
+            assert.ok(socket);
+            const text = JSON.stringify({ type: "response", id: "foreground", payload: { appId: id } });
+            const split = text.indexOf(id);
+            socket.send(text.slice(0, split), { fin: false });
+            return () => {
+                appId = id;
+                socket.send(text.slice(split), { fin: true });
+            };
+        },
+        reportPower(on) {
+            power = on ? "Active" : "Standby";
+            for (const socket of server.clients) {
+                if (socket.channel === "control" && socket.readyState === socket.OPEN) {
+                    socket.send(JSON.stringify({ type: "response", id: "power", payload: { state: power } }));
+                }
+            }
+        },
+        dropControl() {
+            const socket = [...server.clients].find(
+                (s) => s.channel === "control" && s.readyState === s.OPEN,
+            );
+            assert.ok(socket);
+            socket.terminate();
         },
         dropInput() {
             input.terminate();

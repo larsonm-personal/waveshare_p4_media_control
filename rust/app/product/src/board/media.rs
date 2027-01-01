@@ -1,10 +1,10 @@
 //! The public volume holds proposed files. Approval and recovery live in
 //! NVS and the two handset banks. Never export private records or entropy.
+#[cfg(feature = "emulator")]
+use super::Nvs;
 use super::Station;
 #[cfg(feature = "emulator")]
 use super::cable;
-#[cfg(feature = "emulator")]
-use super::{Nvs, network};
 #[cfg(feature = "emulator")]
 use crate::device::emulator;
 #[cfg(feature = "board")]
@@ -32,6 +32,8 @@ pub struct Media {
     stale: BTreeMap<String, String>,
     #[cfg(feature = "board")]
     pub radio: puck_policy::network::Association,
+    #[cfg(feature = "board")]
+    pub clock: puck_policy::network::ClockStart,
 }
 
 impl Media {
@@ -67,6 +69,7 @@ impl Media {
             files,
             login_seed: Some(Secret::new(crate::platform::random::bytes())),
             radio: super::wireless::start(),
+            clock: Default::default(),
         })
     }
 
@@ -75,7 +78,6 @@ impl Media {
         let bytes = cable::boot_window()?;
         let boot = emulator::Boot::parse(&bytes)?;
         cable::start(&boot)?;
-        network::update_lease(&boot.station);
         let mut result = Self {
             station: boot.station,
             bars: boot.bars,

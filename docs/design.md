@@ -33,7 +33,7 @@ establish what an installed TV displays or how quickly it responds.
 ### Remote navigation
 
 The picker and handset share one overlay above the current page. Choosing a
-handset replaces the picker. Back dismisses the overlay in one step and
+handset replaces the picker. The fixed Close action dismisses the overlay and
 leaves the underlying page history intact. A direct handset link follows
 the same path and skips the picker.
 
@@ -109,7 +109,7 @@ mouse / wheel / keys         touch / direction GPIO / IMU / PWR
 | Shared face | Draw a 466 x 466 dial with a circular active area | [Pages](../rust/app/panel/src/pages/) draw individual screens. [Widgets](../rust/app/panel/src/pages/home.rs), [touch](../rust/app/dial/src/gestures.rs) and [theme](../rust/app/dial/src/model/layout.rs) are shared. The [factory JSON](../src/defaults/) supplies the initial bindings and appearance. |
 | Host and board | Initialize the display and translate physical input | [Windows](../desktop/README.md) and the [P4](../rust/app/product/src/lib.rs) host the same dial. The P4 keeps [storage](../rust/app/storage/) separate from [update screens and boot checks](../rust/app/product/src/device/update/). |
 | [Firmware simulator](../desktop/firmware/README.md#source-layout) | Boot the P4 image and display its panel | [Emulator](../desktop/firmware/emulator/) models the board. [Monitor](../desktop/firmware/monitor/) supplies the browser controls and logs. |
-| [Webmin](../modules/local_admin/README.md) | Serve HTTPS and route browser inputs | The [live server](../rust/app/product/src/admin/web.rs) embeds its [dashboard](../modules/local_admin/room) and delegates session and route decisions to [Webmin](../rust/app/webmin/src/). The update trial exercises a separate maintenance portal. |
+| [Webmin](../modules/local_admin/README.md) | Serve HTTPS and route browser inputs | The [live server](../rust/app/product/src/admin/web.rs) embeds its [dashboard](../modules/local_admin/room) and delegates session and route decisions to [Webmin](../rust/app/webmin/src/). The live dashboard shares one setup session for [pairing, editing, backup and signed updates](../modules/local_admin/README.md#live-room-sessions). [Phone Wi-Fi setup](../rust/app/product/src/admin/phone.rs) replaces that listener temporarily. The offline update trial has its own simulated portal. |
 | [Room model](../modules/room_sim/README.md) | Simulate equipment and drive scenes | [Room](../rust/app/room/src/) owns the observations and scene decisions used by production and simulation. [The simulator](../rust/app/sim/src/) adds mock devices, controls and an in-memory equipment loop. |
 | [UI volume dial](../rust/libs/confirmed-volume/README.md) | Convert knob steps and mute requests to bounded absolute changes | The app supplies limits and fresh observations, then maps requests to receiver commands. The dial has no protocol or display dependency. |
 | Direct Denon | Main-zone control and readback | [ESP-IDF client](../rust/clients/transport/src/http/idf.rs), [worker](../rust/app/product/src/board/dispatch.rs) and [receiver tests](../tests/standalone/check_receiver.mjs). |
@@ -117,7 +117,7 @@ mouse / wheel / keys         touch / direction GPIO / IMU / PWR
 | [Android TV](../modules/android_tv/README.md) | Pair, follow apps and route keypad presses | [PIN exchange](../rust/clients/players/src/android.rs) and [remote](../rust/clients/players/src/android.rs) run on the device. |
 | [Cast status](../modules/cast_status/README.md) | Read the current Cast timeline | The [reader](../rust/clients/players/src/cast.rs) stops on a route change. |
 | [HEOS](../modules/heos/README.md) | Compare playback with receiver readings | The [observer](../rust/clients/players/src/heos.rs) selects the player by receiver IP. |
-| [Panasonic Blu-ray](../modules/panasonic_bluray/README.md) | Read disc playback, elapsed time and duration when supported | Optional desktop client. The dial uses the same playback view as Cast. |
+| [Panasonic Blu-ray](../modules/panasonic_bluray/README.md) | Read disc playback, elapsed time and duration when supported | Native Windows observer and an isolated P4 test. The dial shares the Cast playback view. |
 | [Home Assistant](../modules/ha_observer/README.md) | Read switch feedback and handle linked controls | [Enrollment](../modules/ha_enrollment) and the [ESP-IDF adapter](../rust/app/equipment/src/drivers/assistant.rs) serve the same controller on both targets. |
 | Real coordinator | Own the scene generation, retries, sequencing, fault state and manual overrides | Run the same decision logic on Windows and the P4. Inhibit sleep during a transition. Re-read state after a reset and discard superseded requests. |
 | Device adapters | Discover capabilities, normalize feedback, send explicit commands, retain each field's origin and timestamp | Prefer the device's local protocol for AV control. The AR01V3 is a separate encrypted IR endpoint. HA owns plugs and lighting. Keep pairing secrets with each adapter. |
@@ -162,6 +162,11 @@ The room simulator converts each requested audio option into a Denon command whe
 
 ### Cast playback viewer
 
+[Watch Cast](../modules/cast_status/README.md#watch-cast-on-the-puck)
+uses a firmware worker on the paired Shield route. The puck reads the
+existing session directly and clears the timeline on a route change.
+The desktop viewer below is an independent diagnostic.
+
 The desktop launcher holds a single connection to the specified Cast receiver and forwards one JSON line per reading over its child process's input pipe. The Windows UI reads only available bytes on its timer. There is no server or snapshot file. The optional launcher uses the Python client. The shared playback page knows only the current face, progress and labels.
 
 The reader asks for status on the current app's existing media channel. It avoids the library's general media helper, which can launch a default app when the channel is absent. The session and transport must still match after the reply. A media failure clears track information while the receiver fields remain visible. A receiver failure clears both. The launcher waits two seconds between reads and stops after three consecutive receiver failures. The dial expires a stalled feed after six seconds.
@@ -170,13 +175,18 @@ Progress advances only from a reported playing position and positive speed. A pa
 
 ### Disc playback viewer
 
-The [Panasonic reader](../modules/panasonic_bluray/README.md) uses the separately installed [panacotta 0.2](https://pypi.org/project/panacotta/0.2/) client on the desktop. It reads the player's state, elapsed time and duration. A library result of `off` can mean a network failure, so the adapter marks it unavailable. A stopped report may also represent a menu or an empty tray. Neither outcome authorizes a wake, toggle or retry of a playback key.
+The [native Panasonic viewer](../modules/panasonic_bluray/README.md#native-viewer) runs its Rust observer separately from the Denon worker. It reads playback, elapsed time and duration. The optional [panacotta 0.2](https://pypi.org/project/panacotta/0.2/) reference can also feed the desktop viewer over a pipe. A library result of `off` can mean a network failure, so the reference marks it unavailable. A stopped report may also represent a menu or an empty tray. Neither outcome authorizes a wake, toggle or retry of a playback key.
 
 `desktop/players/disc_view.py` sends the latest report through the same private pipe as the Cast viewer. Disc playback speed is unknown, so progress moves only on a new position. If the player omits duration, the dial can still show elapsed time. The Denon supplies signal and HDMI formats. The optional Python client stays out of the shared dial and the board build.
 
 ### HEOS playback viewer
 
-The [HEOS observer](../modules/heos/README.md) connects directly to a known host. One host can report multiple players. Require an explicit ID if there is a choice. The library owns event handling. Use fresh progress events for a running clock and hold a measured position while paused. Report milliseconds as supplied by the client. Clear the clock when a new track has no timing. The viewer reads no artwork or queue and includes song, station and artist text only with `--title`.
+In [Webmin](live-room.md#check-denon-audio-settings) a one-minute comparison
+runs inside the [P4 recorder](../rust/app/product/src/board/capture.rs).
+It selects by the current receiver address. HEOS failure leaves the
+receiver recording active. The recording works without a computer.
+
+The independent desktop [HEOS observer](../modules/heos/README.md) connects directly to a known host. One host can report multiple players. Require an explicit ID if there is a choice. The library owns event handling. Use fresh progress events for a running clock and hold a measured position while paused. Report milliseconds as supplied by the client. Clear the clock when a new track has no timing. The viewer reads no artwork or queue and includes song, station and artist text only with `--title`.
 
 HEOS player state, AVR input selection and the Bluetooth connection describe different things. Compare them during a [phone audio trial](../modules/heos/README.md#check-phone-audio-in-the-room). If an old HEOS session remains visible while the phone is playing over Bluetooth, it cannot provide the phone's progress. Keep transport forwarding under PHONE-01a until verified.
 
@@ -214,9 +224,9 @@ The read-only viewer uses one worker at a time. Each cycle publishes the main zo
 
 [The one-step model](../rust/app/monitor/src/step.rs) holds one target, 0.5 dB below the supplied starting level. `--denon-step-demo` uses an in-memory zone. In `--denon-step START_DB` the worker polls the real main zone every second. A fresh reading matching the known starting level and reporting an active input with mute off allows ten seconds to request a step. A changed input, mode, mute or level cancels arming. An expired reading also disarms it.
 
-One worker rechecks the model and main zone, requests the absolute level once and calls `readFor(command)` immediately. A still-unchanged level permits two more reads at least 250 ms apart. The three-second deadline starts with the gesture. A late reply may refresh the level but cannot confirm a timed-out step. No diagnostics or automatic writes compete with the trial. The final check and write are separate HTTP requests, so another controller can still intervene.
+One worker rechecks the model and main zone, requests the absolute level once and calls `read_for(command)` immediately. A still-unchanged level permits two more reads at least 250 ms apart. The three-second deadline starts with the gesture. A late reply may refresh the level but cannot confirm a timed-out step. No diagnostics or automatic writes compete with the trial. The final check and write are separate HTTP requests, so another controller can still intervene.
 
-The [ESP-IDF protocol test](../modules/denon/README.md#guarded-commands-on-esp-idf) exercises the same absolute step against a receiver on chip loopback. The two transports share the command encoder and `sameControlState` check. After a lost reply the P4 test reads fresh state without issuing another command. The read-only display uses `EspReader`. The separate [step rehearsal](../desktop/firmware/README.md#one-denon-step) uses `EspReceiver` with a fixed loopback endpoint. Its browser controls choose the receiver response. Only the simulated dial can arm the change. The physical-room trial retains its Windows side-panel control.
+The [ESP-IDF protocol test](../modules/denon/README.md#guarded-commands-on-esp-idf) exercises the same absolute step against a receiver on chip loopback. The two transports share the command encoder and `same_control_state` check. After a lost reply the P4 test reads fresh state without issuing another command. The read-only display uses the [Rust receiver client](../rust/clients/denon/src/lib.rs). The separate [step rehearsal](../desktop/firmware/README.md#one-denon-step) uses the same client with a [fixed loopback endpoint](../rust/app/product/src/receiver/loopback.rs). Its browser controls choose the receiver response. Only the simulated dial can arm the change. The physical-room trial retains its Windows side-panel control.
 
 A received target level and an acknowledged step are separate observations. An acknowledgement followed by matching readback within the deadline confirms the step. A lost response or late reading leaves it unconfirmed, even if the next observation shows the target. The display updates the level while leaving controls locked.
 

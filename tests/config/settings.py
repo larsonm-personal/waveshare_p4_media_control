@@ -40,8 +40,12 @@ with TemporaryDirectory() as tmp:
     keypad = Path(example).parent / "docs" / "examples" / "shield-keypad.json"
     compiled = json.loads(run("compile-dial", keypad))["wheel"]["pages"]
     assert compiled["home"]["top"] == {"action": "page.open", "page": "keypad"}
-    for slot, action in [("top_left", "previous"), ("top_right", "next"),
-                         ("bottom_left", "player.back"), ("bottom_right", "player.home")]:
+    for slot, action in [
+        ("top_left", "previous"),
+        ("top_right", "next"),
+        ("bottom_left", "player.back"),
+        ("bottom_right", "player.home"),
+    ]:
         value = compiled["keypad"][slot]
         assert (value["action"] if isinstance(value, dict) else value) == action
     assert "No scene changes" in run("restore-defaults", "--save")

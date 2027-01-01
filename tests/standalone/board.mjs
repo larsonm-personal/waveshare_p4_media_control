@@ -54,6 +54,11 @@ export async function openRoom(
         prepare: media.prepare,
     });
     const server = adapter.forward(18443, (ip) => ip === "127.0.0.1");
+    let connections = 0;
+    server.on("connection", (socket) => {
+        ++connections;
+        socket.once("close", () => --connections);
+    });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     let fingerprint;
@@ -79,7 +84,7 @@ export async function openRoom(
             await delay(8);
         }
     }
-    function http(path, body, extra = {}, client = main) {
+    function http(path, body, extra = {}, client = main, sendBody) {
         const headers = {
             Host: host,
             Origin: "https://" + host,
@@ -87,9 +92,16 @@ export async function openRoom(
             Cookie: client.cookie,
             ...extra,
         };
-        const data = body ? Buffer.from(JSON.stringify(body)) : null;
+        const binary = Buffer.isBuffer(body);
+        const data = binary ? body : body ? Buffer.from(JSON.stringify(body)) : null;
         if (data)
-            Object.assign(headers, { "content-type": "application/json", "content-length": data.length });
+            Object.assign(headers, {
+                "content-type": binary ? "application/octet-stream" : "application/json",
+                // A transfer test can stop before its advertised length.
+                "content-length": extra["content-length"] ?? data.length,
+            });
+        const hostStart = Date.now();
+        const guestStart = chip.emulated_us();
         return new Promise((resolve, reject) => {
             let secureAt;
             const req = request(
@@ -107,7 +119,7 @@ export async function openRoom(
                 async (res) => {
                     try {
                         const headersAt = chip.emulated_us();
-                        fingerprint ??= res.socket.getPeerCertificate().fingerprint256;
+                        fingerprint = res.socket.getPeerCertificate().fingerprint256;
                         const chunks = [];
                         for await (const bytes of res) chunks.push(bytes);
                         if (res.headers["set-cookie"])
@@ -137,9 +149,17 @@ export async function openRoom(
                         secureAt = chip.emulated_us();
                     });
             });
-            req.on("timeout", () => req.destroy(new Error("HTTPS request timed out: " + path)));
+            req.on("timeout", () => {
+                // Report both clocks without changing the host inactivity limit.
+                const hostMs = Date.now() - hostStart;
+                const guestMs = Math.round((chip.emulated_us() - guestStart) / 1000);
+                req.destroy(
+                    new Error(`HTTPS request timed out: ${path} (${hostMs} ms host, ${guestMs} ms guest)`),
+                );
+            });
             req.on("error", reject);
-            req.end(data);
+            if (sendBody) sendBody(req, data).catch((error) => req.destroy(error));
+            else req.end(data);
         });
     }
     async function api(name, body, status = 200, client = main) {
@@ -168,6 +188,9 @@ export async function openRoom(
         board,
         drive,
         port: server.address().port,
+        get connections() {
+            return connections;
+        },
         get fingerprint() {
             return fingerprint;
         },
@@ -179,7 +202,35 @@ export async function openRoom(
         http,
         api,
         operation,
-        // Only the dedicated recovery build accepts non-IP trial frames.
+        // Delay one guest TCP handshake without delaying Webmin or any
+        // other device. Hold retransmitted SYN-ACKs on the same port too.
+        holdConnect(port) {
+            const inject = cable.inject;
+            let pending;
+            cable.inject = (packet) => {
+                const ip = Buffer.from(packet);
+                if (
+                    ip.length >= 40 &&
+                    ip[0] === 0x45 &&
+                    ip[9] === 6 &&
+                    ip.readUInt16BE(20) === port &&
+                    (ip[33] & 0x12) === 0x12
+                ) {
+                    pending ??= ip;
+                    return;
+                }
+                inject(packet);
+            };
+            return {
+                held: () => Boolean(pending),
+                release() {
+                    cable.inject = inject;
+                    assert.ok(pending);
+                    inject(pending);
+                },
+            };
+        },
+        // Only isolated trial builds interpret non-IP fixture packets.
         trial(packet) {
             cable.inject(packet);
         },
