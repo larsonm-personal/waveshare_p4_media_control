@@ -38,12 +38,20 @@ static void lost(void* ctx, esp_event_base_t base, int32_t id, void* event) {
     media_wifi_lost();
 }
 
+// Both callers run on the room task. The transport outlives either host.
+bool media_wireless_start(void) {
+    static bool ready;
+    if (!ready)
+        ready = knob_wireless_init() == ESP_OK;
+    return ready;
+}
+
 static bool prepare_driver(uint32_t clock) {
     // These are process-lifetime SDK resources. Only the room calls this
     // function. Resume after the last successful step on a transient error.
     static enum { BOARD, NETIF, EVENTS, STATION, HANDLERS, DRIVER, CALLBACK, READY } step;
     if (step == BOARD) {
-        if (knob_wireless_init())
+        if (!media_wireless_start())
             return false;
         step = NETIF;
     }

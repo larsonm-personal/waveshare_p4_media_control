@@ -59,6 +59,8 @@ try {
     await room.advance(460);
     const original = (await room.api("dial")).dial;
     await open();
+    const viewer = room.browser();
+    await viewer("login", { password });
     const choose = title();
     await found(1, 10);
     assert.ok(choose.equals(title()));
@@ -93,11 +95,16 @@ try {
     await room.advance(1100);
     assert.ok(!countdown.equals(strip(113, 29)), "Pairing countdown stalled");
     assert.ok(!confirm.equals(connecting) && !confirm.equals(failure));
-    for (const name of ["state", "dial"]) {
-        const view = await room.api(name);
-        checkPrivate(JSON.stringify(view));
-        assert.deepEqual(view.dial.commands, original.commands);
+    for (const client of [room.api, viewer]) {
+        for (const name of ["state", "dial"]) {
+            const view = await client(name);
+            checkPrivate(JSON.stringify(view));
+            assert.deepEqual(view.dial.commands, original.commands);
+        }
     }
+    const { dial } = await viewer("dial");
+    await viewer("input", { version: dial.version, gesture: "touch 316 350 316 350" }, 409);
+    assert.ok(confirm.equals(title()), "Second login changed the pairing prompt");
     await room.api("input", { version: original.version, gesture: "touch 316 350 316 350" }, 409);
     await secured(2, 11);
     assert.ok(confirm.equals(title()), "Premature security callback advanced pairing");

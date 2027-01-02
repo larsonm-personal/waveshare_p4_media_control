@@ -2,6 +2,383 @@
 
 For real equipment use the [live P4](../../docs/live-room.md). The other modes on this page are isolated exercises. The firmware owns all device commands and Webmin in the live build.
 
+## Isolated virtual room
+
+For the Windows x64 ZIP, [start the guided evening](#guided-evening) without a build.
+
+From source, run `.\run.ps1 -VirtualRoom` from the repository root on Windows. This boots
+the live firmware in ESP-EMU with a temporary puck and simulated equipment.
+It uses the same [build setup](../../docs/live-room.md) as the normal emulator.
+The launcher rebuilds a missing image or one that predates the phone view.
+
+1. Check for **Virtual room** and a temporary workspace at
+   `http://127.0.0.1:18444/`. Launching again reopens the same room.
+2. On the dial, open **Settings > Network info** and tap the password line.
+   Choose **Open Webmin in tab** at `https://127.0.0.1:18445/`. Check the
+   [certificate fingerprint](../../docs/live-room.md#identity-and-access)
+   before accepting the virtual puck's certificate. Repeat after a reset.
+3. Return to the monitor, choose **Load phone** and sign in there with this
+   puck's generated password. Use a current Chrome or Edge with partitioned
+   cookies. The phone and separate tab have independent sign-ins. If the
+   frame is blocked, check the certificate in the tab, then choose **Reload**.
+   Allow pairing in Webmin and discover the devices below. The TV prompt
+   and Shield code appear in the equipment column. Expand **Pairing and
+   recent requests** for the disposable token and activity log.
+4. **Restart puck** keeps settings, login identity and USB edits. Sign in
+   again after a restart. **Reset puck** asks for confirmation, then starts
+   with fresh flash, a new password and a new certificate. Both actions leave
+   the simulated equipment running.
+5. **Quit media puck** stops the room and removes its temporary directory.
+   Named saves survive quitting. Closing the browser alone leaves the room
+   running. The normal launcher's
+   persistent flash stays separate.
+
+| Simulated equipment | Address | Setup and observations |
+| --- | --- | --- |
+| Denon and HEOS | `192.0.2.10` | Verify AVR-X3900H. The receiver starts on Media Player. Start a receiver recording with HEOS to observe the matching player. |
+| Home Assistant | `192.0.2.12` | Select the discovered HTTP service on port 8123. Allow HTTP only for this isolated rehearsal. Choose **Show Home Assistant token** on the monitor and use that disposable value. Rack and Sofa each have channels A and B. |
+| Shield and Cast | `192.0.2.15` | Enter the six-digit hexadecimal code shown on the monitor. A fresh pairing attempt changes it. With the Shield routed, start Cast observation in Webmin. |
+| LG TV | `192.0.2.20` | Accept or decline the prompt on the monitor. A saved client key allows the puck to reconnect without another prompt. |
+
+### IR practice
+
+Use a current live ESP-EMU build. From **Room tools > IR practice** in
+Webmin, confirm the setup password. This opens a private card on the
+round screen. Both screens show the same choices. To start a dial-only
+visit, tap the password line under **Network info**, then **Identity and
+access > IR practice**. A browser cannot inspect that local visit.
+
+1. For the three fictional profiles, choose **Samples > Demo pack**.
+   Select **Identify**. The practice receiver supplies two separate
+   Info presses followed by two Menu presses over its encrypted history
+   connection. The dial and phone show progress. **Hide** leaves
+   the session on the puck. Reopen IR practice with the same unlocked
+   browser to resume after a reload.
+2. Three fictional profiles tie. Choose **No such key** to record missing
+   evidence or **Skip** to leave a question unanswered. Both keep the
+   candidates. **Back** undoes the most recent step. Answer **Yes** to
+   the Guide question to narrow the list to **1. Luma Arc**. Open it and
+   use **Next** to inspect [matching key names](../../docs/ir-library.md#reading-a-match).
+   A database profile cannot confirm the model. Previewing it sends nothing.
+3. Choose **End**, reopen and select **Samples > Demo pack**. Try
+   **By brand > Luma > Luma Arc** without answering questions. Turn
+   one step counterclockwise to see Luma Glow. Tap **Back** and turn
+   again to switch to Vale. The [knob](../../docs/ir-library.md#browsing-with-the-knob)
+   also pages through matched profiles and key names. **Samples > Many
+   ties** exercises the narrower search without four new presses.
+4. Try **Samples > Unknown** and identify again. **Save Info** takes
+   the first observation. Or use **Learn one** even with
+   **Samples > No catalog** selected. Use the suggested names on the
+   dial or edit both fields in Webmin. Choose **Review**, check the
+   remote and button, then **Confirm** or **Cancel**.
+5. Use **Back > Library** to find a saved button. **Next** cycles through
+   the list. Choose **Edit** to rename in Webmin, replace with a fresh
+   receiver observation or delete. Check the affected binding count before
+   confirming. The same key name can appear on different remotes. To try
+   another source before replacement, select it under **Samples** first.
+6. Choose **Test > TV** or **Test > Shield**. Read the button, expected
+   Info action, recorder and warning. Check how many bindings a retest
+   would disable, including [other names for the same signal](../../docs/ir-library.md#testing-the-same-signal-under-another-name).
+   **Test once** records one waveform inside the P4. Select the simulated
+   result separately. Only **Worked** offers this recording to the handset
+   editor. **End** before answering keeps the outcome unknown.
+7. End practice and open **Room tools > Remote layouts**. Select the same
+   equipment, **IR only** and **Practice recorder**. Select an eligible
+   button such as TV Up. Choose the tested name under **IR command**.
+   Try **Undo button edit**, select the name again, then **Save layouts**.
+   Press Up on the full remote to exercise the recorder. See
+   [routing rules](../../docs/ir-library.md#handset-routing) before
+   choosing IP first or changing the target.
+
+The [guide](../../rust/app/product/src/device/infrared/mod.rs) and its
+search worker run on the P4. By default the worker reads `ir/index.bin`
+from the virtual USB drive mounted at boot. Without it you can still
+save one observation. The built-in samples work without USB. Index matches can include
+profiles outside those samples. Only the
+emulator includes the [fictional receiver](../../rust/clients/ir-history/src/fixture.rs)
+and practice recorder. No light is emitted. The session ends
+after three minutes or earlier when browser setup expires, locks or
+changes owner.
+Confirmed [private buttons](../../docs/ir-library.md) survive closing the
+guide and reboot with the same virtual flash. End discards pending work.
+
+To run the [learning](../../tests/standalone/check_ir_learning.mjs),
+[knob](../../tests/standalone/check_ir_dial.mjs),
+[review](../../tests/standalone/check_ir_review.mjs) and
+[isolated receiver session](../../docs/ir-library.md#isolated-receiver-session) checks
+from the repository root after building the live emulator image, use
+
+~~~powershell
+python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR hardware/build-live/board-merged.bin --case ir_learning --case ir_dial --case ir_review --case ir_session
+~~~
+
+### Guided evening
+
+Extract the whole `Media-Puck-Virtual-Room.zip` to a new local folder.
+Double-click **Start Virtual Room.cmd**. Use current Edge or Chrome and
+the Windows PowerShell included with Windows. No Node installation, SDK,
+account or network connection is needed. Keep the console open and use
+**Quit media puck** before launching another room or check.
+
+Under **Equipment**, follow **Guided evening**. Back and Next step only
+move the instructions. Make the choices yourself on the dial, in Webmin
+and on the simulated remotes. Begin on first launch or use **Save, resume
+and share > New room**. Resetting only the puck leaves the remotes and
+faults as they were.
+
+1. Sign in and use **Room tools > Pair equipment**. Scan, verify Denon,
+   approve LG, pair Shield and use the simulated Home Assistant token
+   with Rack A for Plug A and Sofa B for Plug B. Set the example -30 dB
+   ceiling in Webmin. Never use this example to choose a real limit.
+2. Choose **Scenes > Shield**. Check both plugs and the signal path.
+   PCM can skip compression. Use **Watch Cast**, then the Cast **Play**
+   and **Pause** keys. Watching reads playback status only. If the
+   observer stops, check the app and route again before reopening it.
+   Stop watching. Leave Denon on Media Player and select Shield again.
+   Repeat after pressing **Power** on the Shield remote and waiting for
+   **Wake Shield**. Apply **Stay offline** to Shield and select it once
+   more. Look for **Check Shield**. Restore replies, wait for **Wake
+   Shield** and press **Power** again. Compare Home with the [two saved
+   results](../../docs/live-room.md#run-a-scene) in Webmin.
+3. Override Shield with **Disc** on Denon. In **Interruptions and time**,
+   apply **Stay offline** to LG TV. Use **Home** on LG and **TV audio**
+   on Denon, then restore LG replies. Compare the fresh TV app and eARC
+   readings with the diagram. Use the LG remote to put the TV in standby
+   before selecting **Phone**. The puck cannot assume TV power control.
+4. Restart the puck, sign in and check the ceiling and saved links.
+   Stick Rack A and try **All off**. The receiver must stay on. Free the
+   outlet and explicitly retry. Both assigned plugs should go off before
+   the receiver enters standby.
+
+**Headless check.** Double-click **Check Evening.cmd**. It starts from
+blank temporary flash and uses test-only login entropy. The interactive
+room always generates a fresh identity. Look for `Evening passed.` or
+run `& ".\Check Evening.cmd" --batch` in PowerShell to get the exit code
+without pausing. From source use the [standalone runner](#run-one-affected-check)
+with `--case evening`. Both modes follow the [same steps](host/evening.mjs).
+The [check](../../tests/standalone/check_evening.mjs) sends Webmin forms
+and dial gestures, operates the simulated remotes and checks guest reports
+against the ordered commands received by the peers. The firmware owns
+pairings, saved limits, routing and shutdown decisions. An [anonymous
+script](#save-resume-and-share) only replays equipment observations.
+
+**Physical checks remain open.** The simulated lease, service replies,
+audio settings and HDMI paths cannot establish real cabling or safe levels
+([ROOM-01](../../docs/backlog.md#direct-receiver)), an installed evening
+with actual power delays ([SCENE-03](../../docs/backlog.md#safe-scenes)),
+all real scene and remote transitions ([ROOM-02](../../docs/backlog.md#sources-and-display))
+or a combined board release with the PC off
+([RUST-20](../../docs/backlog.md#cutover-and-maintenance)).
+
+### Build the offline ZIP
+
+On the build machine, prepare the normal live image and the locked
+`third_party/web` packages. Supply the ESP-EMU 1.5.0 WASM directory
+and the official `node-v22.22.0-win-x64.zip` from the Node distribution.
+The [builder](package_room.py) checks the Node archive digest, package
+versions and firmware profile. Use a fresh build from the same source tree.
+Run from the repository root in PowerShell.
+
+```powershell
+$emu = (Get-Content build/emulator/emulator.local.json -Raw | ConvertFrom-Json).emulator
+python -B -m desktop.firmware.package_room --emulator $emu --node .\node-v22.22.0-win-x64.zip .\Media-Puck-Virtual-Room.zip
+```
+
+For release testing, extract to a clean directory outside the checkout,
+disconnect from the LAN, then run both launchers separately. Confirm
+only the loopback monitor and Webmin are offered. The launchers clear
+Node search overrides and restrict PATH to Windows system directories.
+The ZIP includes runtime licenses and excludes developer configuration,
+saved rooms, Wi-Fi and firewall scripts and the build toolchain.
+
+### Save, resume and share
+
+Open **Save, resume and share** above the signal diagram. Choose **Save**
+to keep a private room across launches. Choose **Download script** to
+share a rehearsal without sharing the puck.
+
+1. Pair the virtual devices, finish any scene or pending effect and release
+   the dial. Choose a short name like `evening-1` and **Save**. Names
+   use up to 40 lowercase letters, digits, hyphens and underscores and
+   start with a letter or digit. Replacing a save asks for confirmation.
+2. Change something on a remote or quit and reopen the virtual room.
+   Select the named room and choose **Resume**. Sign in to Webmin again.
+   The puck boots from its saved settings with the saved equipment.
+   CPU execution, open connections and browser logins start fresh.
+   Changes stay temporary until you explicitly save again.
+3. **Restart puck** retains the current flash, USB and equipment.
+   **Reset puck** resets only the virtual puck. **New room** starts a
+   factory puck with fresh equipment and credentials. Neither reset
+   overwrites a named save.
+
+The [private store](host/sessions.mjs) is in
+`%LOCALAPPDATA%\MediaPuck\VirtualRooms`. Each protected file belongs
+to the current Windows account. It contains both guest partitions, the
+USB drive, simulator identities and pairings, device and wiring state,
+and the rehearsal clock and history. Treat it like a password file.
+Quit before removing an unwanted save. The live profile is separate.
+
+Saving waits for the board to pause between batches. Finish pairing and
+let delayed replies, reboots and HDMI effects settle first. If you paused
+before an effect, step or run to finish it. The store replaces one complete
+file at a time. Incomplete temporary files are ignored. A missing part,
+different firmware image or fixture version prevents resume. Use the same
+build to reopen a save or start a new room after an incompatible update.
+
+#### Check a shared script
+
+Choose **Download script** after the effects settle. Send only the
+`virtual-room.json` file. In any matching virtual room on Windows, choose
+**Check script** and open the file. The monitor runs the actions at the
+recorded virtual times on separate simulated equipment and checks the final
+state and HDMI effects. Neither your current room nor a live puck receives
+those actions. The normal live monitor rejects session requests.
+
+The [script format](host/script.mjs) starts from stock simulated devices.
+It records the fixture version, seed, remote presses, wiring changes,
+interruptions and normalized effects of accepted puck commands. It treats
+those commands as observations. Use the [P4 check](#run-one-affected-check)
+to test firmware decisions. The script excludes account and room names,
+network addresses, credentials, USB, flash, recordings, Webmin traffic,
+dial coordinates and typed keys. Start a new room for a shorter example
+if the 512-action limit is reached. Export refuses a truncated history.
+
+### Compare equipment with the puck
+
+The middle column shows the simulated devices in green. Scroll it to reach
+Cast, HEOS and the four outlet channels. Choose **Disc** or **Player**, tap
+**Mute** on the receiver, switch TV inputs, pause playback or toggle a plug.
+These buttons act like the equipment's own controls. Use Tab and Enter or
+Space for keyboard operation. Activity entries distinguish `remote` changes
+from `puck` requests.
+
+The **Puck** line comes from the signed-in phone view. It changes after
+a subscription or ordinary poll. Webmin reports assigned outlet roles
+while the simulated plugs show each physical channel. **No reading** means
+there is no usable report, including before pairing. **Stale** marks an
+expired observation, a paused watch or an interrupted feed. To try this,
+pause the room watch, change an input, then turn the watch back on and wait
+for the reports to agree.
+
+Only the isolated guest permits the loopback monitor to embed Webmin.
+The phone sends selected readings to that monitor. Equipment controls
+remain in the simulator. Normal Webmin still denies framing.
+
+Use only the virtual credentials here. The token hides after 30 seconds or
+when the pairing section closes. A new room generates new certificates,
+TV key and token. The [room host](host/equipment.mjs) keeps these in memory
+outside the puck. Its last 96 activity entries contain service and operation
+names, never raw requests, typed text or credentials. Cast and HEOS have
+independent listeners. A test can stop and restart either with
+`devices.setOnline(name, false)` and `devices.setOnline(name, true)`.
+
+The guest has a local lease, clock, DNS, SSDP and DNS-SD responders. Only
+registered simulator ports can reach loopback peers. There is no Wi-Fi
+sharing, external DNS or multicast forwarding.
+
+To run the [standalone check](#run-one-affected-check), quit the interactive
+virtual room first so its Webmin port is free. The check uses a temporary
+Windows profile for the persistent flash comparison.
+
+### Interruptions and time
+
+In the middle column expand **Interruptions and time**. Try this before
+pairing anything.
+
+1. Choose **Pause** and wait for **Paused**. Select **Denon**, **Reboot
+   for 2 s**, **In 0.5 s** and **Apply**.
+2. Choose **Next event**. The receiver goes offline and the next event
+   shows when it will return. Step again. Its address and identity survive.
+3. With no event pending, choose **+1 s** to execute another second.
+   Choose **Run** to resume normal pacing. Webmin needs a running puck.
+
+The [clock](host/rehearsal.mjs) counts executed P4 time. A step removes
+the host pacing sleeps, runs the usual five-millisecond batches and
+yields to network I/O. It stops at a batch boundary. It never sets the
+guest clock ahead or completes a retry for the firmware. A step has a
+30-second wall-clock watchdog. A busy PC can run slower than real time.
+Host TCP timers, browser sessions and the monitor keep running while
+paused. A long pause can require reloading the phone. Restarting the
+puck resumes normal speed and keeps the room and its scheduled effects.
+
+| Effect | What to expect |
+| --- | --- |
+| Slow replies | Each returning TCP chunk waits 500 to 600 guest ms according to the seed and service. This includes TLS setup. |
+| Silence | Accept bytes and withhold responses. Restore replies to close the stalled streams and let clients reconnect. |
+| Disconnect once / Stay offline | Cut the current streams only, or also withdraw routes and advertisements until restored. |
+| Reboot / Replace identity | Lose service for two guest seconds. Replacement also changes the receiver model, HEOS player ID, HA token, TV key, Shield pairing or Cast session. TLS services alternate between two disposable certificates each. Check for a new pairing prompt. |
+| Change address | Move the whole box, including both receiver services or all Shield ports. DNS and discovery follow. Apply again to return. The puck retains its own address and saved destinations. |
+| Drop Wi-Fi | Cut Webmin and equipment streams, block new routes and suppress DNS and discovery. The monitor stays connected. Restore Wi-Fi to allow reconnects. This models loss of connectivity, without radio events or DHCP negotiation. |
+| Lose next write reply | Denon or Home Assistant applies the next control and closes the connection before acknowledging it. Reads cannot consume this one-shot effect. Disarm it separately. |
+| Stick / Free outlet | Home Assistant acknowledges writes but holds the selected channel at its current state. A manual change remains possible. Only one channel sticks at a time. |
+
+The paired Shield sends a heartbeat every ten seconds of room time.
+Use **Silence** to withhold those messages and exercise the puck's
+connection timeout. Pausing the room also pauses the heartbeat.
+
+Up to 16 operator effects can be scheduled. Equal times retain insertion
+order. HDMI effects and delayed bytes can become the next event before
+a scheduled interruption. **Room history** shows the seed and the last
+128 actions with guest milliseconds, including accepted puck commands. The local snapshot includes initial
+fixture state and the last 96 accepted commands separately from polling.
+It excludes setup secrets, key contents and Webmin request bodies.
+The seed affects fixture delays only. It never supplies pairing entropy.
+
+For a shutdown check, assign Plug A to Rack A and Plug B to Sofa B, turn
+on Rack A, leave Sofa B off and put the TV in standby. Stick Rack A and
+choose **All off** on the puck. The receiver must stay on while the outlet
+still reads on. Free the outlet before another attempt. The
+[guest replay](../../tests/standalone/rehearse.mjs) also checks a lost
+volume reply and a source change between touch and release. It compares
+ordered writes and final states, excluding timing jitter and background
+polls. A failing cut prints its own initial conditions and action trace.
+Use the [standalone checks](#run-one-affected-check) below.
+
+### Rehearse HDMI wiring
+
+In **Signal path**, open **Wiring and HDMI effects**. The diagram follows
+the simulated connections, including the selected receiver input, even
+when the TV has no picture. The audio line ends at the receiver. Mute
+and level remain visible on its panel. Real wiring and timings need
+confirmation in the room.
+
+| Layout | HDMI 1 | HDMI 2 | Default return |
+| --- | --- | --- | --- |
+| Shield via receiver | Denon with Disc (BD) and Shield (Player) | Roku | eARC on HDMI 1 |
+| Shield direct to TV | Shield | Denon with Disc (BD) and Roku (Cable) | ARC on HDMI 2 |
+
+Switching layouts changes the connections and default return mode while
+leaving device selections alone. Unwired inputs have no video source.
+Choose **TV audio** on Denon for the return path from a built-in app or
+direct player. Disable return audio to rehearse a missing link. **Phone**
+uses Bluetooth and can play with the TV off. Assign **Disc supply** to a
+plug channel to see what happens when it loses power. The other outlets
+remain independent. The disc player starts on continuous power.
+
+Linked power and input following start disabled. Each power checkbox
+controls one direction for wake and standby. The Shield link follows its
+physical connection. Enable TV to receiver and receiver to Shield in the
+first layout, then turn off the TV. **Signal changes** should show the
+remote action followed by two HDMI effects under the same number.
+Each simulated hop takes 200 ms. Enable both reverse links to try waking
+the chain from Shield. Each device participates once per cascade.
+
+To compare with a Webmin route recording, pair the TV and receiver, start
+recording and enable receiver input following. Choose **Home** on the TV
+and wait for its app to appear in Webmin. Choose **Disc**, then **Player**,
+waiting for each puck reading. Both sources should reach HDMI 1. A newer
+source choice supersedes any pending selection. The picture setting
+affects HDMI video independently of audio. Try a two-second delay or
+no picture and mark what you see in Webmin. The monitor never submits
+screen observations or runs scene steps for you.
+
+The last 32 signal changes show peer time, cause number, origin and
+changed value. Compare their order with the equipment request log and
+the Webmin download. Their clocks start at different times. Run
+`python -B -m desktop.firmware.tests.standalone --case wiring` to
+step the [wiring tests](../../tests/standalone/check_wiring.mjs)
+without an emulator or wall-clock delays.
+
 ## Offline room
 
 Open `build\Media-puck-board.html` in Edge or Chrome, or run `.\run.ps1 -Firmware` from the repository root. The [ESP-EMU 1.5.0](https://github.com/espressif/esp-emulator/releases/tag/v1.5.0) engine, board model and firmware travel together in one offline file. An existing file opens without a compiler, server or attached device. The launcher builds it only when missing.
@@ -480,10 +857,11 @@ $runner = "desktop.firmware.tests.standalone"
 python -B -m $runner --list
 python -B -m $runner --outages --list
 python -B -m $runner --case usb
+python -B -m $runner --case wiring --case rehearsal --case sessions  # Windows, no ESP-EMU
 python -B -m $runner --outages --case transport
 ~~~
 
-USB snapshots and the virtual cable run entirely on the host. For other
+USB snapshots, wiring, rehearsal, sessions and the virtual cable run on the host. For other
 cases use an installed ESP-EMU tree and an existing merged image. Build
 an ordinary one with `.\desktop\firmware\build.ps1 -LiveRoom` if needed.
 Rebuild when the firmware or its packed assets change. Running the test
@@ -491,12 +869,24 @@ module alone never rebuilds, signs or flashes hardware.
 
 ~~~powershell
 $live = "hardware/build-live/board-merged.bin"
+python -B -m $runner $env:ESP_EMU_DIR $live --case virtual  # Windows only
+python -B -m $runner $env:ESP_EMU_DIR $live --case evening  # Windows, guided evening
 python -B -m $runner $env:ESP_EMU_DIR $live --case receiver
 python -B -m $runner $env:ESP_EMU_DIR $live --case receiver_power
+python -B -m $runner $env:ESP_EMU_DIR $live --case pairing
 python -B -m $runner $env:ESP_EMU_DIR $live --case keyboard
 python -B -m $runner $env:ESP_EMU_DIR $live --case shield --case view
 python -B -m $runner $env:ESP_EMU_DIR $live --outages --case identity
 ~~~
+
+The [pairing case](../../tests/standalone/check_pairing.mjs) uses temporary
+LG and Android TV identities. It reopens a room with a saved LG key, cancels
+a Shield code request and submits a delayed response during a fresh prompt.
+It then boots with the Shield unavailable and a different LG input. The test
+checks the Webmin status rows from the firmware before and after the Shield
+returns with a new foreground app. Only the simulated peers change their
+input and app. See the [physical comparison](../../docs/live-room.md#confirm-lg-and-shield-pairing)
+for what still needs an observer.
 
 The `keyboard` case pairs a synthetic Shield, selects an active search
 field and compares one Webmin edit with the
@@ -516,7 +906,7 @@ peer identities needed and removes them even if an assertion fails.
 | `--outages` | Ordinary image with [interruptions and replacement peers](../../docs/network-recovery.md#repeating-the-checks). `shield` here exercises outages. |
 | `--combined` | Ordinary image with four peers and two viewers. Add `--dial` for lighter reads. |
 | `--timing` | A [timing image](../../docs/benchmarks.md#equipment-and-contention). Can also be used with `--combined`. |
-| `--recovery hardware/build-recovery/fixtures` | [Recovery image](../../docs/network-recovery.md#all-six-clients-during-two-lease-interruptions). `https` needs matching certificates. `shield` exercises lease loss. [`lease-heap`](../../docs/endurance.md#six-lease-check) isolates repeated Webmin allocations. [recovery-report](../../docs/network-recovery.md#collect-a-report-from-a-phone) checks outage evidence after signing in again. |
+| `--recovery hardware/build-recovery/fixtures` | [Recovery image](../../docs/network-recovery.md#all-six-clients-during-two-lease-interruptions). `https` needs matching certificates. `shield` exercises lease loss. [`webmin-access`](../../docs/network-recovery.md#webmin-login-after-a-network-change) checks the local password and times sign-in. [`lease-heap`](../../docs/endurance.md#six-lease-check) isolates repeated Webmin allocations. [`receiver-heap`](../../docs/network-recovery.md#receiver-poll-memory-and-latency) measures Denon polls and a timeout. [recovery-report](../../docs/network-recovery.md#collect-a-report-from-a-phone) checks outage evidence after signing in again. |
 | `--updates` | [Signed live trial](../../docs/firmware-updates.md#signed-live-test) with the signed samples beside the image. Select `firmware` for the complete approval, install and rollback sequence. |
 | `--endurance cut` | [Force a receiver POST interruption](../../docs/endurance.md#ordered-interruptions) on the second cycle of the recovery image. |
 | `--endurance smoke` | [Recovery image on one boot](../../docs/endurance.md#single-boot-p4-trial). Each endurance run saves a [summary and numeric samples](../../docs/endurance.md#run-records). Longer presets require an explicit choice. |
@@ -575,12 +965,18 @@ Run `.\run.ps1 -Firmware -DenonStepDemo` or open `build\Media-puck-step.html` in
 | --- | --- |
 | Normal | **Step confirmed** at -45.5 dB after one write. |
 | Remote -2 dB | Another remote changes the level during the final check. **No step sent** and a fresh reading of -47.0 dB. |
+| Slow final check | The simulated receiver holds its final main-zone reply for 1.2 seconds. Turn down, then immediately turn clockwise while **Checking** is visible. Expect **No step sent**, -45.0 dB and no volume GET. Without the clockwise turn, the step proceeds. |
 | Slow readback | One read still returns -45.0 dB. The first retry confirms -45.5 dB. |
 | Late result | Two old readings schedule retries 1/2 and 2/2. The three-second deadline expires. The later -45.5 dB observation updates the level while **Not confirmed** stays visible. |
 | Drop reply | The receiver applies the change and closes the connection. The next read finds -45.5 dB. The result stays **Not confirmed** and there is no second write. |
 | Disconnect | The connection drops during the final main-zone check. **No step sent** stays visible when the receiver reconnects at -45.0 dB. |
 | New input | The receiver accepts the step, then switches from BD to MPLAY. Even though the new input reports -45.5 dB, the result is **Not confirmed**. |
 | Takeover | After the receiver confirms -45.5 dB, a remote sets -47.0 dB. The large reading follows the remote. The original confirmation and its timing stay visible. |
+
+A clockwise turn during **Checking** asks the worker to cancel. The worker
+can still stop the request before it sends it. Once sent, the step cannot
+be recalled. Keep watching for the result and compare the level with the
+receiver. Turning clockwise never sends a compensating volume increase.
 
 The [shared controller](../../rust/app/monitor/src/step.rs) measures from the turn or tap to the result, including any poll already in flight and confirmation reads. Both hosts use a three-second deadline. The browser shows P4 clock time. Use the [live test](../../README.md#optional-live-test-on-the-avr-x3900h) to measure your own receiver. No volume command is retried.
 

@@ -26,7 +26,9 @@ impl DeviceReports {
             out.set(Denon.key(), r);
         }
         self.tv.write(&mut out, Tv, |r| television(r));
-        self.shield.write(&mut out, Shield, |r| shield(r));
+        self.shield.write(&mut out, Shield, |r| {
+            shield(r, !self.keys.shield.is_empty())
+        });
         self.cast.write(&mut out, Cast, |r| cast_report(r));
         if let Some(a) = self.assistant.current() {
             if let Some(message) = a.notice {
@@ -65,7 +67,9 @@ fn television(r: &webos::Reading) -> Json {
         if !r.sound.is_empty() {
             view.set("sound_output", r.sound.as_str());
         }
-        if !r.input.is_empty() {
+        if r.input_unresolved {
+            view.set("input_unresolved", true);
+        } else if !r.input.is_empty() {
             view.set("input_id", r.input.as_str());
             view.set("input_label", json!(r.inputs.get(&r.input)));
         }
@@ -73,7 +77,7 @@ fn television(r: &webos::Reading) -> Json {
     view
 }
 
-fn shield(r: &android::Reading) -> Json {
+fn shield(r: &android::Reading, buttons: bool) -> Json {
     let model = if r.model.is_empty() {
         "Shield"
     } else {
@@ -82,6 +86,7 @@ fn shield(r: &android::Reading) -> Json {
     let mut view = json!({
         "model": model,
         "app_id": r.app,
+        "buttons": buttons,
         "revision": r.revision
     });
     if let Some(on) = r.on {

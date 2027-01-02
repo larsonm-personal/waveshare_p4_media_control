@@ -98,26 +98,7 @@ impl<S: Storage> Wheel<S> {
                 return Err("Bad restore request".into());
             };
             let target = Bank::from_number(u64::from(*target)).ok_or("Bad restore target")?;
-            if let Ok(data) = initial
-                && !data.is_empty()
-            {
-                // Only the selector determines which bank to protect here.
-                // A requested reset can replace an otherwise unreadable wheel.
-                self.selection = config::local(data, false)
-                    .ok()
-                    .and_then(|doc| selector(&doc).ok().flatten());
-            }
-            if self.bank() != Some(target) {
-                if target != self.next() {
-                    return Err("Restore bank changed".into());
-                }
-                self.reset_stock()?;
-                *initial = read(&self.storage, CURRENT, &mut false);
-                let data = initial.as_ref().map_err(|_| "Wheel unavailable")?;
-                if selector(&config::local(data, false)?)?.map(|s| s.bank) != Some(target) {
-                    return Err("Restore failed".into());
-                }
-            }
+            self.restore_bank(initial, target)?;
             self.storage.report(Event::Cleared);
             self.forget_old()?;
             restore()
@@ -129,6 +110,40 @@ impl<S: Storage> Wheel<S> {
             Event::ResetFailed
         });
         result
+    }
+    fn restore_bank(&mut self, initial: &mut Result<Vec<u8>>, target: Bank) -> Result<()> {
+        // An unreadable store cannot tell us which bank is safe to erase.
+        // A confirmed reset can still replace invalid settings we could read.
+        let data = initial.as_ref().map_err(|_| "Wheel unavailable")?;
+        if !data.is_empty()
+            && let Ok(mut doc) = config::local(data, false)
+            && let Ok(Some(saved)) = selector(&doc)
+        {
+            if saved.bank == target {
+                // Power may have failed after activation. A bank number alone
+                // cannot prove that this is the requested factory install.
+                remove(&mut doc, SELECTOR);
+                let defaults = &files::factory().wheel;
+                if doc != **defaults
+                    || saved.digest != checksum(handsets::factory_pack(&defaults["remotes"])?)?
+                    || !saved.matches(self.flash.as_ref())?
+                {
+                    return Err("Restore failed".into());
+                }
+                return Ok(());
+            }
+            self.selection = Some(saved);
+        }
+        if target != self.next() {
+            return Err("Restore bank changed".into());
+        }
+        self.restore_stock()?;
+        *initial = read(&self.storage, CURRENT, &mut false);
+        let data = initial.as_ref().map_err(|_| "Wheel unavailable")?;
+        if checksum(data)? != self.baseline {
+            return Err("Restore failed".into());
+        }
+        Ok(())
     }
     fn forget_old(&self) -> Result<()> {
         self.storage.update_record(PREVIOUS, None)?;

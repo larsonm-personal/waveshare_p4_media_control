@@ -144,10 +144,23 @@ impl Dial {
 
     /// Use the read start time, not the delivery time, to reject old replies.
     pub fn observe(&mut self, level: Level, sampled: u64, now: u64) {
-        if !within(now, sampled, STALE_MS)
-            || self.ignore_through.is_some_and(|t| sampled <= t)
-            || self.active().is_some_and(|a| sampled < a.sampled)
-        {
+        if self.ignore_through.is_some_and(|t| sampled <= t) {
+            return;
+        }
+        self.apply_observation(level, sampled, now);
+    }
+
+    /// Only for the response to a read issued by this wake turn. Its
+    /// request identity establishes ordering even within one clock tick.
+    /// Use observe for independent polls and all other readbacks.
+    pub fn observe_wake_reply(&mut self, level: Level, sampled: u64, now: u64) {
+        if matches!(self.state, State::Wake { at, .. } if sampled >= at) {
+            self.apply_observation(level, sampled, now);
+        }
+    }
+
+    fn apply_observation(&mut self, level: Level, sampled: u64, now: u64) {
+        if !within(now, sampled, STALE_MS) || self.active().is_some_and(|a| sampled < a.sampled) {
             return;
         }
         if level.half_db < self.limits.floor {

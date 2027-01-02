@@ -3,16 +3,19 @@
 use super::{settings::choices, validation::validate};
 use crate::prelude::*;
 pub use puck_dial::regions::{Bounds, Point};
+pub use puck_policy::{
+    bindings::{Action, Device},
+    documents::profile::packed::{Button, Image, Profile},
+};
 use puck_policy::{
-    bindings::catalog::permits_ir,
+    bindings::{
+        api_only_id,
+        catalog::{explicit_ir_only, permits_ir},
+    },
     documents::{
         Writer,
         profile::packed::{self, Format},
     },
-};
-pub use puck_policy::{
-    bindings::{Action, Device},
-    documents::profile::packed::{Button, Image, Profile},
 };
 
 pub fn parse(doc: &Json) -> Result<Profile> {
@@ -51,8 +54,18 @@ fn project(profile: &Profile, doc: &mut Json, preview: bool) -> Result<()> {
             let fields = button.as_object_mut().unwrap();
             fields.remove("ip");
             fields.remove("ir");
-        } else if button.contains("ir") {
-            button.set("ir_allowed", permits_ir(key.action, &key.id, &key.value));
+        } else {
+            if api_only_id(profile.device, &key.id) {
+                button.set("ir_protected", true);
+            } else if explicit_ir_only(profile.device, &key.id) {
+                button.set("ir_explicit_only", true);
+            }
+            if button.contains("ir") {
+                button.set(
+                    "ir_allowed",
+                    permits_ir(profile.device, key.action, &key.id, &key.value),
+                );
+            }
         }
     }
     if !preview {
@@ -101,6 +114,25 @@ pub fn bind(doc: &mut Json, role: &str, choice: &Json, preview: bool) -> Result<
                 fields.remove(name);
             }
             fields.extend(change.as_object().unwrap().clone());
+        }
+        #[cfg(feature = "ir-practice")]
+        if choice["ir"]["destination"] == super::settings::RECORDER
+            && choice["ir"]["commands"].contains(button["id"].text())
+        {
+            // A manual override is explicit. Automatic backup may only
+            // stand in for the very effect that was observed.
+            let action = &button["action"];
+            let key = action["key"].text();
+            let kind = match action["action"].text() {
+                "remote.ir" => Action::Infrared,
+                "remote.key" => Action::Key,
+                _ => return Err("This action requires IP".into()),
+            };
+            if !permits_ir(source.device, kind, button["id"].text(), key)
+                || (choice["mode"] == "ip_first" && kind != Action::Infrared && key != "info")
+            {
+                return Err("Use explicit IR or a matching Info backup".into());
+            }
         }
         hidden.push(edit.hidden);
     }

@@ -169,7 +169,12 @@ impl Control {
             return Decision::Stop(Stop::Expired);
         }
         let target = p.dial.target();
-        p.dial.observe(read.level, read.started, now);
+        if p.command.is_none() && delivery == Delivery::Read {
+            // The session matched the worker's reply to this wake request.
+            p.dial.observe_wake_reply(read.level, read.started, now);
+        } else {
+            p.dial.observe(read.level, read.started, now);
+        }
         if p.dial.confirmed().is_none() {
             return Decision::Stop(Stop::Expired);
         }

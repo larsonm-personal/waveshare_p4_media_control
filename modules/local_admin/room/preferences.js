@@ -78,7 +78,8 @@ function bindEditor() {
         root = el("settingsEditor");
     const preview = dialPreview(el("draftPreview"));
     const editor = settingsEditor(root, submit, () => dialog.close(), preview, true);
-    let revision, opening;
+    const expired = "Setup or saved settings changed. Copy any edits, then reopen the editor.";
+    let revision, opening, setupRevision, sectionOpen;
     const abandon = () => {
         opening = undefined;
     };
@@ -88,6 +89,7 @@ function bindEditor() {
         if (root.inert) event.preventDefault();
     };
     dialog.onclose = () => {
+        sectionOpen = undefined;
         preview.close();
         editor.close();
     };
@@ -97,18 +99,23 @@ function bindEditor() {
         button.disabled = true;
         // An open request belongs to the last section selected in this
         // visit. A slower request must never replace someone's new draft.
-        const request = {};
+        const pages = name === "pages";
+        const request = { pages };
         opening = request;
         const messages = output();
         const active = () => opening === request && messages === output();
         report(messages, "");
         try {
-            const pages = name === "pages";
             const data = pages
                 ? await api("buttons")
                 : await api("configuration", { action: "open", section: name });
             if (!active()) return;
+            if (!pages && data.revision !== setupRevision) {
+                report(messages, "Setup or saved settings changed. Choose the editor again.", true);
+                return;
+            }
             revision = data.revision;
+            sectionOpen = name;
             editor.open(name, pages ? data : data.data);
             dialog.showModal();
             dialog.scrollTop = 0;
@@ -125,10 +132,14 @@ function bindEditor() {
         button.onclick = () =>
             pages ? open(button, "pages") : withSetup(() => open(button, name.toLowerCase()));
     }
+    function checkRevision(section) {
+        if (section !== "pages" && revision !== setupRevision) throw Error(expired);
+    }
     async function submit(section, bytes, render) {
         const draft = new TextDecoder().decode(bytes);
         try {
             const pages = section === "pages";
+            checkRevision(section);
             if (render) {
                 const result = await api(pages ? "buttons" : "configuration", {
                     revision,
@@ -136,6 +147,7 @@ function bindEditor() {
                     section,
                     draft,
                 });
+                checkRevision(section);
                 editor.showDraft(result);
                 if (section !== "room") el("draftPreview").scrollIntoView({ block: "nearest" });
                 return;
@@ -160,8 +172,18 @@ function bindEditor() {
         menu.scrollTop = 0;
     };
     el("closeSettings").onclick = () => menu.close();
-    bindBackups(menu);
+    const resetBackups = bindBackups(menu);
     bindFirmware();
+    return (next) => {
+        const previous = setupRevision;
+        setupRevision = next;
+        // A first unlock can be completing the file picker's own prompt.
+        // Later changes end the previous window, even between dashboard polls.
+        if (previous === undefined || previous === next) return;
+        if (opening && !opening.pages) abandon();
+        resetBackups();
+        if (dialog.open && sectionOpen !== "pages" && !root.inert) editor.result(0, expired);
+    };
 }
 
 function bindBackups(menu) {
@@ -176,14 +198,15 @@ function bindBackups(menu) {
         show("restoreSettings", false);
         report("fileReport", "");
     }
-    menu.onclose = () => {
-        // Replies from a closed menu cannot arm Restore on the next visit.
+    function reset() {
+        // A closed menu or retired setup window cannot arm Restore later.
         visit = {};
         input.disabled = false;
         download.disabled = false;
         input.value = "";
         clear();
-    };
+    }
+    menu.onclose = reset;
     download.onclick = () =>
         withSetup(async () => {
             const token = visit;
@@ -252,4 +275,5 @@ function bindBackups(menu) {
             report("fileReport", error.message, true);
         }
     };
+    return reset;
 }

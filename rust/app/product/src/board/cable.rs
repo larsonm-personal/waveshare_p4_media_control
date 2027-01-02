@@ -36,6 +36,11 @@ pub fn boot_window() -> Result<Secret<Vec<u8>>> {
     Ok(bytes)
 }
 pub fn start(boot: &Boot<'_>) -> Result<()> {
+    use crate::platform::sdk::{EventConfig, esp_vfs_eventfd_register};
+    // SAFETY: one registration during emulator startup. IDF copies max_fds.
+    if unsafe { esp_vfs_eventfd_register(&EventConfig { max_fds: 2 }) } != 0 {
+        return Err("Cannot initialize receiver events".into());
+    }
     // SAFETY: IDF initializes its local state from these fixed size arrays
     // before returning. The flash window may be erased afterwards.
     if !unsafe { media_emu_seed(boot.seed.as_ptr(), boot.seed.len()) } {

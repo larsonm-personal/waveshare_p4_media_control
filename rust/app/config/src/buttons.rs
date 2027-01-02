@@ -1,5 +1,6 @@
 use crate::prelude::*;
 use avr_control::Compression;
+use ir_records::{CatalogRef, Hertz, MAX_TIMINGS, MIN_TIMINGS, Waveform};
 use puck_dial::model::*;
 use puck_policy::documents::{self as doc, Binding};
 
@@ -36,65 +37,63 @@ impl Default for Button {
     }
 }
 
+/// Read the same signed timing list in Home shortcuts and the desktop picker.
+/// Limit the allocation before converting any values from JSON.
+pub fn ir_timings(value: &Json) -> std::result::Result<Vec<i32>, ir_records::Error> {
+    use ir_records::Error;
+    let times = value.entries();
+    if !(MIN_TIMINGS..=MAX_TIMINGS).contains(&times.len()) {
+        return Err(Error::Count);
+    }
+    let mut raw = Vec::with_capacity(times.len());
+    for value in times {
+        let t = value
+            .as_i64()
+            .and_then(|t| i32::try_from(t).ok())
+            .ok_or(Error::Pulse)?;
+        raw.push(t);
+    }
+    let waveform = Waveform::new(&raw, times.len())?;
+    raw.truncate(waveform.timings_us().len());
+    Ok(raw)
+}
+
 fn ir_source(value: &Json, path: &str) -> Result<IrSource> {
-    let valid = |v: &Json, n| {
-        v.as_str().is_some_and(|s| {
-            s.len() <= n
-                && !s.trim_matches(' ').is_empty()
-                && !s.bytes().any(|b| b.is_ascii_control())
-        })
-    };
+    let valid_label = value["label"].as_str().is_some_and(|s| {
+        s.len() <= 64 && !s.trim_matches(' ').is_empty() && !s.bytes().any(|b| b.is_ascii_control())
+    });
     let ir = &value["ir"];
-    if value.as_object().map_or(0, |m| m.len()) != 2
-        || !valid(&value["label"], 64)
-        || !ir.is_object()
-    {
+    if value.as_object().map_or(0, |m| m.len()) != 2 || !valid_label || !ir.is_object() {
         return Err(format!("Expected a label and an IR source at {path}"));
     }
     let count = ir.fields().count();
     if count == 2 && ir.contains("carrier_hz") && ir.contains("timings_us") {
-        let carrier_hz = ir["carrier_hz"].as_i64().unwrap_or_default();
-        let times = ir["timings_us"].entries();
-        if !(20_000..=60_000).contains(&carrier_hz) || !(3..=7168).contains(&times.len()) {
-            return Err(format!("Invalid carrier or timing count at {path}.ir"));
-        }
-        let mut timings_us = Vec::with_capacity(times.len());
-        let mut duration = 0;
-        for (i, v) in times.iter().enumerate() {
-            let t = v.as_i64().unwrap_or_default();
-            if !(-100000..=100000).contains(&t) || t == 0 || (t > 0) != (i % 2 == 0) {
-                return Err(format!(
-                    "Expected alternating IR marks and spaces at {path}.ir"
-                ));
-            }
-            if i % 2 != 0 && i + 1 == times.len() {
-                break;
-            }
-            duration += t.abs();
-            timings_us.push(t as i32);
-        }
-        if duration > 1_000_000 {
-            return Err(format!("IR frame exceeds one second at {path}.ir"));
-        }
+        let carrier = ir["carrier_hz"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .and_then(|hz| Hertz::new(hz).ok())
+            .ok_or_else(|| format!("Invalid IR carrier at {path}.ir"))?;
+        let timings_us = ir_timings(&ir["timings_us"]).map_err(|e| match e {
+            ir_records::Error::Count => format!("Invalid timing count at {path}.ir"),
+            ir_records::Error::Duration => format!("IR frame exceeds one second at {path}.ir"),
+            _ => format!("Expected alternating IR marks and spaces at {path}.ir"),
+        })?;
         return Ok(IrSource::Signal {
-            carrier_hz: carrier_hz as i32,
+            carrier_hz: carrier.get() as i32,
             timings_us,
         });
     }
-    let rev = ir["revision"].text();
-    if count == 4
-        && ir["database"] == "OpenInfrared"
-        && valid(&ir["profile"], 512)
-        && valid(&ir["button"], 256)
-        && rev.len() == 40
-        && rev
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    {
+    if count == 4 && ir["database"] == "OpenInfrared" {
+        let source = CatalogRef::new(
+            ir["revision"].text(),
+            ir["profile"].text(),
+            ir["button"].text(),
+        )
+        .map_err(|_| format!("Invalid OpenInfrared reference at {path}.ir"))?;
         return Ok(IrSource::Catalog {
-            revision: rev.into(),
-            profile: ir["profile"].string(),
-            button: ir["button"].string(),
+            revision: source.revision().into(),
+            profile: source.profile().into(),
+            button: source.key().into(),
         });
     }
     Err(format!(

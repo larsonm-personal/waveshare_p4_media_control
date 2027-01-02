@@ -27,13 +27,25 @@ export async function preferencesTest(source) {
     const opens = [],
         downloads = [],
         calls = [];
+    let submit;
+    const previews = [];
     const bind = runInNewContext(source + "\n;bindEditor", {
         el,
         TextDecoder,
         withSetup: (task) => task(),
         bindFirmware() {},
         dialPreview: () => ({ close() {} }),
-        settingsEditor: () => ({ open: (name) => opens.push(name), close() {} }),
+        settingsEditor: (_, send) => {
+            submit = send;
+            return {
+                open: (name) => opens.push(name),
+                showDraft: (draft) => previews.push(draft),
+                result: (_, message) => {
+                    el("settingsHint").text = message;
+                },
+                close() {},
+            };
+        },
         report: (name, value) => {
             el(name).text = value;
         },
@@ -47,7 +59,8 @@ export async function preferencesTest(source) {
             return wait.promise;
         },
     });
-    bind();
+    const sync = bind();
+    sync("second");
     const reopen = () => {
         el("closeSettings").onclick();
         el("puckSettings").onclick();
@@ -96,15 +109,83 @@ export async function preferencesTest(source) {
     await tick();
     assert.equal(el("restoreSettings").hidden, true);
     assert.equal(input.disabled, true, "an old reply re-enabled a busy picker");
-    calls[6].resolve({ revision: "new" });
+    calls[6].resolve({ revision: "second" });
     await tick();
     calls[7].resolve({ changes: "the new display" });
     await tick();
     assert.equal(el("restoreSettings").hidden, false);
     assert.match(el("fileReport").text, /the new display/);
     assert.equal(input.disabled, false);
+    sync("second");
+    assert.equal(el("restoreSettings").hidden, false, "an ordinary poll lost the restore preview");
+    sync(undefined);
+    assert.equal(el("restoreSettings").hidden, true, "locking setup left Restore active");
+    await el("restoreSettings").onclick();
+    assert.equal(calls.length, 8);
+
+    sync("third");
+    const oldDownload = el("downloadSettings").onclick();
+    const oldOpen = el("editDisplay").onclick();
+    // A different tab can reopen setup between two full dashboard reads.
+    sync("fourth");
+    calls[8].resolve({ data: { old: true }, revision: "third" });
+    calls[9].resolve({ data: {}, revision: "third" });
+    await Promise.all([oldDownload, oldOpen]);
+    assert.deepEqual(downloads, []);
+    assert.deepEqual(opens, ["scenes"]);
+    assert.equal(el("downloadSettings").disabled, false);
+
+    const room = el("editRoom").onclick();
+    calls[10].resolve({ data: {}, revision: "fourth" });
+    await room;
+    const bytes = new TextEncoder().encode("{}");
+    const preview = submit("room", bytes, true);
+    sync(undefined);
+    calls[11].resolve({ changes: "old room" });
+    await preview;
+    assert.deepEqual(previews, []);
+    assert.equal(el("buttonDialog").open, true, "locking setup erased the open draft");
+    assert.match(el("settingsHint").text, /reopen/i);
+    sync("fifth");
+    el("settingsHint").text = "";
+    await submit("room", bytes, false);
+    assert.match(el("settingsHint").text, /reopen/i);
+    assert.equal(calls.length, 12, "old draft submitted in a replacement window");
+    el("buttonDialog").close();
+
+    const pages = el("editButtons").onclick();
+    sync(undefined);
+    calls[12].resolve({ revision: "pages", pages: {} });
+    await pages;
+    assert.deepEqual(opens, ["scenes", "room", "pages"], "button editing should work while locked");
+    el("buttonDialog").close();
+
+    // Retire a restore in flight while keeping the same menu open.
+    async function previewBackup(revision) {
+        sync(revision);
+        choose();
+        await tick();
+        const open = calls.at(-1);
+        assert.equal(open.form.action, "open");
+        open.resolve({ revision });
+        await tick();
+        const pending = calls.at(-1);
+        assert.equal(pending.form.action, "preview");
+        return pending;
+    }
+    const retired = await previewBackup("sixth");
+    sync(undefined);
+    assert.equal(input.disabled, false);
+    retired.resolve({ changes: "expired backup" });
+    await tick();
+    assert.equal(el("restoreSettings").hidden, true);
+    assert.equal(el("fileReport").text, "");
+
+    const current = await previewBackup("seventh");
+    current.resolve({ changes: "current backup" });
+    await tick();
+    assert.equal(el("restoreSettings").hidden, false);
     reopen();
     assert.equal(el("restoreSettings").hidden, true);
     assert.equal(el("fileReport").text, "");
-    assert.equal(calls.length, 8);
 }

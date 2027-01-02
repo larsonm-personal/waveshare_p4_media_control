@@ -4,13 +4,14 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 READER = ROOT / "build/Release/puck_receiver.exe"
 
-ZONE = {"on", "input", "db", "muted", "sound"}
+ZONE = {"on", "input", "db", "level", "muted", "sound"}
 SIGNAL = {
     "codec",
     "rate",
@@ -47,6 +48,10 @@ def observation(key, value):
         if value.casefold() not in {"on", "off"}:
             raise ValueError(f"Use on or off for {key}")
         return value.casefold() == "on"
+    if key == "level":
+        if not re.fullmatch(r"[0-9]+(?:\.[05])?", value) or float(value) > 98:
+            raise ValueError("Enter level on the 0-98 scale in half steps")
+        return float(value)
     if key == "db":
         level = float(value)
         if not math.isfinite(level):
@@ -78,7 +83,13 @@ def compare(event, text):
         if key in fields:
             raise ValueError(f"Duplicate INFO field: {key}")
         seen = observation(key, value.strip())
-        actual = (zone if key in ZONE else signal).get(key)
+        if key in {"level", "db"} and ("level" in fields or "db" in fields):
+            raise ValueError("Use one volume scale per reading")
+        if key == "level":
+            db = zone.get("db")
+            actual = db + 80 if zone.get("on") and db is not None else None
+        else:
+            actual = (zone if key in ZONE else signal).get(key)
         if actual in (None, "", []):
             status = "unavailable"
         else:

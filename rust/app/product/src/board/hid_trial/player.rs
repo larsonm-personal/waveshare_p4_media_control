@@ -35,6 +35,10 @@ enum Callback {
 
 static NEXT: Mutex<Option<Callback>> = Mutex::new(None);
 
+pub(in crate::board) fn discard() {
+    NEXT.lock().unwrap().take();
+}
+
 pub(in crate::board) fn accept(packet: &[u8]) -> bool {
     let [0, b'P', op, token, id, body @ ..] = packet else {
         return false;

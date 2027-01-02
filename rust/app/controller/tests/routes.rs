@@ -51,7 +51,7 @@ fn shared_inputs_aliases_and_explicit_tv_ports() {
                     &mut face,
                     puck_controller::recording::Recorded::new(&json!({
                         "denon":{"input":name,"on":true,"db":-40,"muted":false},
-                        "tv":{"on":!tv_off},"shield":{"on":awake,"app_id":apps},
+                        "tv":{"on":!tv_off},"shield":{"on":awake,"buttons":awake,"app_id":apps},
                         "ir_ready":true,"expired_inputs":expired_inputs
                     }))
                     .readings(),
@@ -141,6 +141,13 @@ fn only_a_current_route_owns_the_timeline_and_controls() {
         frame.write(&mut header, true);
         header["nowPlaying"].clone()
     };
+    // A foreground app and Cast state are independent of the key feature.
+    let observer = show(&mut dial, &input);
+    assert_eq!(observer["app"], "org.example.video");
+    assert_eq!(observer["state"], "Paused");
+    assert!(observer["keys"].entries().is_empty());
+    assert!(!dial.face.controls.navigation && !dial.face.controls.playback);
+    input["shield"]["buttons"] = json!(true);
     let paused = show(&mut dial, &input);
     assert_eq!(paused["player"], "Shield");
     assert_eq!(paused["app"], "org.example.video");
@@ -221,4 +228,91 @@ fn only_a_current_route_owns_the_timeline_and_controls() {
         )
         .unwrap();
     assert!(blocked.action.is_none());
+}
+
+#[test]
+fn saved_player_owns_only_its_route_and_never_falls_back() {
+    use puck_controller::{
+        live::{Bluetooth, Dial, Facts, Order},
+        recording::Recorded,
+    };
+    use puck_dial::model::Key;
+    use puck_policy::dial::browser::Action;
+    use std::num::NonZeroU16;
+
+    let mut dial = Dial::new(None, None);
+    let mut now = 0;
+    // Only offer Android TV keys when testing the IP route. A paired
+    // Bluetooth Shield must work even on a read-only Android session.
+    let mut press = |bindings: Bluetooth, input: &str, key, stale| {
+        now += 100;
+        let raw = json!({
+            "denon":{"on":true,"input":input,"db":-40,"muted":false},
+            "shield":{"on":true,"app_id":"org.example.video","buttons":bindings.player != Scene::Shield},
+            "tv":{"on":input != "BT"}
+        });
+        let sample = Recorded::new(&raw);
+        let mut readings = sample.readings();
+        readings.receiver_stale = stale;
+        dial.players.bluetooth = bindings;
+        let facts = Facts {
+            now,
+            readings: Some(readings),
+            input: Some(Action::Playback(key)),
+            ..Default::default()
+        };
+        dial.update(&facts, false, None, None).unwrap()
+    };
+    let phone = Bluetooth {
+        player: Scene::Phone,
+        media: NonZeroU16::new(4),
+        navigation: None,
+    };
+    let (frame, sent) = press(phone, "BT", Key::Play, false);
+    assert_eq!(sent.bluetooth, Some(Scene::Phone));
+    assert_eq!(sent.origin.key, Key::Play);
+    assert!(sent.action.is_none());
+    assert_eq!(frame.arrows, 0);
+    let (_, ip) = press(phone, "MPLAY", Key::Play, false);
+    assert!(matches!(ip.action, Some(Order::ShieldPlayer(_))));
+    assert!(ip.bluetooth.is_none());
+
+    let shield = Bluetooth {
+        player: Scene::Shield,
+        navigation: NonZeroU16::new(5),
+        ..phone
+    };
+    let (ready, sent) = press(shield, "MPLAY", Key::Next, false);
+    assert_eq!(sent.bluetooth, Some(Scene::Shield));
+    assert!(sent.action.is_none());
+    let (renewed, _) = press(
+        Bluetooth {
+            media: NonZeroU16::new(6),
+            ..shield
+        },
+        "MPLAY",
+        Key::Next,
+        false,
+    );
+    assert!(!ready.same_controls(&renewed));
+    for (output, input, key, stale) in [
+        (shield, "BT", Key::Play, false),
+        (shield, "MPLAY", Key::PlayOnly, false),
+        (shield, "MPLAY", Key::PauseOnly, false),
+        (
+            Bluetooth {
+                media: None,
+                ..shield
+            },
+            "MPLAY",
+            Key::Play,
+            false,
+        ),
+        (phone, "BT", Key::Previous, true),
+        (shield, "MPLAY", Key::Next, true),
+    ] {
+        let (frame, blocked) = press(output, input, key, stale);
+        assert!(blocked.action.is_none() && blocked.bluetooth.is_none());
+        assert_eq!(frame.transport & key.player_bit(), 0);
+    }
 }

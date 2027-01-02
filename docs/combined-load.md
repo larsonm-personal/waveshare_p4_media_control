@@ -94,6 +94,56 @@ Both the endpoint and the pool changed. Do not attribute the full
 difference to the payload. Even a timely HTTP response tells us nothing
 about when the phone paints it.
 
+### Motion during a stalled request
+
+PERF-13. A partial request on a second socket interrupted updates on
+a healthy viewer for about two guest seconds. The local Settings drag
+continued throughout. The puck's [single HTTPS handler](network-recovery.md#a-phone-stops-halfway-through-a-request)
+waits for more of the header while local input and drawing proceed.
+
+Run the [motion test](benchmarks.md#equipment-and-contention) with
+`--separate --stall` on the ordinary merged image. ESP-EMU 1.5.0,
+SHA-256 prefix `51971cfa01f7d148`, three fresh boots, disposable
+flash and no equipment service. Each boot used the following order.
+The active reader polled the dial every 80 ms with at most one request
+outstanding. The second healthy reader used its own login every 240 ms.
+
+| Load | Median panel p95 gap (ms) | Longest panel silence (ms) | Active reader changes in 3 s | Longest active reader gap (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Local only | 16.70 | 17.02 | - | - |
+| Partial request | 16.85 | 17.22 | - | - |
+| Active plus partial request | 16.82 | 17.03 | 9-12 | 2,021-2,098 |
+| Active only | 16.84 | 33.46 | 36 | 88-91 |
+| Two healthy readers | 16.74 | 17.18 | 36 | 87-97 |
+
+All 15 drags consumed all 241 reports including release. Fourteen
+recorded 180 changed frames in three seconds. The third active-only
+drag recorded 175 changes across 179 frame numbers. Four intervening
+scans had no observed change, never two in succession. This outlier
+did not recur with the partial request.
+
+The middle three seconds count the first changed RGB565 band of each
+DSI frame and distinct dial replies. The panel columns give the median
+of three p95s and the maximum gap including the two window edges.
+Reader columns give ranges across boots. A change anywhere in the
+frame counts. This cannot establish that every pixel or intended
+position was correct on the round panel.
+
+The extra connection completed TLS, sent part of a GET header and
+stopped sending. From 80 ms after that write to observed closure,
+the six holds lasted 1,929-1,933 ms. Each included 115-116 changed
+panel frames. The healthy reader's longest request took 1,949-1,989
+ms. Its first changed reply at or after closure arrived within 5.3 ms
+of observing the close, without a reconnect. Both events can land
+in the same emulator time slice. The gap between changed replies
+includes the poll interval and can exceed the duration of the request.
+
+This exercises an unfinished request. A phone that simply stops
+reading a delivered response is a [separate case](network-recovery.md#a-phone-stops-halfway-through-a-request).
+Repeat on the board with the phone and panel visible together.
+Time until receipt does not establish browser paint or touch-to-light
+latency. Keep this fault case separate from normal LAN targets.
+
 ## Six sessions
 
 The [viewer test](../tests/migration/viewers.mjs) signed in six times
@@ -114,6 +164,67 @@ The [subsequent stalled request trial](network-recovery.md#a-phone-stops-halfway
 tested two clients that stop sending mid-request. The original server
 took over ten seconds to serve another viewer. NET-08 reduced that wait
 to about two seconds in the same trial.
+
+### Viewer reconnects with four peers
+
+PERF-15. The [six-cycle replay](benchmarks.md#equipment-and-contention)
+keeps Shield, Denon, LG and Home Assistant active while reusing six
+Webmin logins. On each Settings swipe the main connection stays open
+and five more negotiate TLS. A second read must reuse all six sockets
+and show the same 153-unit scroll. After the extra five close, one
+fresh LG Up must arrive exactly once. A control repeats the workload
+with serial reads on one socket and a two-second allowance for the
+first batch. The padding approximates the time spent opening sockets.
+
+The Shield fixture normally sends just one heartbeat at setup. In an
+initial trial the firmware dropped that silent peer after 30 guest
+seconds. The fixture now sends one heartbeat per swipe and checks the
+reply on the original connection. The production timeout is unchanged.
+
+On ESP-EMU 1.5.0 with the ordinary image `51971cfa01f7d148`, all 66
+touch reports including six releases reached the driver. The first
+changed band appeared before the extra connections finished opening
+in every cycle. Times below cover six cycles on one boot in guest ms.
+
+| Observation | Median | Range |
+| --- | ---: | ---: |
+| First changed panel band | 36.2 | 29.9-46.3 |
+| Changed center scanline | 81.9 | 76.6-87.5 |
+| Last dial reply with five new connections | 2,327.5 | 1,918.5-2,429.6 |
+| Last dial reply with all connections warm | 51.0 | 50.7-51.0 |
+| Fresh LG Up at the peer after closing five | 26.0 | 20.5-30.1 |
+
+Use the timing image `510b304bc784a575` for memory. The six logins
+already exist in the baseline. Each cycle samples after the warm batch,
+then again after the LG key with one socket left. The last sample
+returns to the unscrolled Settings screen and allows another 1.2 guest
+seconds to settle.
+
+| Timing run | Initial free PSRAM | Settled free PSRAM | Difference (bytes) | Extra allocated PSRAM blocks |
+| --- | ---: | ---: | ---: | ---: |
+| Six sockets, first boot | 31,440,972 | 31,430,224 | -10,748 | 13 |
+| One socket, control | 31,440,972 | 31,431,472 | -9,500 | 14 |
+| Six sockets, repeat | 31,440,828 | 31,430,140 | -10,688 | 13 |
+
+With six sockets, free internal RAM fell from 206,519 to 205,959
+bytes and allocated blocks rose from 382 to 387. Both figures returned
+to baseline on all twelve closes. The largest free internal block stayed
+at 155,648 bytes. The smallest stack headroom reported was 18,872
+bytes on LG.
+
+Free PSRAM rose by 119,552 to 126,264 bytes between each six-socket
+sample and its following one-socket sample. The settled shortfall
+exceeded the control by 1,188 to 1,248 bytes. With slightly different
+poll counts and transient TCP allocations, these short runs cannot
+attribute the residual to a leak. The largest free PSRAM block never
+fell below 30,932,992 bytes in the snapshots.
+
+All runs checked that Denon and Home Assistant continued polling
+without writes, the logged-out cookie failed, a different login still
+worked and a final Shield key reached the peer once. These guest
+samples cannot establish peak handshake memory, long-term retention,
+physical touch latency or Wi-Fi performance. Repeat the combined
+matrix on the board with the normal and instrumented builds.
 
 ## Editing and artwork
 

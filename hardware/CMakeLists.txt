@@ -37,6 +37,30 @@ option(PUCK_HID_DEMO "Simulate Bluetooth peers and media keys without a radio" O
 option(PUCK_DENON_STEP_DEMO "Rehearse one guarded step on the chip's own loopback interface" OFF)
 option(PUCK_OTA_DEMO "Signed firmware trials on virtual flash with simulated hosts" OFF)
 option(PUCK_BOARD_RELEASE "Factory board image for external signing" OFF)
+set(PUCK_BOARD_BLE "off" CACHE STRING "Board Bluetooth trial: off, input, output or dual-experimental")
+set_property(CACHE PUCK_BOARD_BLE PROPERTY STRINGS off input output dual-experimental)
+if(NOT PUCK_BOARD_BLE STREQUAL "off")
+    if(NOT PUCK_BOARD_RELEASE OR NOT PUCK_BOARD_BLE MATCHES "^(input|output|dual-experimental)$"
+       OR NOT CMAKE_BINARY_DIR MATCHES "/build-ble(-hmac-[0-5])?$" OR PUCK_HID_TRIAL OR PUCK_NETWORK_TRIAL)
+        message(FATAL_ERROR "Use a separate hardware/build-ble board build with input, output or dual-experimental")
+    endif()
+    set(blue_defaults "${CMAKE_BINARY_DIR}/sdkconfig.ble-defaults")
+    file(CONFIGURE OUTPUT "${blue_defaults}" CONTENT
+"CONFIG_BT_ENABLED=y
+CONFIG_BT_CONTROLLER_DISABLED=y
+CONFIG_BT_BLUEDROID_ENABLED=y
+CONFIG_BT_BLE_ENABLED=y
+CONFIG_BT_BLE_50_FEATURES_SUPPORTED=n
+CONFIG_BT_BLE_42_FEATURES_SUPPORTED=y
+CONFIG_BT_BLE_42_ADV_EN=y
+CONFIG_BT_BLE_42_SCAN_EN=y
+CONFIG_BT_GATTC_ENABLE=y
+CONFIG_BT_GATTS_ENABLE=y
+" @ONLY)
+    list(APPEND SDKCONFIG_DEFAULTS "${blue_defaults}")
+elseif(CMAKE_BINARY_DIR MATCHES "/build-ble(-hmac-[0-5])?$")
+    message(FATAL_ERROR "Keep the ordinary release outside build-ble")
+endif()
 set(PUCK_GRAPHICS "off" CACHE STRING "Board graphics trial only, see docs/p4-graphics.md")
 if(NOT PUCK_GRAPHICS STREQUAL "off")
     if(NOT PUCK_BOARD_RELEASE OR NOT PUCK_GRAPHICS MATCHES "^(50|96|128|direct|full)(-ppa)?$")
@@ -63,9 +87,12 @@ endif()
 set(PUCK_HMAC_SLOT "none" CACHE STRING "Pre-provisioned P4 HMAC_UP key slot for protected NVS")
 if(NOT "${PUCK_HMAC_SLOT}" STREQUAL "none")
     if(NOT PUCK_BOARD_RELEASE OR NOT "${PUCK_HMAC_SLOT}" MATCHES "^[0-5]$" OR
-       NOT CMAKE_BINARY_DIR MATCHES "/build-release-hmac-${PUCK_HMAC_SLOT}$")
+       NOT CMAKE_BINARY_DIR MATCHES "/build-(release|ble)-hmac-${PUCK_HMAC_SLOT}$")
         message(FATAL_ERROR "Use the board release tool and a separate build for each provisioned HMAC slot")
     endif()
+endif()
+if(PUCK_HMAC_SLOT STREQUAL "none" AND CMAKE_BINARY_DIR MATCHES "/build-ble-hmac-[0-5]$")
+    message(FATAL_ERROR "Choose the provisioned HMAC slot for this Bluetooth build")
 endif()
 if(PUCK_BOARD_RELEASE AND PUCK_OTA_DEMO)
     message(FATAL_ERROR "Release and simulator firmware are different profiles.")
@@ -83,7 +110,22 @@ if(PUCK_OTA_DEMO OR PUCK_BOARD_RELEASE OR PUCK_LIVE_UPDATE_TRIAL)
         list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.ota" "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.room")
     elseif(PUCK_BOARD_RELEASE)
         list(APPEND EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/main/usb/puck_usb")
-        set(SDKCONFIG "${CMAKE_BINARY_DIR}/sdkconfig.board")
+        if(NOT PUCK_GRAPHICS STREQUAL "off")
+            # Runtime accounting affects every context switch. Never reuse
+            # this generated config for an uninstrumented release.
+            set(SDKCONFIG "${CMAKE_BINARY_DIR}/sdkconfig.graphics")
+            set(stats_defaults "${CMAKE_BINARY_DIR}/sdkconfig.graphics-defaults")
+            file(CONFIGURE OUTPUT "${stats_defaults}" CONTENT
+"CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
+CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER=y
+CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y
+" @ONLY)
+            list(APPEND SDKCONFIG_DEFAULTS "${stats_defaults}")
+        elseif(PUCK_BOARD_BLE STREQUAL "off")
+            set(SDKCONFIG "${CMAKE_BINARY_DIR}/sdkconfig.board")
+        else()
+            set(SDKCONFIG "${CMAKE_BINARY_DIR}/sdkconfig.ble")
+        endif()
         if(NOT "${PUCK_HMAC_SLOT}" STREQUAL "none")
             set(protection "${CMAKE_BINARY_DIR}/sdkconfig.protected")
             file(WRITE "${protection}" "CONFIG_NVS_ENCRYPTION=y\nCONFIG_NVS_SEC_KEY_PROTECT_USING_HMAC=y\nCONFIG_NVS_SEC_HMAC_EFUSE_KEY_ID=${PUCK_HMAC_SLOT}\n")
@@ -125,12 +167,19 @@ idf_build_set_property(PUCK_DENON_LOOPBACK "${PUCK_DENON_LOOPBACK}")
 idf_build_set_property(PUCK_HID_DEMO "${PUCK_HID_DEMO}")
 idf_build_set_property(PUCK_DENON_STEP_DEMO "${PUCK_DENON_STEP_DEMO}")
 idf_build_set_property(PUCK_OTA_DEMO "${PUCK_OTA_DEMO}")
+idf_build_set_property(PUCK_BOARD_BLE "${PUCK_BOARD_BLE}")
 idf_build_set_property(PUCK_BOARD_RELEASE "${PUCK_BOARD_RELEASE}")
 idf_build_set_property(PUCK_GRAPHICS "${PUCK_GRAPHICS}")
 if(PUCK_OTA_DEMO OR PUCK_BOARD_RELEASE OR PUCK_LIVE_ROOM)
     idf_build_set_property(DEPENDENCIES_LOCK "${CMAKE_BINARY_DIR}/dependencies.lock")
 endif()
 project(media_puck)
+if(NOT PUCK_BOARD_BLE STREQUAL "off" AND (NOT CONFIG_BT_BLUEDROID_ENABLED OR
+    NOT CONFIG_BT_BLE_42_SCAN_EN OR NOT CONFIG_BT_BLE_42_ADV_EN OR NOT CONFIG_BT_BLE_SMP_BOND_NVS_FLASH OR
+    NOT CONFIG_BT_GATTC_ENABLE OR NOT CONFIG_BT_GATTS_ENABLE OR NOT CONFIG_ESP_EXT_CONN_BT_ENABLE
+    OR NOT CONFIG_ESP_EXT_CONN_WIFI_ENABLE OR NOT CONFIG_BT_CONTROLLER_DISABLED))
+    message(FATAL_ERROR "Expected external Bluedroid and Wi-Fi on the board SDIO transport")
+endif()
 if(PUCK_BOARD_RELEASE)
     if("${PUCK_HMAC_SLOT}" STREQUAL "none")
         if(CONFIG_NVS_ENCRYPTION)

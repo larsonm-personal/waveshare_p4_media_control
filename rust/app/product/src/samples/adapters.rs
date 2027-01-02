@@ -82,7 +82,11 @@ impl Trace<'_, Step> {
                     self.dial.record(zone.clone(), self.time, self.time);
                 }
             }
-            "blocked" | "disconnect" | "takeover" => {
+            "blocked" | "disconnect" | "reversed" | "takeover" => {
+                if line == "reversed" {
+                    let cancelled = self.dial.cancellation();
+                    assert!(cancelled());
+                }
                 if line != "takeover" {
                     self.dial.finish(
                         Reply {
@@ -93,7 +97,7 @@ impl Trace<'_, Step> {
                         self.time,
                     );
                 }
-                if line != "disconnect" {
+                if matches!(line, "blocked" | "takeover") {
                     zone.db = Some(-47.);
                 }
                 self.dial.record(zone.clone(), self.time, self.time);

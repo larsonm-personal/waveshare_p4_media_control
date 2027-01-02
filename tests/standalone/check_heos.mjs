@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { openRoom, password } from "./board.mjs";
 import { player } from "./heos.mjs";
 import { inspect, outage } from "./outage.mjs";
-import { receiver, captureActions } from "./receiver.mjs";
+import { receiver } from "./receiver.mjs";
+import { captureActions } from "./capture.mjs";
 
 const [folder, image] = process.argv.slice(2);
 const host = "192.0.2.10";

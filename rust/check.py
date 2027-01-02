@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 HERE = Path(__file__).resolve().parent
 TARGET = "riscv32imafc-unknown-none-elf"
 LEAVES = {
+    "ir-records",
     "home-observer",
     "handset-artwork",
     "avr-control",
@@ -32,6 +33,7 @@ ALLOWED = {
         "disc-client",
         "hid-input",
         "ir-picker",
+        "ir-records",
         "json-values",
         "media-transport",
         "puck-config",
@@ -65,13 +67,22 @@ ALLOWED = {
         "home-observer",
         "json-values",
     },
+    "libs/ir-match": {"ir-records", "ir-picker"},
     "libs/ir-picker": set(),
     "libs/json-values": {"bounded-json"},
     "app/dial": {"touch-regions"},
     "app/monitor": {"avr-control", "puck-dial", "puck-policy", "puck-room"},
     "app/panel": {"puck-dial"},
     "hid": {"media-keys"},
-    "app/config": {"puck-dial", "puck-policy", "avr-control", "home-observer", "bounded-json", "json-values"},
+    "app/config": {
+        "puck-dial",
+        "puck-policy",
+        "avr-control",
+        "home-observer",
+        "bounded-json",
+        "json-values",
+        "ir-records",
+    },
     "app/room": {"puck-dial", "puck-policy", "puck-config", "avr-control", "home-observer", "json-values"},
     "app/sim": {
         "puck-dial",
@@ -93,6 +104,7 @@ ALLOWED = {
         "json-values",
     },
     "app/profiles": {
+        "ir-records",
         "hid-input",
         "assistant-client",
         "json-values",
@@ -124,6 +136,9 @@ ALLOWED = {
         "puck-profiles",
     },
     "app/product": {
+        "ir-history",
+        "ir-match",
+        "ir-records",
         "hid-input",
         "assistant-client",
         "avr-control",
@@ -146,6 +161,7 @@ ALLOWED = {
         "puck-webmin",
     },
     "app/policy": {"confirmed-volume", "bounded-json", "puck-dial", "guarded-sequence"},
+    "clients/ir-history": {"ir-match", "ir-records", "bounded-json"},
     "clients/transport": set(),
     "clients/denon": {"avr-control", "media-transport"},
     "clients/disc": {"media-transport", "player-wire"},
@@ -159,7 +175,7 @@ TESTS = {
     "app/sim": {"puck-panel"},
     "tools": {"puck-panel", "puck-sim"},
 }
-TEST_EXTERNAL = {"app/update": {"sha2"}}
+TEST_EXTERNAL = {"app/update": {"sha2"}, "libs/ir-match": {"serde_json"}}
 EXTERNAL = {
     "app/policy": {"serde"},
     "app/panel": {"itoa"},
@@ -175,8 +191,10 @@ EXTERNAL = {
     "app/webmin": {"zeroize", "subtle"},
     "checks": {"serde_json"},
     "desktop": {"serde", "serde_json", "time"},
+    "libs/ir-match": {"crc32fast"},
     "libs/ir-picker": {"cxx"},
     "hid": {"hidparser"},
+    "clients/ir-history": {"esphome-client", "tokio", "snow"},
     "clients/transport": {"zeroize"},
     "clients/denon": {"httparse", "roxmltree"},
     "clients/assistant": {"serde", "serde_json", "zeroize"},
@@ -484,6 +502,9 @@ def check_boundaries():
             raise ValueError(f"{package} pulls in {sorted(extra)}")
     # Running the same page plans in a small application must not need
     # equipment rules, serialized documents or a command dispatcher.
+    raw = resolved("ir-match")
+    if extra := raw.keys() - {"ir-match", "ir-records", "crc32fast", "cfg-if"}:
+        raise ValueError(f"Raw IR timing search includes {sorted(extra)}")
     art = resolved("handset-artwork")
     if extra := art.keys() - {"handset-artwork", "roxmltree", "memchr"}:
         raise ValueError(f"Standalone handset artwork includes {sorted(extra)}")
@@ -561,9 +582,14 @@ def check_boundaries():
             "puck-monitor",
             "hid-input",
             "media-keys",
-            "ir-picker",
+            "cxx",
         }:
             raise ValueError(f"Live {target} pulls in {sorted(extra)}")
+        practice = {"ir-history", "ir-match", "ir-picker", "esphome-client", "snow"}
+        if target == "board" and practice & graph.keys():
+            raise ValueError("The fictional IR receiver is emulator-only")
+        if "beamhound" in graph.get("ir-picker", set()):
+            raise ValueError("The P4 must use the Rust-only IR filter")
         if "scene-drafts" in graph["puck-config"] or "serde" in graph["puck-policy"]:
             raise ValueError(f"Live {target} enables offline editing or plan export")
         if graph["puck-controller"] & {"recording", "layout-check"}:

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param([switch]$Test, [switch]$TestAll, [switch]$Observe, [switch]$Denon, [switch]$DenonDemo, [switch]$HidDemo,
-      [switch]$NativeDemo, [switch]$Firmware, [switch]$LiveRoom, [switch]$DenonLoopback, [switch]$DenonStepDemo, [switch]$Ota)
+      [switch]$NativeDemo, [switch]$Firmware, [switch]$VirtualRoom, [switch]$LiveRoom, [switch]$DenonLoopback, [switch]$DenonStepDemo, [switch]$Ota)
 $modes = @($Test, $TestAll, $Observe, $Denon, $DenonDemo, $NativeDemo, $Firmware)
 if (-not $Firmware) { $modes += @($HidDemo, $DenonStepDemo) }
 $modeCount = @($modes | Where-Object { $_.IsPresent }).Count
@@ -8,6 +8,13 @@ if ($modeCount -gt 1) {
     throw 'Choose a single mode with -Test, -TestAll, -Observe, -Denon, -DenonDemo, -HidDemo, -DenonStepDemo, -NativeDemo or -Firmware.'
 }
 
+if ($VirtualRoom) {
+    if (($modeCount -and -not $Firmware) -or $Ota -or $LiveRoom -or $DenonLoopback -or $HidDemo -or $DenonStepDemo) {
+        throw 'Use -VirtualRoom on its own or with -Firmware.'
+    }
+    & "$PSScriptRoot\desktop\firmware\launch.ps1" -VirtualRoom
+    return
+}
 if ($Ota -and -not $Firmware) { throw 'Use -Firmware -Ota for the signed update simulator.' }
 if ($DenonLoopback -and -not $Firmware) {
     throw 'Use -Firmware -DenonLoopback to test the receiver on the emulated board.'

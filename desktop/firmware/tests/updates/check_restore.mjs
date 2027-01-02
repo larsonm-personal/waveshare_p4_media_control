@@ -103,6 +103,19 @@ try {
     see(/OTA wheel cleared/);
     assert.match(board.serial, /Remote pack verified 1/);
     assert.doesNotMatch(board.serial, /OTA defaults restored/);
+    // Boot twice from the same interrupted commit. Damage only the selected
+    // pack on the first branch, leaving its NVS selector intact.
+    const committed = flash();
+    const torn = Buffer.from(committed);
+    bank(torn, 1)[23] ^= 1;
+    chip.load_firmware(torn);
+    board.powerCycle();
+    see(/OTA defaults incomplete/);
+    assert.doesNotMatch(board.serial, /OTA wheel cleared|OTA defaults restored|Remote pack verified/);
+    assert.ok(flash().subarray(flashLayout.drive).equals(torn.subarray(flashLayout.drive)));
+    console.log("A damaged factory pack left the USB volume and both handset banks untouched.");
+
+    chip.load_firmware(committed);
     board.powerCycle(); // Settings committed, editable copies may be incomplete.
     see(/OTA defaults restored/);
     see(/OTA state menu/);

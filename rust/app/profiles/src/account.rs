@@ -226,8 +226,19 @@ impl SwitchClient {
         let token = self.token(store)?;
         self.session.ir(&token, id, group, key, allowed)
     }
-    pub fn commands(&mut self, store: &impl Access, id: &str) -> Option<http::Response> {
-        let token = self.account.unlock(store).ok()?;
-        self.session.commands(&token, id).ok()
+    pub fn emitters(
+        &mut self,
+        store: &impl Access,
+    ) -> std::result::Result<Vec<Choice>, RequestError> {
+        let token = self.token(store)?;
+        self.session.emitters(&token)
+    }
+    pub fn commands(
+        &mut self,
+        store: &impl Access,
+        id: &str,
+    ) -> std::result::Result<Vec<u8>, RequestError> {
+        let token = self.token(store)?;
+        self.session.commands(&token, id)
     }
 }

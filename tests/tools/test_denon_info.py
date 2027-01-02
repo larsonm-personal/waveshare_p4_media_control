@@ -63,6 +63,25 @@ class NotesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "different time"):
             check(data)
 
+    def test_front_panel_level_uses_the_observed_scale(self):
+        for db, level in [(-80, 0), (-46.5, 33.5), (0, 80), (18, 98)]:
+            event = {"denon": {"on": True, "db": db}}
+            field = denon_info.compare(event, f"level={level}")["level"]
+            self.assertEqual(field, {"seen": level, "reported": level, "status": "match"})
+        self.assertEqual(denon_info.compare(self.event, "level=80")["level"]["status"], "unavailable")
+        for text in [
+            "level=-1",
+            "level=98.5",
+            "level=35.25",
+            "level=3e1",
+            "level=0x10",
+            "level=Infinity",
+            "level=33.5 | db=-46.5",
+            "DB=-46.5 | LEVEL=33.5",
+        ]:
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                denon_info.compare(self.event, text)
+
     def test_bad_observation_is_not_a_match(self):
         for text in ("db=nan", "muted=0", "channels=FR,FR", "codec=", "sound=x | SOUND=x", "format=PCM"):
             with self.subTest(text=text), self.assertRaises(ValueError):
@@ -126,6 +145,23 @@ class NativeReplayTests(unittest.TestCase):
         self.assertEqual(rows[0]["state"], "standby")
         self.assertEqual(rows[5]["fields"]["hdmi_out"]["reported"], "2160p")
         self.assertEqual(rows[6]["state"], "unavailable")
+
+    def test_front_panel_notes_follow_mute_standby_and_failure(self):
+        example = ROOT / "denon.example.jsonl"
+        notes = Path(self.enterContext(TemporaryDirectory())) / "denon-notes.local.json"
+        document = {
+            "sha256": hashlib.sha256(example.read_bytes()).hexdigest(),
+            "notes": [
+                {"reading": 1, "at_ms": 125, "note": "INFO level=35"},
+                {"reading": 4, "at_ms": 4375, "note": "INFO level=33.5 | muted=off"},
+                {"reading": 7, "at_ms": 8625, "note": "INFO level=34 | muted=on"},
+                {"reading": 10, "at_ms": 14625, "note": "INFO level=35"},
+            ],
+        }
+        notes.write_text(json.dumps(document), encoding="ascii")
+        report = denon_info.main([str(example), "--notes", str(notes)])
+        self.assertEqual(report["counts"], {"match": 3, "different": 1, "unavailable": 2})
+        self.assertEqual(report["readings"][2]["fields"]["level"]["reported"], 33.5)
 
     def test_combined_polls_expiry_and_notes_export(self):
         folder = Path(self.enterContext(TemporaryDirectory()))

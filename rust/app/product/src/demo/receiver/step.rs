@@ -1,7 +1,7 @@
 use super::*;
 use puck_monitor::step::{Reply, Step, Write as Job};
 
-const SCENARIOS: [&str; 8] = [
+const SCENARIOS: [&str; 9] = [
     "normal",
     "remote",
     "delayed",
@@ -10,6 +10,7 @@ const SCENARIOS: [&str; 8] = [
     "disconnect",
     "input",
     "takeover",
+    "guard",
 ];
 #[derive(Default)]
 struct State {
@@ -17,6 +18,7 @@ struct State {
     writes: usize,
     reads: usize,
     dropped: bool,
+    delayed_guard: bool,
     deadline: u64,
 }
 fn serve(s: &mut State, request: Request) -> Response {
@@ -28,6 +30,11 @@ fn serve(s: &mut State, request: Request) -> Response {
                 s.dropped = true;
                 println!("Denon simulator dropped main-zone connection");
                 return None;
+            }
+            if scenario == "guard" && !s.delayed_guard {
+                s.delayed_guard = true;
+                println!("Denon simulator holding final check");
+                task::pause(1200);
             }
             let mut level = "-45.0";
             let mut input = "BD";
@@ -82,11 +89,13 @@ pub struct OneStep {
 impl OneStep {
     pub fn new() -> Result<Self> {
         println!("One step on simulated Denon loopback. No radio or live equipment.");
+        let dial = Step::rehearsal(-45., puck_config::files::factory_pages()).unwrap();
+        let cancelled = dial.cancellation();
         Ok(Self {
-            dial: Step::rehearsal(-45., puck_config::files::factory_pages()).unwrap(),
+            dial,
             worker: Loopback::open(
                 serve,
-                |receiver, job| receiver.volume_step(job, || false),
+                move |receiver, job| receiver.volume_step(job, &cancelled),
                 || Doorbell.signal(),
             )?,
             selected: 0,

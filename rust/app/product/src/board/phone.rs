@@ -30,7 +30,7 @@ pub(super) struct Visit {
     invite: Option<Invite>,
     finish: u64,
     #[cfg(feature = "network-trial")]
-    previous: Station,
+    previous: Option<Station>,
 }
 
 impl Room {
@@ -40,7 +40,7 @@ impl Room {
             invite: None,
             finish: 0,
             #[cfg(feature = "network-trial")]
-            previous: self.settings.media.station.clone(),
+            previous: (!self.network.ip.is_empty()).then(|| self.settings.media.station.clone()),
         };
         // Retire all subscriptions even if the radio has not obtained its
         // first lease yet. Only a physical restart rejoins a household LAN.
@@ -130,7 +130,11 @@ impl Room {
             #[cfg(feature = "network-trial")]
             {
                 self.dismiss_card();
-                if self.apply_lease(web, visit.previous, Some(3), "").is_err() {
+                // Without a prior lease, wait for a new radio observation.
+                // The setup address must never become a room address.
+                if let Some(station) = visit.previous
+                    && self.apply_lease(web, station, Some(3), "").is_err()
+                {
                     self.record("Check network settings.");
                 }
                 return;
@@ -146,7 +150,7 @@ impl Room {
                 #[cfg(feature = "network-trial")]
                 let network = Some(Station {
                     ssid: invite.name.clone(),
-                    ..visit.previous.clone()
+                    ..self.trial_link.clone()
                 });
                 if pressed == Some(0) {
                     self.end_phone(&mut visit, "Wi-Fi unchanged");
@@ -206,8 +210,8 @@ impl Room {
                     if candidate.save(&Nvs).is_ok() {
                         Media::sync();
                         #[cfg(feature = "network-trial")]
-                        {
-                            visit.previous.ssid = candidate.network;
+                        if let Some(station) = &mut visit.previous {
+                            station.ssid = candidate.network;
                         }
                         "Wi-Fi saved"
                     } else {

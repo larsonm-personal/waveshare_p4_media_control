@@ -11,6 +11,7 @@ pub struct Publication {
     pub dark: bool,
     pub role: &'static str,
     pub player: Scene,
+    pub bluetooth: Bluetooth,
     pub arrows: u32,
     pub position: i32,
     pub revision: Option<u32>,
@@ -30,6 +31,7 @@ impl Publication {
             && self.page == b.page
             && self.role == b.role
             && self.player == b.player
+            && self.bluetooth == b.bluetooth
             && self.arrows == b.arrows
             && self.transport == b.transport
             && self.position == b.position
@@ -63,10 +65,14 @@ impl Publication {
         }
         self.scene.write(result);
         result.set("follow", self.follow);
-        let nav = self.player.navigation(true, true).map_or_else(
-            || "No player".to_owned(),
-            |(_, name)| format!("{} / {name}", self.player.name()),
-        );
+        let nav = if self.bluetooth.owns(self.player) {
+            format!("{} / Bluetooth", self.player.name())
+        } else {
+            self.player.navigation(true, true).map_or_else(
+                || "No player".to_owned(),
+                |(_, name)| format!("{} / {name}", self.player.name()),
+            )
+        };
         result.set("navigation", nav);
         if browser || self.arrows != 0 {
             let list = ["up", "down", "left", "right", "select", "back", "home"]
@@ -94,6 +100,7 @@ impl Publication {
 }
 pub fn page(view: View) -> &'static str {
     match view {
+        View::Remote => "remote",
         View::Settings => "settings",
         View::Network => "network",
         View::Scenes => "scenes",
@@ -168,10 +175,18 @@ impl Dial {
             revision: f.choice_list().then_some(f.list_revision),
             ..Default::default()
         };
+        if f.remote == RemoteState::Ready || self.players.bluetooth.owns(f.active) {
+            frame.bluetooth = self.players.bluetooth;
+        }
+        if self.controlling_phone() {
+            frame.playing = None;
+            frame.cast_ready = false;
+            return frame;
+        }
         let mask = nav.commands & routing::ARROWS;
         if mask != 0 {
             frame.player = f.active;
-            if self.emitter(f.active).is_some() {
+            if frame.bluetooth.owns(f.active) || self.emitter(f.active).is_some() {
                 frame.arrows = mask;
             }
         }

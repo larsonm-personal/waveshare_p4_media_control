@@ -1,5 +1,6 @@
 use super::*;
 use ir_picker::{Action, Capture, Database, Picker};
+use ir_records::CaptureId;
 use serde::Deserialize;
 use serde::de::{self, MapAccess, Visitor};
 use std::collections::BTreeSet;
@@ -16,8 +17,8 @@ struct Library {
 
 #[derive(Deserialize)]
 struct CaptureInfo {
-    boot: i32,
-    id: i32,
+    boot: u32,
+    id: u32,
     #[serde(default)]
     similar: bool,
 }
@@ -46,10 +47,8 @@ fn presses<'de, D: serde::Deserializer<'de>>(
                         return Err(de::Error::custom("Expected an IR capture object."));
                     }
                     let info = CaptureInfo::deserialize(metadata).map_err(de::Error::custom)?;
-                    if info.boot < 0 || info.id <= 0 {
-                        return Err(de::Error::custom("Invalid IR capture identity."));
-                    }
-                    let key = (info.boot as u32, info.id as u32);
+                    let key = CaptureId::new(info.boot, info.id)
+                        .map_err(|_| de::Error::custom("Invalid IR capture identity."))?;
                     if info.similar || seen.contains(&key) {
                         continue;
                     }
@@ -57,27 +56,15 @@ fn presses<'de, D: serde::Deserializer<'de>>(
                 } else {
                     None
                 };
-                let mut timings = Vec::new();
-                for (i, value) in entry["timings_us"].entries().iter().enumerate() {
-                    let t = value.as_i64().unwrap_or_default();
-                    if t == 0 || t.unsigned_abs() > 100000 || (i % 2 == 0) != (t > 0) {
-                        return Err(de::Error::custom(
-                            "Expected alternating IR marks and spaces.",
-                        ));
-                    }
-                    timings.push(t.unsigned_abs() as u32);
+                let raw = puck_config::ir_timings(&entry["timings_us"])
+                    .map_err(|_| de::Error::custom("Invalid IR waveform."))?;
+                let timings = raw.into_iter().map(i32::unsigned_abs).collect();
+                let mut capture = Capture::recorded(name, timings);
+                if let Some(key) = identity {
+                    seen.insert(key);
+                    capture.identity = Some(key.parts());
                 }
-                if timings.len() % 2 == 0 {
-                    timings.pop();
-                }
-                if timings.len() >= 3 {
-                    let mut capture = Capture::recorded(name, timings);
-                    if let Some(key) = identity {
-                        seen.insert(key);
-                        capture.identity = Some(key);
-                    }
-                    captures.push(capture);
-                }
+                captures.push(capture);
             }
             Ok(captures)
         }
@@ -190,6 +177,21 @@ mod tests {
         assert!(!first.same_press(&after_reboot));
         assert_ne!(first, &after_reboot);
         assert_eq!(library.commands.last().unwrap().timings, [600, 400, 600]);
+    }
+
+    #[test]
+    fn malformed_or_oversize_recordings_never_reach_the_picker() {
+        for times in [
+            json!([1, -1]),
+            json!([500, -600, 500, -100001]),
+            json!([500, -600, 4294967796u64]),
+            json!([500, 600, 500]),
+            json!([500, -600, 1.5]),
+            json!(vec![1; 7169]),
+        ] {
+            let doc = json!({"version":1,"commands":{"sample":{"timings_us": times}}});
+            assert!(serde_json::from_value::<Library>(doc).is_err());
+        }
     }
 
     #[test]

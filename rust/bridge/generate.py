@@ -49,10 +49,10 @@ def declarations(files):
     signature = re.compile(r"\s*\(([^()]*)\)\s*(?:->\s*((?:\*(?:mut|const)\s+)*\w+))?\s*[;{]")
     for source in files:
         rust = re.sub(r"//[^\n]*", "", source.read_text(encoding="ascii"))
-        for declaration in re.finditer(r"\bconst\s+(MEDIA_(?:LV|USB)_[A-Z]+_\w+)\b([^;]*);", rust):
+        for declaration in re.finditer(r"\bconst\s+(MEDIA_(?:LV|USB|BLE)_[A-Z]+_\w+)\b([^;]*);", rust):
             name, definition = declaration.groups()
             group = tuple(name.split("_")[1:3])
-            kind = "LVGL" if group[0] == "LV" else "USB"
+            kind = "LVGL" if group[0] == "LV" else group[0]
             registered = tags.setdefault(group, {})
             value = re.fullmatch(r"\s*:\s*u32\s*=\s*([0-9]+)\s*", definition)
             if not value:
@@ -119,7 +119,15 @@ def main():
     panel = HERE.parent / "app/panel/src/lvgl/sdk.rs"
     header = args.folder / "media_sdk.h"
     if args.scope == "bluedroid":
-        emit(header, declarations([HERE.parent / "probes/src/bluedroid.rs"]))
+        emit(
+            header,
+            declarations(
+                [
+                    HERE.parent / "probes/src/bluedroid.rs",
+                    HERE.parent / "app/product/src/board/bluedroid/sdk.rs",
+                ]
+            ),
+        )
         return
     if args.scope == "hid":
         emit(header, declarations([HERE.parent / "probes/src/hid/sdk.rs"]))

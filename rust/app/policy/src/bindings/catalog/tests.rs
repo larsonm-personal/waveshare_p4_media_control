@@ -281,6 +281,60 @@ fn transport_stays_with_the_correct_button_in_a_full_map() {
 }
 
 #[test]
+fn disc_tray_requires_a_deliberate_ir_assignment() {
+    let key = |action, value| Binding::new(Device::Disc, action, "eject", value, false, true);
+    for mode in [IpFirst, IrOnly] {
+        let send =
+            |binding: Binding| binding.deliver(Device::Disc, mode, Available::default(), false);
+        assert_eq!(send(key(Action::Unavailable, "Not assigned")), Disabled);
+        assert_eq!(send(key(Action::Key, "home")), RequiresApi);
+        assert_eq!(send(key(Action::Infrared, "")), Infrared);
+    }
+    assert_eq!(
+        key(Action::Infrared, "").deliver(Device::Disc, IpOnly, Available::default(), false),
+        NoApi
+    );
+    assert!(permits_ir(Device::Disc, Action::Key, "home", "home"));
+    assert!(!permits_ir(Device::Disc, Action::Infrared, "power", ""));
+    assert!(permits_ir(Device::Tv, Action::Key, "eject", "home"));
+}
+
+#[test]
+fn receiver_sleep_and_zone_two_never_fall_back_to_a_learned_command() {
+    for id in ["sleep", "zone2"] {
+        for mode in [IpFirst, IrOnly] {
+            let explicit = Binding::new(Device::Receiver, Action::Infrared, id, "", false, true);
+            let backup = Binding::new(Device::Receiver, Action::Key, id, "info", true, true);
+            for menu in [false, true] {
+                let offer = Available {
+                    menu,
+                    ..Default::default()
+                };
+                assert_eq!(
+                    explicit.deliver(Device::Receiver, mode, offer, false),
+                    RequiresApi
+                );
+                let expected = if menu && mode == IpFirst {
+                    Api
+                } else {
+                    RequiresApi
+                };
+                assert_eq!(
+                    backup.deliver(Device::Receiver, mode, offer, false),
+                    expected
+                );
+            }
+            // A private TV layout need not share the receiver's reserved IDs.
+            let tv = Binding::new(Device::Tv, Action::Infrared, id, "", false, true);
+            assert_eq!(
+                tv.deliver(Device::Tv, mode, Available::default(), false),
+                Infrared
+            );
+        }
+    }
+}
+
+#[test]
 fn preview_and_dispatch_agree_even_if_an_old_ir_command_is_assigned() {
     let all = Available {
         own: true,
@@ -293,7 +347,7 @@ fn preview_and_dispatch_agree_even_if_an_old_ir_command_is_assigned() {
     for id in [
         "power", "tv_power", "quick_1", "quick_2", "quick_3", "quick_4",
     ] {
-        assert!(!permits_ir(Action::Infrared, id, ""));
+        assert!(!permits_ir(Device::Tv, Action::Infrared, id, ""));
         let key = Binding::new(Device::Tv, Action::Infrared, id, "", false, true);
         for mode in [IpFirst, IrOnly] {
             assert_eq!(key.deliver(Device::Tv, mode, all, false), RequiresApi);
@@ -323,7 +377,7 @@ fn preview_and_dispatch_agree_even_if_an_old_ir_command_is_assigned() {
         ),
     ] {
         for &value in values {
-            assert!(!permits_ir(action, "up", value));
+            assert!(!permits_ir(Device::Tv, action, "up", value));
             let mut map = Map::new(Device::Tv, IpFirst);
             map.add(action, "up", "Up", value, false, true).unwrap();
             let key = map.at(0).unwrap();
@@ -335,8 +389,13 @@ fn preview_and_dispatch_agree_even_if_an_old_ir_command_is_assigned() {
             assert_eq!(key.deliver(Device::Tv, IrOnly, all, false), RequiresApi);
         }
     }
-    assert!(permits_ir(Action::Key, "ok", "select"));
-    assert!(!permits_ir(Action::Unavailable, "ok", "Unassigned"));
+    assert!(permits_ir(Device::Tv, Action::Key, "ok", "select"));
+    assert!(!permits_ir(
+        Device::Tv,
+        Action::Unavailable,
+        "ok",
+        "Unassigned"
+    ));
     for (assigned, via) in [(false, Missing), (true, Infrared)] {
         let ok = Binding::new(Device::Tv, Action::Key, "ok", "select", false, assigned);
         assert_eq!(ok.deliver(Device::Tv, IpFirst, all, false), Api);

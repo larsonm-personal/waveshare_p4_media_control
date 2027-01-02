@@ -2,6 +2,7 @@
 //! then give direct commands and volume control a single chance to run.
 use super::*;
 use puck_config::{Button, Equipment};
+use puck_policy::level::Decision;
 use puck_room::{ButtonState, Selected, half_db};
 
 #[derive(Default)]
@@ -126,6 +127,7 @@ impl Dial {
                 || self.face.overlay.is_some()
                 || self.controls.pending() != Pending::Empty
                 || chosen.key != Key::None
+                || self.pending.bluetooth.is_some()
                 || self.pending.action.is_some()
                 || compression.is_some()
                 || turn.is_some_and(|steps| !self.volume.session.adjust_wake(steps, now))
@@ -181,7 +183,7 @@ impl Dial {
                 ctx,
                 now,
                 busy,
-                self.pending.action.is_some(),
+                self.pending.bluetooth.is_some() || self.pending.action.is_some(),
                 !self.pending.handset.is_empty(),
             )
         } else {
@@ -214,8 +216,14 @@ impl Dial {
             log,
             &mut self.controls,
         );
+        // A reply and a new tap can arrive together. Finish the earlier
+        // operation above, but show the rejection on the new tap's receipt.
+        let receipt = match (level_pressed, level) {
+            (true, Err(reason)) => Decision::Stop(reason),
+            _ => decision,
+        };
         self.feedback
-            .level(decision, level_pressed, self.controls.deadline() != 0);
+            .level(receipt, level_pressed, self.controls.deadline() != 0);
         self.resume = !self.pending.stop_turns
             && self.controls.deadline() != 0
             && self.volume.session.operation() == 0
@@ -258,10 +266,11 @@ impl Dial {
         mut compression: Option<Compression>,
         defer: bool,
         facts: &Facts<'_>,
+        revoked: bool,
     ) -> SceneDisplay {
         let now = facts.now;
         self.log_player_result(&facts.received, now);
-        let shortcut = self.shortcut(facts);
+        let shortcut = if revoked { None } else { self.shortcut(facts) };
         // Keep the displayed binding alive while a scene change may switch Home.
         let cfg = Arc::clone(&self.model);
         let mut chosen = self.choose(&cfg.pages, shortcut.as_ref(), now);
@@ -279,6 +288,29 @@ impl Dial {
     /// A scene or menu change during this turn may have revoked the route.
     pub(super) fn verify_origin(&mut self) {
         let nav = &self.players.navigation;
+        if let Some(player) = self.pending.bluetooth {
+            let key = std::mem::take(&mut self.player_key);
+            let commands = if self.controlling_phone() {
+                self.transport_keys()
+            } else {
+                nav.commands
+            };
+            if player == self.face.active
+                && self.players.bluetooth.owns(player)
+                && self.pending.action.is_none()
+                && dial::Controls::verify_player(key, self.screen(), commands) == Intent::Player
+            {
+                self.pending.origin = Origin {
+                    label: "Bluetooth".into(),
+                    player,
+                    key,
+                    notice: self.feedback.key(),
+                };
+                return;
+            }
+            self.pending.bluetooth = None;
+            self.feedback.blocked("Check player route");
+        }
         if let Some(order) = &self.pending.action {
             if order.routed() {
                 let player = self.face.active;

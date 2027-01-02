@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
-import { createHash, X509Certificate } from "node:crypto";
-import { once } from "node:events";
+import { shield } from "./shield.mjs";
 import { readFileSync } from "node:fs";
-import { createServer } from "node:tls";
 import { password, openRoom } from "./board.mjs";
-import { receiver, captureActions } from "./receiver.mjs";
+import { receiver } from "./receiver.mjs";
+import { captureActions } from "./capture.mjs";
 import { player } from "./heos.mjs";
 import { television } from "./tv.mjs";
 import { checkpoint, exercise } from "../migration/combined.mjs";
@@ -18,105 +17,20 @@ const cert = readFileSync(certFile),
     key = readFileSync(keyFile);
 const host = "192.0.2.15";
 const commands = [];
-let passcode,
-    approved,
-    pings = 0,
-    s;
-
-function publicNumbers(raw) {
-    const rsa = new X509Certificate(raw).publicKey.export({ format: "jwk" });
-    return Buffer.concat([Buffer.from(rsa.n, "base64url"), Buffer.from(rsa.e, "base64url")]);
-}
-const hex = (text) => Buffer.from(text, "hex");
-async function server(connected) {
-    const server = createServer({ cert, key, requestCert: true, rejectUnauthorized: false }, (socket) => {
-        socket.on("error", () => {});
-        // All fixture messages are deliberately below 128 bytes.
-        const write = (bytes) => socket.write(Buffer.concat([Buffer.of(bytes.length), bytes]));
-        const handle = connected(socket.getPeerCertificate(), write, (bytes) => socket.write(bytes));
-        let queued = Buffer.alloc(0);
-        socket.on("data", (data) => {
-            queued = Buffer.concat([queued, data]);
-            while (queued.length > 0 && queued.length > queued[0]) {
-                const len = queued[0] + 1;
-                handle(queued.subarray(1, len));
-                queued = queued.subarray(len);
-            }
-        });
-    });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    return { server, target: { host: "127.0.0.1", port: server.address().port } };
-}
-const pairing = await server((peer, write) => {
-    let step = 0;
-    const nonce = Buffer.of(0x13, 0xe3);
-    const proof = createHash("sha256")
-        .update(publicNumbers(peer.raw))
-        .update(publicNumbers(cert))
-        .update(nonce)
-        .digest();
-    return (frame) => {
-        assert.equal(frame.subarray(0, 5).toString("hex"), "080210c801");
-        const ok = (field) => write(hex("080210c801" + field));
-        switch (step++) {
-            case 0:
-                assert.ok(frame.includes("Media Puck"));
-                ok("5a00");
-                break;
-            case 1:
-                assert.equal(frame.subarray(5).toString("hex"), "a201080a04080310061801");
-                ok("a20106120408031006");
-                break;
-            case 2:
-                assert.equal(frame.subarray(5).toString("hex"), "f201080a04080310061001");
-                passcode = Buffer.concat([proof.subarray(0, 1), nonce]).toString("hex");
-                ok("fa0100");
-                break;
-            case 3:
-                assert.deepEqual(frame.subarray(-32), proof);
-                approved = peer.fingerprint256;
-                ok("ca0200");
-                break;
-            default:
-                assert.fail("Repeated pairing");
-        }
-    };
-});
 const edits = [];
-let changeApp, splitApp, focus, trial;
-let original = true;
-const remote = await server((peer, write, raw) => {
-    // IME counter 37, package org.app, and a positive field counter.
-    focus = (field) =>
-        write(Buffer.concat([hex("a201110a0b082562076f72672e617070120208"), Buffer.of(field)]));
-    splitApp = () => {
-        // Pause the new package name on the other side of a TLS record.
-        const packet = hex("0ea2010b0a0962076f72672e6e6577");
-        raw(packet.subarray(0, 9));
-        return () => raw(packet.subarray(9));
-    };
-    changeApp = (original = false) =>
-        write(hex(original ? "a2010b0a0962076f72672e617070" : "a2010b0a0962076f72672e6e6577"));
-    assert.ok(approved && approved === peer.fingerprint256);
-    write(hex("0a0c082712080a06536869656c64"));
-    return (frame) => {
-        if (frame[0] === 10) write(hex("12020827"));
-        else if (frame[0] === 18) {
-            write(hex("c202020801"));
-            changeApp(original);
-            write(hex("42020823"));
-        } else if (frame[0] === 74) {
-            assert.equal(frame.toString("hex"), "4a020823");
-            pings++;
-        } else if (frame[0] === 0xaa && frame[1] === 1) {
-            edits.push(frame.toString("hex"));
-        } else {
+let trial, s;
+const playerRemote = await shield(
+    { cert, key },
+    {
+        onKey(frame) {
             trial?.seen("key");
             commands.push(frame.toString("hex"));
-        }
-    };
-});
+        },
+        onEdit: (frame) => edits.push(frame.toString("hex")),
+    },
+);
+const { remote, pairing, changeApp, splitApp, focus } = playerRemote;
+const keyboardLink = process.argv.includes("--keyboard") ? outage(remote.server) : undefined;
 const combined = process.argv.indexOf("--combined");
 const tv =
     combined < 0
@@ -151,7 +65,7 @@ async function boot(saved) {
     await s.api("login", { password });
 }
 async function press(label = "shield-up") {
-    await s.until(() => pings > (commands.length ? 1 : 0), "Shield heartbeat", 12000);
+    await s.until(() => playerRemote.state.pings > (commands.length ? 1 : 0), "Shield heartbeat", 12000);
     // The task replies to a heartbeat before the dial collects its new observation.
     let view;
     for (let i = 0; i < 12; ++i) {
@@ -206,14 +120,17 @@ async function partialApp() {
     assert.equal(commands.length, before, "Old key replayed after the app returned");
     console.log("An incomplete package change withheld the Shield key through both app transitions.");
 }
-async function keyboard() {
+async function keyboard(link) {
     await s.operation("denon", { host: "192.0.2.10", model: "AVR-X3900H" });
     const ready = await inspect(s, "routed Shield", (v) => v.dial.castReady);
     await s.api("input", { version: ready.dial.version, page: "home" });
     assert.equal(ready.textTarget, undefined);
     const text = "Blue sky";
-    const send = ({ version, revision }, status = 200) =>
-        s.api("shield-text", { version, revision, text }, status);
+    const newText = "Sun rise";
+    const send = ({ version, revision }, status = 200, draft = text) =>
+        s.api("shield-text", { version, revision, text: draft }, status);
+    const viewer = s.browser();
+    await viewer("login", { password });
     async function field(id, previous) {
         focus(id);
         const { textTarget } = await inspect(
@@ -236,11 +153,15 @@ async function keyboard() {
     // Independent androidtvremote2 RemoteMessage serialization. No Enter.
     assert.deepEqual(edits, ["aa0118082510511a120801120e080810081a08426c756520736b79"]);
     assert.ok(!JSON.stringify(done).includes(text));
+    const other = await viewer("state");
+    assert.equal(other.textReceipt, undefined, "Another login saw the sender's receipt");
+    assert.ok(!JSON.stringify(other).includes(text));
     assert.equal(done.cast.active, true, "field focus stopped Cast in the same app");
     assert.equal(done.readings.shield.revision, ready.readings.shield.revision);
     const second = await field(82, first);
     await send({ ...second, revision: first.revision }, 409);
     async function held() {
+        const count = edits.length;
         const previous = denon.state.diagnostics ?? 0;
         await s.api("refresh", {});
         await s.until(() => denon.state.diagnostics > previous, "full poll before text");
@@ -255,7 +176,7 @@ async function keyboard() {
             denon.state.hold = false;
             denon.state.resume();
             await receipt(textReceipt.id, "blocked");
-            assert.equal(edits.length, 1);
+            assert.equal(edits.length, count);
         };
     }
     const record = captureActions(s);
@@ -298,7 +219,32 @@ async function keyboard() {
     await inspect(s, "input change", (v) => !v.textTarget);
     denon.state.input = "MPLAY";
     await s.api("refresh", {});
-    await inspect(s, "Shield selected again", (v) => v.textTarget);
+    const { textTarget: original } = await inspect(s, "Shield selected again", (v) => v.textTarget);
+
+    // Drop the approved session while the receiver is still checking
+    // the route. The new session advertises the same app and counters.
+    const interrupted = await held();
+    const before = playerRemote.state.pings;
+    await link.stop();
+    await inspect(s, "lost Shield session", (v) => !v.textTarget && !v.readings.shield?.app_id);
+    await interrupted();
+    await link.start();
+    await s.until(() => playerRemote.state.pings > before, "paired keyboard reconnect", 16000);
+    const resumed = await inspect(
+        s,
+        "same app without field",
+        (v) => v.readings.shield?.app_id === "org.app",
+    );
+    assert.equal(resumed.textTarget, undefined);
+    const fresh = await field(83, original);
+    await send({ ...fresh, revision: original.revision }, 409);
+    assert.equal(edits.length, 1);
+    const next = await send(fresh, 200, newText);
+    await receipt(next.textReceipt.id, "submitted");
+    assert.equal(edits.length, 2);
+    assert.equal(edits[1], "aa0118082510531a120801120e080810081a0853756e2072697365");
+    console.log("Shield reconnect required fresh field evidence. Only a new send reached the same field.");
+
     changeApp();
     await inspect(s, "new foreground app", (v) => !v.textTarget && v.readings.shield?.app_id === "org.new");
     await field(84);
@@ -308,12 +254,19 @@ async function keyboard() {
     await s.api("input", { version: scenes.dial.version, gesture: "touch 127 127 127 127" });
     await diverted();
     await s.advance(500);
-    assert.equal(edits.length, 1);
+    assert.equal(edits.length, 2);
     assert.deepEqual(commands, []);
-    assert.ok(!s.board.serial.includes(text));
-    console.log(
-        "One Shield insertion. Stale field, duplicate and rerouted edits withheld without Enter or replay.",
-    );
+    // Include unsynced writes on the guest as well as the last saved snapshot.
+    const flash = Buffer.from(s.chip.flash_state());
+    const dashboard = JSON.stringify(await s.api("state"));
+    for (const draft of [text, newText]) {
+        assert.ok(!s.board.serial.includes(draft));
+        assert.ok(!dashboard.includes(draft));
+        for (const bytes of [flash, s.flash.nvs, s.flash.remotes, ...s.drive.values()]) {
+            assert.ok(!bytes.includes(draft), "Shield text leaked into saved settings");
+        }
+    }
+    console.log("Two private Shield insertions. No Enter, duplicate, diverted edit or replay.");
 }
 async function recover(links) {
     const count = commands.length;
@@ -347,9 +300,9 @@ async function recover(links) {
     const off = await s.api("state");
     assert.ok(!off.readings.shield?.app_id);
     assert.equal(off.cast.active, false);
-    const before = pings;
+    const before = playerRemote.state.pings;
     await links.remote.start();
-    await s.until(() => pings > before, "resumed paired session", 16000);
+    await s.until(() => playerRemote.state.pings > before, "resumed paired session", 16000);
     await inspect(s, "current Shield", (v) => v.readings.shield?.app_id === "org.app" && v.dial.castReady);
     assert.equal(commands.length, count);
     await press();
@@ -358,8 +311,8 @@ async function recover(links) {
 
     // The fixture sends one greeting and heartbeat, then deliberately
     // leaves the socket open. A dead peer need not produce a TCP close.
-    const fresh = pings;
-    await s.until(() => pings > fresh, "reconnect after silent Shield", 43000);
+    const fresh = playerRemote.state.pings;
+    await s.until(() => playerRemote.state.pings > fresh, "reconnect after silent Shield", 43000);
     assert.equal(commands.length, count + 1);
     console.log("Shield also reconnected after a silent open stream, with no duplicate key.");
 
@@ -370,7 +323,7 @@ async function recover(links) {
 async function changedCertificate(link, index) {
     await link.stop();
     await inspect(s, "Shield no longer current", (v) => !v.readings.shield?.app_id);
-    const before = pings;
+    const before = playerRemote.state.pings;
     const keys = commands.length;
     remote.server.setSecureContext({
         cert: readFileSync(process.argv[index + 1]),
@@ -384,10 +337,10 @@ async function changedCertificate(link, index) {
     await link.start();
     await s.until(() => link.connections > contacts, "replacement Shield", 11000);
     await s.until(() => rejected, "TLS refusal at the replacement Shield", 5000);
-    assert.equal(pings, before);
+    assert.equal(playerRemote.state.pings, before);
     assert.equal(commands.length, keys);
     remote.server.setSecureContext({ cert, key });
-    await s.until(() => pings > before, "original Shield in the same boot", 20000);
+    await s.until(() => playerRemote.state.pings > before, "original Shield in the same boot", 20000);
     await inspect(s, "original Shield app", (v) => v.readings.shield?.app_id === "org.app");
     assert.equal(commands.length, keys);
     console.log(
@@ -403,7 +356,7 @@ try {
     const form = { host, attempt: "test-prompt" };
     const before = s.chip.emulated_us();
     await s.operation("shield-start", form);
-    assert.ok(passcode);
+    assert.ok(playerRemote.code);
     console.log(
         "Shield pairing ready after",
         Math.floor((s.chip.emulated_us() - before) / 1000),
@@ -417,14 +370,15 @@ try {
         };
         await plan(409);
         await s.operation("shield", { ...form, code: "invalid" }, 400);
-        assert.equal(approved, undefined);
+        assert.equal(playerRemote.paired, false);
         await plan(200);
         await s.operation("shield-start", form);
         if (process.argv.includes("--expiry")) {
+            const expired = playerRemote.code;
             await s.advance(91000);
             await plan(200);
-            await s.operation("shield", { ...form, code: passcode }, 400);
-            assert.equal(approved, undefined);
+            await s.operation("shield", { ...form, code: expired }, 400);
+            assert.equal(playerRemote.paired, false);
             await s.operation("shield-start", form);
             console.log("An expired Shield prompt released setup without a browser poll.");
         }
@@ -433,11 +387,16 @@ try {
         assert.deepEqual(commands, []);
         console.log("A rejected code released setup. A stale cancel left the new code active.");
     }
-    await s.operation("shield", { ...form, attempt: "stale", code: passcode }, 400);
-    assert.equal(approved, undefined);
-    await s.operation("shield", { ...form, code: passcode });
-    if (process.argv.includes("--keyboard")) {
-        await keyboard();
+    await s.operation("shield", { ...form, attempt: "stale", code: playerRemote.code }, 400);
+    assert.equal(playerRemote.paired, false);
+    await s.operation("shield", { ...form, code: playerRemote.code });
+    if (process.argv.includes("--hid")) {
+        const { delivery } = await import("./hid_delivery.mjs");
+        await delivery(s, denon.state, () => changeApp(), commands);
+        process.exit(0);
+    }
+    if (keyboardLink) {
+        await keyboard(keyboardLink);
         process.exit(0);
     }
     if (leases) {
@@ -452,13 +411,13 @@ try {
             cast: interruptions.cast,
             music: outage(heos.server),
             nextApp(same) {
-                original = same;
+                playerRemote.state.original = same;
             },
         });
         process.exit(0);
     }
     if (tv) {
-        await exercise(s, tv, ha, denon, press, commands);
+        await exercise(s, tv, ha, denon, press, commands, playerRemote);
         process.exit(0);
     }
     const auth = { origin: "http://192.0.2.12:8123", attempt: "independent" };

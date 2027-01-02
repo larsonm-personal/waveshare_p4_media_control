@@ -1,4 +1,4 @@
-/* global api, current, el, report, show, write */
+/* global api, current, denonLevel, el, report, show, write */
 /* exported bindPreview */
 "use strict";
 
@@ -23,6 +23,10 @@ function bindPreview() {
             paragraph.textContent = text;
             if (attention) paragraph.className = "attention";
             part.append(paragraph);
+        }
+        if (card.shieldAtFinish) {
+            const state = { on: "awake", off: "asleep", unknown: "no power report" };
+            note("Shield at completion | " + state[card.shieldAtFinish]);
         }
         if (card.step) note("Last step | " + card.step);
         if (card.unconfirmed)
@@ -247,18 +251,29 @@ function bindWiring(dialog, close) {
             const state = health.devices[key];
             let value;
             if (!watch.active) value = "Updates paused";
-            else if (item?.stale || state === "stale") value = "Expired";
+            else if (item?.stale || readings.expired_inputs?.[key] || state === "stale") value = "Expired";
             else if (state !== "reporting" || !item || item.error)
                 value = state === "reporting" ? "Unavailable" : state;
             else if (item.on === false) value = "Standby";
             else if (item.on !== true) value = "Power unknown";
-            else value = fields(item).filter(Boolean).join(" / ") || "On, source unknown";
+            else value = ["On", ...fields(item)].filter(Boolean).join(" / ");
             return label + " / " + value;
         }
         const live = [
-            reading("denon", "Main zone", (d) => [d.input]),
-            reading("tv", "TV", (t) => [t.input_id, t.input_label, t.app_id && "App " + t.app_id]),
-            reading("shield", "Shield", (s) => [s.app_id && "App " + s.app_id]),
+            reading("denon", "Main zone", (d) => [
+                d.input || "Source unknown",
+                Number.isFinite(d.db) ? denonLevel(d.db) : "Level unknown",
+                typeof d.muted === "boolean" ? (d.muted ? "Muted" : "Unmuted") : "Mute unknown",
+                d.model,
+            ]),
+            reading("tv", "TV", (t) => [
+                t.input_unresolved ? "Input unconfirmed" : t.input_id || (!t.app_id && "Input unknown"),
+                !t.input_unresolved && t.input_label,
+                t.app_id && "App " + t.app_id,
+                t.sound_output ? "Sound out " + t.sound_output : "Sound output unknown",
+                t.model,
+            ]),
+            reading("shield", "Shield", (s) => [s.app_id ? "App " + s.app_id : "App unknown", s.model]),
         ];
         if (watch.active && dial.nowPlaying?.player) live.push("Dial player / " + dial.nowPlaying.player);
         list("wiringLive", live);

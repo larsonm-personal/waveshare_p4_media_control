@@ -106,7 +106,11 @@ impl Page<'_> {
     pub(super) fn home(&self, p: &mut Paint<'_>, only: bool) {
         let ring = &self.face.pages.home;
         let layout = &self.face.pages.layout.home;
-        let center = self.face.enabled_key(ring.center);
+        let center = if self.face.remote == model::RemoteState::Ready {
+            Key::UseRemote
+        } else {
+            self.face.enabled_key(ring.center)
+        };
         let shortcut = self.face.has_handsets() && self.face.pages.full_remote != Key::None;
         let button = self.face.pages.remote_button;
         if shortcut {
@@ -126,7 +130,19 @@ impl Page<'_> {
         let transport = center != Key::None;
         let preset = !self.face.preset.is_empty() && self.face.preset != self.face.source;
         let compact = transport && (!self.face.notice.is_empty() || preset);
-        if transport {
+        if center == Key::UseRemote {
+            p.box_at(
+                Rect(-94, -21, 188, 42),
+                self.corner(21),
+                self.theme.highlight.unwrap_or(0x143c38),
+                None,
+            );
+            p.text(
+                At(0, 0, 176),
+                &["Control Phone"],
+                Font::new(16, self.theme.accent),
+            );
+        } else if transport {
             self.home_transport(p, center, compact);
         }
         self.home_formats(p, transport, compact);

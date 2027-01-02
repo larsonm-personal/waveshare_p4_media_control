@@ -2,6 +2,11 @@
 
 ## Decision
 
+The [Rust timing matcher](../rust/libs/ir-match/README.md) can search
+a local pack on the puck. It streams one profile at a time. See the
+[P4 measurements and storage decision](../modules/closet_ir/tests/direct/README.md#measure-raw-matching).
+The desktop tools below provide offline comparisons.
+
 Use [OpenInfrared at 31929ce275](https://github.com/openinfrared/database/tree/31929ce275a9addc79d13ef3ca559974ff89e4ec) as an optional desktop build input. The pinned archive has 5,368 JSON profiles. Its [Pronto Hex format](https://github.com/openinfrared/database/blob/31929ce275a9addc79d13ef3ca559974ff89e4ec/README.md) lets one small decoder handle unrelated brands. This set has separate power labels, inputs and receiver settings that are hard to learn from the buttons on a handset. A family name is a search lead. The archive contains no profile named AVR-X3900H, UB420 or UB820.
 
 I compared two actual snapshots. [Flipper Devices IRDB](https://github.com/flipperdevices/IRDB/tree/f7b15366521cc81ba11b341538f0097bddbb748b) has 5,433 profiles, including ten Denon receiver profiles, thirteen Panasonic DVD profiles and thirty LG TV profiles. Its [MIT license](https://github.com/flipperdevices/IRDB/blob/f7b15366521cc81ba11b341538f0097bddbb748b/LICENSE) is attractive for reuse. The Denon receiver folder mixes raw, Kaseikyo and NECext signals and offers fewer explicit settings. The 196-label set is in OpenInfrared. A separate [community Flipper collection](https://github.com/Lucaslhm/Flipper-IRDB#readme) has a date boundary on its CC0 notice. The [guided picker](#guided-identification-with-beamhound) uses the Flipper Devices snapshot for broader identification.
@@ -122,6 +127,28 @@ All 24 indexed room profiles kept their original handset or decoded code set on 
 | NEC-04 | 3 answers, Power toggle, Info and Return. NEC-04 remained. | Power toggle and Info tied NEC-04 with LG_32LF650V. Swapping Info for Return kept that tie. |
 
 These are catalog comparisons. A physical run still needs independent presses, a second reversible key and a check of the actual handset labels. Keep the raw Denon cases unresolved until the length check passes.
+
+#### P4 follow-up questions
+
+The [P4 guide](ir-library.md#reading-a-match) starts with two pairs of raw
+presses and asks about printed key names. The Windows picker above starts
+from a Power signal, so its answer counts have a different starting point.
+A host replay used the firmware worker and guide with all 5,368 pinned
+profiles. Each signal came from the named catalog entry, twice, with
+the [replay offsets](../tools/ir_raw_replay.py) of -8 and +8 us.
+The replay supplied the pairs directly to the matcher. The emulated
+receiver itself still supplies fictional Info and Menu presses.
+
+| Source and key pair | Matches before questions | What the guide could distinguish |
+| --- | --- | --- |
+| Denon DNK-04-01, Info / OSD and Return / Back | One AV receiver profile | No question needed. This raw match leaves the frame length discrepancy open. |
+| Panasonic PAN-B0-00, Play and Stop | Three DVD profiles with the same final name under Denon, Panasonic and Yamaha | No recognized key split these profiles. All three remained available for preview. |
+| LG NEC-04, Info and Menu | Four TV profiles under Haier, LG and SkyVue | Two hypothetical Yes answers, Play then Subtitle, left LG_32LF650V. Skipping all ten questions kept the four matches. |
+
+The LG answers exercise a branch of the guide. They do not identify the
+source handset. Even a single remaining listing needs independent checking.
+The [firmware rehearsal](../tests/standalone/check_ir_learning.mjs) checks
+a second question, missing keys, undo and a stale answer without an emitter.
 
 ### Filter by listed buttons
 

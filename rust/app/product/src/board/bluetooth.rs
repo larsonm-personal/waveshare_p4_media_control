@@ -1,9 +1,10 @@
 //! Pairing lives on the private LVGL layer. The shared dial, USB and
 //! browser input vocabulary never contain the prompt or its controls.
+pub(super) mod report;
 use super::*;
 use crate::device::bluetooth::pairing::{Method, Page, Pairing, Request};
+use hid::radio;
 use hid_input::media_keys::{NEXT, PLAY_PAUSE, PREVIOUS};
-use hid_trial::radio;
 use puck_profiles::devices::input::{Binding, Kind};
 
 fn name(action: u16) -> &'static str {
@@ -34,8 +35,9 @@ impl Dialog {
 }
 
 impl Room {
+    #[cfg(any(feature = "ble-input", feature = "hid-trial"))]
     pub(super) fn open_bluetooth(&mut self) {
-        hid_trial::suspend(&mut self.hid);
+        hid::suspend(&mut self.hid);
         let setup = &mut self.bluetooth.pairing;
         let saved = &self.settings.saved;
         if self.hid.revoked() {
@@ -122,7 +124,7 @@ impl Room {
             (Page::Forget, 1) | (Page::RetryRemoval, 1)
                 if self.hid.revoked() || matches!(setup.page(), Page::Forget) =>
             {
-                if self.hid.forget(saved, &Nvs, hid_trial::release).is_err() {
+                if self.hid.forget(saved, &Nvs, hid::release).is_err() {
                     setup.removal_pending(t);
                     return true;
                 }

@@ -226,10 +226,15 @@ export async function link({
 // not a fresh sleep per slice. A Windows timer can round a 1 ms delay up
 // to a scheduler tick. Catch up in short batches and yield to the sockets.
 const deadline = new WeakMap();
-export async function advanceNetwork(board) {
+export async function advanceNetwork(board, fast = false) {
     const now = performance.now();
     const before = board.chip.emulated_us();
     board.advance(5);
+    if (fast) {
+        deadline.delete(board);
+        await setImmediate();
+        return;
+    }
     const due = Math.max(deadline.get(board) ?? now, now - 80) + (board.chip.emulated_us() - before) / 1000;
     deadline.set(board, due);
     const wait = due - performance.now();

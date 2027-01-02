@@ -6,7 +6,7 @@ mod skips;
 use super::*;
 use crate::prelude::*;
 use puck_config::{AudioTargets, SceneTarget};
-use puck_dial::model::Row;
+use puck_dial::model::{Row, Scene};
 use puck_policy::scene::{SourceNote, Stage, World};
 use skips::Skips;
 
@@ -36,6 +36,8 @@ struct Checks {
     skipped: Skips,
     unresolved: Option<Command>,
     sources: Sources,
+    // Context only. Player power is never a route prerequisite or a scene action.
+    shield: Power,
 }
 
 impl Checks {
@@ -238,6 +240,9 @@ impl ResultCard {
             "skipped":self.checks.skipped.labels(cfg, self.slot),
             "skippedCount":self.checks.skipped.count,
         });
+        if self.end == End::Confirmed && cfg.targets[self.slot].playback == Scene::Shield {
+            result.set("shieldAtFinish", power(self.checks.shield));
+        }
         if self.stopped != Command::None {
             result.set("step", label(self.stopped));
         }
@@ -261,11 +266,13 @@ impl Journal {
         h: &Host,
         r: &avr_control::Reading<'_>,
         sources: Sources,
+        shield: Power,
         now: u64,
     ) {
         let step = h.status();
         let checked = &mut self.current;
         checked.sources = sources;
+        checked.shield = shield;
         if let Some((stage, goal)) = h.worker.skipped_outlet() {
             checked.skipped.skip_switch(stage, goal);
         }

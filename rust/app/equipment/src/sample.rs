@@ -38,6 +38,9 @@ pub struct Sample {
     pub source: u32,
     pub generation: u32,
     pub heartbeat: bool,
+    /// A new report has started. Keep the last complete display sample
+    /// and its age, but do not use it to dispatch a routed command.
+    pub route_pending: bool,
 }
 
 impl Sample {
@@ -73,6 +76,7 @@ impl Sample {
         poll: bool,
         at: u64,
     ) {
+        self.route_pending = false;
         self.heartbeat = false;
         if let Some(r) = next {
             if self.source == revision && self.tv() == Some(r) {
@@ -88,6 +92,7 @@ impl Sample {
     }
 
     pub fn shield(&mut self, r: &android::Reading, poll: bool, at: u64) {
+        self.route_pending = false;
         if matches!(&self.snapshot, Snapshot::Shield(old) if old.revision == r.revision && old.text_revision == r.text_revision)
         {
             self.heartbeat = poll && self.sampled != 0;

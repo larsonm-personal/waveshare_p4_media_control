@@ -7,7 +7,7 @@ use puck_profiles::reset;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Menu,
-    #[cfg(feature = "hid-trial")]
+    #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
     Bluetooth,
     Certificate,
     Password,
@@ -60,7 +60,7 @@ impl Room {
         let guard = DisplayLock::take();
         let title = match page {
             Menu => "Identity and access",
-            #[cfg(feature = "hid-trial")]
+            #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
             Bluetooth => "Bluetooth",
             Certificate => "Webmin SHA-256",
             Password => "New password?",
@@ -80,13 +80,19 @@ impl Room {
         match page {
             Menu => {
                 card.button(&guard, 1, (0, -82), 292, "Webmin certificate");
+                #[cfg(not(feature = "emulator"))]
                 card.button(&guard, 2, (0, -14), 292, "New Webmin password");
-                #[cfg(feature = "hid-trial")]
+                #[cfg(feature = "emulator")]
+                {
+                    card.button(&guard, 2, (-68, -14), 204, "New password");
+                    card.button(&guard, 6, (112, -14), 140, "IR practice");
+                }
+                #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
                 {
                     card.button(&guard, 5, (-94, 54), 174, "Bluetooth");
                     card.button(&guard, 3, (94, 54), 174, "Factory reset");
                 }
-                #[cfg(not(feature = "hid-trial"))]
+                #[cfg(not(any(feature = "hid-trial", feature = "board-ble")))]
                 card.button(&guard, 3, (0, 54), 292, "Factory reset");
                 #[cfg(any(feature = "board", feature = "network-trial"))]
                 {
@@ -96,9 +102,11 @@ impl Room {
                 #[cfg(not(any(feature = "board", feature = "network-trial")))]
                 card.button(&guard, 0, (0, 124), 180, "Back");
             }
-            #[cfg(feature = "hid-trial")]
+            #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
             Bluetooth => {
+                #[cfg(any(feature = "hid-trial", feature = "ble-input"))]
                 card.button(&guard, 1, (0, -48), 286, "Keyboard or clicker");
+                #[cfg(any(feature = "hid-trial", feature = "ble-output"))]
                 card.button(&guard, 2, (0, 28), 286, "Phone or Shield");
                 card.button(&guard, 0, (0, 117), 180, "Back");
             }
@@ -160,16 +168,21 @@ impl Room {
             (Menu, 1) => self.access_page(Certificate),
             (Menu, 2) => self.access_page(Password),
             (Menu, 3) => self.access_page(Erase),
-            #[cfg(feature = "hid-trial")]
+            #[cfg(feature = "emulator")]
+            (Menu, 6) => {
+                self.access = None;
+                self.open_ir(now() + 180_000);
+            }
+            #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
             (Menu, 5) => self.access_page(Bluetooth),
-            #[cfg(feature = "hid-trial")]
+            #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
             (Bluetooth, 0) => self.access_page(Menu),
-            #[cfg(feature = "hid-trial")]
+            #[cfg(any(feature = "hid-trial", feature = "ble-input"))]
             (Bluetooth, 1) => {
                 self.access = None;
                 self.open_bluetooth();
             }
-            #[cfg(feature = "hid-trial")]
+            #[cfg(any(feature = "hid-trial", feature = "ble-output"))]
             (Bluetooth, 2) => {
                 if self.player.is_some() {
                     self.access = None;
@@ -266,8 +279,13 @@ impl Room {
     fn reset_guest(&mut self) -> Result<()> {
         self.watch_cast(false).map_err(|p| p.message)?;
         let request = Settings::pending_reset()?.ok_or("Missing reset request")?;
+        #[cfg(feature = "emulator")]
+        {
+            self.infrared.close();
+            self.infrared.recorder = Default::default();
+        }
         self.settings.complete_reset(request)?;
-        #[cfg(feature = "hid-trial")]
+        #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
         {
             self.player = player::Panel::load(&self.settings);
         }

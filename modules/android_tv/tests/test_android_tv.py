@@ -166,7 +166,7 @@ class AndroidTVTest(AndroidTVPeer, IsolatedAsyncioTestCase):
             await wake(*self.device, send=True)
         self.assertEqual(self.keys, [])
 
-    async def test_cli_wake_previews_the_saved_device(self):
+    async def test_cli_preview_wake_and_repeat_while_awake(self):
         await self.saved_device()
         self.initial_power = False
         output = io.StringIO()
@@ -174,6 +174,25 @@ class AndroidTVTest(AndroidTVPeer, IsolatedAsyncioTestCase):
             self.assertEqual(await run("wake", None, self.folder), 0)
         self.assertIn("wake --send", output.getvalue())
         self.assertFalse(self.keys)
+
+        async with asyncio.timeout(3):
+            with redirect_stdout(output):
+                request = asyncio.create_task(run("wake", None, self.folder, send=True))
+                await self.key_sent.wait()
+                self.power(True)
+                self.assertEqual(await request, 0)
+        self.assertIn(WakeResult.CONFIRMED.value, output.getvalue())
+
+        # The repeat and status each open a fresh connection to the saved player.
+        self.initial_power = True
+        with redirect_stdout(output):
+            self.assertEqual(await run("wake", None, self.folder, send=True), 0)
+        self.assertIn(WakeResult.ALREADY_ON.value, output.getvalue())
+        status = io.StringIO()
+        with redirect_stdout(status):
+            self.assertEqual(await run("status", None, self.folder), 0)
+        self.assertEqual(json.loads(status.getvalue())["app_id"], self.initial_app)
+        self.assertEqual(self.keys, [(RemoteKeyCode.KEYCODE_WAKEUP, RemoteDirection.SHORT)])
 
     async def test_one_short_wake_requires_a_new_on_report(self):
         await self.saved_device()

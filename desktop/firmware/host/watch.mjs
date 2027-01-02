@@ -38,6 +38,39 @@ export function watchImage(image, reload) {
         return true;
     };
 }
+export async function rebuildFirmware(root, runtime) {
+    const config = metadata(join(runtime, "rebuild.local.json"));
+    const log = openSync(join(runtime, "reload.log"), "w");
+    let job;
+    try {
+        job = spawn(
+            config.shell,
+            [
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                join(root, "desktop/firmware/build.ps1"),
+                "-LiveRoom",
+            ],
+            {
+                cwd: root,
+                env: {
+                    ...process.env,
+                    ...config.sdk,
+                    Path: [...config.directories, process.env.Path].join(";"),
+                },
+                stdio: ["ignore", log, log],
+                windowsHide: true,
+            },
+        );
+    } finally {
+        closeSync(log);
+    }
+    const [code] = await once(job, "exit");
+    if (code !== 0) throw Error("Build failed");
+}
 export function watchFirmware(root, runtime, status, reload) {
     const path = join(runtime, "rebuild.local.json");
     if (!existsSync(path)) return undefined;
@@ -61,37 +94,7 @@ export function watchFirmware(root, runtime, status, reload) {
         building = true;
         status("Building firmware...");
         try {
-            const config = metadata(path);
-            const log = openSync(join(runtime, "reload.log"), "w");
-            let job;
-            try {
-                job = spawn(
-                    config.shell,
-                    [
-                        "-NoProfile",
-                        "-NonInteractive",
-                        "-ExecutionPolicy",
-                        "Bypass",
-                        "-File",
-                        join(root, "desktop/firmware/build.ps1"),
-                        "-LiveRoom",
-                    ],
-                    {
-                        cwd: root,
-                        env: {
-                            ...process.env,
-                            ...config.sdk,
-                            Path: [...config.directories, process.env.Path].join(";"),
-                        },
-                        stdio: ["ignore", log, log],
-                        windowsHide: true,
-                    },
-                );
-            } finally {
-                closeSync(log);
-            }
-            const [code] = await once(job, "exit");
-            if (code !== 0) throw Error("Build failed");
+            await rebuildFirmware(root, runtime);
             await delay(500);
             if (!pending) await update();
         } catch {

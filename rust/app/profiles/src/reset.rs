@@ -1,7 +1,7 @@
 //! Durable request for a locally confirmed factory reset. Only the named
 //! application profiles and their sealing keys are in scope. Never erase a
 //! partition, unrelated SDK records or hardware provisioning.
-use super::{Record, Store, account, devices, wifi};
+use super::{Record, Store, account, devices, infrared, wifi};
 use crate::prelude::Result;
 
 const RESET: Record = Record::byte("puck", "factory_reset");
@@ -25,10 +25,22 @@ pub fn resume(
         Some([1]) => {}
         _ => return Err("Invalid reset request".into()),
     }
-    for entry in [wifi::KEY, account::RECORD, devices::DEVICES] {
+    for entry in [
+        wifi::KEY,
+        account::RECORD,
+        devices::DEVICES,
+        infrared::HEAD,
+        infrared::SLOTS[0],
+        infrared::SLOTS[1],
+    ] {
         remove(entry)?;
     }
-    for space in [wifi::SPACE, account::SPACE, devices::SECRETS] {
+    for space in [
+        wifi::SPACE,
+        account::SPACE,
+        devices::SECRETS,
+        infrared::SPACE,
+    ] {
         forget_key(space)?;
     }
     Ok(Some(Pending(())))

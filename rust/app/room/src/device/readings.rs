@@ -29,6 +29,8 @@ impl TvReading<'_> {
 #[derive(Clone, Copy, Default)]
 pub struct ShieldReading<'a> {
     pub on: Option<bool>,
+    /// The current Android TV session offers key injection.
+    pub buttons: bool,
     pub app: &'a str,
 }
 

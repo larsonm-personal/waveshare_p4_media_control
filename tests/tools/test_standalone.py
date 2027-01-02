@@ -3,7 +3,7 @@
 import io
 import subprocess
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import call, patch
@@ -38,6 +38,8 @@ class StandaloneTests(unittest.TestCase):
             ("--outages",),
             ("--recovery", "fixtures"),
             ("--combined", "--dial", "--timing"),
+            ("--combined", "--viewer-sockets", "6", "--dial", "--timing"),
+            ("--combined", "--viewer-sockets", "1"),
             ("--updates",),
             ("--endurance", "smoke"),
             ("--endurance", "cut"),
@@ -49,6 +51,16 @@ class StandaloneTests(unittest.TestCase):
                 with self.subTest(flags=flags, name=name):
                     self.assertTrue(runner.script(name).is_file())
                     self.assertEqual(commands(*flags, "--case", name), [expected])
+
+    def test_viewer_cycles_require_the_four_peer_fixture(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            options("--viewer-sockets", "6")
+        trial = options("--combined", "--viewer-sockets", "6", "--dial")
+        self.assertEqual(runner.select(trial), ("shield",))
+        args = runner.arguments(trial, "shield", lambda name: (name + ".crt", name + ".key"))
+        self.assertEqual(args[args.index("--viewer-sockets") + 1], "6")
+        self.assertIn("tv.crt", args)
+        self.assertIn("android-tv.crt", args)
 
     def test_endurance_supervisor_records_external_stop(self):
         for error, reason in [

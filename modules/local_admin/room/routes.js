@@ -36,8 +36,10 @@ function routeSnapshot({ connected, readings, checked, watch, cast }) {
         else if (item.stale || readings.expired_inputs?.[key]) row.issue = "Expired";
         else {
             row.on = item.on;
+            if (key === "tv" && item.on && item.input_unresolved) row.input_unresolved = true;
             for (const field of Object.keys(device.fields)) {
                 if (key === "shield" && field !== "app_id") continue;
+                if (field === "input_id" && row.input_unresolved) continue;
                 if (item[field] && (item.on === true || field === "model")) row[field] = item[field];
             }
         }
@@ -59,11 +61,23 @@ function setupRoutes() {
     const panel = el("routeCheck");
     const table = el("routeRows");
     const mark = el("routeMark");
+    const plan = el("routePlan");
+    const network = el("routeNetwork");
+    const method = el("routeMethod");
+    const buttons = el("routeButtons");
     let before;
     let latest;
     let tvGap;
     let trial;
     let message = "";
+
+    function clearShield() {
+        for (const field of [network, method, buttons]) field.value = "unknown";
+    }
+    plan.onchange = () => {
+        clearShield();
+        draw();
+    };
 
     function discard(id) {
         // A lost connection cannot leave the trace running indefinitely.
@@ -72,6 +86,7 @@ function setupRoutes() {
 
     function reset() {
         discard(trial?.status?.id);
+        clearShield();
         before = tvGap = trial = undefined;
         message = "";
     }
@@ -96,7 +111,12 @@ function setupRoutes() {
         mark.hidden = Boolean(before);
         if (!panel.open || !latest) return;
         const status = trial?.status;
-        el("routePlan").disabled = Boolean(trial);
+        const wake = plan.value === "shield-wake";
+        const shield = wake || plan.value === "shield-sleep";
+        show("routeShield", shield);
+        show("routeMethodLabel", wake);
+        show("routeButtonsLabel", wake);
+        for (const field of [plan, network, method, buttons]) field.disabled = Boolean(trial);
         mark.disabled = latest.tv.on === undefined || Boolean(trial);
         show("routeMarks", Boolean(status?.recording));
         const captions = trial?.plan === "captions";
@@ -116,7 +136,8 @@ function setupRoutes() {
         }
         write("routeProgress", [message, progress].filter(Boolean).join(" "));
         let hint = "Mark the inputs before switching sources with the original remotes.";
-        if (before) hint = "Use the remote. Mark what you see on the physical display.";
+        if (shield) hint = "Mark the start before the Shield test. Leave any unknown settings as Unknown.";
+        if (before) hint = "Try the planned action. Mark what you see on the physical display.";
         if (captions && before)
             hint = "Use the original remote during dialogue. Mark what you see, even if Cast disagrees.";
         if (latest.tv.on === undefined)
@@ -166,7 +187,10 @@ function setupRoutes() {
                 for (const item of [start, now]) {
                     const cell = row.insertCell();
                     const value = item?.[field];
-                    if (value === undefined) {
+                    if (field === "input_id" && item?.input_unresolved) {
+                        cell.textContent = "Unconfirmed";
+                        cell.className = "missing";
+                    } else if (value === undefined) {
                         cell.textContent = item ? (field === "on" && item.issue) || "Unknown" : "-";
                         cell.className = "missing";
                     } else {
@@ -191,7 +215,16 @@ function setupRoutes() {
     mark.onclick = async () => {
         if (trial || !panel.open || mark.disabled) return;
         const started = latest;
-        const active = { plan: el("routePlan").value, busy: true };
+        const active = { plan: plan.value, busy: true };
+        // Keep the operator's choices separate from the device timeline.
+        if (active.plan === "shield-sleep") active.shieldTrial = { network: network.value };
+        if (active.plan === "shield-wake") {
+            active.shieldTrial = {
+                network: network.value,
+                method: method.value,
+                simplifiedWakeButtons: buttons.value,
+            };
+        }
         trial = active;
         message = "Starting comparison...";
         draw();
@@ -228,7 +261,14 @@ function setupRoutes() {
             if (trial !== active) return;
             active.gap ??= result.tv_gap;
             if (action === "download") {
-                const report = { plan: active.plan, before, latest, tvGap, timeline: result };
+                const report = {
+                    plan: active.plan,
+                    shieldTrial: active.shieldTrial,
+                    before,
+                    latest,
+                    tvGap,
+                    timeline: result,
+                };
                 saveFile(
                     "room-routes.local.json",
                     JSON.stringify(report, null, 2) + "\n",
@@ -275,6 +315,7 @@ function setupRoutes() {
                 if (next.changes >= trial.status.changes && next.seconds <= trial.status.seconds)
                     trial.status = next;
             } else if (trial.missing || !data.watch.active) {
+                clearShield();
                 before = tvGap = trial = undefined;
                 message = "Comparison ended. Mark a new start.";
             } else {

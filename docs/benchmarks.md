@@ -438,13 +438,18 @@ each invocation. It routes only to the in-process equipment fixtures.
 node tests/migration/timing.mjs $env:ESP_EMU_DIR $tracedImage --load --require-taps
 node tests/migration/motion.mjs $env:ESP_EMU_DIR $normalImage
 node tests/migration/motion.mjs $env:ESP_EMU_DIR $normalImage --separate
+node tests/migration/motion.mjs $env:ESP_EMU_DIR $normalImage --separate --stall
 node tests/migration/viewers.mjs $env:ESP_EMU_DIR $normalImage --state
 node tests/migration/viewers.mjs $env:ESP_EMU_DIR $normalImage --stall
 node tests/migration/viewers.mjs $env:ESP_EMU_DIR $tracedImage --timing
 node tests/migration/artwork.mjs $env:ESP_EMU_DIR $tracedImage denon-rc1262 --short
 python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $tracedImage --timing
+python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $normalImage --case cutover
 python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $normalImage --combined
 python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $tracedImage --combined --timing --dial
+python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $normalImage --combined --dial --viewer-sockets 6
+python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $tracedImage --combined --timing --dial --viewer-sockets 6
+python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $tracedImage --combined --timing --dial --viewer-sockets 1
 ```
 
 * `--load` overlaps the largest accepted page draft with another
@@ -468,6 +473,25 @@ python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $tracedImage --c
   55 changed panel frames/s or fewer than 10 active viewer updates/s
   prints a warning. Repeat on three fresh boots to investigate. See
   [the list repaint comparison](rust-review.md#scroll-damage-and-touch-latency).
+* Add `--stall` for two more drags, first with a partial HTTPS request
+  alone and then with an active reader alongside it. The test opens
+  a separate TLS connection 800 ms into each drag. The
+  [fixture](../tests/standalone/trial/leases.mjs) sends part of a GET
+  header and waits 80 ms. The measured interval starts then and ends
+  when the socket closes. The test requires continued local changes,
+  all touch reports consumed, and a changed reply on the active reader
+  before the hold and again after closure while still moving.
+  `stall.panel` covers just the observed hold. `panel` always covers
+  the usual middle three seconds. Both count the first changed RGB565
+  band per frame. `span` counts DSI frame numbers from the first to
+  last change inclusive. `consecutive` is the longest intervening run
+  of frame numbers without a change. `silence` includes gaps at both
+  edges of the window as well as the longest gap between changes.
+  All times here are guest microseconds. Compare the active reader's
+  `worst` gap between distinct responses with `requestMax` over the
+  whole drag. `resume` measures from observed closure to the next
+  changed reply. These counters exclude phone rendering. See the
+  [stalled request results](combined-load.md#motion-during-a-stalled-request).
 * Add `--taps` to collect the [contact sweep](../tests/migration/taps.mjs)
   after the three swipes. Use `--separate --require-taps` on a current
   normal image for the regression run. It injects 54 contacts in
@@ -505,11 +529,37 @@ python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $tracedImage --c
   On the current image, `--stall` also checks [an unfinished header and
   two abandoned uploads](network-recovery.md#a-phone-stops-halfway-through-a-request)
   against a fresh local swipe and a second signed-in reader.
+* `--case cutover` boots the ordinary image twice with disposable
+  storage. After setup it closes Webmin. On the second boot only
+  panel touches start and cancel Blu-ray and press LG Up with Home
+  Assistant offline. The test then signs in to check the saved
+  settings and the [scene result](rust-results.md#local-control-after-restart).
 * `--combined` runs only the four-client test. Both browsers use the full
   state endpoint for a paired comparison with the original firmware.
   Add `--dial` to measure the dedicated viewer instead. `--timing` adds
   stack, memory and owner spans. Alternate image order over three pairs.
   Keep the network fixture, viewer mode and CPU load comparable.
+* `--combined --viewer-sockets 6` selects a [reconnect test](../tests/migration/viewer_cycles.mjs)
+  in place of the held HA read and TV disconnects. It keeps all four
+  simulated peers and six signed-in sessions. Each of six local swipes
+  overlaps one reused connection and five new ones. All six must then
+  reuse their sockets and see the same scroll position. Five close
+  before a fresh LG key. Each cycle also requires a Shield heartbeat
+  reply on the original connection. The test checks background polling,
+  logout, denial of the old cookie, another session and a final Shield key.
+  Use `--viewer-sockets 1` for the control. It sends the six requests
+  serially on the main connection and pads the first batch to two guest
+  seconds outside the measured request time to approximate TLS setup.
+  Omit `--dial` to fetch full state instead of the dial.
+  Each `pool` line records guest microseconds. `open` and `warm` cover
+  the entire batch through the last parsed response. `first` and
+  `center` locate the first changed band and center line relative to
+  swipe start. `sent` and `receipt` time the LG key at the peer and the
+  Webmin response. Add `--timing` for heap and stack snapshots.
+  In timing runs, the [retention check](../tests/standalone/trial/retention.mjs)
+  rejects growth in internal block count with falling free bytes at
+  every transition across four consecutive post-key samples.
+  Compare [matching screens and socket counts](combined-load.md#viewer-reconnects-with-four-peers).
 * With no options the full standalone suite runs without timing probes.
 
 The three clocks have different origins. `phase` and `packets` use

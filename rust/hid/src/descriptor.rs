@@ -80,6 +80,7 @@ impl Field {
 }
 struct Map {
     id: u8,
+    awaiting_keyboard_report: bool,
     size: usize,
     fields: Vec<Field>,
     pressed: Pressed,
@@ -201,6 +202,7 @@ impl Decoder {
             if !fields.is_empty() {
                 maps.push(Map {
                     id,
+                    awaiting_keyboard_report: matches!(family, Family::Keyboard),
                     size,
                     fields,
                     pressed: [0; 4],
@@ -214,6 +216,7 @@ impl Decoder {
             .maps
             .iter_mut()
             .find(|m| m.id == id && m.size == data.len())?;
+        map.awaiting_keyboard_report = false;
         map.pressed = [0; 4];
         for f in &map.fields {
             if let Some(slot) = f.read(data) {
@@ -222,6 +225,11 @@ impl Decoder {
         }
         let mut pressed = [0; 4];
         for map in &self.maps {
+            // An unseen keyboard report may still hold a pairing key.
+            // Keep the other reports' bits, but never signal a partial idle.
+            if map.awaiting_keyboard_report {
+                return None;
+            }
             for (out, value) in pressed.iter_mut().zip(map.pressed) {
                 *out |= value;
             }

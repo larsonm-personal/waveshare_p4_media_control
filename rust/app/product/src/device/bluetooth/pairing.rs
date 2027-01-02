@@ -34,7 +34,7 @@ impl Method {
     }
 }
 
-pub enum Event<'a> {
+pub enum Event {
     Found {
         identity: Identity,
         kind: Kind,
@@ -49,7 +49,7 @@ pub enum Event<'a> {
     Secured {
         peer: Peer,
         map: u8,
-        descriptor: &'a [u8],
+        descriptor: Vec<u8>,
     },
     Report {
         peer: Peer,
@@ -57,6 +57,10 @@ pub enum Event<'a> {
         id: u16,
         bytes: Vec<u8>,
     },
+    // Only the physical host can report a stack-resolved alias. Keep the
+    // original address and token until the local confirmation has happened.
+    #[cfg(any(test, feature = "board-ble"))]
+    Resolved(LinkId, Identity, Identity),
     Rejected(Identity),
     Lost(LinkId),
 }
@@ -284,7 +288,7 @@ impl Pairing {
 
     /// Ignore late scans. A callback for the active attempt must match
     /// both the selected identity and the connection that showed the code.
-    pub fn receive(&mut self, scan: u32, event: Event<'_>, now: u64) -> bool {
+    pub fn receive(&mut self, scan: u32, event: Event, now: u64) -> bool {
         if self.expire(now) {
             return true;
         }
@@ -292,6 +296,13 @@ impl Pairing {
             return false;
         }
         match (&mut self.page, event) {
+            #[cfg(any(test, feature = "board-ble"))]
+            (Page::Waiting(target, token, _), Event::Resolved(link, original, stable))
+                if *token == link && target.device.identity == original =>
+            {
+                target.device.identity = stable;
+                return false;
+            }
             (
                 Page::Scan(filter, rows),
                 Event::Found {
@@ -361,7 +372,7 @@ impl Pairing {
                         target.kind,
                         peer,
                         map,
-                        descriptor,
+                        &descriptor,
                         now,
                     )
                 {

@@ -176,6 +176,12 @@ impl Tree {
                 });
             }
         });
+        // The timing trial compares the same canvas with and without
+        // glyphs to locate actual label pixels, including antialiasing.
+        #[cfg(feature = "timing")]
+        if crate::device::timing::art() == crate::device::timing::Art::NoLabels {
+            labels.clear();
+        }
         // SAFETY: LVGL builds an independent list. Its own SVG decoder
         // releases the tree at this point, before replaying that list.
         let raw = unsafe { sdk::lv_svg_render_create(self.0.as_ptr()) };

@@ -28,6 +28,9 @@ pub mod prelude {
 pub mod admin;
 #[cfg(all(target_os = "espidf", any(feature = "board", feature = "live")))]
 pub mod board;
+#[cfg(all(test, feature = "hid-trial", not(target_os = "espidf")))]
+#[path = "board/bluedroid/fixture.rs"]
+mod board;
 
 #[cfg(all(target_os = "espidf", any(feature = "board", feature = "live")))]
 #[unsafe(no_mangle)]

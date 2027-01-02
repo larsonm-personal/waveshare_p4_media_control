@@ -229,7 +229,11 @@ impl DeviceReports {
             changes.keys = true;
         }
         let source = self.tv.source_changed(&next, |a, b| {
-            a.on == b.on && (a.on != Some(true) || (a.app == b.app && a.input == b.input))
+            a.on == b.on
+                && (a.on != Some(true)
+                    || (a.app == b.app
+                        && a.input == b.input
+                        && a.input_unresolved == b.input_unresolved))
         });
         changes.source |= source;
         changes.values |= source
@@ -379,13 +383,14 @@ impl DeviceReports {
             .map_or_else(TvReading::default, |r| TvReading {
                 on: r.on,
                 input: &r.input,
-                foreground: !r.app.is_empty(),
+                foreground: !r.input_unresolved && !r.app.is_empty(),
             });
         let shield = self
             .shield
             .current()
             .map_or_else(ShieldReading::default, |r| ShieldReading {
                 on: r.on,
+                buttons: !self.keys.shield.is_empty(),
                 app: &r.app,
             });
         let cast = self

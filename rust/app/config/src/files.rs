@@ -265,17 +265,34 @@ impl Edit {
         only_display: bool,
     ) -> Result<Self> {
         check_public(&model)?;
-        let (writes, reload) = inspect(&source.wheel, |base| {
+        let previous = if only_display {
+            // Check the scope on the owned values before omitting the
+            // old room, scenes and pages from the bounded parser.
+            let old = source.wheel.as_object().ok_or("Invalid wheel")?;
+            let new = wheel.as_object().ok_or("Invalid wheel")?;
+            if old.len() != new.len()
+                || old
+                    .iter()
+                    .any(|(key, value)| key != "display" && new.get(key) != Some(value))
+            {
+                return Err("Unexpected display edit".into());
+            }
+            &source.wheel["display"]
+        } else {
+            source.wheel.as_ref()
+        };
+        let (writes, reload) = inspect(previous, |base| {
             inspect(&wheel, |next| {
                 let mut scratch = vec![0; MAX_FILE];
                 let mut writer = Writer::new(&mut scratch);
-                let result = writer.publication(base, next);
+                let result = if only_display {
+                    writer.display_update(base, next)
+                } else {
+                    writer.publication(base, next)
+                };
                 let plan = validate(&writer, result)?;
                 let result = writer.updates(&plan);
                 let writes = validate(&writer, result)?;
-                if only_display && writes.keys().any(|name| *name != "display.jsonc") {
-                    return Err("Unexpected display edit".into());
-                }
                 Ok((writes, plan.reload))
             })
         })?;
@@ -323,6 +340,16 @@ impl Edit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn display_only_publication_must_not_hide_a_second_change() {
+        let source = factory();
+        let mut wheel = (*source.wheel).clone();
+        wheel["display"]["dark_after_seconds"] = json!(120);
+        wheel["pages"]["home"]["center"] = json!("pause");
+        let error = Edit::collect(source, wheel, source.model.clone(), true);
+        assert_eq!(error.err().as_deref(), Some("Unexpected display edit"));
+    }
+
     #[test]
     fn factory_round_trip() {
         let installed = Installed::read(&SOURCES).unwrap();

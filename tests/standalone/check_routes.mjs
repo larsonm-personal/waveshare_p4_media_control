@@ -9,6 +9,8 @@ import { television } from "./tv.mjs";
 const [folder, image, cert, key] = process.argv.slice(2);
 const tv = await television({ cert: readFileSync(cert), key: readFileSync(key) });
 const receiverPeer = await receiver();
+receiverPeer.state.db = -42.5;
+receiverPeer.state.mute = true;
 const endpoints = { "192.0.2.20:3001": tv.target, "192.0.2.10:8080": receiverPeer.target };
 const room = await openRoom(folder, image, { route: (host, port) => endpoints[host + ":" + port] });
 const { board, api, advance, until } = room;
@@ -79,6 +81,32 @@ try {
     await post("download", id, 409);
     await post("dark", replacement.id);
 
+    // Two ports claim the same foreground app. The device must keep the
+    // app visible without choosing the last entry or retaining HDMI 1.
+    const ports = [1, 2].map((n) => ({
+        id: "HDMI_" + n,
+        label: "Private " + n,
+        appId: "com.webos.app.hdmi" + n,
+    }));
+    tv.reportInputs([ports[0], { ...ports[1], appId: ports[0].appId }]);
+    await advance(700);
+    // The phone can still compare sound output, level and mute with the
+    // front panels even when the TV cannot identify its input.
+    const { tv: conflict, denon } = (await api("state")).readings;
+    assert.equal(denon.db, -42.5);
+    assert.equal(denon.muted, true);
+    assert.equal(conflict.model, "Test TV");
+    assert.equal(conflict.sound_output, "external_arc");
+    assert.equal(conflict.app_id, ports[0].appId);
+    assert.equal(conflict.input_unresolved, true);
+    assert.equal(conflict.input_id, undefined);
+    assert.equal(conflict.input_label, undefined);
+    tv.reportInputs(ports);
+    await advance(700);
+    const restored = (await api("state")).readings.tv;
+    assert.equal(restored.input_id, "HDMI_1");
+    assert.equal(restored.input_unresolved, undefined);
+
     // One TV can stay on HDMI 1 while the receiver changes its own source.
     // A built-in app must not inherit that HDMI ID.
     const approvals = tv.log.approvals;
@@ -101,9 +129,17 @@ try {
     assert.equal(tv.log.approvals, approvals);
     const trace = await post("download", replacement.id);
     const rows = trace.events.filter((row) => row.device === "tv");
+    const unconfirmed = rows.findIndex((row) => row.input_unresolved);
+    assert.ok(unconfirmed > 0);
+    assert.equal(rows[unconfirmed].app_id, ports[0].appId);
+    assert.equal(rows[unconfirmed].input_id, undefined);
+    assert.equal(rows[unconfirmed + 1].input_id, "HDMI_1");
+    assert.doesNotMatch(JSON.stringify(trace), /Private/);
+    console.log("Conflicting LG ports stayed unconfirmed until a unique mapping returned.");
     const app = rows.find((row) => row.app_id === "org.example.player");
     assert.ok(app);
     assert.equal(app.input_id, undefined);
+    assert.equal(app.input_unresolved, undefined);
     const gap = rows.findIndex((row) => row.issue === "Unavailable");
     assert.ok(gap > 0, JSON.stringify(rows));
     assert.equal(rows[0].input_id, "HDMI_1");

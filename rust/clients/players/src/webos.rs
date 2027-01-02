@@ -17,6 +17,9 @@ pub struct Reading {
     pub on: Option<bool>,
     pub inputs: Arc<BTreeMap<String, String>>,
     pub input: String,
+    /// A foreground app alone cannot distinguish a built-in app from
+    /// an external input until the port list arrives and is unambiguous.
+    pub input_unresolved: bool,
     pub buttons: bool,
 }
 impl Reading {
@@ -43,10 +46,13 @@ pub struct Client {
     input: WebSocket,
     pub key: Zeroizing<String>,
     reading: Reading,
-    ports: BTreeMap<String, String>,
+    // Keep conflicts until the next complete list, even if a later
+    // row repeats one of the IDs. None means several ports claim the app.
+    ports: BTreeMap<String, Option<String>>,
     have_inputs: bool,
     next_input: u64,
     serial: u32,
+    switch_refused: bool,
     pub revision: u32,
     collecting: String,
     settings: Json,
@@ -165,13 +171,23 @@ impl Client {
     fn current(&self) -> &str {
         if self.on() { &self.reading.input } else { "" }
     }
-    fn refresh_port(&mut self) {
+    fn refresh_port(&mut self) -> bool {
         let r = &mut self.reading;
-        if let Some(id) = self.ports.get(&r.app).filter(|_| r.on == Some(true)) {
-            r.input.clone_from(id);
+        let (input, unresolved) = if r.on != Some(true) || r.app.is_empty() {
+            ("", false)
         } else {
-            r.input.clear();
+            match self.ports.get(&r.app) {
+                Some(Some(id)) => (id.as_str(), false),
+                Some(None) => ("", true),
+                None => ("", !self.have_inputs),
+            }
+        };
+        if r.input == input && r.input_unresolved == unresolved {
+            return false;
         }
+        input.clone_into(&mut r.input);
+        r.input_unresolved = unresolved;
+        true
     }
     fn update(&mut self, data: &[u8]) -> Result<()> {
         let packet = self.scratch.read(data).ok_or(Fault::Invalid)?;
@@ -182,16 +198,29 @@ impl Client {
             collecting: &self.collecting,
         };
         let mut inputs = BTreeMap::new();
-        let mut ports = BTreeMap::new();
+        let mut ports = BTreeMap::<String, Option<String>>::new();
         let reply = context.accept(packet, |port| {
             inputs.insert(port.id.to_owned(), port.label.to_owned());
             if !port.app.is_empty() {
-                ports.insert(port.app.to_owned(), port.id.to_owned());
+                ports
+                    .entry(port.app.to_owned())
+                    .and_modify(|id| {
+                        if id.as_deref() != Some(port.id) {
+                            *id = None;
+                        }
+                    })
+                    .or_insert_with(|| Some(port.id.to_owned()));
             }
         });
         match reply {
             Event::Invalid => return Err(Fault::Invalid),
             Event::Ignore => return Ok(()),
+            Event::SwitchRefused(serial) => {
+                if serial != self.serial {
+                    return Ok(());
+                }
+                self.switch_refused = true;
+            }
             Event::Pointer(path) => {
                 if self.input.open(&mut self.peer, path).is_ok() {
                     self.input.ping()?;
@@ -216,16 +245,13 @@ impl Client {
             Event::Sound(sound) => sound.clone_into(&mut self.reading.sound),
             Event::Inputs => {
                 self.have_inputs = true;
-                if self.reading.on == Some(true)
-                    && self.ports.get(&self.reading.app) != ports.get(&self.reading.app)
-                {
-                    self.revision = self.revision.wrapping_add(1);
-                }
                 if *self.reading.inputs != inputs {
                     self.reading.inputs = Arc::new(inputs);
                 }
                 self.ports = ports;
-                self.refresh_port();
+                if self.refresh_port() {
+                    self.revision = self.revision.wrapping_add(1);
+                }
             }
             Event::Setting { key, value } => {
                 if let Some(item) = self.settings.get_mut(key) {
@@ -342,9 +368,13 @@ impl Client {
             return Delivery::Unchanged;
         }
         self.serial = self.serial.wrapping_add(1);
+        self.switch_refused = false;
         if self.send(Query::Switch, id).is_ok() {
             let deadline = now() + 3000;
             while now() < deadline && self.poll(80) && self.on() {
+                if self.switch_refused {
+                    return Delivery::Refused;
+                }
                 if self.current() == id {
                     return Delivery::Confirmed;
                 }
@@ -451,6 +481,47 @@ mod tests {
     }
 
     #[test]
+    fn conflicting_input_lists_never_choose_a_port_by_order() {
+        const APP: &[u8] = br#"{"id":"foreground","payload":{"appId":"movie"}}"#;
+        const KNOWN: &[u8] = br#"{"id":"inputs","payload":{"devices":[{"id":"HDMI_1","appId":"movie"},{"id":"HDMI_1","appId":"movie"}]}}"#;
+        const BOTH: &[u8] = br#"{"id":"inputs","payload":{"devices":[{"id":"HDMI_1","appId":"movie"},{"id":"HDMI_2","appId":"movie"}]}}"#;
+        const REVERSED: &[u8] = br#"{"id":"inputs","payload":{"devices":[{"id":"HDMI_2","appId":"movie"},{"id":"HDMI_1","appId":"movie"},{"id":"HDMI_1","appId":"movie"}]}}"#;
+        let mut tv = Client::default();
+        tv.update(APP).unwrap();
+        assert!(tv.reading.input_unresolved);
+        tv.update(KNOWN).unwrap();
+        assert!(!tv.reading.input_unresolved);
+        assert_eq!(tv.reading.input, "HDMI_1");
+        let old = tv.revision;
+        tv.update(BOTH).unwrap();
+        assert_eq!(tv.reading.input, "");
+        assert_eq!(tv.reading.app, "movie");
+        assert!(tv.reading.input_unresolved);
+        assert_eq!(tv.reading.inputs.len(), 2);
+        assert_ne!(tv.revision, old);
+        let conflict = tv.revision;
+        tv.update(REVERSED).unwrap();
+        assert_eq!(tv.reading.input, "");
+        assert_eq!(tv.revision, conflict);
+        tv.update(KNOWN).unwrap();
+        assert_eq!(tv.reading.input, "HDMI_1");
+        assert_ne!(tv.revision, conflict);
+        assert!(!tv.reading.input_unresolved);
+
+        // A complete table with no entry for this app resolves it as a TV app.
+        let mut tv = Client::default();
+        tv.update(BOTH).unwrap();
+        tv.update(APP).unwrap();
+        assert!(tv.reading.input_unresolved);
+        let conflict = tv.revision;
+        tv.update(br#"{"id":"inputs","payload":{"devices":[]}}"#)
+            .unwrap();
+        assert!(tv.reading.input.is_empty());
+        assert!(!tv.reading.input_unresolved);
+        assert_ne!(tv.revision, conflict);
+    }
+
+    #[test]
     fn old_pongs_and_local_probes_do_not_extend_the_deadline() {
         let mut h = Heartbeat::default();
         h.begin(50);
@@ -507,6 +578,32 @@ mod tests {
         assert!(tv.poll(0));
         assert_eq!(tv.reading.app, "next");
         assert_eq!(tv.press("up", || false), Delivery::Submitted);
+    }
+
+    #[test]
+    fn only_a_matching_negative_switch_reply_refuses_a_request() {
+        let mut tv = playing();
+        tv.serial = 7;
+        for reply in [
+            r#"{"type":"error","id":"switch6"}"#,
+            r#"{"type":"error","id":"switch07"}"#,
+            r#"{"type":"error","id":"switch+7"}"#,
+            r#"{"type":"response","id":"switch7","payload":{"returnValue":true}}"#,
+            r#"{"type":"response","id":"switch7","payload":{"returnValue":"false"}}"#,
+            r#"{"id":"switch7","payload":{"returnValue":false}}"#,
+        ] {
+            tv.update(reply.as_bytes()).unwrap();
+            assert!(!tv.switch_refused, "{reply}");
+        }
+        for reply in [
+            r#"{"type":"error","id":"switch7"}"#,
+            r#"{"type":"response","id":"switch7","payload":{"returnValue":false}}"#,
+        ] {
+            tv.switch_refused = false;
+            tv.update(reply.as_bytes()).unwrap();
+            assert!(tv.switch_refused, "{reply}");
+            assert!(tv.connected());
+        }
     }
 
     #[test]

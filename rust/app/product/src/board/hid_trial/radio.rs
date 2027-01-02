@@ -113,7 +113,7 @@ pub(super) fn decode(op: u8, token: LinkId, data: &[u8]) -> Option<Callback> {
             Event::Secured {
                 peer,
                 map: MAP,
-                descriptor,
+                descriptor: descriptor.to_vec(),
             }
         }
         (Request::Connect(epoch, selected) | Request::Approve(epoch, selected, _), 9, [])
@@ -126,7 +126,7 @@ pub(super) fn decode(op: u8, token: LinkId, data: &[u8]) -> Option<Callback> {
     Some(Callback::Pairing(scan, event))
 }
 
-pub(in crate::board) fn next() -> std::result::Result<Option<(u32, Event<'static>)>, ()> {
+pub(in crate::board) fn next() -> std::result::Result<Option<(u32, Event)>, ()> {
     let callback = NEXT.lock().unwrap().take();
     match callback {
         Some(Callback::Pairing(scan, event)) => Ok(Some((scan, event))),
@@ -137,7 +137,7 @@ pub(in crate::board) fn next() -> std::result::Result<Option<(u32, Event<'static
             _ => Ok(None),
         },
         Some(Callback::Overflow) => Err(()),
-        Some(Callback::Report(peer, map, id, bytes)) => match *CURRENT.lock().unwrap() {
+        Some(Callback::Report(peer, map, id, bytes, _)) => match *CURRENT.lock().unwrap() {
             Request::Approve(scan, _, token) if token == peer.token => Ok(Some((
                 scan,
                 Event::Report {

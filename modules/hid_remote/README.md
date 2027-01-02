@@ -45,13 +45,18 @@ node tests/standalone/check_hid_pairing.mjs $env:ESP_EMU_DIR hardware/build-hid-
 6. Choose **Save** or **Replace**. To change an existing device, reopen **Bluetooth > Keyboard or clicker** and select **Change input**. The previous choice remains stored until the tested replacement commits. To remap a saved clicker without pairing again, tap **Action**, select a new action and save.
 7. To disconnect permanently, select **Forget input** and confirm **Forget**. An erase failure blocks access in the current session. Retry before restarting because the old record can still be present. After the local erase succeeds, any outstanding bond removal stays separate from the active selection. Reopen **Bluetooth > Keyboard or clicker** and choose **Retry** if removal was interrupted, including after a reboot.
 
+During the local pairing check, keep Webmin open in two independently
+signed-in browsers. Check that neither dial shows a candidate name,
+passkey or approval buttons. A tap in Webmin at the same position as
+the local approval button must leave the prompt waiting on the puck.
+
 Run the [binding check](../../tests/standalone/check_hid_bindings.mjs) against a fresh guest. It exercises replacement in both directions, public backup restore, editing, a held clicker and refusal of a bond removal.
 
 ```powershell
 node tests/standalone/check_hid_bindings.mjs $env:ESP_EMU_DIR hardware/build-hid-trial/board-merged.bin
 ```
 
-The cable supplies simulated advertisements and link events. These checks do not pair a real radio. The [remaining Bluetooth tasks](../../docs/backlog.md#production-bluetooth-integration) cover the board transport, player controls and physical qualification.
+The cable supplies simulated advertisements and link events. These checks do not pair a real radio. The [remaining Bluetooth tasks](../../docs/backlog.md#production-bluetooth-integration) cover the board transport and physical qualification.
 
 ## Try both roles on Windows
 
@@ -170,8 +175,98 @@ node tests/standalone/check_hid_player.mjs $env:ESP_EMU_DIR hardware/build-hid-t
    a neutral report. Check the individual lines before using a key.
 5. To switch players, use **Forget player** and confirm **Forget**.
    Retry Forget if removal fails. The keyboard or clicker stays saved.
-   Sending controls to a player is tracked separately in
-   [BT-06](../../docs/backlog.md#production-bluetooth-integration).
+
+### Send keys in the live guest
+
+The [live dial](../../rust/app/controller/src/live/readings.rs) resolves
+the receiver input, configured player and any required TV port. Saving a
+Bluetooth player selects that transport for routed keys to that player.
+A missing channel blocks its keys until a new subscription accepts neutral.
+Forget the selection to return routed Shield keys to Android TV Remote.
+Other players, explicit handset buttons and receiver volume keep their
+existing paths.
+
+- **Phone** accepts Play/Pause, Previous and Next on the confirmed audio
+  route, including with the TV off. No track state comes from the key.
+- **Shield** has a separate navigation channel. Media needs an awake
+  Shield and a foreground app. Separate Play and Pause assignments are
+  unavailable on Bluetooth because the report only offers a toggle.
+- **Touch and clicker** send a single tap. Local touch takes priority.
+  Keyboard shortcuts use the installed assignments. With player navigation
+  enabled, hold an arrow on Home or the keypad to repeat after 500 ms,
+  then every 180 ms. The [key owner](../../rust/app/product/src/device/bluetooth/keys.rs)
+  sends the release only on the original subscription. A source, scene,
+  owner, app or connection change ends the hold.
+- **Key sent** records delivery to the transport. After an uncertain
+  result check the player first. The puck never retries the toggle or
+  tries a second transport.
+
+The [delivery check](../../tests/standalone/hid_delivery.mjs) uses the
+[Shield fixture](../../tests/standalone/check_shield.mjs) and a loopback
+Denon with fresh guest storage. Use a disposable RSA test certificate
+and matching key for the simulated Android TV peer.
+
+```powershell
+node tests/standalone/check_shield.mjs $env:ESP_EMU_DIR hardware/build-hid-trial/board-merged.bin $cert $key --hid
+```
+
+### Control Phone during a receiver outage
+
+In the isolated live guest, save a Phone and check that its media channel
+is ready. When the receiver reading is missing or stale, the Home center
+offers **Control Phone**. Tap it on the puck. That tap chooses the phone
+without sending a media key. A working receiver on another input, standby,
+a missing subscription or a saved Shield cannot enable this shortcut.
+
+The remote names the phone, shows Play/Pause, Previous and Next, and
+leaves playback and volume unknown. The clicker and installed media
+shortcuts can use this destination. Tap **Exit remote** to return to Home.
+The puck also exits on a new scene, a changed phone subscription, display
+sleep or a fresh receiver reading, even if the receiver reports Phone.
+A new outage requires another local choice. Wi-Fi loss alone does not
+disconnect either Bluetooth role.
+
+The [recovery check](../../tests/standalone/check_hid_recovery.mjs) uses a
+loopback receiver, fresh flash and a four-second display timer. It takes
+the guest's own lease down and back up, holds a clicker through display
+sleep and injects old callbacks before and after reconnect. It also
+checks local removal while the simulated phone remains subscribed.
+
+```powershell
+node tests/standalone/check_hid_recovery.mjs $env:ESP_EMU_DIR hardware/build-hid-trial/board-merged.bin
+```
+
+### Combined Forget check
+
+On a qualified dual-role board, start with both links working after
+wake and Webmin open in a second browser. Hold Next on the clicker and open
+**Bluetooth > Keyboard or clicker** on the puck. Check for one skip
+and no repeat. Choose **Forget input**. Check the other browser again.
+It must neither show the private prompt nor be able to confirm it.
+Confirm on the puck and return Home. Press Next, attempt to reconnect
+the clicker and press Next again. Neither press should reach the phone.
+Tap Play/Pause on the puck and check for one change on the phone.
+Check actual bond removal after reboot separately.
+
+### Reconnect requests
+
+The two [retry schedules](../../rust/app/product/src/device/bluetooth/recovery.rs)
+run independently. Each requests a link at startup or wake, or half a
+second after losing a connection. Subsequent waits are 1, 2, 4 and 8
+seconds. The fifth attempt has 16 seconds to finish. Then automatic
+requests stop. A fresh trusted connection is still accepted. Waking the
+display starts a new budget. A late tick can issue at most one request
+per role. In this build the cable reports the requests and the simulated
+peers supply the connection events.
+
+Assign increasing, nonzero connection tokens independently for each
+role. Never wrap or recycle a token while the room is running. On
+suspension release any active key on the original channel, retire both
+attachments and clear queued reports. Waking requires a new input neutral
+and a successful neutral notification on each output subscription.
+Recovery messages contain role, reason and counts only. Display sleep
+exercises the firmware boundary. Hardware sleep, wake sources and actual
+radio reconnection still need board qualification.
 
 ### Player adapter responsibilities
 
@@ -235,6 +330,50 @@ The connection tests use the registered ESP-IDF device callback. Test-only linke
 The adapter also waited for encryption after a restored subscription, ignored the wrong identity and role, and started a reconnected phone with all keys up. A report for the previous connection was rejected even when the BLE handle was reused.
 
 The navigation test finds the two distinct GATT value handles from the registered service. With a phone, Shield and keyboard present, the keyboard's Right press reaches only Shield. Losing the keyboard releases Right on the same characteristic. Reusing the Shield connection handle starts with a neutral report and rejects the previous token.
+
+## Bluedroid board trials
+
+The [release tool](../../hardware/release/README.md#bluetooth-variants) defaults to Bluetooth off. The physical choices expose only the selected pages under **Identity and access > Bluetooth**. They use the P4's local approval, private storage, keyboard and clicker bindings, player selection and reconnect policy. No PC process mediates a key. The emulator callback cable remains exclusive to its own build.
+
+| Option | First hardware checks | Before enabling it for household use |
+| --- | --- | --- |
+| `--ble input` | HID-01 clicker and KBD-04 keyboard | Scan, approve locally, test a key, save, restart, reconnect and forget. Try a different device with the same name. |
+| `--ble output` | HID-03 phone followed by HID-02 Shield | Check the negotiated method, subscription order, a neutral report before the first key, release on disconnect, handle reuse and separate Shield navigation. |
+| `--ble dual-experimental` | HID-04 after single roles, then HID-05 and BT-09 | Exercise both connection orders, sleep and Wi-Fi interruptions during a hold. Check audio, input latency, internal heap and Webmin privacy on the actual board. |
+
+### What crosses the SDK boundary
+
+The [station adapter](../../rust/bridge/station.c) starts Waveshare's SDIO transport once on the room task. The transport has process lifetime in esp-extconn 0.3.3. A synchronous Bluetooth startup failure unwinds the initialized host stages and leaves Wi-Fi available. The [native bridge](../../rust/bridge/bluetooth.c) registers GAP once. Its [host](../../rust/bridge/bluetooth/host.h) runs blocking HID discovery on a worker. Its [server](../../rust/bridge/bluetooth/server.h) advertises Media Puck and sends to an explicit server interface, connection and characteristic. Report 1 is media and report 2 is navigation. The private [Rust adapters](../../rust/app/product/src/board/bluedroid.rs) own approval and routing. The SDK header and event tags come from [Rust declarations](../../rust/app/product/src/board/bluedroid/sdk.rs).
+
+Each role has eight callback slots and a monotonically increasing 16-bit attempt token. An overflow, contended callback queue or disconnect retires that attempt. The final retry deadline cancels pending connections and advertising. A player that disables notifications loses the channel immediately, even before the room drains the descriptor write. Exhaustion requires restart. An input advertisement must list HID service 0x1812. Nearby rows have generic labels. For the first trial use one pairing device at a time. The host accepts one report map up to 512 bytes and reports up to 16 bytes with a separate report ID. Unsupported maps and unverified peers cannot operate the dial.
+
+Only the locally approved attempt may adopt a stable identity supplied by an unambiguous stack bond. Restoration requires the saved identity. Unresolved rotating addresses can therefore prevent reconnect. Verify address rotation with each real peer. Numeric comparison goes back to the stack only after local approval. With display-only or Just Works, stack authentication can finish before local approval. A stack bond alone grants no controls. Check abandoned invitations and the stack bond list during physical testing. Forget can require a retry while the SDK finishes asynchronous removal. Confirm actual removal after reboot.
+
+### Repeat the offline build
+
+In the activated board environment, from the repository root, use the following command for an unsigned measurement. Repeat with `off`, `input`, `output` and `dual-experimental`. Record each size before changing roles. Never flash the intermediate image.
+
+~~~powershell
+$role = "input"
+python -B -c "from hardware.release import build as b; role='$role'; out=b.board_output(None,role); b.build_app(out,'0.1.0','Bluetooth check',ble=role); b.check_config(out); b.check_board_inputs(out,ble=role)"
+$out = if ($role -eq "off") { "hardware/build-release" } else { "hardware/build-ble" }
+(Get-Item "$out/media_puck.bin").Length
+riscv32-esp-elf-size -A "$out/media_puck.elf"
+riscv32-esp-elf-nm -C "$out/media_puck.elf" | Select-String "media_ble_|esp_ble_hidh_dev_open|esp_ble_gatts_send_indicate|hid_trial|media_blue_|media_cable|check_board_callbacks"
+~~~
+
+ESP32-P4, ESP-IDF 6.1, esp-extconn 0.3.3, release 0.1.0, no HMAC slot or graphics instrumentation. Bytes from the offline builds follow. The signed-update layout pads the unsigned image, so distinct code sizes can occupy the same amount of flash.
+
+| Role | Unsigned app | Extra flash | Flash text | Flash rodata | Static internal RAM | Extra RAM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| off | 4,784,128 | 0 | 3,228,382 | 1,456,868 | 129,780 | 0 |
+| input | 5,242,880 | +458,752 | 3,590,480 | 1,541,348 | 141,228 | +11,448 |
+| output | 5,242,880 | +458,752 | 3,577,948 | 1,537,796 | 141,628 | +11,848 |
+| dual-experimental | 5,242,880 | +458,752 | 3,595,486 | 1,541,716 | 141,716 | +11,936 |
+
+Each trial leaves 1 MiB of the 6 MiB slot before signing. Static internal RAM sums the ELF sections `.iram0.text`, `.iram0.text_end`, `.iram0.data`, `.iram0.bss`, `.dram0.data`, `.dram0.bss` and `.noinit`. Runtime allocations for Bluedroid, discovery, queues and task stacks are additional. The default ELF had Wi-Fi and no Bluetooth or trial entry points. Only the input and dual builds linked the HID host open function. Only the output and dual builds linked the GATT server notification function.
+
+Run the [SDK event probe](#which-host-works-with-the-board-transport) below and the product tests with `cargo test --locked -p puck-product --features hid-trial --lib` from `rust`. The [probe](tests/extconn/main/board.c) compiles the board callbacks against SDK unions and substitutes SDK endpoints for startup failure, teardown, bond resolution, filtering and explicit notification delivery. The [host tests](../../rust/app/product/src/board/bluedroid/callback_tests.rs) drive the Rust adapters through the generated callback boundary. Both tests run without a radio. Neither measures pairing success, actual link security, Wi-Fi coexistence or runtime heap headroom.
 
 ## Which host works with the board transport?
 

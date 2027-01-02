@@ -1,4 +1,5 @@
 use denon_client::*;
+use media_transport::now;
 use std::{process::ExitCode, thread::sleep, time::Duration};
 
 fn run(args: &[String]) -> Result<(), &'static str> {
@@ -10,6 +11,9 @@ fn run(args: &[String]) -> Result<(), &'static str> {
         .filter(|p| *p != 0)
         .ok_or("Invalid port")?;
     let mut receiver = Receiver::new(&args[0], "AVR-X3900H", port);
+    // Use the puck's default four-second window for the entire decision,
+    // including the first snapshot. Reconnecting cannot renew that window.
+    let deadline = now().saturating_add(4_000);
     let before = receiver
         .read_for(command)
         .ok_or("Unable to read main zone.")?;
@@ -23,10 +27,16 @@ fn run(args: &[String]) -> Result<(), &'static str> {
         println!("Already set");
         return Ok(());
     }
-    match receiver.send(command, Some(&before.zone), || {}) {
+    match receiver.send_if_unchanged(
+        command,
+        &before.zone,
+        deadline,
+        || false,
+        before.signal.as_ref(),
+    ) {
         SendResult::Skipped => return Err("Preflight failed. No command sent."),
         SendResult::Uncertain => {
-            return Err("Sent once. The receiver did not acknowledge this setting.");
+            eprintln!("No acknowledgement. Checking the setting without repeating the command.");
         }
         SendResult::Acknowledged => {}
     }
@@ -40,20 +50,17 @@ fn run(args: &[String]) -> Result<(), &'static str> {
         {
             return Err("Denon source changed after sending. Setting unconfirmed.");
         }
-        if matches!(command, Command::Compression(_))
-            && after
-                .signal
-                .as_ref()
-                .is_some_and(|s| Some(&s.codec) != before.signal.as_ref().map(|v| &v.codec))
+        if let (Some(original), Some(current)) = (&before.signal, &after.signal)
+            && original.codec != current.codec
         {
-            return Err("Denon codec changed after sending. Compression unconfirmed.");
+            return Err("Denon codec changed after sending. Setting unconfirmed.");
         }
         if after.matches(command) == Some(true) {
             println!("Confirmed {} {}", args[1], args[2]);
             return Ok(());
         }
     }
-    Err("Sent once. The receiver did not confirm this setting.")
+    Err("The receiver did not confirm this setting. Check it before trying again.")
 }
 fn main() -> ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();

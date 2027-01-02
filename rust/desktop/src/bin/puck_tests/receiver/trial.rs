@@ -101,6 +101,32 @@ fn guards() {
     lost.refresh(5122);
     assert!(lost.can_arm);
 }
+fn cancel_while_checking() {
+    let mut trial = start();
+    let cancelled = trial.dial.cancellation();
+    assert!(!cancelled());
+    trial.dial.turn(1, 5);
+    assert!(cancelled());
+    // A request already sent can still have a valid readback. Reversing
+    // the dial must never claim that such a step was cancelled.
+    trial.dial.finish(
+        Reply {
+            zone: Some(zone(-45.5)),
+            write: Some(SendResult::Acknowledged),
+        },
+        4,
+        6,
+    );
+    trial.dial.refresh(6);
+    assert_eq!(trial.dial.status, "Step confirmed");
+    assert!(trial.dial.dispatch(7).is_none());
+
+    let closing = start();
+    let cancelled = closing.dial.cancellation();
+    drop(closing);
+    assert!(cancelled());
+}
+
 fn late_reports(rig: &mut Rig<'_>) {
     let mut lost = start();
     lost.dial.finish(
@@ -151,6 +177,7 @@ fn late_reports(rig: &mut Rig<'_>) {
 
 pub fn check(rig: &mut Rig<'_>) {
     guards();
+    cancel_while_checking();
     let mut trial = Trial::demo();
     // In a real trial, arming is available only in the side panel.
     let mut live = Step::live(-45., puck_config::files::factory_pages()).unwrap();
@@ -172,7 +199,7 @@ pub fn check(rig: &mut Rig<'_>) {
     assert_eq!(rig.key(CX, CY - 177), Key::ArmStep);
     live.arm(20);
     live.refresh(20);
-    frame.face = live.face;
+    frame.face = live.face.clone();
     frame.can_arm = live.can_arm;
     rig.render(&frame);
     assert_eq!(rig.tap(858, 425), Tap::Tool(Tool::CancelStep));

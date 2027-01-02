@@ -108,6 +108,7 @@ impl Feedback {
             Outcome::Accepted => (Stage::Accepted, "Key accepted"),
             Outcome::Confirmed => (Stage::Confirmed, "Confirmed"),
             Outcome::Unchanged => (Stage::Confirmed, "Already set"),
+            Outcome::Refused => (Stage::Blocked, "Request refused"),
             Outcome::Uncertain => (Stage::Uncertain, "Check device first"),
             _ => (Stage::Blocked, "Check device link"),
         };

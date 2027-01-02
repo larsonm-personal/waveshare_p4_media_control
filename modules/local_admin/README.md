@@ -150,8 +150,12 @@ same reply. Hiding the phone page during transfer stops further blocks.
 The phone tries to cancel the original request, including after a stale
 receipt. If the network is gone, cancel on the puck or wait for expiry.
 After a local Install decision the phone follows verification through
-the status endpoint. The [browser checks](tests/check_firmware.mjs) run
-the approval dialog and uploader together.
+the status endpoint. If the last block reply is lost, the same request
+may already be in `verifying` or `restarting` when status arrives.
+Webmin hides upload progress and follows the result without sending
+another block or cancellation. Earlier blocks still need the expected
+offset and transfer ID. The [browser checks](tests/check_firmware.mjs)
+run the approval dialog and uploader together.
 
 On the final block the puck checks both length and digest against
 `begin` before offering Install. A mismatch ends the transfer in `failed`.

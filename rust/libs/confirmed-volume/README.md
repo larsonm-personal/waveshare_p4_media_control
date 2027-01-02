@@ -11,6 +11,12 @@ sample when its read starts. Poll next after inputs and at the returned
 deadline. A command remains pending until confirmed or superseded. The caller
 retains transport, authorization and policy for ambiguous delivery.
 
+After `wake_turn`, request a fresh level. Use `observe_wake_reply` only
+when the host has matched the reply to that specific request and source.
+A read started in the same millisecond as the turn is valid in this case.
+Use `observe` for ordinary polls, which must start later than the turn.
+Keep the original wake deadline across the read and the write.
+
 Run `cargo test --offline`, `cargo run --offline --example terminal` and
 `cargo run --offline --example knob`. The latter shows raw turns, a different
 step and a wake read. Check a freestanding library build with `cargo build

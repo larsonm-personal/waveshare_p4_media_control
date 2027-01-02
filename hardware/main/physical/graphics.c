@@ -4,17 +4,40 @@
 #include "media_sdk.h"
 #include <driver/ppa.h>
 #include <esp_async_color_convert.h>
+#include <esp_cpu.h>
+#include <esp_ipc.h>
 #include <esp_lv_adapter_display.h>
 #include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <lvgl.h>
 #include <stdio.h>
+#include <string.h>
 
 #if !defined(PUCK_BOARD_RELEASE) || defined(PUCK_EMULATOR)
 #error "Graphics measurements are for the physical panel only"
 #endif
 
+#if !CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER || !CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64 ||         \
+    CONFIG_FREERTOS_NUMBER_OF_CORES != 2
+#error "Panel CPU sampling requires dual-core microsecond runtime accounting with 64-bit counters"
+#endif
+
+// FreeRTOS accounts idle time on switch-out. Run this tiny callback on
+// the measured core so even an uninterrupted idle stretch is included.
+static void sample_idle(void* context) {
+    uint64_t* sample = context;
+    sample[0] = esp_timer_get_time();
+    sample[1] = ulTaskGetIdleRunTimeCounter();
+}
+
+bool media_gfx_idle(uint32_t core, uint64_t* sample) {
+    return esp_ipc_call_blocking(core, sample_idle, sample) == ESP_OK;
+}
+
 #define CHECK_SIGNATURE(name) extern __typeof__(name) __real_##name, __wrap_##name
 CHECK_SIGNATURE(esp_lv_adapter_register_display);
+CHECK_SIGNATURE(lv_draw_dispatch_request);
 CHECK_SIGNATURE(ppa_do_fill);
 CHECK_SIGNATURE(ppa_do_blend);
 CHECK_SIGNATURE(esp_async_color_convert);
@@ -38,6 +61,14 @@ esp_err_t __wrap_esp_async_color_convert(async_color_convert_handle_t handle,
     const esp_err_t rc = __real_esp_async_color_convert(handle, request, done, user);
     media_gfx_copy(rc, n);
     return rc;
+}
+
+// The pinned LVGL software thread requests dispatch after finishing each
+// task. Canvas code also requests dispatch, so count only the worker.
+void __wrap_lv_draw_dispatch_request(void) {
+    if (strcmp(pcTaskGetName(NULL), "swdraw") == 0)
+        media_gfx_draw(esp_cpu_get_core_id());
+    __real_lv_draw_dispatch_request();
 }
 
 typedef struct {
@@ -73,8 +104,12 @@ static void watch(lv_event_t* event) {
         frame.wait += us() - wait;
         break;
     case LV_EVENT_REFR_READY:
-        if (frame.bands)
-            media_gfx_frame(frame.bands, frame.pixels, us() - start, frame.flush, frame.wait);
+        if (frame.bands) {
+            const unsigned elapsed = us() - start;
+            const unsigned core =
+                strcmp(pcTaskGetName(NULL), "lvgl") == 0 ? esp_cpu_get_core_id() : UINT32_MAX;
+            media_gfx_frame(frame.bands, frame.pixels, elapsed, frame.flush, frame.wait, core);
+        }
         break;
     default:
         break;

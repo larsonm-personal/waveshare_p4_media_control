@@ -23,7 +23,7 @@ python -B check.py
 ~~~
 
 The [toolchain file](rust-toolchain.toml) pins the host compiler.
-The bare-metal target in that file covers the eight core libraries,
+The bare-metal target in that file covers the nine core libraries,
 handset artwork and the independent IR filter. The puck application uses `std`, including threads, reference
 counting and collections. [The firmware build](bridge/cargo.cmake) uses the
 nightly pin from [versions.json](../third_party/versions.json) to build
@@ -42,7 +42,7 @@ Cargo in this directory or specify `+1.99.1` explicitly.
 
 | Directory | Role |
 | --- | --- |
-| [libs](libs/) | Eight core libraries, the shared JSON conversion crate, [handset artwork](libs/handset-artwork/) and an IR filter. The filter's optional desktop matcher uses a generated CXX bridge to external Beamhound. |
+| [libs](libs/) | Nine core libraries including [IR records](libs/ir-records/), the [raw infrared matcher](libs/ir-match/), the shared JSON conversion crate, [handset artwork](libs/handset-artwork/) and an IR filter. The filter's optional desktop matcher uses a generated CXX bridge to external Beamhound. |
 | [hid](hid/) | HID descriptors, keyboard and media input. |
 | [clients](clients/) | Separate Denon, Home Assistant and player packages. Only Denon and Home Assistant enable HTTP in the shared transport. |
 | [app/policy](app/policy/src/) | Room decisions, delivery permissions, gesture commands, documents and scene policy. |

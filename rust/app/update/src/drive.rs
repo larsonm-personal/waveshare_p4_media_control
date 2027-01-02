@@ -12,8 +12,18 @@ use std::{
 const SECTOR: usize = 4096;
 const SIGNATURE_BLOCK: usize = 1216;
 
-fn signature_sector(bytes: &[u8]) -> bool {
-    bytes.starts_with(&[0xe7, 2]) && bytes[SIGNATURE_BLOCK..].iter().all(|&b| b == 0xff)
+// The RSA v2 block contains a digest of all preceding sectors, then
+// key and signature data, a little-endian CRC32 and 16 padding bytes.
+const CRC_OFFSET: usize = SIGNATURE_BLOCK - 20;
+
+fn signature_sector(bytes: &[u8], digest: [u8; 32]) -> bool {
+    bytes.starts_with(&[0xe7, 2, 0, 0])
+        && bytes[4..36] == digest
+        && bytes[CRC_OFFSET..CRC_OFFSET + 4] == crc32fast::hash(&bytes[..CRC_OFFSET]).to_le_bytes()
+        && bytes[CRC_OFFSET + 4..SIGNATURE_BLOCK]
+            .iter()
+            .all(|&b| b == 0)
+        && bytes[SIGNATURE_BLOCK..].iter().all(|&b| b == 0xff)
 }
 
 impl<T: Target> Writer<T> {
@@ -102,7 +112,10 @@ impl<T: Target> Writer<T> {
                     std::io::ErrorKind::UnexpectedEof => "Incomplete file",
                     _ => "Cannot read file",
                 })?;
-                if offset + SECTOR == length && !signature_sector(&data) {
+                // An interrupted overwrite can leave a complete old trailer.
+                // Check the payload before adding the trailer to the hash
+                // shown for the entire file and bound to local approval.
+                if offset + SECTOR == length && !signature_sector(&data, self.digest_so_far()?) {
                     return Err(if approved.is_some() {
                         "File changed"
                     } else {

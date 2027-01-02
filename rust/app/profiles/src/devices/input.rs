@@ -108,6 +108,10 @@ fn retire(next: &mut Json, store: &impl Store, id: Identity) -> Result<()> {
 }
 
 impl Devices {
+    pub fn input_identity(&self, store: &impl Store) -> Result<Option<Identity>> {
+        Ok(saved_input(self, store)?.map(|saved| saved.identity()))
+    }
+
     pub fn input_binding(&self, store: &impl Store) -> Result<Option<Binding>> {
         Ok(saved_input(self, store)?.map(|saved| saved.use_as))
     }

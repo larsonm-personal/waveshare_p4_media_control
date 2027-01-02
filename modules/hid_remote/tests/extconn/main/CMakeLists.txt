@@ -1,6 +1,6 @@
-idf_component_register(SRCS "check.c" PRIV_REQUIRES espressif__esp-extconn esp_hid esp_wifi bt esp_event)
+idf_component_register(SRCS "check.c" PRIV_REQUIRES espressif__esp-extconn esp_hid esp_wifi bt esp_event mbedtls)
 if(CONFIG_BT_BLUEDROID_ENABLED)
-    target_sources(${COMPONENT_LIB} PRIVATE "adapter.c")
+    target_sources(${COMPONENT_LIB} PRIVATE "adapter.c" "board.c")
     include("${CMAKE_CURRENT_LIST_DIR}/../../../../../rust/bridge/cargo.cmake")
     puck_link_rust(puck-probes bluedroid)
     puck_sdk_headers(bluedroid)

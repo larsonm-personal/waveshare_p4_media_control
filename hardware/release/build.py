@@ -22,14 +22,28 @@ BOARD = Path(__file__).resolve().parents[1]
 OUT = BOARD / "build-release"
 
 
-def board_output(slot):
+BLE = {
+    "off": [],
+    "input": ["ble-input", "board-ble"],
+    "output": ["ble-output", "board-ble"],
+    "dual-experimental": ["ble-input", "ble-output", "board-ble"],
+}
+
+
+def board_output(slot, ble="off"):
     board_profile(slot)
+    if ble not in BLE:
+        raise ValueError("Unknown Bluetooth variant")
+    if ble != "off":
+        return BOARD / ("build-ble" if slot is None else f"build-ble-hmac-{slot}")
     return OUT if slot is None else BOARD / f"build-release-hmac-{slot}"
 
 
-def build_app(out, version, note, *, trial=None, graphics="off", hmac_slot=None):
+def build_app(out, version, note, *, trial=None, graphics="off", hmac_slot=None, ble="off"):
     validate_text(version, note)
     expected = board_profile(hmac_slot)
+    if ble != "off" and (trial or graphics != "off" or out != board_output(hmac_slot, ble)):
+        raise ValueError("Use a separate board build for Bluetooth")
     if trial and hmac_slot is not None:
         raise ValueError("Simulator builds cannot select a hardware slot")
     out.mkdir(exist_ok=True)
@@ -52,6 +66,8 @@ def build_app(out, version, note, *, trial=None, graphics="off", hmac_slot=None)
             *(flag for name in profiles[trial] for flag in ("-D", f"{name}=ON")),
             "-D",
             f"PUCK_GRAPHICS={graphics}",
+            "-D",
+            f"PUCK_BOARD_BLE={ble}",
             "-D",
             f"PUCK_HMAC_SLOT={'none' if hmac_slot is None else hmac_slot}",
             "-D",
@@ -94,7 +110,7 @@ def check_config(out, hmac_slot=None):
     return config
 
 
-def check_board_inputs(out, *, graphics="off"):
+def check_board_inputs(out, *, graphics="off", ble="off"):
     """Keep the virtual board and its example credentials out of signed board builds."""
     project = json.loads((out / "project_description.json").read_bytes())
     try:
@@ -115,19 +131,24 @@ def check_board_inputs(out, *, graphics="off"):
     instrumented = graphics != "off"
     if instrumented:
         expected.append("panel-stats")
-    if sorted(features) != expected:
+    if sorted(features) != sorted(expected + BLE[ble]):
         raise ValueError("Unexpected Rust features for board release")
     if (board / "main/physical/graphics.c" in sources) != instrumented:
         raise ValueError("Unexpected panel instrumentation in board sources")
     cache = (generated / "CMakeCache.txt").read_text(encoding="utf-8").splitlines()
     if f"PUCK_GRAPHICS:STRING={graphics}" not in cache:
         raise ValueError("Unexpected board graphics variant")
-    trial = board.parent / "tests"
+    if (bridge / "bluetooth.c" in sources) != (ble != "off"):
+        raise ValueError("Unexpected board Bluetooth adapter")
+    if f"PUCK_BOARD_BLE:STRING={ble}" not in cache:
+        raise ValueError("Unexpected board Bluetooth variant")
     # IDF lists EMBED_TXTFILES as generated assembly, including the SDK
     # simulator's example keys and the isolated recovery trust root.
     examples = {"cacert.pem.S", "servercert.pem.S", "prvtkey.pem.S", "trial_ca.pem.S"}
     for source in sources:
-        if source.is_relative_to(trial) or (source.parent == generated and source.name in examples):
+        if source.is_relative_to(board.parent) and "tests" in source.relative_to(board.parent).parts:
+            raise ValueError(f"Test input {source.name} found in board release")
+        if source.parent == generated and source.name in examples:
             raise ValueError(f"Test input {source.name} found in board release")
 
 
@@ -142,12 +163,12 @@ def check_keys(key, public_key):
         raise ValueError("Signing key does not match the trusted public key")
 
 
-def package(version, note, key, public_key, dest, *, graphics="off", hmac_slot=None):
+def package(version, note, key, public_key, dest, *, graphics="off", hmac_slot=None, ble="off"):
     check_keys(key, public_key)
-    out = board_output(hmac_slot)
-    app, data = build_app(out, version, note, graphics=graphics, hmac_slot=hmac_slot)
+    out = board_output(hmac_slot, ble)
+    app, data = build_app(out, version, note, graphics=graphics, hmac_slot=hmac_slot, ble=ble)
     config = check_config(out, hmac_slot)
-    check_board_inputs(out, graphics=graphics)
+    check_board_inputs(out, graphics=graphics, ble=ble)
     if not config.get("NVS_ENCRYPTION"):
         print("Protected storage disabled. This image cannot save or use Wi-Fi credentials.", file=sys.stderr)
     parts = serial_parts(out)
@@ -179,6 +200,8 @@ def package(version, note, key, public_key, dest, *, graphics="off", hmac_slot=N
     prefix = f"media-puck-{version}-{app.build}"
     if hmac_slot is not None:
         prefix += f"-hmac-{hmac_slot}"
+    if ble != "off":
+        prefix += "-ble-" + ble
     dest.mkdir(parents=True, exist_ok=True)
     image, recovery = dest / (prefix + ".bin"), dest / (prefix + "-serial.zip")
     if image.exists() or recovery.exists():
@@ -211,15 +234,19 @@ if __name__ == "__main__":
         choices=range(6),
         help="Use this already provisioned and protected HMAC_UP slot for encrypted settings",
     )
+    parser.add_argument("--ble", choices=BLE, default="off", help="Physical Bluetooth trial role")
     args = parser.parse_args()
     try:
         destination = "releases" if args.graphics == "off" else "graphics-" + args.graphics
+        if args.ble != "off":
+            destination = "bluetooth-" + args.ble
         package(
             args.version,
             args.note,
             args.key,
             args.public_key,
-            board_output(args.hmac_slot) / destination,
+            board_output(args.hmac_slot, args.ble) / destination,
+            ble=args.ble,
             graphics=args.graphics,
             hmac_slot=args.hmac_slot,
         )

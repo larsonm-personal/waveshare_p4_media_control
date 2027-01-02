@@ -1,4 +1,4 @@
-/* global action, api, el, renderSignal, saveFile, show, write */
+/* global action, api, denonDisplayLevel, denonLevel, el, renderSignal, saveFile, show, write */
 /* exported setupRecording, presentRecording */
 
 function heosStatus(phase, heos) {
@@ -60,10 +60,16 @@ function compareInfo(note, zone, signal) {
         if (!value) return "Enter a value for each field.";
         if (seen.has(key)) return "Use each field once.";
         seen.add(key);
+        if (seen.has("level") && seen.has("db")) return "Use one volume scale per reading.";
         let observed = value,
             actual;
         if (key === "on") actual = zone?.on;
-        else if (["input", "muted", "db", "sound"].includes(key)) {
+        else if (key === "level") {
+            if (!/^\d+(?:\.[05])?$/.test(value) || Number(value) > 98)
+                return "Enter level on the 0-98 scale in half steps.";
+            observed = Number(value);
+            if (zone?.on) actual = denonDisplayLevel(zone.db);
+        } else if (["input", "muted", "db", "sound"].includes(key)) {
             if (zone?.on) actual = key === "sound" ? zone.mode : zone[key];
         } else if (
             [
@@ -120,13 +126,13 @@ function review(text) {
         const { at_ms, read_ms, zone: raw, signal, heos } = JSON.parse(line);
         // Use the receiver replay limit. A late reply cannot confirm
         // standby, a listening mode or the signal at this point.
-        const expired = read_ms >= 6000;
+        const expired = raw && read_ms >= 6000;
         const zone = expired ? undefined : raw;
         const tr = document.createElement("tr");
         const input = expired ? "Expired" : zone?.on ? zone.input : zone ? "Standby" : "Offline";
         const level = [];
         if (zone?.on) {
-            if (Number.isFinite(zone.db)) level.push(zone.db + " dB");
+            if (Number.isFinite(zone.db)) level.push(denonLevel(zone.db));
             if (typeof zone.muted === "boolean") level.push(zone.muted ? "Muted" : "Unmuted");
         }
         const reading = entries.length + 1;

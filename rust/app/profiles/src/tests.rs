@@ -1,3 +1,4 @@
+mod infrared_library;
 #[cfg(feature = "hid")]
 mod input;
 #[cfg(feature = "hid")]
@@ -18,6 +19,8 @@ struct Memory {
     queries: Cell<usize>,
     unavailable: Cell<bool>,
     reject_write: Cell<bool>,
+    fail_key: Cell<Option<&'static str>>,
+    lost_reply: Cell<Option<&'static str>>,
     network: RefCell<Option<puck_policy::network::Station>>,
 }
 impl Store for Memory {
@@ -25,13 +28,16 @@ impl Store for Memory {
         Ok(self.records.borrow().get(key.name).cloned())
     }
     fn replace(&self, key: Record, bytes: Option<&[u8]>) -> Result<()> {
-        if self.reject_write.get() {
+        if self.reject_write.get() || self.fail_key.get() == Some(key.name) {
             return Err("Test storage unavailable".into());
         }
         if let Some(v) = bytes {
             self.records.borrow_mut().insert(key.name, v.to_vec());
         } else {
             self.records.borrow_mut().remove(key.name);
+        }
+        if self.lost_reply.get() == Some(key.name) {
+            return Err("Lost write acknowledgement".into());
         }
         Ok(())
     }
@@ -496,11 +502,18 @@ fn plain_tokens_require_the_original_ssid_and_subnet_on_every_use() {
 #[test]
 fn interrupted_reset_clears_only_the_owned_profiles_before_completion() {
     let unrelated = Record::byte("other", "private");
-    for fault in 0..=6 {
+    for fault in 0..=10 {
         let store = Memory::default();
         let mut original = devices::Devices::open(&store).unwrap();
         original.generate_login(&store, "home", &[1; 20]).unwrap();
-        for entry in [account::RECORD, wifi::KEY, unrelated] {
+        for entry in [
+            account::RECORD,
+            wifi::KEY,
+            unrelated,
+            infrared::HEAD,
+            infrared::SLOTS[0],
+            infrared::SLOTS[1],
+        ] {
             store.replace(entry, Some(&[1])).unwrap();
         }
         let remove = |key| store.replace(key, None);
@@ -528,7 +541,7 @@ fn interrupted_reset_clears_only_the_owned_profiles_before_completion() {
             },
             |_| step(),
         );
-        assert_eq!(first.is_err(), fault < 6);
+        assert_eq!(first.is_err(), fault < 10);
         let mut retired = Vec::new();
         let pending = reset::resume(&store, remove, |space| {
             retired.push(space);
@@ -536,7 +549,7 @@ fn interrupted_reset_clears_only_the_owned_profiles_before_completion() {
         })
         .unwrap()
         .unwrap();
-        assert_eq!(retired, ["wifi_key", "ha_key", "room_secrets"]);
+        assert_eq!(retired, ["wifi_key", "ha_key", "room_secrets", "ir_key"]);
         assert!(store.read(wifi::KEY).unwrap().is_none());
         assert!(store.read(account::RECORD).unwrap().is_none());
         assert!(!devices::Devices::open(&store).unwrap().has_login());
@@ -546,6 +559,9 @@ fn interrupted_reset_clears_only_the_owned_profiles_before_completion() {
                 .unwrap()
                 .is_none()
         );
+        for key in [infrared::HEAD, infrared::SLOTS[0], infrared::SLOTS[1]] {
+            assert!(store.read(key).unwrap().is_none());
+        }
         assert_eq!(store.read(unrelated).unwrap(), Some(vec![1]));
     }
 }

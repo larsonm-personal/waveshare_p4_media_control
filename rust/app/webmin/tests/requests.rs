@@ -359,6 +359,7 @@ fn route_classification_preserves_setup_gates_and_editor_ownership() {
             "assign",
             Operation::Setup(Setup::Assistant(Account::Assign)),
         ),
+        ("ir-learning", Operation::Setup(Setup::IrLearning)),
         ("remote-settings", Operation::Setup(Setup::RemoteSettings)),
         ("unknown", Operation::Setup(Setup::Unknown)),
         ("dial", Operation::Dial),

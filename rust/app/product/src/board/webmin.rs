@@ -7,6 +7,7 @@ use puck_webmin::{Command, Operation};
 
 pub(super) enum Access {
     Current,
+    Infrared,
     Observe,
     Status,
     Logout,
@@ -101,8 +102,14 @@ impl Room {
             }
             return Ok(Browser { id, window: None });
         }
+        #[cfg(feature = "emulator")]
+        let ir_access =
+            self.infrared.active() && matches!(access, Access::Infrared | Access::Pairing(true));
+        #[cfg(not(feature = "emulator"))]
+        let ir_access = false;
         if self.in_setup()
             || self.card.visible()
+                && !ir_access
                 && !matches!(
                     access,
                     Access::Observe | Access::Status | Access::Pairing(false)
@@ -129,6 +136,7 @@ impl Room {
     }
     pub(super) fn web_reply(&mut self, id: BrowserId, command: Command) -> Answer<Reply> {
         let access = match command {
+            Command::Post(Operation::Setup(puck_webmin::Setup::IrLearning), _) => Access::Infrared,
             Command::Logout => Access::Logout,
             Command::State
             | Command::Dial(_)

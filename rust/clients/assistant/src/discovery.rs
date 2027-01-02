@@ -84,15 +84,7 @@ impl Choices {
     }
     pub fn discover(self, server: Server, token: &str) -> Result<Vec<Choice>, &'static str> {
         let tls = server.tls;
-        let result = Client::new(server).request(
-            Request {
-                path: "/api/states",
-                body: "",
-                token: Some(token),
-                limit: 2 * 1024 * 1024,
-            },
-            || {},
-        );
+        let result = Session::new(server).states(token);
         match result {
             Ok(r) if r.status == 200 => self.parse(&r.body),
             Ok(r) if matches!(r.status, 401 | 403) => Err("Authorization refused"),
@@ -100,5 +92,27 @@ impl Choices {
             _ if tls => Err("Check HTTPS address and certificate"),
             _ => Err("Check the HA address"),
         }
+    }
+}
+
+impl Session {
+    fn states(&mut self, token: &str) -> http::Result<Response> {
+        self.0.request(
+            Request {
+                path: "/api/states",
+                body: "",
+                token: Some(token),
+                limit: 2 * 1024 * 1024,
+            },
+            || {},
+        )
+    }
+
+    /// Keep the enrolled account's HTTP and transport failures intact.
+    pub fn emitters(&mut self, token: &str) -> Result<Vec<Choice>, RequestError> {
+        let reply = checked_response(self.states(token))?;
+        Choices::Emitters
+            .parse(&reply.body)
+            .map_err(RequestError::Entity)
     }
 }

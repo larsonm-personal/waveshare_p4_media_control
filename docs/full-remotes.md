@@ -109,6 +109,35 @@ In Webmin, open **Remote layouts**, choose **IR only** or **IP first, IR backup*
 
 The list shows the Home Assistant version and flags an offline emitter. You can edit names while the emitter is offline. Only a live test can confirm line of sight and the effect on your equipment.
 
+If **Read IR keys** fails, your existing assignments stay in place. Check the reported problem before trying again.
+
+| What Webmin reports | What to check |
+| --- | --- |
+| Check the Home Assistant token | Verify the saved Home Assistant login. |
+| Access denied or the account cannot control the emitter | Check the account's control permission for the selected entity. |
+| Home Assistant does not list the ID as an emitter | Check the exact entity ID and select the transmitter. A receiver can only listen. |
+| No IR keys configured | Check the [key file and emitter mapping](../modules/closet_ir/home_assistant/README.md#install-an-esphome-emitter) on Home Assistant. |
+| Check the device and key names | Check every name in that file. Each needs 1 to 64 ASCII letters, digits, spaces, dots, underscores or hyphens. Remove leading and trailing spaces. One invalid name prevents loading the list. |
+
+After fixing the problem, tap **Read IR keys** again. This check sends no command. Before relying on a new assignment, confirm the physical emitter and observe the result of a single harmless key press on the intended device.
+
+### Set up a Panasonic Blu-ray handset
+
+Choose the layout that matches the labels on the supplied remote. Check the player's remote mode before assigning learned keys. The P4 uses IR for these player commands. Choose **IR only** or **IP first, IR backup**. The latter also lets the UB420's TV Input key [select a reported LG port](#select-an-lg-tv-input). In **IP only**, **Disc keys need IR** means the player buttons are inactive.
+
+| Function | UB420 (N2QAYB001206) | UB450 (N2QAYA000217) |
+| --- | --- | --- |
+| Home and Return | `home` and `back` | `home` and `back` |
+| Disc menus | Separate `top_menu` and `popup_menu` | One `disc_menu` |
+| Closed caption setup | `cc` | `cc` |
+| Chapter skip | `previous` and `next` | `previous` and `next` |
+
+Keep Home, Return and the disc menus separate. Verify CC on the player and check disc subtitles independently. If a chapter skip reports **Uncertain**, check the chapter before pressing again. Selecting the Blu-ray input on the receiver supplies no evidence about player power or playback.
+
+Power and Open / Close start disabled. To use the tray manually, select **Open / Close**, choose **Learned IR key** and assign a verified command. If a room file reassigns that position to a different player action, the puck ignores any leftover tray command. It cannot identify the effect of a waveform assigned to a different button.
+
+The [Panasonic replay](../tests/standalone/check_panasonic.mjs) uses both layouts and local Denon and Home Assistant peers. Run the standalone suite with `--case panasonic`. Confirm physical effects on the actual player separately.
+
 ### Select an LG TV input
 
 You can select a port on the paired LG from any handset, even with no LG layout selected. Turn the TV on and open **Remote layouts** in Webmin.
@@ -131,9 +160,17 @@ For a direct edit, merge the following into `remotes.tv` in `room.jsonc`. Use th
 }
 ```
 
-A tap checks the current TV input. **Already set** skips the write. Otherwise the client requests the port once and waits up to three seconds for webOS to report it. **API confirmed** means the reported input matched. **API uncertain** means the request or confirmation was lost. Check the screen before tapping again. These LG input assignments never use IR or issue a Denon command. Check HDMI-CEC behavior in the room.
+A tap checks the current TV input. **Already set** skips the write. Otherwise the puck requests the port once and waits up to three seconds for webOS to report it. You can still turn the dial on Home to adjust Denon volume during that wait.
 
-The stock **Home Hub** key still requests the hub. The wheel center sends OK, the ring sends directions and turning the puck scrolls the drawing. The pictured **Back** sends a TV key. The fixed **Close** returns to the scene. These are short presses. Voice, pointer motion and held-button shortcuts still need separate support.
+- **Confirmed** (log entry **API confirmed**) means the TV reported the requested port. An acknowledgement alone leaves the request pending.
+- **Request refused** (**API refused**) means the TV explicitly rejected this request. The wait ends immediately.
+- **Check device first** (**API uncertain**) means the puck could not verify the change. Check the screen before tapping again.
+
+The puck never retries automatically. These LG input assignments never use IR or issue a Denon command. Check HDMI-CEC behavior in the room.
+
+The stock **Home Hub** key requests the hub. Holding it on the puck does not select an input. To switch ports directly, assign a reported input. The wheel center sends OK, the ring sends directions and turning the puck scrolls the drawing. The pictured **Back** sends a TV key. The fixed **Close** exits the drawing locally. The puck does not emulate the microphone, motion pointer or held-button shortcuts.
+
+**TV volume unavailable** means the puck has no LG volume or mute command, even with the TV connected. Holding Volume Down does not send mute. If your audio goes through the Denon, [assign its volume controls](#use-the-denon-for-volume) to the rocker and choose a spare button for mute. Changing the puck layout leaves the LG handset and the TV's own heart shortcut unchanged.
 
 ### Assign an LG wheel or TV key
 
@@ -159,7 +196,7 @@ For the C6H, merge these entries into `remotes.tv.overrides` in `room.jsonc` to 
 }
 ```
 
-The room checks the TV's latest power, app and input report before sending a TV key. If the input changes during a tap, **Remote changed** cancels the press. **API sent** means the library submitted the key. The [tests](../tests/standalone/check_remotes.mjs) verify separate scroll, arrow, OK and CC messages. Check wheel direction, step size and CC behavior on the installed TV.
+The room checks the TV's latest power, app and input report before sending a TV key. If the input changes during a tap, **Remote changed** cancels the press. **API sent** means the library submitted the key. The [LG replay](../tests/standalone/check_lg.mjs) checks the webOS packets for both scroll directions, all four arrows, OK, Back, Home Hub, CC, Info, Exit and five playback keys. It uses temporary assignments on the shortcut strip. Run the standalone suite with `--case lg` to repeat it. Check wheel direction, step size and CC behavior on the installed TV.
 
 ### Assign a Shield shortcut
 
@@ -183,7 +220,9 @@ For example, to put captions on Menu and skip on the two seek buttons, merge the
 }
 ```
 
-**No app reported** means the Shield is awake and the puck is waiting for the foreground app. Navigation and Android Settings remain available. **Remote changed** cancels a press when the app or connection changes before delivery. Check the screen before tapping again. The equipment log shows both the pictured button and its assignment, for example `shield / menu -> captions_toggle - API sent`. These seven shortcuts address the paired Shield directly, even when the Denon is on a different input. Check how each app responds before relying on a shortcut.
+**No app reported** means the Shield is awake and the puck is waiting for the foreground app. Navigation and Android Settings remain available. The puck ignores app and text field reports while the Shield sleeps. After wake, playback needs a fresh app report and typing needs a fresh text field.
+
+**Remote changed** cancels a press when the app or connection changes before delivery. Check the screen before tapping again. The equipment log shows both the pictured button and its assignment, for example `shield / menu -> captions_toggle - API sent`. These seven shortcuts address the paired Shield directly, even when the Denon is on a different input. Check how each app responds before relying on a shortcut.
 
 ### Select a Denon input
 
@@ -411,7 +450,11 @@ The [RC-1262 profile](../modules/image_remote/profiles/denon-rc1262/profile.json
 | Movie, Music, Game and Pure | 4 | Named IR assignment required. A discrete sound mode may differ from cycling the button. |
 | Main, Zone 2, side light, power, Sleep and four Quick Select keys | 9 | Unassigned. The profile stays on the main zone. The side light belongs to the physical handset. Use room power sequencing and avoid preset recalls that can raise the level. |
 
-See the [IR candidate comparison](ir-catalog.md#compare-handset-keys) before learning missing keys. The [receiver tests](../tests/standalone/check_receiver.mjs) exercise the volume controls against a local HTTP peer. Physical button behavior and IR range still need a room check.
+The RC-1262 blocks IR on ten buttons even if an imported room file assigns a learned command. These are Power, Sleep, Zone 2, Quick Select 1 through 4, Volume Up, Volume Down and Mute. Sleep could shut down the receiver outside the room sequence. Zone 2 has no separate target or volume limit on this layout. The [firmware](../rust/app/policy/src/bindings.rs) marks these buttons for Webmin and checks them again when routing a press. A supported IP reassignment can still work in an IP mode. It cannot fall back to IR. To remove an inactive assignment, restore the original button.
+
+The guard uses the button ID and action. The puck cannot tell what a learned waveform on another button actually does. See the [IR candidate comparison](ir-catalog.md#compare-handset-keys) before learning missing keys. Only assign commands you have checked on the intended equipment.
+
+The [IR routing test](../tests/standalone/check_assistant.mjs) installs explicit overrides on all ten buttons. The [receiver test](../tests/standalone/check_level.mjs) checks the stock layout against a local HTTP peer. Physical button behavior, Zone 2 state and IR range still need a room check.
 
 ### Denon menu keys
 
@@ -437,7 +480,7 @@ Watch the TV as you navigate. **API sent** confirms an HTTP response. **API unce
 | Device | Identify and map | First control check |
 | --- | --- | --- |
 | Denon AVR-X3900H | Denon [lists RC-1262](https://www.denon.com/en-us/product/x-series-av-receivers/avr-x3900h/301129-01-00-101.html). Compare the [button diagram](https://manuals.denon.com/AVRX3900H/NA/en/GFNFSYaubbfivv.php) with the actual handset. Include the side light and zone selectors in the inventory. | Start with input IDs, mute and volume through [Denon](../modules/denon/README.md). Treat the backlight as handset-local. Keep Zone 2 separate and prevent Quick Select from bypassing the listening limit. |
-| LG TV | Use the [US MR26GA](../modules/image_remote/profiles/lg-ai-mr26ga-us/profile.jsonc) as the reference for the 83-inch C6H. Check the regional shortcut keys and the programmable heart button. | The [paired webOS client](../modules/lg_webos/lg_tv.py) maps navigation, guide, settings, more, Home Hub, channel, numeric and color keys plus Netflix and Prime Video. Check Home Hub, Guide, 123 and Quick Settings individually. Input and mute are holds on this handset. A wheel click differs from scrolling. Do not assume voice, motion pointing or optical reach from the closet. |
+| LG TV | Use the [US MR26GA](../modules/image_remote/profiles/lg-ai-mr26ga-us/profile.jsonc) as the reference for the 83-inch C6H. Check the regional shortcut keys and the programmable heart button. | The [P4 webOS key map](../rust/libs/player-wire/src/webos.rs) covers navigation, guide, settings, more, Home Hub, channel, numeric and color keys plus Netflix and Prime Video. Check Home Hub, Guide, 123 and Quick Settings individually. Input and mute are holds on this handset. A wheel click differs from scrolling. Do not assume voice, motion pointing or optical reach from the closet. |
 | Panasonic Blu-ray | The player has yet to be purchased. The [UB420](../modules/image_remote/profiles/panasonic-n2qayb001206/profile.jsonc) has separate menu keys. The [UB450](../modules/image_remote/profiles/panasonic-n2qaya000217/profile.jsonc) uses one. Check the supplied part number and IR mode. Keep Home, Top Menu, Pop-up Menu and Return distinct. | The [current module](../modules/panasonic_bluray/README.md) is read-only. Installed panacotta 0.2 has a key API for BD and declines key sends for UB. [Model notes](https://www.home-assistant.io/integrations/panasonic_bluray/) list limited status for UB420, UB820 and UB9000. Verify the exact player and prioritize closet IR for missing keys. |
 | NVIDIA Shield | The [observed player](design.md) suggests the [2019 remote](../modules/image_remote/profiles/shield-2019/profile.jsonc). Confirm the actual handset and programmable key. | Reuse [Android TV Remote](../modules/android_tv/remote_keys.py) for navigation and media. Preserve app and connection checks. Verify menu, wake and app shortcuts separately. Treat voice and handset-only features as unavailable until supported. |
 
@@ -481,11 +524,13 @@ On the P4 or in the update simulator, open **Scenes > Settings > Restore default
 
 To keep a customized stock remote, copy its `profile.jsonc` and `face.svg` into a new folder such as `remotes/my_shield/` before resetting. Set the profile's `id` to `my_shield`. Keep a copy of any room overrides you want to reapply. Select the private ID and matching revision in `room.jsonc` after the reset. In Webmin, use [Repair one handset](#repair-one-handset) to keep the rest of the room unchanged.
 
-The [reset routine](../rust/app/storage/src/wheel.rs) saves the intended bank and restarts. It builds from the embedded originals, verifies the replacement and switches the public settings and the installed pack together. Then it refreshes the stock USB files. If power fails after the switch, the next boot finishes the USB copies without rewriting the active bank.
+The [reset routine](../rust/app/storage/src/wheel/recovery.rs) saves the intended bank and restarts. It builds from the embedded originals, verifies the replacement and switches the public settings and the installed pack together. Then it refreshes the stock USB files. If power fails after the switch, the next boot checks the saved settings against the firmware defaults and verifies the installed pack against the embedded originals. Only then does it finish the USB copies without rewriting the active bank.
+
+If the settings store cannot be read, the puck stops before writing either bank. If the selected bank fails the check on restart, the puck keeps any remaining backup and leaves the editable files alone. The [storage tests](../rust/app/storage/tests/activation.rs) cover both failures and a changed selection that still points to the requested bank.
 
 If the Settings row says **Reset failed. Retry**, check the drive before confirming again. The installed defaults can be active while an editable pair still needs repair. Remove old update files, free space for a 6 MiB update and check for a file blocking a stock folder. A reported failure requires fresh confirmation so a later reboot cannot silently overwrite new edits.
 
-The [ESP-EMU test](../desktop/firmware/tests/updates/check_restore.mjs) cuts power on both sides of the settings commit, compares the result with a fresh installation, checks the stock and private files and reads two virtual outlets with the saved account. It also leaves a 6 MiB file on the drive and verifies that a pair needing more space stays untouched.
+The [ESP-EMU test](../desktop/firmware/tests/updates/check_restore.mjs) cuts power on both sides of the settings commit, compares the result with a fresh installation, checks the stock and private files and reads two virtual outlets with the saved account. It also flips one byte in the selected pack after the commit and checks that the failed restart leaves the USB volume and both banks byte-for-byte unchanged. A separate low-space check leaves a 6 MiB file on the drive and verifies that a pair needing more space stays untouched.
 
 ## Storage and rendering
 
@@ -548,7 +593,50 @@ The [room controller](../rust/app/product/src/board/controller.rs) passes the bu
 
 The dial reads the installed button maps during setup and loads the SVG for the handset on open. This moves some work to startup. On a stationary handset the [viewer](../rust/app/controller/src/live/panel.rs) repaints the previous and current key outlines and any changed message. A Webmin dialog over Home shows the result in the dialog and equipment log without repainting Home.
 
-Run the [isolated LG test](../tests/standalone/check_room.mjs) to measure from Webmin submission to arrival at the test peer. Compare consecutive warm sends separately from connection recovery. Real TV response includes the display's own processing time. The earlier results below measured the previous desktop adapter and use a different end point.
+Run the [isolated LG test](../tests/standalone/check_room.mjs) with a live
+[ESP-EMU build](live-room.md#start-the-emulator) and disposable flash.
+
+```powershell
+python -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR hardware/build-live/board-merged.bin --case room
+```
+
+The normal room run tries Up, Right, Down, Left and Quick Settings
+(`QMENU`) after approval and again after a cold boot. Webmin submits
+image coordinates, then repeats the stale request and expects rejection.
+For local taps the test centers each row below the dial header and uses
+the rendered artwork position to place a simulated CST9217 touch.
+Each series must use one input socket and deliver one exact button frame
+per tap. Reboot must resume the saved pairing without another prompt.
+Separate Up presses exercise a split source report and a dropped input
+socket. The instrumented `--timing` workload keeps its shorter key list.
+
+**P4 trial.** One run on merged image `76aa475b8e3a` delivered all 20
+intended frames. Each row below covers five presses. Timing starts at
+touch injection or Webmin API submission and ends when the simulated
+TV receives the frame. It excludes positioning, connection setup, the
+two recovery checks and the TV's screen response.
+
+| Input | Pairing | Emulator ms, median / max | Host ms, median / max |
+| --- | --- | ---: | ---: |
+| Dial | New | 70.7 / 81.4 | 66.7 / 102.3 |
+| Webmin | New | 20.5 / 20.6 | 49.7 / 50.3 |
+| Dial | Resumed | 71.0 / 122.6 | 126.1 / 351.5 |
+| Webmin | Resumed | 20.5 / 20.5 | 48.7 / 63.1 |
+
+The two clocks advance independently. The slowest dial press was the
+first Up after restart. These small samples do not establish a hardware
+latency limit.
+
+**Installed LG.** During a fresh [pairing](live-room.md#confirm-lg-and-shield-pairing),
+record the name shown on the TV. The client sends Media Puck in its
+hello. Only the TV can confirm what appears in the prompt. Open Quick
+Settings from the dial and observe each arrow in a menu where moving
+focus does not edit a value. Repeat from Webmin, then restart the puck
+and repeat with the saved connection. Record missing or double moves
+and time to visible feedback separately from the puck's send result.
+
+**Earlier desktop adapter.** The following measurements used a different
+end point.
 
 | Input | Earlier median | Updated median | Presses per run |
 | --- | ---: | ---: | ---: |

@@ -22,6 +22,7 @@ enum Fault {
     #[default]
     None,
     Read,
+    ReadCurrent,
     BadChunk,
     Backup,
     Stage,
@@ -167,6 +168,9 @@ impl Storage for Device {
     }
     fn read_record(&self, key: Record, lost: &mut bool) -> Result<Option<Vec<u8>>> {
         let mut i = self.io();
+        if i.fault == Fault::ReadCurrent && key.name == "wheel_v2" {
+            return Err("wheel read failed".into());
+        }
         if i.fault == Fault::BadChunk && key.name == "wheel_v2" && i.nvs.remove(key.name).is_some()
         {
             i.fault = Fault::None;
@@ -498,6 +502,98 @@ fn confirmed_reset_resumes_without_rewriting_active_bank() {
     assert_eq!(b.io().stages, stages);
     assert!(!b.io().nvs.contains_key("restore_bank2"));
     b.check();
+}
+
+// A power cut after the selector write leaves both the request and the
+// prior settings in NVS. Only a complete factory install may finish it.
+fn interrupted_reset() -> (Device, Json) {
+    let (b, original, _, _) = state();
+    let prior = b.io().nvs["wheel_v2"].clone();
+    b.boot().request_reset().unwrap();
+    let request = b.io().nvs["restore_bank2"].clone();
+    assert!(b.boot().valid());
+    b.io().nvs.insert("wheel_good", prior);
+    b.io().nvs.insert("restore_bank2", request);
+    (b.fork(), original)
+}
+
+fn expect_reset_failure(b: &Device) -> Wheel<Device> {
+    let before = b.io().nvs.clone();
+    let mut wheel = Wheel::new(b.clone(), Arc::new(b.clone()));
+    wheel.boot(|| panic!("must not overwrite editable files"));
+    assert!(wheel.reset_failed());
+    let io = b.io();
+    assert_eq!(io.stages, 0);
+    assert_eq!(io.nvs["wheel_v2"], before["wheel_v2"]);
+    assert_eq!(io.nvs["wheel_good"], before["wheel_good"]);
+    assert!(!io.nvs.contains_key("restore_bank2"));
+    assert!(io.events.contains(&Event::ResetFailed));
+    assert!(!io.events.contains(&Event::Cleared));
+    wheel
+}
+
+#[test]
+fn resumed_reset_preserves_previous_bank_if_factory_artwork_is_damaged() {
+    let (b, original) = interrupted_reset();
+    b.io().flash[23] ^= 1;
+    let wheel = expect_reset_failure(&b);
+    assert!(wheel.recovered());
+    assert_eq!(wheel.bank(), Some(Bank::Second));
+    assert_eq!(wheel.document(), &original);
+    assert!(b.boot().valid());
+}
+
+#[test]
+fn resumed_reset_rejects_changed_settings_or_a_different_pack_with_a_valid_digest() {
+    let (board, _) = interrupted_reset();
+    for change_pack in [false, true] {
+        let b = board.fork();
+        let mut doc = puck_config::local(&b.io().nvs["wheel_v2"], false).unwrap();
+        if change_pack {
+            let mut bytes = installed(&b, Bank::First).unwrap();
+            bytes[23] ^= 1;
+            doc["_remote_bank"][1] = checksum(&bytes).unwrap().into();
+            write_verified(&b, Bank::First, &bytes).unwrap();
+        } else {
+            doc["volume_ceiling_db"] = (-40.).into();
+        }
+        b.io().nvs.insert("wheel_v2", doc.to_string().into_bytes());
+        let b = b.fork();
+        let wheel = expect_reset_failure(&b);
+        assert_eq!(wheel.bank(), Some(Bank::First));
+        assert!(!wheel.recovered());
+    }
+}
+
+#[test]
+fn resumed_reset_finishes_the_files_once_without_staging_again() {
+    let (b, _) = interrupted_reset();
+    let mut wheel = Wheel::new(b.clone(), Arc::new(b.clone()));
+    let mut copies = 0;
+    for _ in 0..2 {
+        wheel.boot(|| {
+            copies += 1;
+            Ok(())
+        });
+        assert!(wheel.valid());
+        assert_eq!(wheel.document(), &*files::factory().wheel);
+    }
+    assert_eq!(copies, 1);
+    assert_eq!(b.io().stages, 0);
+    assert!(!b.io().nvs.contains_key("wheel_good"));
+    assert!(!b.io().nvs.contains_key("restore_bank2"));
+}
+
+#[test]
+fn reset_does_not_guess_the_inactive_bank_on_a_settings_read_error() {
+    let (b, _) = interrupted_reset();
+    // Without the record the boot path would assume the second bank is
+    // free and erase the previous install.
+    b.io().nvs.insert("restore_bank2", vec![1]);
+    b.io().fault = Fault::ReadCurrent;
+    expect_reset_failure(&b);
+    b.io().fault = Fault::None;
+    assert!(b.boot().valid());
 }
 
 #[test]

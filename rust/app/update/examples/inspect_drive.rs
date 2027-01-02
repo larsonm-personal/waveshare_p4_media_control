@@ -13,6 +13,9 @@ impl ImageDigest for Hash {
         self.0.update(bytes);
         Ok(())
     }
+    fn snapshot(&self) -> Result<[u8; 32]> {
+        Ok(self.0.clone().finalize().into())
+    }
     fn finish(self) -> Result<[u8; 32]> {
         Ok(self.0.finalize().into())
     }

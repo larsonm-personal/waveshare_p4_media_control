@@ -228,11 +228,49 @@ The [scene test](../tests/standalone/check_scenes.mjs) runs the live P4 firmware
 - Switch from Disc to Shield. The route changes while the two active outlets stay on.
 - Reboot with the same virtual flash. All three links must resume without starting a scene.
 
+The [account test](../tests/standalone/check_assistant.mjs) also checks
+[Saved channels](live-room.md#connect-home-assistant) with both states
+unchanged. It holds the second reply for 350 ms. The first reply must be
+at least 350 ms older when the puck reports the pair. A missing first
+channel then removes only its own timing. Restoring it and refreshing
+must bring the timing back without a service call. To repeat just this
+suite with an existing live emulator build, run the following command.
+
+```powershell
+python -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR hardware/build-live/board-merged.bin --case assistant
+```
+
 The [receiver power check](../tests/standalone/check_receiver_power.mjs) holds the final Denon status read open. If either protected switch reports on in that window, the puck must withhold standby. Try the first switch while the second reply is still pending, then the second after a full poll. A later off report does not rearm the stopped request. A new selection with both readings still off must work, including when the receiver applies standby but drops the reply.
 
 The [firmware guard](../rust/app/equipment/src/guard.rs) follows only the switches required before receiver or linked TV power changes. A new reading can revoke permission before the worker publishes the complete poll. A lost account, changed connection or expired original reading also stops the write. The puck cannot detect an unreported change or recall a command already sent.
 
 If a required outlet stops reporting off during this check, the dial names the outlet, for example **Check Plug B**. Look for that plug and **Power command withheld** in scene history. The puck remembers which reading stopped the command even if the outlet has since changed again. Check the load and fresh readings before starting another shutdown.
+
+### Check Denon startup and missing replies
+
+Run the isolated test with the live firmware image and simulated equipment.
+
+```powershell
+python -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR hardware/build-live/board-merged.bin --case receiver_power
+```
+
+The receiver applies three requests without sending their HTTP replies. The test compares the closed sockets with the Denon worker's uncertain delivery count in Webmin. The scene must then confirm each change from fresh readings. The test provides Home Assistant switches without any media players.
+
+| Lost reply | Expected evidence |
+| --- | --- |
+| Standby | The main zone reports off even though Zone 2 reports on. Repeating All off sends nothing. |
+| Wake | The first main-zone read still says standby. The next says on with no source. Neither reading allows input selection or outlet restoration. |
+| Blu-ray input | After the main zone reports `MPLAY`, the puck requests `BD` once. It reads back `BD`, -45 dB and mute off. Zone 2 already reports `BD` at -21 dB with mute on. Repeating Blu-ray sends nothing. |
+
+The test prints elapsed milliseconds from wake to the first usable main-zone source report and to the input request. Startup advances with each poll, so these times describe the emulator run. Do not use them as a fixed startup delay for the receiver.
+
+For the installed trial, first verify each outlet channel and load, and check the [front panels](live-room.md#compare-the-front-panels) on an idle system. Record the starting source, power, volume and mute in every zone, both outlet states and the LG input. Use [Preview](live-room.md#run-a-scene) to check the guards and isolate one receiver change at a time. Leave the Windows viewer read-only.
+
+- For standby, check the main-zone indication and whether the LG follows. Loss of contact leaves power unknown.
+- For wake, keep the previous source selected. Record the times of the first on report and the first usable source. Check both outlets before and after the wake.
+- While already on, change only the input. Compare the native source and the picture with the [route recording](live-room.md#compare-the-tv-and-receiver). Record any delayed CEC effect and whether another zone changed.
+
+Stop on a discrepancy and check the equipment before trying again. Restore the recorded starting state through the same guarded controls. Keep any unobserved behavior open.
 
 ## One implementation and a baseline
 

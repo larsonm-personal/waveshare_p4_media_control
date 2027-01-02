@@ -10,6 +10,10 @@
         <script defer src="/panel_pixels.js"></script>
         <script defer src="/screen.js"></script>
         <script defer src="/usb.js"></script>
+        <link rel="stylesheet" href="/equipment.css" />
+        <script type="module" src="/tour.mjs"></script>
+        <script defer src="/equipment.js"></script>
+        <script defer src="/sessions.js"></script>
         <script defer src="/panel.js"></script>
     </head>
     <body>
@@ -36,7 +40,15 @@
                 </div>
                 <aside>
                     <div class="tag">ESP32-P4 / ESP-EMU</div>
-                    <h2>Local display</h2>
+                    <h2 id="mode">Local display</h2>
+                    <details id="room" hidden>
+                        <summary>Temporary workspace</summary>
+                        <code id="workspace"></code>
+                        <p>
+                            Restart keeps settings. Reset erases only this puck. Quit removes this workspace
+                            and keeps named saves.
+                        </p>
+                    </details>
                     <p id="guide">
                         Scroll on the face to swipe. Scroll on the rim or unused window space to turn the
                         knob. In Settings, choose Network info and tap the password line to reveal it.
@@ -44,7 +56,8 @@
                     <a id="web" href="#" hidden target="_blank" rel="noreferrer">Open Webmin</a>
                     <p id="network" role="status"></p>
                     <div class="pair">
-                        <button type="button" id="share">Share on Wi-Fi</button>
+                        <button type="button" id="share" disabled>Share on Wi-Fi</button>
+                        <button type="button" id="reset" hidden>Reset puck</button>
                         <button type="button" id="restart">Restart puck</button>
                     </div>
                     <p id="build" role="status"></p>
@@ -55,6 +68,244 @@
                     </div>
                     <pre id="events" tabindex="0" aria-label="Firmware output"></pre>
                 </aside>
+                <section id="equipment" hidden aria-label="Simulated equipment">
+                    <div class="rackTitle">
+                        <h2>Equipment</h2>
+                        <span id="freshness" role="status">No readings</span>
+                    </div>
+                    <p id="rackHelp">
+                        Use the equipment remotes here. Sign in on the phone to compare puck readings.
+                    </p>
+                    <details id="tour" open>
+                        <summary>
+                            Guided evening
+                            <span id="tourCount"></span>
+                        </summary>
+                        <div aria-live="polite" aria-atomic="true">
+                            <h3 id="tourTitle">Guided evening</h3>
+                            <p id="tourAction"></p>
+                            <p id="tourCheck"></p>
+                        </div>
+                        <div class="keys">
+                            <button id="tourBack" type="button" disabled>Back</button>
+                            <button id="tourNext" type="button">Next step</button>
+                        </div>
+                    </details>
+                    <div id="tvPrompt" hidden>
+                        <p>Allow Media Puck to control this TV?</p>
+                        <div class="pair">
+                            <button id="approve" type="button">Allow</button>
+                            <button id="decline" type="button">Decline</button>
+                        </div>
+                    </div>
+                    <p id="playerCode" hidden></p>
+                    <details id="devices">
+                        <summary>Pairing and recent requests</summary>
+                        <p>Pair from Webmin. The TV prompt and Shield code appear here.</p>
+                        <button type="button" id="showToken">Show Home Assistant token</button>
+                        <code id="token"></code>
+                        <pre id="observations" tabindex="0" aria-label="Simulated service activity"></pre>
+                    </details>
+                    <details id="sessions">
+                        <summary>Save, resume and share</summary>
+                        <fieldset id="sessionFields" disabled>
+                            <legend>Private rooms</legend>
+                            <p>
+                                Saved on this PC under your Windows account. Includes pairing and USB files.
+                            </p>
+                            <div class="sessionRow">
+                                <label for="saveName">Name</label>
+                                <input
+                                    type="text"
+                                    id="saveName"
+                                    maxlength="40"
+                                    placeholder="evening-1"
+                                    autocomplete="off"
+                                />
+                                <button type="button" id="saveRoom">Save</button>
+                            </div>
+                            <div class="sessionRow">
+                                <label for="savedRooms">Saved</label>
+                                <select id="savedRooms"></select>
+                                <button type="button" id="resumeRoom">Resume</button>
+                            </div>
+                            <div class="keys"><button type="button" id="cleanRoom">New room</button></div>
+                            <h3>Anonymous scripts</h3>
+                            <p>
+                                Share simulated actions and results. Replay checks them on separate equipment
+                                and leaves this puck alone.
+                            </p>
+                            <div class="keys">
+                                <button type="button" id="exportRoom">Download script</button>
+                                <button type="button" id="replayRoom">Check script</button>
+                                <input
+                                    type="file"
+                                    id="scriptFile"
+                                    accept=".json"
+                                    aria-label="Choose rehearsal script"
+                                    hidden
+                                />
+                            </div>
+                        </fieldset>
+                        <p role="status" id="sessionResult"></p>
+                    </details>
+                    <section id="wiring" aria-label="Simulated signal path">
+                        <div class="frontLine">
+                            <h3>Signal path</h3>
+                            <span id="picture" role="status">Waiting</span>
+                        </div>
+                        <div class="path">
+                            <span>Video</span>
+                            <ol id="videoPath"></ol>
+                        </div>
+                        <div class="path">
+                            <span>Audio</span>
+                            <ol id="audioPath"></ol>
+                        </div>
+                        <details id="wireOptions">
+                            <summary>Wiring and HDMI effects</summary>
+                            <fieldset id="wireFields" disabled>
+                                <legend>Connections</legend>
+                                <label>
+                                    Layout
+                                    <select name="layout">
+                                        <option value="receiver">Shield via receiver</option>
+                                        <option value="direct">Shield direct to TV</option>
+                                    </select>
+                                </label>
+                                <p id="portMap"></p>
+                                <label>
+                                    TV audio return
+                                    <select name="arc">
+                                        <option>eARC</option>
+                                        <option>ARC</option>
+                                        <option value="none">Off</option>
+                                    </select>
+                                </label>
+                                <label>
+                                    Disc supply
+                                    <select name="discOutlet">
+                                        <option value="none">Always powered</option>
+                                        <option value="switch.rack_a">Rack A</option>
+                                        <option value="switch.rack_b">Rack B</option>
+                                        <option value="switch.sofa_a">Sofa A</option>
+                                        <option value="switch.sofa_b">Sofa B</option>
+                                    </select>
+                                </label>
+                                <label>
+                                    HDMI picture
+                                    <select name="picture">
+                                        <option value="immediate">Immediate</option>
+                                        <option value="delayed">Delay 2 seconds</option>
+                                        <option value="absent">No picture</option>
+                                    </select>
+                                </label>
+                                <h4>Linked power</h4>
+                                <label>
+                                    <input name="tvToDenon" type="checkbox" />
+                                    TV controls receiver
+                                </label>
+                                <label>
+                                    <input name="denonToTv" type="checkbox" />
+                                    Receiver controls TV
+                                </label>
+                                <label>
+                                    <input name="linkToShield" type="checkbox" />
+                                    <span id="linkToShield"></span>
+                                </label>
+                                <label>
+                                    <input name="shieldToLink" type="checkbox" />
+                                    <span id="shieldToLink"></span>
+                                </label>
+                                <h4>Input following</h4>
+                                <label>
+                                    <input name="followReceiver" type="checkbox" />
+                                    Receiver video selects its TV port
+                                </label>
+                                <label>
+                                    <input name="followTV" type="checkbox" />
+                                    TV app or direct input selects TV audio
+                                </label>
+                            </fieldset>
+                            <h4>Signal changes</h4>
+                            <p>
+                                Matching numbers share a cause. Times are milliseconds since the room started.
+                            </p>
+                            <ol id="signalChanges" tabindex="0" aria-label="Latest signal changes first"></ol>
+                        </details>
+                    </section>
+                    <details id="interruptions">
+                        <summary>Interruptions and time</summary>
+                        <fieldset id="trialFields" disabled>
+                            <legend id="trialTime">Waiting for puck</legend>
+                            <div id="timeActions" class="keys">
+                                <button type="button" value="pause">Pause</button>
+                                <button type="button" value="step">Next event</button>
+                                <button type="button" value="mark">+1 s</button>
+                                <button type="button" value="normal">Run</button>
+                            </div>
+                            <p id="nextEvent"></p>
+                            <div class="keys">
+                                <button type="button" id="networkCut">Drop Wi-Fi</button>
+                            </div>
+                            <label>
+                                Device
+                                <select id="faultDevice"></select>
+                            </label>
+                            <label>
+                                Effect
+                                <select id="faultMode">
+                                    <option value="slow">Slow replies</option>
+                                    <option value="silent">Silence</option>
+                                    <option value="disconnect">Disconnect once</option>
+                                    <option value="offline">Stay offline</option>
+                                    <option value="reboot">Reboot for 2 s</option>
+                                    <option value="normal">Restore replies</option>
+                                    <option value="move">Change address</option>
+                                    <option value="replace">Replace identity</option>
+                                    <option value="lose">Lose next write reply</option>
+                                    <option value="disarm">Disarm reply loss</option>
+                                    <option value="switch.rack_a">Stick Rack A</option>
+                                    <option value="switch.rack_b">Stick Rack B</option>
+                                    <option value="switch.sofa_a">Stick Sofa A</option>
+                                    <option value="switch.sofa_b">Stick Sofa B</option>
+                                    <option value="unstick">Free outlet</option>
+                                </select>
+                            </label>
+                            <label>
+                                When
+                                <select id="faultDelay">
+                                    <option value="0">Now</option>
+                                    <option value="500">In 0.5 s</option>
+                                    <option value="2000">In 2 s</option>
+                                    <option value="10000">In 10 s</option>
+                                </select>
+                            </label>
+                            <div class="keys"><button type="button" id="applyFault">Apply</button></div>
+                            <p id="faultState"></p>
+                            <p id="faultHint" role="status"></p>
+                        </fieldset>
+                        <h4>Room history</h4>
+                        <pre id="trialHistory" tabindex="0"></pre>
+                    </details>
+                    <div id="fronts"></div>
+                </section>
+                <section id="phone" hidden aria-label="Phone view">
+                    <div class="rackTitle">
+                        <h2>Webmin</h2>
+                        <button id="reloadPhone" type="button">Load phone</button>
+                    </div>
+                    <p id="verify">
+                        First open Webmin in a tab and verify its certificate against the dial. Then load this
+                        view and sign in.
+                    </p>
+                    <iframe
+                        title="Webmin phone view"
+                        id="handset"
+                        referrerpolicy="no-referrer"
+                        hidden
+                    ></iframe>
+                </section>
             </main>
             <footer>
                 <button id="help" type="button" disabled>USB settings</button>

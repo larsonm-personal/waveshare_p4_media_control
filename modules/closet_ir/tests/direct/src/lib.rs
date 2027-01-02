@@ -7,12 +7,29 @@ mod board;
 mod client;
 #[cfg(all(feature = "loopback", any(test, target_os = "espidf")))]
 mod fallback;
+#[cfg(all(feature = "client", any(test, target_os = "espidf")))]
+use ir_history::link;
+#[cfg(all(feature = "matching", target_os = "espidf"))]
+mod matching;
 #[cfg(all(feature = "loopback", any(test, target_os = "espidf")))]
 mod peer;
+#[cfg(all(feature = "receive", any(test, target_os = "espidf")))]
+use ir_history::receive;
+#[cfg(all(feature = "receive", any(test, target_os = "espidf")))]
+mod rehearsal;
+#[cfg(all(
+    any(feature = "receive", feature = "loopback"),
+    any(test, target_os = "espidf")
+))]
+use ir_history::responder;
+
+#[cfg(all(test, any(feature = "loopback", feature = "receive")))]
+static TEST_PORT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(all(test, feature = "loopback"))]
 #[test]
 fn encrypted_delivery_and_stops() {
+    let _port = TEST_PORT.lock().unwrap();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -59,6 +76,6 @@ fn check(rt: &tokio::runtime::Runtime) {
         println!("IR {case:?} result {result:?}");
         assert_eq!(result, expected, "{case:?}");
     }
-    listener.join().unwrap();
+    listener.finish();
     println!("IR verified {} exchanges", CASES.len());
 }

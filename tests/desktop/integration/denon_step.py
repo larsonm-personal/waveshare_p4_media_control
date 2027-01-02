@@ -52,6 +52,10 @@ class Receiver(BaseHTTPRequestHandler):
             return self.send_error(503, "private-error")
         # Change the level only after the worker has re-identified the receiver.
         db = -45.0
+        if self.server.case == "reverse" and paths.count(MODEL) == 2:
+            self.server.checking.set()
+            if not self.server.release.wait(timeout=3):
+                return self.send_error(503)
         if self.server.case == "remote" and paths.count(MODEL) >= 2:
             db = -47.0
         elif self.server.case == "disconnect" and paths.count(MODEL) == 2:
@@ -190,6 +194,9 @@ def shield_keys(proc, server, send):
 def exercise(exe, server, case, *args):
     server.requests = paths = []
     server.case = case
+    if case == "reverse":
+        server.checking = Event()
+        server.release = Event()
     server.route = "Media Player" if case in ("follow", "shield") else "BD"
     hidden = subprocess.STARTUPINFO()
     hidden.dwFlags |= subprocess.STARTF_USESHOWWINDOW
@@ -276,6 +283,14 @@ def exercise(exe, server, case, *args):
             tap(302, 475)
             wait_for(lambda: STEP in paths)
         wheel(-8)
+        if case == "reverse":
+            # Reverse during the actual final main-zone read. Neither
+            # this turn nor a subsequent downward turn can send a step.
+            try:
+                assert server.checking.wait(timeout=2)
+                wheel(1)
+            finally:
+                server.release.set()
         wheel(-2)
         if mode == "--denon-step":
             wait_for(lambda: paths.count(MODEL) >= 2 and paths[-1] != MODEL)
@@ -305,7 +320,8 @@ def exercise(exe, server, case, *args):
         if case == "input":
             wait_for(lambda: "source, mode or mute changed" in output_log())
             assert "confirmed -45.5 dB" not in output_log()
-        if case in ("remote", "disconnect"):
+        if case in ("remote", "disconnect", "reverse"):
+            assert STEP not in paths, (case, paths)
             wait_for(lambda: "No step sent" in output_log())
             assert "Sent Denon volume" not in output_log()
             if case == "disconnect":
@@ -332,7 +348,7 @@ def exercise(exe, server, case, *args):
         assert set(paths) <= {MODEL, ZONE, DETAILS}, paths
     else:
         writes = [path for path in paths if path not in (MODEL, ZONE)]
-        assert writes == ([] if case in ("remote", "disconnect") else [STEP]), (case, paths)
+        assert writes == ([] if case in ("remote", "disconnect", "reverse") else [STEP]), (case, paths)
         if writes:
             i = paths.index(STEP)
             # This HTTP/1.0 receiver closes every response. Check the final
@@ -358,7 +374,7 @@ with TemporaryDirectory() as folder, HTTPServer(("127.0.0.1", 0), Receiver) as s
         exercise(exe, server, "room", "--disc-feed", "BD")
         exercise(exe, server, "room", "--heos-feed", "BD")
         exercise(exe, server, "follow", "--room-watch", "Media Player", "BD")
-        for case in ("success", "remote", "failed", "lost", "disconnect", "input", "takeover"):
+        for case in ("success", "reverse", "remote", "failed", "lost", "disconnect", "input", "takeover"):
             exercise(exe, server, case, "--denon-step", "-45")
 
         log = exe.with_name("receiver.local.jsonl")

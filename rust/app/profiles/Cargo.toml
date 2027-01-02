@@ -9,6 +9,7 @@ description = "Private enrollment, stored peer profiles and worker subscriptions
 hid = ["dep:hid-input"]
 
 [dependencies]
+ir-records = { path = "../../libs/ir-records" }
 hid-input = { path = "../../hid", optional = true }
 puck-config = { path = "../config" }
 puck-policy = { path = "../policy" }

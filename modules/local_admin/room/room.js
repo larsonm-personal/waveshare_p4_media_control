@@ -1,4 +1,4 @@
-/* global bindPreview, bindGuide, dialFeed, suspendDial, clearPairing, chooseServer, openDeviceForm, sendInput, saveConnection, forgetConnection, presentReadings, setupEnrollment, setupInputs, setupRoutes, setupRecording, showDial, showSetup, showSavedLinks, setupRemoteEditor, setupHandsets */
+/* global bindIrLearning, bindPreview, bindGuide, dialFeed, suspendDial, clearPairing, chooseServer, openDeviceForm, sendInput, saveConnection, forgetConnection, presentReadings, setupEnrollment, setupInputs, setupRoutes, setupRecording, showDial, showSetup, showSavedLinks, setupRemoteEditor, setupHandsets */
 /* exported RejectedRequest, dialUpdates, action, api, withSetup, current, display, el, pollState, report, saveFile, show, value, write */
 
 "use strict";
@@ -163,6 +163,7 @@ toolsButton.onclick = () => {
     toolsButton.setAttribute("aria-expanded", String(open));
 };
 const guide = bindGuide();
+const irLearning = bindIrLearning();
 const scenePreview = bindPreview();
 const showRoutes = setupRoutes();
 const remoteEditor = setupRemoteEditor();
@@ -285,6 +286,7 @@ recoveryDialog.addEventListener("close", () => {
 });
 
 function stopUpdates() {
+    reportToMonitor(null);
     closeRecovery();
     clearTimeout(stateTimer);
     stateJob?.abort();
@@ -325,6 +327,52 @@ async function pollState() {
     }
 }
 
+// One-way display data for the isolated monitor. Never forward the profile,
+// credentials, commands, setup forms or the complete dashboard.
+function reportToMonitor(data) {
+    if (
+        typeof window === "undefined" ||
+        window.parent === window ||
+        window.location?.origin !== "https://127.0.0.1:18445"
+    )
+        return;
+    const send = (reading) =>
+        window.parent.postMessage({ type: "puck-reading", reading }, "http://127.0.0.1:18444");
+    if (!data) {
+        send(null);
+        return;
+    }
+    const { denon, shield, tv, cast, home_assistant: ha } = data.readings;
+    const status = (item) => (item?.stale ? "stale" : !item || item.error ? "missing" : "read");
+    const heos = data.denonRecording?.heos;
+    send({
+        watching: data.watch.active,
+        denon: {
+            status: status(denon),
+            on: denon?.on,
+            muted: denon?.muted,
+            db: denon?.db,
+            input: denon?.input,
+            codec: denon?.signal?.codec,
+        },
+        tv: { status: status(tv), on: tv?.on, app: tv?.app_id },
+        shield: { status: status(shield), on: shield?.on, app: shield?.app_id },
+        cast: {
+            status: cast?.playback ? status(cast) : "missing",
+            state: cast?.playback?.state,
+            ms: cast?.playback?.position_ms,
+        },
+        heos: {
+            status: heos?.health === "observing" ? status(heos.last) : "missing",
+            state: heos?.last?.state,
+            ms: heos?.last?.position_ms,
+        },
+        assistant: {
+            status: status(ha),
+            roles: (data.health?.switches ?? []).map(({ label, state }) => ({ label, state })),
+        },
+    });
+}
 function display(data, fresh = false) {
     if (document.hidden || (reconnecting && !fresh)) return;
     if (data.dial && !dialUpdates.full(data)) {
@@ -341,11 +389,13 @@ function display(data, fresh = false) {
     scenePreview.update(true);
     showHandsets(data.dial, handset);
     presentReadings(data);
+    reportToMonitor(data);
     showRoutes(data);
     for (const node of document.querySelectorAll("[data-pair]")) node.hidden = !data.pairing;
     showSetup(data);
     showSavedLinks(data);
     guide.update(data);
+    irLearning(data);
     remoteEditor.show(data.pairing, data.remoteError, data.readings.denon);
     show("endPairing", data.pairing);
     if (data.pairing) {

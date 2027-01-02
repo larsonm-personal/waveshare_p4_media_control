@@ -199,6 +199,17 @@ function checkTransfers() {
     sendFile(chip, candidate.subarray(0, 8192));
     see(/OTA state copied/);
     refusePartial(ready);
+    // Explorer can overwrite a file in place and leave a complete trailer
+    // from the previous build, including its valid signature block CRC.
+    const previous = readFileSync(resolve(dirname(inputs[1]), "trial-1.0.0.bin"));
+    const mixed = Buffer.from(candidate);
+    previous.subarray(-4096).copy(mixed, mixed.length - 4096);
+    assert.notDeepEqual(mixed.subarray(-4096), candidate.subarray(-4096));
+    sendFile(chip, mixed);
+    see(/OTA state copied/);
+    refusePartial(ready);
+    console.log("A full-length overwrite with a stale signature sector stopped before review.");
+
     sendFile(chip, candidate, "full");
     see(/OTA error Drive full/);
     assert.doesNotMatch(board.serial, /OTA state copied|OTA offer|OTA state installing/);

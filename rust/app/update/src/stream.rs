@@ -6,6 +6,8 @@ use crate::{Change, Identity, Offer, PREFIX, Result, Review, Source};
 pub trait ImageDigest: Sized {
     fn new() -> Result<Self>;
     fn write(&mut self, bytes: &[u8]) -> Result<()>;
+    /// Digest the bytes so far without consuming the whole-file hash.
+    fn snapshot(&self) -> Result<[u8; 32]>;
     fn finish(self) -> Result<[u8; 32]>;
 }
 
@@ -149,6 +151,12 @@ impl<T: Target> Writer<T> {
         }
         self.count = total;
         Ok(())
+    }
+    pub(super) fn digest_so_far(&self) -> Result<[u8; 32]> {
+        let Stage::Receiving(stream) = &self.stage else {
+            return Err("No active transfer".into());
+        };
+        stream.hash.snapshot()
     }
     pub fn complete(&mut self) -> Result<Review> {
         let r = self.finish();

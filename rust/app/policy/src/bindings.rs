@@ -30,7 +30,7 @@ pub enum Action {
     ReceiverCompression,
     Infrared,
 }
-fn volume(s: &str) -> bool {
+pub fn is_volume_key(s: &str) -> bool {
     matches!(s, "volume_up" | "volume_down" | "mute")
 }
 fn compression(s: &str) -> bool {
@@ -55,21 +55,25 @@ fn input(s: &str) -> bool {
 fn api_only_key(s: &str) -> bool {
     matches!(s, "captions_toggle" | "tv_cc" | "wheel_up" | "wheel_down")
 }
-fn api_only_id(s: &str) -> bool {
-    matches!(
-        s,
-        "power"
-            | "tv_power"
-            | "volume_up"
-            | "volume_down"
-            | "mute"
-            | "tv_louder"
-            | "tv_quieter"
-            | "quick_1"
-            | "quick_2"
-            | "quick_3"
-            | "quick_4"
-    )
+/// Physical button IDs that cannot use IR even after reassignment.
+pub fn api_only_id(family: Device, s: &str) -> bool {
+    // The receiver's timer bypasses room shutdown. Zone 2 is outside
+    // the main-zone controls and their listening limit.
+    (family == Device::Receiver && matches!(s, "sleep" | "zone2"))
+        || matches!(
+            s,
+            "power"
+                | "tv_power"
+                | "volume_up"
+                | "volume_down"
+                | "mute"
+                | "tv_louder"
+                | "tv_quieter"
+                | "quick_1"
+                | "quick_2"
+                | "quick_3"
+                | "quick_4"
+        )
 }
 impl Device {
     pub const ALL: [Self; 4] = [Self::Receiver, Self::Tv, Self::Disc, Self::Shield];
@@ -92,7 +96,7 @@ impl Device {
             "previous" | "next" => matches!(self, Receiver | Disc | Shield),
             "toggle" => matches!(self, Receiver | Shield),
             "info" => matches!(self, Receiver | Tv),
-            name if volume(name) => matches!(self, Receiver | Tv),
+            name if is_volume_key(name) => matches!(self, Receiver | Tv),
             "option" => matches!(self, Receiver | Disc),
             "settings" => matches!(self, Tv | Shield),
             "stop" | "red" | "green" | "yellow" | "blue" => matches!(self, Tv | Disc),
@@ -151,7 +155,7 @@ pub fn valid_action(family: Device, kind: Action, value: &str) -> bool {
         Action::Key => family.key(value),
         Action::TvInput => tv_input(value),
         Action::ReceiverInput => input(value),
-        Action::ReceiverVolume => volume(value),
+        Action::ReceiverVolume => is_volume_key(value),
         Action::ReceiverCompression => compression(value),
         Action::Infrared => value.is_empty(),
     }

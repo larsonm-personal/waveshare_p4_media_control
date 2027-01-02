@@ -1,7 +1,8 @@
 // Verify the live firmware under delayed, missing and stale equipment responses.
 import assert from "node:assert/strict";
 import { openRoom, password } from "./board.mjs";
-import { receiver, captureActions } from "./receiver.mjs";
+import { receiver } from "./receiver.mjs";
+import { captureActions } from "./capture.mjs";
 import { player } from "./heos.mjs";
 
 const [folder, image] = process.argv.slice(2);
@@ -49,9 +50,11 @@ try {
     await reading((d) => d?.db === -45 && d.signal?.compression === "Medium");
     const original = await s.api("denon-audio", {});
     assert.ok(original.signal_ms > 0);
+    assert.equal(original.settings.sound.value, "Stereo");
     // Change the fixture as if by remote. A second click must not advance
     // the comparison until the receiver worker publishes new diagnostics.
     state.compression = 0;
+    state.mode = ""; // The receiver omits its listening mode during the change.
     const after = { after_ms: original.signal_ms };
     const waiting = await s.api("denon-audio", after, 409);
     assert.match(waiting.error, /fresh Denon audio/);
@@ -59,10 +62,14 @@ try {
     const changed = await s.api("denon-audio", after);
     assert.ok(changed.signal_ms > original.signal_ms);
     assert.equal(changed.settings.compression.value, "Off");
+    assert.deepEqual(changed.settings.sound, { issue: "Not reported" });
+    assert.equal(changed.codec, original.codec);
+    state.mode = "Stereo";
     state.compression = 2;
     await reading((d) => d?.signal?.compression === "Medium");
     const restored = await s.api("denon-audio", { after_ms: changed.signal_ms });
     assert.ok(restored.signal_ms > changed.signal_ms);
+    assert.equal(restored.settings.sound.value, "Stereo");
     assert.equal(restored.settings.compression.value, original.settings.compression.value);
     assert.deepEqual(state.writes, []);
     console.log("Three distinct Denon diagnostics, no writes and no duplicate comparison step.");

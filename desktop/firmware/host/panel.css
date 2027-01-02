@@ -6,6 +6,18 @@
 #events { overflow: auto; height: 152px; margin: 6px 0; color: var(--dim); line-height: 1.55; }
 #clear { background: transparent; border: none; font-size: 13px; min-height: 28px; }
 #screen { image-rendering: auto; }
+#room { border-left: 2px solid var(--accent); padding-left: 12px; margin: 16px 0; }
+#room p { margin-top: 8px; color: var(--dim); font-size: 14px; }
+#workspace { display: block; font: 13px/1.4 Consolas, monospace; overflow-wrap: anywhere; }
+#equipment { margin: 0 0 15px; }
+#equipment p { margin: 8px 0; font-size: 15px; }
+#devices summary { cursor: pointer; color: var(--accent); }
+#devices button { min-height: 34px; font-size: 14px; }
+#token { display: block; margin-top: 8px; overflow-wrap: anywhere; user-select: all; }
+#observations { max-height: 265px; overflow: auto; font-size: 13px; }
+#playerCode, #tvPrompt { color: var(--accent); }
+#reset { color: #ffcb98; }
+#room:not([hidden]) ~ #events { height: 85px; }
 
 #info { width: min(850px, 95vw); max-width: none; }
 #info h2 { font-size: 24px; margin: 0; }

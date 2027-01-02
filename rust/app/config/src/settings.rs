@@ -108,7 +108,8 @@ pub fn write(s: &Settings) -> Json {
     json!({"dark_after_seconds":dark,"deep_sleep_after_minutes":sleep,"elapsed_time":elapsed,"volume_ring":ring,
         "show_audio":audio,"show_video":video,"remote_min_button_px":pixels})
 }
-fn learned(name: &str) -> Result<()> {
+/// A name read from a handset catalog must also fit a saved IR assignment.
+pub fn learned_name(name: &str) -> Result<()> {
     if name.is_empty()
         || name.len() > 64
         || name.starts_with(' ')
@@ -122,13 +123,7 @@ fn learned(name: &str) -> Result<()> {
     Ok(())
 }
 pub fn emitter(ir: &Json) -> Result<()> {
-    if !ir.is_object()
-        || ir
-            .fields()
-            .any(|(n, _)| !matches!(n, "destination" | "device" | "commands"))
-    {
-        return Err("Unknown IR setting".into());
-    }
+    assignments(ir)?;
     let entity = ir["destination"].text();
     if entity.len() > 128
         || !entity.split_once('.').is_some_and(|(domain, id)| {
@@ -141,7 +136,17 @@ pub fn emitter(ir: &Json) -> Result<()> {
     {
         return Err("Choose a Home Assistant remote or infrared emitter".into());
     }
-    learned(ir["device"].text())?;
+    Ok(())
+}
+fn assignments(ir: &Json) -> Result<()> {
+    if !ir.is_object()
+        || ir
+            .fields()
+            .any(|(n, _)| !matches!(n, "destination" | "device" | "commands"))
+    {
+        return Err("Unknown IR setting".into());
+    }
+    learned_name(ir["device"].text())?;
     let commands = ir["commands"]
         .as_object()
         .filter(|v| v.len() <= puck_dial::regions::MAX_REGIONS)
@@ -150,7 +155,25 @@ pub fn emitter(ir: &Json) -> Result<()> {
         if !puck_policy::bindings::identifier(key) {
             return Err("Invalid button ID".into());
         }
-        learned(name.text())?;
+        learned_name(name.text())?;
+    }
+    Ok(())
+}
+/// The recorder is confined to simulated handsets. It is deliberately
+/// outside both HA entity domains and unavailable to Roku or scene actions.
+pub const RECORDER: &str = "practice.recorder";
+
+#[cfg(feature = "ir-practice")]
+fn practice_route(role: &str, route: &Json) -> Result<()> {
+    if !matches!(role, "tv" | "shield") || route["device"] != role {
+        return Err("Choose the tested appliance".into());
+    }
+    assignments(route)?;
+    for (_, command) in route["commands"].fields() {
+        let token = command.text();
+        if token.len() != 48 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("Choose a tested button".into());
+        }
     }
     Ok(())
 }
@@ -169,6 +192,12 @@ pub fn choices(
         let mut entry = Json::object();
         for (key, value) in choice.fields() {
             if key == "ir" {
+                #[cfg(feature = "ir-practice")]
+                if value["destination"] == RECORDER {
+                    practice_route(name, value)?;
+                    entry.set(key, true);
+                    continue;
+                }
                 emitter(value)?;
                 entry.set(key, true);
             } else {

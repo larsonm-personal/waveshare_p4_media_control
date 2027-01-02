@@ -218,6 +218,57 @@ fn diagnostics_only_use_active_channels() {
 }
 
 #[test]
+fn repeated_parameters_leave_independent_diagnostics_intact() {
+    let info = std::str::from_utf8(INFO).unwrap();
+    let conflict = info
+        .replace(">PCM<", r#">PCM</param><param name="signal">DTS<"#)
+        .replace(
+            ">2160p HDR10<",
+            r#">2160p HDR10</param><param name="hdmisigin">720p SDR<"#,
+        )
+        .replace(
+            r#"name="dyncomp">2"#,
+            r#"name="dyncomp">2</param><param name="dyncomp">4"#,
+        );
+    let s = signal(conflict.as_bytes()).unwrap();
+    assert!(s.codec.is_empty());
+    assert_eq!(s.sample_rate, "48 kHz");
+    assert!(s.hdmi_in.is_empty() && s.hdr_in.is_empty());
+    assert_eq!(s.hdmi_out, "1080p");
+    assert_eq!(s.compression, None);
+    assert_eq!(s.dynamic_eq, Some(true));
+    assert_eq!(s.channels, ["FL", "FR"]);
+}
+
+#[test]
+fn repeated_command_does_not_choose_an_audio_format_by_order() {
+    let pcm =
+        r#"<cmd><name>GetAudioInfo</name><list><param name="signal">PCM</param></list></cmd>"#;
+    let dts =
+        r#"<cmd><name>GetAudioInfo</name><list><param name="signal">DTS</param></list></cmd>"#;
+    for pair in [format!("{pcm}{dts}"), format!("{dts}{pcm}")] {
+        let reply = SURROUND.replace("</rx>", &format!("{pair}</rx>"));
+        let s = signal(reply.as_bytes()).unwrap();
+        assert!(s.codec.is_empty());
+        assert_eq!(s.hdr_in, "Dolby Vision");
+        assert_eq!(s.channels.len(), 6);
+    }
+}
+
+#[test]
+fn conflicting_channel_positions_cannot_establish_a_layout() {
+    for extra in [r#"control="2">C"#, r#"control="0">FL"#] {
+        let reply = SURROUND.replace(
+            ">FL<",
+            &format!(r#">FL</param><param name="inputsigb2" {extra}<"#),
+        );
+        let s = signal(reply.as_bytes()).unwrap();
+        assert!(s.channels.is_empty());
+        assert_eq!(s.hdmi_out, "1080p");
+    }
+}
+
+#[test]
 fn only_confirm_supported_settings() {
     let s = signal(SETTINGS.as_bytes()).unwrap();
     assert_eq!(s.compression, Some(Compression::Automatic));

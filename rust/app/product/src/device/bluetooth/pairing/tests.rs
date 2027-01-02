@@ -37,7 +37,7 @@ fn peer() -> Peer {
     }
 }
 
-fn found(id: u8, kind: Kind) -> Event<'static> {
+fn found(id: u8, kind: Kind) -> Event {
     Event::Found {
         identity: identity(id),
         kind,
@@ -46,7 +46,7 @@ fn found(id: u8, kind: Kind) -> Event<'static> {
     }
 }
 
-fn prompt(method: Method) -> Event<'static> {
+fn prompt(method: Method) -> Event {
     Event::Prompt {
         identity: peer().identity,
         token: peer().token,
@@ -54,11 +54,11 @@ fn prompt(method: Method) -> Event<'static> {
     }
 }
 
-fn secure(peer: Peer) -> Event<'static> {
+fn secure(peer: Peer) -> Event {
     Event::Secured {
         peer,
         map: 2,
-        descriptor: sample::KEYBOARD,
+        descriptor: sample::KEYBOARD.to_vec(),
     }
 }
 
@@ -81,6 +81,34 @@ fn waiting() -> Pairing {
         matches!(p.tap(1, 5), Some(Request::Approve(1, id, token)) if id == peer().identity && token == peer().token)
     );
     p
+}
+
+#[test]
+fn identity_resolution_belongs_to_one_approved_link() {
+    let old = peer();
+    let stable = identity(9);
+    let mut p = waiting();
+    p.receive(1, Event::Resolved(old.token, old.identity, stable), 7);
+    p.receive(
+        1,
+        secure(Peer {
+            identity: stable,
+            ..old
+        }),
+        8,
+    );
+    assert!(matches!(p.page(), Page::Ready(_)));
+    let mut p = waiting();
+    p.receive(1, Event::Resolved(old.token, identity(3), stable), 7);
+    p.receive(
+        1,
+        secure(Peer {
+            identity: stable,
+            ..old
+        }),
+        8,
+    );
+    assert!(matches!(p.page(), Page::Failed(_)));
 }
 
 #[test]
@@ -135,7 +163,7 @@ fn cancel_and_retry_retire_discovery_prompt_and_security_callbacks() {
         Event::Secured {
             peer: peer(),
             map: 2,
-            descriptor: sample::CLICKER
+            descriptor: sample::CLICKER.to_vec()
         },
         19
     ));
@@ -183,7 +211,7 @@ fn confirmation_requires_fresh_facts_for_this_peer_and_token() {
         Event::Secured {
             peer: peer(),
             map: 2,
-            descriptor: &[],
+            descriptor: Vec::new(),
         },
         6,
     );

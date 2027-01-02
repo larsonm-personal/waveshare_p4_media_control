@@ -88,7 +88,10 @@ fn pair(p: &mut Player, radio: &mut Adapter, db: &Memory, devices: &mut Devices,
         30
     ));
     assert!(radio.visible.is_none());
+    assert!(!p.resolve(a, a.identity));
     p.tap(1, devices, db, radio, 40);
+    assert!(!p.resolve(peer(2), a.identity));
+    assert!(p.resolve(a, a.identity));
     radio.trusted = true;
     assert!(p.receive(Event::Secured(a), radio, 50));
     assert!(p.target().is_none());
@@ -278,4 +281,151 @@ fn shield_channels_change_independently_and_forget_retires_both() {
     assert!(!p.receive(Event::Descriptor(id, 22, [1, 0]), &mut r, 65));
     assert!(load(&Devices::open(&db).unwrap(), &db).target().is_none());
     assert_eq!(r.sent.len(), 3);
+}
+
+#[test]
+fn each_change_ends_the_original_arrow_without_replay() {
+    use super::super::keys::{Keys, Route};
+    use puck_controller::live::Outcome;
+    use puck_dial::model::Key;
+
+    let db = Memory::default();
+    let mut devices = Devices::open(&db).unwrap();
+    let mut player = load(&devices, &db);
+    let mut radio = Adapter::default();
+    pair(&mut player, &mut radio, &db, &mut devices, 2);
+    let token = peer(1).token;
+    let subscribe = |enabled| Event::Descriptor(token, 24, [enabled, 0]);
+    player.receive(subscribe(1), &mut radio, 61);
+    let mut keys = Keys::default();
+    let route = Route {
+        bindings: player.bindings(),
+        pins: Default::default(),
+        scene: 2,
+        app: Some(23),
+    };
+    let mut source = route;
+    source.pins.receiver += 1;
+    let mut owner = route;
+    owner.pins.owner += 1;
+    for changed in [
+        source,
+        owner,
+        Route { scene: 3, ..route },
+        Route {
+            app: Some(24),
+            ..route
+        },
+    ] {
+        radio.sent.clear();
+        assert_eq!(
+            keys.press(&mut player, &mut radio, route, Key::NavUp, true, 100),
+            Outcome::Sent
+        );
+        for time in [154, 155, 599, 600] {
+            keys.tick(&mut player, &mut radio, Some(route), time);
+        }
+        assert_eq!(radio.sent, [(23, 1), (23, 0), (23, 1)]);
+        keys.tick(&mut player, &mut radio, Some(changed), 601);
+        keys.tick(&mut player, &mut radio, Some(route), 5000);
+        assert!(!keys.active());
+        assert_eq!(radio.sent, [(23, 1), (23, 0), (23, 1), (23, 0)]);
+    }
+    // The same peer re-enables notifications before the old key is up.
+    radio.sent.clear();
+    assert_eq!(
+        keys.press(&mut player, &mut radio, route, Key::NavDown, true, 6000),
+        Outcome::Sent
+    );
+    player.receive(subscribe(0), &mut radio, 6001);
+    player.receive(subscribe(1), &mut radio, 6002);
+    assert_ne!(route.bindings, player.bindings());
+    assert_eq!(radio.sent.last(), Some(&(23, 0)));
+    radio.sent.clear();
+    keys.tick(&mut player, &mut radio, Some(route), 6555);
+    assert!(!keys.active());
+    assert_eq!(
+        keys.press(&mut player, &mut radio, route, Key::NavHome, true, 6600),
+        Outcome::Blocked
+    );
+    assert!(radio.sent.is_empty());
+}
+
+#[test]
+fn a_reused_handle_cannot_inherit_a_hold_or_its_release() {
+    use super::super::keys::{Keys, Route};
+    use puck_controller::live::Outcome;
+    use puck_dial::model::Key;
+    let db = Memory::default();
+    let mut devices = Devices::open(&db).unwrap();
+    let mut player = load(&devices, &db);
+    let mut radio = Adapter::default();
+    pair(&mut player, &mut radio, &db, &mut devices, 2);
+    player.receive(Event::Descriptor(peer(1).token, 24, [1, 0]), &mut radio, 61);
+    let mut keys = Keys::default();
+    let route = Route {
+        bindings: player.bindings(),
+        pins: Default::default(),
+        scene: 2,
+        app: Some(1),
+    };
+    assert_eq!(
+        keys.press(&mut player, &mut radio, route, Key::Select, true, 65),
+        Outcome::Sent
+    );
+    radio.live = Some(Candidate {
+        identity: Identity {
+            kind: 1,
+            address: [94; 6],
+        },
+        ..peer(2)
+    });
+    keys.tick(&mut player, &mut radio, Some(route), 130);
+    keys.tick(&mut player, &mut radio, Some(route), 700);
+    assert!(!keys.active());
+    assert_eq!(radio.sent, [(23, 0), (23, 16)]);
+}
+
+#[test]
+fn suspension_releases_once_and_recovery_requires_a_new_neutral() {
+    use super::super::keys::{Keys, Route};
+    use puck_controller::live::Outcome;
+    use puck_dial::model::Key;
+    let db = Memory::default();
+    let mut devices = Devices::open(&db).unwrap();
+    let mut p = load(&devices, &db);
+    let mut r = Adapter::default();
+    pair(&mut p, &mut r, &db, &mut devices, 2);
+    let old = peer(1);
+    let subscribe = |id| Event::Descriptor(id, 24, [1, 0]);
+    p.receive(subscribe(old.token), &mut r, 61);
+    let route = Route {
+        bindings: p.bindings(),
+        pins: Default::default(),
+        scene: 2,
+        app: Some(1),
+    };
+    let mut keys = Keys::default();
+    assert_eq!(
+        keys.press(&mut p, &mut r, route, Key::NavRight, true, 70),
+        Outcome::Sent
+    );
+    assert!(keys.cancel(&mut p, &mut r));
+    p.suspend(&mut r);
+    assert_eq!(r.sent, [(23, 0), (23, 8), (23, 0)]);
+    r.sent.clear();
+    r.live = Some(old);
+    assert!(!p.receive(Event::Connected(old, true), &mut r, 90_000));
+    let fresh = peer(2);
+    r.live = Some(fresh);
+    r.trusted = true;
+    assert!(p.receive(Event::Connected(fresh, true), &mut r, 90_001));
+    assert!(p.receive(Event::Security(fresh.token, true), &mut r, 90_002));
+    assert!(!p.receive(subscribe(old.token), &mut r, 90_003));
+    assert!(r.sent.is_empty());
+    assert!(p.receive(subscribe(fresh.token), &mut r, 90_004));
+    assert!(!p.receive(Event::Lost(old.token), &mut r, 90_005));
+    keys.tick(&mut p, &mut r, Some(route), 100_000);
+    assert_eq!(r.sent, [(23, 0)]);
+    assert_ne!(p.bindings(), route.bindings);
 }

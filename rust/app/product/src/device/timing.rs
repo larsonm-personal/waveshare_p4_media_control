@@ -9,6 +9,8 @@ pub enum Art {
     Ahead,
     Extra,
     Wide,
+    #[cfg(feature = "timing")]
+    NoLabels,
     Pressure,
     Partial,
 }
@@ -74,6 +76,7 @@ mod enabled {
             "ahead" => Art::Ahead,
             "extra" => Art::Extra,
             "wide" => Art::Wide,
+            "no-labels" => Art::NoLabels,
             "pressure" => Art::Pressure,
             "partial" => Art::Partial,
             _ => Art::Normal,

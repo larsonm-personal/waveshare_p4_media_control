@@ -7,6 +7,15 @@ use puck_profiles::take_field;
 use puck_webmin::{Account, Inspect, Setup};
 
 fn audio(d: &Json, session: &str, signal_at: u64) -> Json {
+    // An omitted mode or HDMI description arrives as an empty string.
+    // It cannot establish a change or a restore. False is a real setting.
+    let setting = |value: &Json| {
+        if value.is_null() || value == "" {
+            json!({ "issue": "Not reported" })
+        } else {
+            json!({ "value": value })
+        }
+    };
     let s = &d["signal"];
     let mut fields = Json::object();
     for key in [
@@ -20,13 +29,9 @@ fn audio(d: &Json, session: &str, signal_at: u64) -> Json {
         "dynamic_eq",
         "dynamic_volume",
     ] {
-        fields[key] = if s[key].is_null() {
-            json!({ "issue": "Not reported" })
-        } else {
-            json!({ "value": s[key] })
-        };
+        fields[key] = setting(&s[key]);
     }
-    fields["sound"] = json!({ "value": d["sound"].text() });
+    fields["sound"] = setting(&d["sound"]);
     let checked = reports::observed_at(now().saturating_sub(signal_at));
     json!({"checked":checked,"signal_ms":signal_at,"session":session,"model":d["model"],"input":d["input"],
         "codec":s["codec"].text(),"rate":s["rate"].text(),"compression_limit":d["compression_limit"].text(),"settings":fields})
@@ -99,6 +104,10 @@ impl Room {
         }
         let device = form["device"].text();
         match action {
+            #[cfg(feature = "emulator")]
+            Setup::IrLearning => self.ir_learning(window.deadline, &form),
+            #[cfg(not(feature = "emulator"))]
+            Setup::IrLearning => Err(Problem::new("IR practice needs the virtual room.", 404)),
             Setup::IrDestinations | Setup::IrCommands => {
                 let entity = if action == Setup::IrCommands {
                     let id = form["entity_id"].text();
@@ -162,6 +171,10 @@ impl Room {
     fn remote_settings(&mut self, browser: &Browser, form: &Json) -> Answer {
         if form.fields().next().is_none() {
             let mut menu = self.settings.remote_menu()?;
+            #[cfg(feature = "emulator")]
+            {
+                menu["recorder"] = self.recorder_menu();
+            }
             menu["tv_inputs"] = self
                 .devices
                 .get(Endpoint::Tv)
@@ -177,6 +190,8 @@ impl Room {
         {
             return Err(Problem::conflict("Wait for the current action to finish."));
         }
+        #[cfg(feature = "emulator")]
+        self.check_recorder(form)?;
         if !self.settings.edit_remotes(form)? {
             return Err(Problem::conflict(
                 "Reopen Remote layouts to see the latest changes.",

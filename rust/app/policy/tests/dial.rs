@@ -60,6 +60,27 @@ fn a_turn_can_only_resume_against_the_same_context_before_its_deadline() {
 }
 
 #[test]
+fn a_busy_mute_tap_cannot_reverse_the_pending_change() {
+    for queued_turn in [false, true] {
+        let mut c = Controls::default();
+        if queued_turn {
+            c.turn(1);
+            assert_eq!(c.level(home(), 10, true, false, false), Ok(None));
+        }
+        c.press(Key::Mute, home().screen, 0xfff, |_| true);
+        assert_eq!(c.level(home(), 20, true, false, false), Err(Stop::Busy));
+        assert_eq!(c.deadline(), 0);
+        assert_eq!(c.level(home(), 30, false, false, false), Ok(None));
+
+        c.press(Key::Mute, home().screen, 0xfff, |_| true);
+        assert_eq!(
+            c.level(home(), 40, false, false, false),
+            Ok(Some(Input::ToggleMute))
+        );
+    }
+}
+
+#[test]
 fn competing_intents_do_not_leak_into_the_next_control() {
     let mut c = Controls::default();
     let press = |c: &mut Controls, k| c.press(k, home().screen, 0xfff, |_| true);

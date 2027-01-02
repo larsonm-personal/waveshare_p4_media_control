@@ -48,19 +48,28 @@ def fixture(folder, name):
 
 
 # One ordered plan drives both the full suite and individual cases.
-HOST_ONLY = {"transport", "usb"}
+HOST_ONLY = {"transport", "usb", "wiring", "rehearsal", "sessions"}
 LIVE = (
     "usb",
+    "wiring",
     "access",
     "local",
     "panel",
     "view",
+    "display",
     "editor",
     "settings",
     "guide",
+    "pairing",
     "routes",
     "export",
     "remotes",
+    "lg",
+    "panasonic",
+    "ir_learning",
+    "ir_dial",
+    "ir_review",
+    "ir_session",
     "activation",
     "receiver",
     "receiver_power",
@@ -71,10 +80,13 @@ LIVE = (
     "room",
     "ownership",
     "scenes",
+    "cutover",
     "assistant",
     "shield",
+    "shield_handset",
+    "shield_route",
     "keyboard",
-) + (("host",) if os.name == "nt" else ())
+) + (("host", "virtual", "evening", "rehearsal", "sessions") if os.name == "nt" else ())
 
 
 def suite(options):
@@ -83,7 +95,16 @@ def suite(options):
     if options.updates:
         return ("firmware",)
     if options.recovery:
-        return ("transport", "provision", "https", "shield", "lease-heap", "recovery-report")
+        return (
+            "transport",
+            "provision",
+            "https",
+            "shield",
+            "webmin-access",
+            "lease-heap",
+            "receiver-heap",
+            "recovery-report",
+        )
     if options.outages:
         return ("transport", "identity", "heos", "shield", "recovery")
     if options.combined:
@@ -104,7 +125,7 @@ def select(options):
 
 def script(name):
     folder = ROOT / "tests" / "standalone"
-    if name in ("https", "endurance", "lease-heap", "recovery-report"):
+    if name in ("https", "endurance", "webmin-access", "lease-heap", "receiver-heap", "recovery-report"):
         return folder / "trial" / f"{name}.mjs"
     if name == "keyboard":
         name = "shield"
@@ -210,11 +231,14 @@ def arguments(options, name, identity):
     args = []
     if name in (
         "guide",
+        "pairing",
         "routes",
         "receiver_power",
+        "lg",
         "room",
         "ownership",
         "scenes",
+        "cutover",
         "recovery",
         "identity",
         "endurance",
@@ -226,6 +250,10 @@ def arguments(options, name, identity):
         args.extend((options.recovery, *identity("tv")))
     elif name == "endurance":
         args.append(options.endurance)
+    elif name in ("pairing", "shield_handset"):
+        args.extend(identity("android-tv"))
+    elif name == "shield_route":
+        args.extend((*identity("android-tv"), *identity("tv")))
     elif name == "keyboard":
         args.extend((*identity("android-tv"), "--keyboard"))
     elif name == "shield":
@@ -236,6 +264,8 @@ def arguments(options, name, identity):
             args.extend(("--combined", *identity("tv")))
             if options.recovery:
                 args.append("--leases")
+    if options.viewer_sockets:
+        args.extend(("--viewer-sockets", options.viewer_sockets))
     if options.dial:
         args.append("--dial")
     if options.timing:
@@ -278,7 +308,7 @@ def check(options):
                 subprocess.run(
                     ["node", script(name), *args],
                     check=True,
-                    timeout=timeout,
+                    timeout=360 if name in ("virtual", "evening") else timeout,
                     cwd=ROOT,
                 )
                 result = "PASS"
@@ -309,6 +339,9 @@ def parse_args(argv=None):
     parser.add_argument("--list", action="store_true", help="List selected cases without booting")
     parser.add_argument("--timing", action="store_true", help="Measure peer paths on a PUCK_TIMING image")
     parser.add_argument("--combined", action="store_true", help="Stress all four peers with two viewers")
+    parser.add_argument(
+        "--viewer-sockets", choices=("1", "6"), help="Run six logins on one or six connections in --combined"
+    )
     parser.add_argument("--dial", action="store_true", help="Use the lighter viewer in the combined workload")
     parser.add_argument(
         "--outages", action="store_true", help="Study server restarts, changed devices and missing replies"
@@ -337,6 +370,8 @@ def parse_args(argv=None):
         parser.error("--recovery requires the separate emulator trial image")
     if options.outages and (options.combined or options.timing or options.dial):
         parser.error("--outages is a separate equipment check")
+    if options.viewer_sockets and not options.combined:
+        parser.error("--viewer-sockets requires --combined")
     if options.dial and not options.combined:
         parser.error("--dial requires --combined")
     return options

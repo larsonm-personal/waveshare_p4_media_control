@@ -38,6 +38,7 @@ const read = (path) => readFileSync(new URL("../../../" + path, import.meta.url)
                     settings: {
                         channels: { value: ["FL", "FR"] },
                         dynamic_eq: { value: signal === 200 },
+                        sound: signal === 200 ? { issue: "Not reported" } : { value: "Stereo" },
                     },
                 };
             },
@@ -51,12 +52,14 @@ const read = (path) => readFileSync(new URL("../../../" + path, import.meta.url)
     await assert.rejects(readAudio(), /Wait for receiver/);
     assert.equal(controls.audioRead.textContent, "Check restore");
     signal = 300;
-    assert.match(await readAudio(), /Dynamic EQ changed and returned/);
+    assert.equal(await readAudio(), "Dynamic EQ changed and returned to the original reading.");
     controls.audioSave.onclick();
     assert.deepEqual(
         saved.readings.map((row) => row.signal_ms),
         [100, 200, 300],
     );
+    assert.deepEqual(saved.readings[1].settings.sound, { issue: "Not reported" });
+    assert.equal(saved.readings[2].settings.dynamic_eq.value, false);
     controls.audioReset.onclick();
     await readAudio();
     assert.deepEqual(times, [undefined, 100, 100, 200, 200, undefined]);
@@ -82,7 +85,9 @@ const read = (path) => readFileSync(new URL("../../../" + path, import.meta.url)
     }
     const rows = element();
     const review = runInNewContext(
-        read("modules/local_admin/room/readings.js") +
+        read("modules/local_admin/room/setup.js") +
+            "\n" +
+            read("modules/local_admin/room/readings.js") +
             "\n" +
             read("modules/local_admin/room/recording.js") +
             "\nreview",
@@ -143,6 +148,15 @@ const read = (path) => readFileSync(new URL("../../../" + path, import.meta.url)
     );
     assert.equal(note(10, "INFO on=off | muted=off"), "on unavailable / muted unavailable");
     assert.equal(note(11, "INFO muted=off"), "muted unavailable");
+    assert.equal(note(4, "INFO level=33.5 | muted=off"), "level matches / muted matches");
+    assert.equal(note(7, "INFO muted=on | level=34"), "muted matches / level differs (receiver 33.5)");
+    assert.match(rows.children[12].children[2].textContent, /-46.5 dB .*33.5 .*Muted/);
+    assert.equal(note(11, "INFO level=33.5 | muted=off"), "level matches / muted unavailable");
+    for (const n of [1, 10, 13]) assert.equal(note(n, "INFO level=35"), "level unavailable");
+    for (const value of ["-1", "98.5", "35.25", "3e1", "0x10", "Infinity"])
+        assert.match(note(4, "INFO level=" + value), /0-98/);
+    assert.match(note(4, "INFO level=33.5 | db=-46.5"), /one volume scale/);
+    assert.match(note(4, "INFO DB=-46.5 | LEVEL=33.5"), /one volume scale/);
     assert.match(note(3, "INFO DB=-45 | db=0"), /once/);
     assert.match(note(3, "INFO muted=no"), /on or off/);
     assert.match(note(3, "INFO db=0x10"), /number/);
@@ -153,12 +167,25 @@ const read = (path) => readFileSync(new URL("../../../" + path, import.meta.url)
         JSON.stringify({
             at_ms: 9000,
             read_ms: 6000,
-            zone: { on: true, mode: "Stereo" },
+            zone: { on: true, mode: "Stereo", db: -45 },
             signal: { codec: "PCM" },
         }),
     );
     assert.deepEqual(fields(1), {});
     assert.equal(note(1, "INFO on=on | codec=PCM"), "on unavailable / codec unavailable");
+    assert.equal(note(1, "INFO level=35"), "level unavailable");
+    assert.equal(rows.children[0].children[1].textContent, "Expired");
+    review(JSON.stringify({ at_ms: 9000, read_ms: 6000, unavailable: true }));
+    assert.equal(rows.children[0].children[1].textContent, "Offline");
+    for (const [db, level] of [
+        [-80, 0],
+        [0, 80],
+        [18, 98],
+        [null, 80],
+    ]) {
+        review(JSON.stringify({ at_ms: 500, read_ms: 40, zone: { on: true, db } }));
+        assert.equal(note(1, "INFO level=" + level), db == null ? "level unavailable" : "level matches");
+    }
     console.log("Receiver timeline and local INFO notes separated input, processing, expiry and output.");
 }
 
@@ -309,6 +336,12 @@ const read = (path) => readFileSync(new URL("../../../" + path, import.meta.url)
     const controls = {
         routeCheck: panel,
         routePlan: { value: "tv-off" },
+        routeShield: {},
+        routeNetwork: { value: "unknown" },
+        routeMethodLabel: {},
+        routeMethod: { value: "unknown" },
+        routeButtonsLabel: {},
+        routeButtons: { value: "unknown" },
         routeProgress: "",
         routeMarks: {},
         routeDark: {},
@@ -335,6 +368,10 @@ const read = (path) => readFileSync(new URL("../../../" + path, import.meta.url)
         saveFile: (_name, text) => (report = JSON.parse(text)),
         async api(path, body) {
             assert.equal(path, "route-recording");
+            assert.deepEqual(
+                Object.keys(body).sort(),
+                body.action === "start" ? ["action"] : ["action", "id"],
+            );
             operations.push(body.action);
             if (body.action === "start") {
                 if (pending) return pending;
@@ -411,6 +448,17 @@ const read = (path) => readFileSync(new URL("../../../" + path, import.meta.url)
     assert.ok(controls.routeSave.hidden);
     assert.match(controls.routeProgress, /Comparison ended/);
     assert.ok(!controls.routeMark.disabled);
+    sample({ on: true, app_id: "shared", input_unresolved: true }, 10);
+    await controls.routeMark.onclick();
+    sample({ on: true, app_id: "shared", input_id: "HDMI_1", input_label: "private" }, 11);
+    await controls.routeSave.onclick();
+    assert.equal(report.before.tv.input_unresolved, true);
+    assert.equal(report.before.tv.input_id, undefined);
+    assert.equal(report.before.tv.app_id, "shared");
+    assert.equal(report.latest.tv.input_unresolved, undefined);
+    assert.equal(report.latest.tv.input_id, "HDMI_1");
+    assert.ok(!JSON.stringify(report).includes("private"));
+    controls.routeReset.onclick();
     const hdmi = (cast, on = false) =>
         refresh({
             connected: { tv: true, shield: true },
@@ -431,7 +479,37 @@ const read = (path) => readFileSync(new URL("../../../" + path, import.meta.url)
     assert.equal(report.latest.shield.hdmi_standby, undefined);
     assert.ok(!JSON.stringify(report).includes("private"));
     controls.routeReset.onclick();
+    assert.equal(report.shieldTrial, undefined);
+    controls.routePlan.value = "shield-wake";
+    controls.routePlan.onchange();
+    assert.equal(controls.routeShield.hidden, false);
+    controls.routeNetwork.value = "ethernet";
+    controls.routeMethod.value = "remote";
+    controls.routeButtons.value = "off";
+    await controls.routeMark.onclick();
+    for (const field of [controls.routeNetwork, controls.routeMethod, controls.routeButtons])
+        assert.equal(field.disabled, true);
+    hdmi({ active_input: true }, true);
+    await controls.routeSave.onclick();
+    assert.deepEqual(report.shieldTrial, {
+        network: "ethernet",
+        method: "remote",
+        simplifiedWakeButtons: "off",
+    });
+    assert.equal(report.before.shield.on, false);
+    assert.equal(report.latest.shield.on, true);
+    controls.routeReset.onclick();
+    controls.routePlan.value = "shield-sleep";
+    controls.routePlan.onchange();
+    assert.equal(controls.routeMethodLabel.hidden, true);
+    assert.equal(controls.routeButtonsLabel.hidden, true);
+    await controls.routeMark.onclick();
+    await controls.routeSave.onclick();
+    assert.deepEqual(report.shieldTrial, { network: "unknown" });
+    controls.routeReset.onclick();
     controls.routePlan.value = "captions";
+    controls.routePlan.onchange();
+    assert.equal(controls.routeShield.hidden, true);
     const captions = (selected) => ({ playback: { captions: { listed: 2, selected, url: "private" } } });
     hdmi(captions(null), true);
     await controls.routeMark.onclick();
@@ -439,6 +517,7 @@ const read = (path) => readFileSync(new URL("../../../" + path, import.meta.url)
     await controls.routeAbsent.onclick();
     hdmi(captions(0), true);
     await controls.routeSave.onclick();
+    assert.equal(report.shieldTrial, undefined);
     assert.equal(report.before.shield.captions_listed, 2);
     assert.equal(report.before.shield.captions_selected, undefined);
     assert.equal(report.latest.shield.captions_selected, 0);
@@ -620,15 +699,33 @@ console.log("The scene form kept conditional compression separate from fixed set
         },
         assign: { scrollIntoView() {} },
         token: {},
+        origin: { value: "https://example.invalid" },
+        allowHttp: {},
+        securityLink: { removeAttribute() {} },
         linkFields: {},
     };
     const actions = {};
-    const bind = runInNewContext(read("modules/local_admin/room/home_assistant.js") + "\nbindHomeAssistant", {
-        current: { roles: { a: "First", b: "Second" } },
-        el: (id) => controls[id] ?? {},
-        value: () => "https://example.invalid",
+    const scripts = ["home_assistant", "setup"].map((name) =>
+        read("modules/local_admin/room/" + name + ".js"),
+    );
+    const el = (id) => (controls[id] ??= {});
+    const setup = runInNewContext(scripts.join("\n;\n") + "\nsetupEnrollment", {
+        current: {
+            roles: { a: "First", b: "Second" },
+            connected: {},
+            pairingSeconds: { home_assistant: 90 },
+        },
+        AbortController,
+        crypto,
+        URL,
+        api,
+        devicePicker() {},
+        setInterval() {},
+        clearInterval() {},
+        el,
+        value: (id) => el(id).value,
         action: (id, _output, _wait, task) => (actions[id] = task),
-        show() {},
+        show: (id, visible) => (el(id).hidden = !visible),
         write() {},
         report() {},
         Option: context.Option,
@@ -655,7 +752,24 @@ console.log("The scene form kept conditional compression separate from fixed set
     const x = "switch.plug_1";
     const y = "switch.plug_2";
     let offline = false;
-    bind(async (route, form) => {
+    const calls = [];
+    let held;
+    function hold(route) {
+        held = {
+            route,
+            started: Promise.withResolvers(),
+            reply: Promise.withResolvers(),
+            cancel: Promise.withResolvers(),
+        };
+    }
+    async function api(route, form, signal) {
+        calls.push({ route, attempt: form.attempt, signal });
+        if (route === "cancel-pairing") return held.cancel.promise;
+        if (held?.route === route) {
+            held.started.resolve();
+            await held.reply.promise; // Even a transport ignoring abort must be harmless.
+        }
+        if (route === "tv" || route === "shield-start") return {};
         if (route === "switches")
             return {
                 choices: { [x]: { label: "Plug", state: "on" }, [y]: { label: "Plug", state: "off" } },
@@ -667,7 +781,8 @@ console.log("The scene form kept conditional compression separate from fixed set
         return {
             states: { a: form.switches.a === x ? "off" : "on", b: form.switches.b === y ? "on" : "off" },
         };
-    });
+    }
+    setup();
     const badges = () => rows.map((row) => row.querySelector(".link-state").textContent);
     await actions.ha();
     assert.deepEqual(badges(), ["on", "off"]);
@@ -684,4 +799,62 @@ console.log("The scene form kept conditional compression separate from fixed set
     await actions.checkLinks();
     assert.deepEqual(badges(), ["on", "off"]);
     console.log("Outlet readings followed channel IDs through reassignment, outage and retry.");
+
+    // Let a stale response beat cancellation when the connection is edited.
+    for (const [route, field, value] of [
+        ["switches", "origin", "https://other.invalid"],
+        ["check-links", "token", "replacement"],
+        ["switches", "allowHttp", true],
+    ]) {
+        hold(route);
+        const pending = route === "switches" ? actions.ha() : actions.checkLinks();
+        await held.started.promise;
+        const original = calls.at(-1);
+        if (field === "allowHttp") {
+            controls.allowHttp.checked = value;
+            controls.allowHttp.onchange();
+        } else {
+            controls[field].value = value;
+            controls[field].oninput();
+        }
+        const cancel = calls.at(-1);
+        assert.equal(cancel.route, "cancel-pairing");
+        assert.equal(cancel.attempt, original.attempt);
+        assert.equal(rows.length, 0);
+        held.reply.resolve();
+        assert.equal(await pending, undefined, "Late reply repopulated an edited connection");
+        assert.ok(original.signal.aborted);
+        assert.ok(controls.assign.hidden);
+        assert.equal(rows.length, 0);
+        assert.equal(controls.linkFields.disabled, false);
+        const old = held;
+        held = undefined;
+        await actions.ha();
+        assert.notEqual(calls.at(-1).attempt, original.attempt);
+        if (field === "token") old.cancel.reject(Error("Offline"));
+        else old.cancel.resolve();
+        await actions.checkLinks();
+        assert.deepEqual(badges(), ["off", "on"]);
+    }
+    assert.ok(calls.every(({ route }) => ["switches", "check-links", "cancel-pairing"].includes(route)));
+    console.log("Changing HA address, token or HTTP consent retired the old channel review.");
+
+    // The same edited-target rule applies to TV approvals and Shield codes.
+    for (const [route, action, field] of [
+        ["tv", "tv", "tvHost"],
+        ["shield-start", "shieldStart", "shieldHost"],
+    ]) {
+        hold(route);
+        controls[field].value = "192.0.2.10";
+        const pending = actions[action]();
+        await held.started.promise;
+        const original = calls.at(-1);
+        controls[field].value = "192.0.2.11";
+        controls[field].oninput();
+        assert.ok(original.signal.aborted);
+        assert.equal(calls.at(-1).attempt, original.attempt);
+        held.reply.resolve();
+        assert.equal(await pending, undefined);
+        held.cancel.resolve();
+    }
 }

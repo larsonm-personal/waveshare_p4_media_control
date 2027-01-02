@@ -7,6 +7,11 @@ pub mod bluetooth;
 pub(crate) mod emulator;
 #[cfg(any(test, all(target_os = "espidf", feature = "panel-stats")))]
 pub(crate) mod graphics;
+#[cfg(all(
+    feature = "emulator",
+    any(test, all(target_os = "espidf", feature = "live"))
+))]
+pub(crate) mod infrared;
 #[cfg(any(test, all(target_os = "espidf", feature = "panel-stats")))]
 pub(crate) mod input_stats;
 pub mod maintenance;

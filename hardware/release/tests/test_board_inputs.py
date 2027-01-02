@@ -22,6 +22,10 @@ class BoardInputTests(unittest.TestCase):
         self.assertNotIn(b"ha.fixture.test", data, "Recovery trust found in board app")
 
     def test_normal_board_omits_panel_collectors(self):
+        config = build.check_config(build.OUT)
+        self.assertFalse(
+            config.get("FREERTOS_GENERATE_RUN_TIME_STATS"), "Runtime counters in normal firmware"
+        )
         data = (build.OUT / "media_puck.bin").read_bytes()
         for marker in (b"PUCK-GFX", b"PUCK-INPUT", b"PUCK-PRESS"):
             self.assertNotIn(marker, data, "Panel instrumentation found in ordinary board app")
@@ -31,9 +35,9 @@ class BoardInputTests(unittest.TestCase):
         self.manifest = self.folder / "project_description.json"
         self.project = json.loads((build.OUT / self.manifest.name).read_bytes())
 
-    def check_copy(self, graphics="off"):
+    def check_copy(self, graphics="off", ble="off"):
         self.manifest.write_text(json.dumps(self.project), encoding="utf-8")
-        build.check_board_inputs(self.folder, graphics=graphics)
+        build.check_board_inputs(self.folder, graphics=graphics, ble=ble)
 
     def test_panel_trial_needs_matching_features_adapter_and_variant(self):
         self.project["build_dir"] = str(self.folder)
@@ -42,7 +46,7 @@ class BoardInputTests(unittest.TestCase):
         sources[:] = [source for source in sources if Path(source) != adapter]
         features = self.folder / "puck-features.txt"
         features.write_text("graphics,board,panel-stats")
-        (self.folder / "CMakeCache.txt").write_text("PUCK_GRAPHICS:STRING=50")
+        (self.folder / "CMakeCache.txt").write_text("PUCK_GRAPHICS:STRING=50\nPUCK_BOARD_BLE:STRING=off")
         with self.assertRaisesRegex(ValueError, "Rust features"):
             self.check_copy()
         with self.assertRaisesRegex(ValueError, "panel instrumentation"):
@@ -59,6 +63,25 @@ class BoardInputTests(unittest.TestCase):
         features.write_text("graphics,board")
         with self.assertRaisesRegex(ValueError, "panel instrumentation"):
             self.check_copy()
+
+    def test_radio_trial_requires_matching_role_and_adapter(self):
+        self.project["build_dir"] = str(self.folder)
+        sources = self.project["build_component_info"]["main"]["sources"]
+        adapter = Path(self.project["project_path"]).parent / "rust/bridge/bluetooth.c"
+        for role in ("input", "output", "dual-experimental"):
+            (self.folder / "CMakeCache.txt").write_text(
+                f"PUCK_GRAPHICS:STRING=off\nPUCK_BOARD_BLE:STRING={role}"
+            )
+            (self.folder / "puck-features.txt").write_text(",".join(["graphics", "board", *build.BLE[role]]))
+            with self.assertRaisesRegex(ValueError, "Bluetooth adapter"):
+                self.check_copy(ble=role)
+            sources.append(str(adapter))
+            self.check_copy(ble=role)
+            with self.assertRaisesRegex(ValueError, "Rust features"):
+                self.check_copy()
+            sources.pop()
+        self.assertEqual(build.board_output(2, "input").name, "build-ble-hmac-2")
+        self.assertEqual(build.board_output(None, "output").name, "build-ble")
 
     def test_virtual_clients_and_network_cannot_enter_through_another_component(self):
         trial = Path(self.project["project_path"]).parent / "tests"

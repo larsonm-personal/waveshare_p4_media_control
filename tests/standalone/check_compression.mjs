@@ -77,6 +77,40 @@ try {
     console.log(
         "A lost compression reply reconciled once. A codec change during preflight blocked a supported level.",
     );
+    // The first codec still agrees with the dial, but a second one
+    // contradicts it during the fresh check for this press.
+    const before = s.board.serial.length;
+    state.hold = true;
+    delete state.resume;
+    await press(401);
+    await s.until(() => state.resume, "codec guard");
+    state.extraCodec = "PCM";
+    state.hold = false;
+    state.resume();
+    await s.until(
+        () =>
+            state.writes.length > 2 ||
+            s.board.serial.slice(before).includes("Denon compression Low cancelled."),
+        "conflicting codecs",
+    );
+    assert.equal(state.writes.length, 2, "Two reported codecs cannot authorize compression");
+    async function refresh() {
+        const previous = state.diagnostics;
+        await s.api("refresh", {});
+        await s.until(() => state.diagnostics > previous, "fresh signal");
+        await s.advance(350);
+        return (await s.api("state")).readings.denon;
+    }
+    const conflict = await refresh();
+    assert.equal(conflict.sound, "Stereo");
+    assert.equal(conflict.signal.codec, "");
+    assert.equal(conflict.signal.rate, "48 kHz");
+    assert.equal(conflict.signal.hdr_in, "HDR10");
+    assert.equal(conflict.compression_limit, "No data");
+    delete state.extraCodec;
+    assert.equal((await refresh()).signal.codec, "DTS-HD MA");
+    assert.equal(state.writes.length, 2);
+    console.log("Conflicting codecs blocked compression. The next clean poll recovered without a write.");
     process.exit(0);
 } catch (error) {
     console.error(error, s.board.serial.slice(-1400), state.writes);

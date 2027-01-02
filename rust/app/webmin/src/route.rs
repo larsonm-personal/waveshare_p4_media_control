@@ -68,6 +68,7 @@ pub enum Inspect {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setup {
+    IrLearning,
     IrDestinations,
     IrCommands,
     RemoteSettings,
@@ -160,6 +161,7 @@ impl Post {
             "picture" => Operation::Inspect(Inspect::Picture),
             "denon-audio" => Operation::Inspect(Inspect::DenonAudio),
             other => Operation::Setup(match other {
+                "ir-learning" => Setup::IrLearning,
                 "ir-destinations" => Setup::IrDestinations,
                 "ir-commands" => Setup::IrCommands,
                 "remote-settings" => Setup::RemoteSettings,

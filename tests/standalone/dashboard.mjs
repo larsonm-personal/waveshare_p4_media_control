@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 import { element } from "../../modules/local_admin/tests/dial_dom.mjs";
 import { handsetDialog } from "../../modules/local_admin/tests/handset_dialog.mjs";
+import { firmwareTest } from "../../modules/local_admin/tests/firmware.mjs";
 import { preferencesTest } from "../../modules/local_admin/tests/preferences.mjs";
 
 function preview() {
@@ -50,7 +51,12 @@ export async function dashboardTest(room) {
     const build = html.match(/data-build="([0-9a-f]+)"/)[1];
     const scripts = (await room.http("/room.js?v=" + build)).content.toString().split(/\r?\n;\r?\n/);
     await handsetDialog(scripts.find((script) => script.includes("function setupHandsets(")));
-    await preferencesTest(scripts.find((script) => script.includes("function bindEditor(")));
+    const approvals = scripts.find((script) => script.includes("function bindEditor("));
+    await preferencesTest(approvals);
+    await firmwareTest(
+        approvals,
+        scripts.find((script) => script.includes("function bindFirmware(")),
+    );
     const live = scripts.filter((text) =>
         /function (dialKnob|dialPreview|dialFeed|sendInput|dashboard|bindEditor|bindFirmware|bindGuide|bindPreview|bindHealth)\(/.test(
             text,
@@ -129,11 +135,13 @@ export async function dashboardTest(room) {
                     ++reloads;
                 },
             },
+            bindIrLearning: () => inert,
             setupRoutes: () => inert,
             setupHandsets: () => inert,
             setupRemoteEditor: () => ({ show: inert }),
             settingsEditor: inert,
             showSetup: inert,
+            showSavedLinks: inert,
             presentReadings() {
                 ++painted;
             },

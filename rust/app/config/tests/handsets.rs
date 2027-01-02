@@ -654,3 +654,22 @@ fn lookup_cost() {
         );
     }
 }
+
+#[cfg(feature = "ir-practice")]
+#[test]
+fn recorder_is_manual_or_an_exact_info_backup() {
+    let mut choice = json!({"profile":"pad","revision":1,"mode":"ip_first",
+        "ir":{"destination":"practice.recorder","device":"tv","commands":{"up":"a".repeat(48)}}});
+    let valid = |c: &Json| bind(&mut sample(), "tv", c, false).is_ok();
+    assert!(!valid(&choice));
+    choice["mode"] = json!("ir_only");
+    assert!(valid(&choice));
+    choice["mode"] = json!("ip_first");
+    choice["overrides"] = json!({"up":{"action":{"action":"remote.key","key":"info"}}});
+    assert!(valid(&choice));
+    choice["overrides"] = json!({"up":{"action":{"action":"remote.ir"}}});
+    assert!(valid(&choice));
+    choice["ir"]["device"] = json!("shield");
+    assert!(!valid(&choice));
+    assert!(puck_config::settings::emitter(&choice["ir"]).is_err());
+}

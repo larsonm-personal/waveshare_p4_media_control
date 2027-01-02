@@ -296,6 +296,7 @@ impl<'a> Setting<'a> {
 pub enum Event<'a> {
     Invalid,
     Ignore,
+    SwitchRefused(u32),
     Pointer(&'a str),
     Source {
         source: Source<'a>,
@@ -339,10 +340,32 @@ impl Context<'_> {
         if !packet.object() {
             return Event::Invalid;
         }
-        let Some(data) = packet.get("payload").filter(|v| v.object()) else {
+        let id = packet.string("id").unwrap_or("");
+        let payload = packet.get("payload").filter(|v| v.object());
+        if let Some(number) = id.strip_prefix("switch") {
+            // An SSAP error can omit the payload. A positive reply only
+            // acknowledges the request; the foreground proves the route.
+            let refused = match packet.string("type") {
+                Some("error") => true,
+                Some("response") => {
+                    payload
+                        .and_then(|v| v.get("returnValue"))
+                        .and_then(|v| v.boolean())
+                        == Some(false)
+                }
+                _ => false,
+            };
+            if refused
+                && (number == "0" || !number.starts_with(['0', '+']))
+                && let Ok(serial) = number.parse::<u32>()
+            {
+                return Event::SwitchRefused(serial);
+            }
+            return Event::Ignore;
+        }
+        let Some(data) = payload else {
             return Event::Ignore;
         };
-        let id = packet.string("id").unwrap_or("");
         let field = |name: &str| data.string(name).unwrap_or("");
         match id {
             "pointer" => {

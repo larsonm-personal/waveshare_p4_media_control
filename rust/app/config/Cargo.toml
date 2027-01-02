@@ -7,8 +7,10 @@ description = "Compile and edit the public room, page and scene documents"
 
 [features]
 scene-drafts = []
+ir-practice = []
 
 [dependencies]
+ir-records = { path = "../../libs/ir-records" }
 puck-dial = { path = "../dial" }
 puck-policy = { path = "../policy" }
 avr-control = { path = "../../libs/avr-control", features = ["alloc"] }

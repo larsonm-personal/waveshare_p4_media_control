@@ -6,6 +6,7 @@ pub mod account;
 mod credentials;
 pub mod devices;
 mod endpoint;
+pub mod infrared;
 mod pairing;
 pub mod reset;
 mod subscription;

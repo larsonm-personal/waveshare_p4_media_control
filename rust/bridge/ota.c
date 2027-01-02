@@ -107,6 +107,12 @@ bool media_sha_finish(void* ctx, uint8_t* out) {
     size_t n = 0;
     return psa_hash_finish(ctx, out, 32, &n) == PSA_SUCCESS && n == 32;
 }
+bool media_sha_snapshot(void* ctx, uint8_t* out) {
+    psa_hash_operation_t copy = psa_hash_operation_init();
+    bool ok = psa_hash_clone(ctx, &copy) == PSA_SUCCESS && media_sha_finish(&copy, out);
+    psa_hash_abort(&copy);
+    return ok;
+}
 void media_sha_drop(void* ctx) {
     psa_hash_abort(ctx);
     free(ctx);

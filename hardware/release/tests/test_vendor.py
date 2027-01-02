@@ -27,10 +27,16 @@ class VendorTests(unittest.TestCase):
         self.config = {
             "ESP_BOARD_NAME": vendor.BOARD,
             "ESPTOOLPY_FLASHSIZE": "32MB",
+            "ESPTOOLPY_FLASHMODE": "dio",
+            "ESPTOOLPY_FLASHFREQ": "80m",
             "BOOTLOADER_OFFSET_IN_FLASH": 0x2000,
             "PARTITION_TABLE_OFFSET": 0x8000,
         }
-        self.args = {"flash_settings": {"flash_size": "32MB"}, "flash_files": {}}
+        self.args = {
+            "flash_settings": {"flash_size": "32MB", "flash_mode": "dio", "flash_freq": "80m"},
+            "write_flash_args": ["--flash-mode", "dio", "--flash-size", "32MB", "--flash-freq", "80m"],
+            "flash_files": {},
+        }
         for kind, address in (("bootloader", "0x2000"), ("partition-table", "0x8000"), ("app", "0x10000")):
             name = kind + ".bin"
             self.args[kind] = {"offset": address, "file": name}
@@ -45,16 +51,27 @@ class VendorTests(unittest.TestCase):
             (self.out / name).write_bytes(data)
         (self.project / "dependencies.lock").write_text("dependencies: {lvgl/lvgl: {version: 9.5.0}}")
         self.write_table("factory,app,factory,0x10000,1M")
+        self.write_commands()
         self.enterContext(patch.object(vendor, "checked_size", return_value=256))
 
     def write_table(self, csv):
         table = partition_tool().PartitionTable.from_csv(csv)
         (self.out / "partition-table.bin").write_bytes(table.to_binary())
 
+    def write_commands(self):
+        lines = ["--flash-mode dio --flash-freq 80m --flash-size 32MB"]
+        lines.extend(
+            f"{offset} {name}"
+            for offset, name in sorted(self.args["flash_files"].items(), key=lambda item: int(item[0], 0))
+        )
+        for name in ("flash_args", "flash_project_args"):
+            (self.out / name).write_text("\n".join(lines) + "\n", encoding="ascii")
+
     def move(self, kind, offset):
         image = self.args[kind]
         self.args["flash_files"][offset] = self.args["flash_files"].pop(image["offset"])
         image["offset"] = offset
+        self.write_commands()
 
     def record(self):
         for name, value in (
@@ -133,6 +150,41 @@ class VendorTests(unittest.TestCase):
         original = self.record()
         self.args["app"]["encrypted"] = "true"
         self.assertNotEqual(original, self.record())
+
+    def test_stale_sdk_commands_cannot_pass_a_saved_check(self):
+        manifest = self.project.parent / "baseline.json"
+        manifest.write_text(json.dumps(self.record()))
+        for name in ("flash_args", "flash_project_args"):
+            path = self.out / name
+            original = path.read_text()
+            for stale in (
+                original.replace("0x10000", "0x20000").replace("0x8000", "0x10000"),
+                original.replace("app.bin", "other.bin"),
+                original.replace("80m", "40m"),
+                original.replace("--flash-freq 80m", "--flash-mode dio"),
+                original + "0x9000 extra.bin\n",
+                original + "--flash-mode dio\n",
+            ):
+                with self.subTest(name=name, stale=stale), patch.object(vendor.subprocess, "run") as run:
+                    path.write_text(stale)
+                    with self.assertRaisesRegex(ValueError, name):
+                        vendor.check_saved(self.project, manifest, emulate=True)
+                    run.assert_not_called()
+            path.write_text(original)
+
+    def test_missing_sdk_command_prevents_recording(self):
+        (self.out / "flash_args").unlink()
+        with self.assertRaisesRegex(FileNotFoundError, "flash_args"):
+            self.record()
+
+    def test_mismatched_flash_options_before_recording(self):
+        self.config["ESPTOOLPY_FLASHMODE"] = "qio"
+        with self.assertRaisesRegex(ValueError, "flash settings"):
+            self.record()
+        self.config["ESPTOOLPY_FLASHMODE"] = "dio"
+        self.args["write_flash_args"][-1] = "40m"
+        with self.assertRaisesRegex(ValueError, "write_flash_args"):
+            self.record()
 
     def test_mixed_diagnostic_tables(self):
         self.write_table("factory,app,factory,0x20000,1500K")

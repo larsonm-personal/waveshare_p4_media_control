@@ -34,8 +34,18 @@ The same protected store checks the saved record after a phone or USB edit.
 
 [Simulation checks](../../tests/standalone/check_provision.mjs) run the
 firmware listener and dial against the isolated test wire. They cover
-rejection, cancellation, a new network name and restart. Hardware radio,
-DHCP and first contact with a real phone remain board checks.
+rejection, cancellation, a new network name and restart. With the
+[recovery image](../../docs/network-recovery.md#all-six-clients-during-two-lease-interruptions),
+append `--case provision` to run the phone check alone.
+
+The test also removes the station lease before opening setup. In this
+image only, PWR on the awake, offline dial goes straight to the access
+menu. The setup listener uses the virtual cable while Webmin stays down.
+The test cancels once, checks the temporary password changes on reopening,
+and saves a different passphrase for the same network. A fresh station
+lease on the approved SSID is required before Webmin returns. This models
+an unavailable connection. The simulated radio cannot check a passphrase
+or exercise DHCP.
 
 ## File format
 
@@ -105,6 +115,13 @@ equipment disconnected. Record only the test labels and outcomes.
    the certificate against the puck and sign in again.
 3. Restart with only A available. Check that A stays unused. Restore B
    and verify the puck rejoins B with the same Webmin identity.
+4. Change only the password on test network B. Restart the puck and
+   verify Network info has no Webmin address. With the display awake,
+   press **PWR** and choose **Phone setup > Set Wi-Fi > Start**. Submit
+   the replacement password, then cancel on the puck. Check the puck
+   remains offline. Reopen setup and join with the new temporary
+   password. Submit again and save locally. Verify that the phone can
+   sign in on B, then repeat after a restart. Record no passwords.
 
 ## Device integration
 

@@ -2,6 +2,7 @@
 // compress the idle interval and observe the actual RGB565 frame.
 import assert from "node:assert/strict";
 import { openRoom, password } from "./board.mjs";
+import { inspect } from "./outage.mjs";
 import { receiver } from "./receiver.mjs";
 
 const [folder, image] = process.argv.slice(2);
@@ -11,6 +12,7 @@ const room = await openRoom(folder, image, {
     route: (address, port) => (address === host && port === 8080 ? target : undefined),
 });
 const { board, api, advance, until } = room;
+const guest = () => room.chip.emulated_us();
 const lit = () => board.pixels.some((byte) => byte);
 const dial = async () => (await api("dial")).dial;
 async function dark() {
@@ -69,9 +71,19 @@ try {
     await dark();
     state.db = -47;
     const start = board.serial.length;
+    const at = guest();
+    const latency = {};
+    state.trace = (phase, path) => {
+        if (phase === "headers" && path.includes("AppVolume.xml?")) latency.write = guest() - at;
+    };
     board.turn(-1);
     await until(
-        () => board.serial.slice(start).includes("Denon confirmed -47.5"),
+        () => {
+            if (latency.lit === undefined && lit()) latency.lit = guest() - at;
+            if (board.serial.slice(start).includes("Denon confirmed -47.5"))
+                latency.confirmed ??= guest() - at;
+            return latency.confirmed !== undefined && latency.lit !== undefined;
+        },
         "one step from new level",
         3100,
     );
@@ -79,7 +91,32 @@ try {
     assert.ok(lit());
     assert.equal(state.writes.length, 1);
     assert.equal(state.db, -47.5);
-    console.log("A wake turn used a fresh receiver reading and moved the new level by -0.5 dB once.");
+    delete state.trace;
+    assert.ok(latency.write > 0 && latency.write <= latency.confirmed);
+    console.log("Wake turn from -47 to -47.5 dB once (guest us)", JSON.stringify(latency));
+
+    // Keep the first read inside the wake budget. Delay the second
+    // check past the original deadline but less than 1.2 s on its own.
+    await dark();
+    const pending = board.serial.length;
+    state.hold = true;
+    state.resume = null;
+    board.turn(-1);
+    await until(() => state.resume, "wake read", 1000);
+    await advance(700);
+    const release = state.resume;
+    state.resume = null;
+    release();
+    await until(() => state.resume, "guard after wake read", 450);
+    await advance(650);
+    state.hold = false;
+    state.resume();
+    state.resume = null;
+    await advance(450);
+    assert.match(board.serial.slice(pending), /Checking Denon before applying/);
+    assert.match(board.serial.slice(pending), /Denon confirmation timed out/);
+    assert.equal(state.writes.length, 1, "write escaped the original wake deadline");
+    console.log("Two short waits shared a single wake deadline.");
 
     await dark();
     state.hold = true;
@@ -91,6 +128,31 @@ try {
     await advance(1250);
     assert.equal(state.writes.length, 1);
     assert.equal((await api("state")).readings.denon.input, "CD");
+    // An unanswered poll outlives the idle timer. A turn with stale
+    // readings wakes the panel but cannot replay after reconnection.
+    state.silent = true;
+    const reads = state.reads;
+    await api("refresh", {});
+    await until(() => state.reads > reads, "silent poll");
+    await dark();
+    // A reused connection gets one more read after a model check.
+    // Wait for the worker's failure, not just the first socket timeout.
+    await inspect(
+        room,
+        "receiver no longer reporting",
+        (v) => ["stale", "unavailable"].includes(v.health.devices.denon),
+        7000,
+    );
+    assert.ok(!lit(), "failed poll woke the dial");
+    board.turn(-1);
+    await until(lit, "wake without a receiver", 1000);
+    state.silent = false;
+    state.db = -49;
+    await api("refresh", {});
+    await inspect(room, "fresh level after wake", (v) => v.readings.denon?.db === -49, 6500);
+    await advance(1250);
+    assert.equal(state.writes.length, 1, "stale wake turn replayed");
+    console.log("A failed poll stayed dark. The offline wake turn did not replay after recovery.");
     state.on = false;
     await api("refresh", {});
     await dark();

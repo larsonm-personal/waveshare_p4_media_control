@@ -40,7 +40,7 @@ pub(crate) struct Loopback<State, Job, Done> {
 impl<S: Send + Default + 'static, J: Send + 'static, D: Send + 'static> Loopback<S, J, D> {
     pub fn open(
         serve: fn(&mut S, Request) -> Response,
-        run: fn(&mut Receiver, J) -> D,
+        run: impl Fn(&mut Receiver, J) -> D + Send + 'static,
         wake: fn(),
     ) -> Result<Self> {
         unsafe extern "C" {

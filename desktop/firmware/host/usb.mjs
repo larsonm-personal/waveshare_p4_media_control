@@ -17,7 +17,7 @@ export async function exchange(worker, event) {
     }
 }
 
-function checkDisk(files) {
+export function checkDisk(files) {
     if (!(files instanceof Map)) throw Error("Missing USB medium");
     let size = 0;
     for (const [name, bytes] of files) {
@@ -122,5 +122,15 @@ export function virtualDisk(flash, restore) {
         restarting = true;
         return { saved: true };
     }
-    return { drive: mounted, saved, save, write, edit, repairs };
+    return {
+        drive: mounted,
+        saved,
+        save,
+        write,
+        edit,
+        repairs,
+        get restarting() {
+            return restarting;
+        },
+    };
 }

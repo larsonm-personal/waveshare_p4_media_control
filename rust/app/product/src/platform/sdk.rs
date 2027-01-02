@@ -15,6 +15,11 @@ unsafe extern "C" {
     ) -> usize;
 }
 use std::ffi::{c_char, c_void};
+#[cfg(all(feature = "emulator", feature = "live"))]
+#[repr(C)]
+pub struct EventConfig {
+    pub max_fds: usize,
+}
 pub type Handle = *mut c_void;
 unsafe extern "C" {
     pub fn media_data_partition(label: *const c_char, limits: *mut usize) -> Handle;
@@ -22,6 +27,8 @@ unsafe extern "C" {
     pub fn esp_partition_erase_range(part: Handle, offset: usize, size: usize) -> i32;
     pub fn esp_partition_write(part: Handle, offset: usize, data: *const u8, size: usize) -> i32;
     pub fn media_heap(kind: u32, info: *mut u32);
+    #[cfg(all(feature = "emulator", feature = "live"))]
+    pub fn esp_vfs_eventfd_register(config: *const EventConfig) -> i32;
     pub fn esp_timer_get_time() -> i64;
     pub fn xTaskGetCurrentTaskHandle() -> Handle;
     pub fn uxTaskGetStackHighWaterMark(task: Handle) -> u32;

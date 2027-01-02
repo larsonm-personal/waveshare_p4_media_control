@@ -4,7 +4,9 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import Mock
 
+from desktop.firmware.tests.standalone import first_app
 from desktop.firmware.usb.upload import ReviewLink, show_review, upload
 from hardware.release.verify import inspect_app
 from third_party.python.espp_ota import OtaError, frame, protocol
@@ -52,6 +54,59 @@ class Cable:
         if self.final and not self.pending:
             self.connected = False
         return data
+
+
+def check_acknowledgements(app):
+    """Exercise espp's reply queue without a board or any real-time waits."""
+    data = b"x" * (frame.MAX_PAYLOAD_SIZE + 7)
+    size = len(data)
+    types = protocol.MessageType
+
+    def ok(count):
+        return frame.build_frame(protocol.MODULE, types.OK, count.to_bytes(4, "little"), reply=True)
+
+    start = ok(0)
+    chunk = ok(frame.MAX_PAYLOAD_SIZE)
+    last = ok(size)
+    missing_count = frame.build_frame(protocol.MODULE, types.OK, b"", reply=True)
+    # Use a matching comparison to isolate framing from the field checks below.
+    monitor = ReviewLink(None, data, app, None)
+    offer = {**monitor.expected, "kind": "Rebuild", "current": monitor.proposed, "proposed": monitor.proposed}
+    review = frame.build_frame(1, 1, json.dumps(offer).encode(), reply=True)
+
+    for packets, reason in [
+        ([ok(1)], "byte count"),
+        ([start, chunk, chunk], "byte count"),
+        ([start, chunk, missing_count], "byte count"),
+        ([start, chunk, b"noise" + last], "Damaged USB"),
+        ([start, chunk, last + last], "Extra data"),
+        ([start, chunk, last + last[:1]], "Extra data"),
+        ([start, chunk, last + review], "Extra data"),
+        ([start, chunk, review], "before FINISH"),
+        ([start, chunk, last, last], "Unexpected FINISH"),
+        ([start, chunk, last, review, chunk], "byte count"),
+        ([start, chunk, last, review, last + last], "Extra data"),
+    ]:
+        link = Mock()
+        link.read.side_effect = packets
+        shown = []
+        try:
+            upload(link, data, app, shown.append)
+        except OtaError as error:
+            assert reason in str(error), error
+        else:
+            raise AssertionError("Unexpected USB success")
+        commands = [call.args[0][4] for call in link.write.call_args_list]
+        assert commands.count(types.FINISH) == int(len(packets) > 3)
+        assert shown == ([offer] if review in packets[3:] else [])
+
+    for ending in ([review[:3], review[3:], last[:1], last[1:]], [review + last]):
+        link = Mock()
+        link.read.side_effect = [start[:5], start[5:], chunk, last, *ending]
+        shown = []
+        upload(link, data, app, shown.append)
+        assert shown == [offer]
+    print("USB acknowledgements matched each request, including fragmented and combined replies.", flush=True)
 
 
 def check_comparison(data, app, offer):
@@ -124,6 +179,17 @@ def exchange(board, file, action, lose_reply=False):
         assert board.command("back") == "Review expired"
 
 
+def preflight(image):
+    # Each simulator build generates a fresh signing key. Reject stale flash
+    # before starting the emulator and transferring a full application.
+    initial = image.with_name("trial-1.0.0.bin").read_bytes()
+    if first_app(image.read_bytes()) != initial:
+        raise ValueError("Initial simulator app differs from trial-1.0.0.bin. Rebuild the OTA test set.")
+    inspect_app(initial, signed=True, trial="ota-simulator")
+    second = image.with_name("trial-1.1.0.bin").read_bytes()
+    check_acknowledgements(inspect_app(second, signed=True, trial="ota-simulator"))
+
+
 def check(board, folder):
     first, second = folder / "trial-1.0.0.bin", folder / "trial-1.1.0.bin"
     # No host action may mark a pending app valid.
@@ -155,6 +221,7 @@ def check(board, folder):
 
 if __name__ == "__main__":
     emulator, image = sys.argv[1:]
+    preflight(Path(image))
     node = Path(__file__).with_name("usb_board.mjs")
     with subprocess.Popen(
         ["node", node, emulator, image],

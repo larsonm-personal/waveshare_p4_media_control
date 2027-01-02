@@ -12,14 +12,44 @@ use puck_policy::routing::{self, Route, Routes};
 use puck_room::TvSource;
 use std::sync::Arc;
 
+/// Selected output and the two independently primed subscription tokens.
+/// A saved but disconnected output still owns its player. Never turn a
+/// missing notification channel into permission to send an IP command.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bluetooth {
+    pub player: Scene,
+    pub media: Option<std::num::NonZeroU16>,
+    pub navigation: Option<std::num::NonZeroU16>,
+}
+
+impl Bluetooth {
+    pub fn owns(self, scene: Scene) -> bool {
+        matches!(scene, Scene::Phone | Scene::Shield) && self.player == scene
+    }
+
+    pub(super) fn commands(self, allowed: u32) -> u32 {
+        let mut mask = 0;
+        if self.media.is_some() {
+            mask |= Key::Play.player_bit() | Key::Next.player_bit() | Key::Previous.player_bit();
+        }
+        if self.player == Scene::Shield && self.navigation.is_some() {
+            mask |= routing::ARROWS;
+        }
+        mask & allowed
+    }
+}
+
 #[derive(Default)]
 pub struct Players {
+    pub bluetooth: Bluetooth,
+    pub(super) stale: bool,
     pub receiver: Option<Arc<Receiver>>,
     pub input: String,
     pub source: TvSource,
     pub expired: bool,
     tv_off: bool,
     awake: bool,
+    shield_buttons: bool,
     app: String,
     cast: Option<Media>,
     pub playing: Option<Arc<Playing>>,
@@ -35,9 +65,11 @@ impl Players {
         } else {
             readings.tv.source()
         };
+        self.stale = readings.receiver_stale || readings.receiver.is_none();
         self.expired = readings.receiver_expired;
         self.tv_off = readings.tv.on == Some(false);
         self.awake = readings.shield.on == Some(true);
+        self.shield_buttons = readings.shield.buttons;
         readings.shield.app.clone_into(&mut self.app);
         self.cast = readings.cast.and_then(Media::new);
         self.ir_ready = readings.ir_ready;
@@ -52,7 +84,7 @@ impl Players {
         roku: u32,
     ) {
         let keys = |mask| if self.ir_ready { mask } else { 0 };
-        let n = routes.resolve(routing::Reading {
+        let mut n = routes.resolve(routing::Reading {
             input: &self.input,
             port: &self.source.input,
             selected: selected.map(SceneTarget::route),
@@ -73,8 +105,31 @@ impl Players {
         } else {
             self.source.issue()
         };
-        f.controls.navigation = n.commands != 0 && f.active.navigation(true, true).is_some();
-        f.player_filter = if f.controls.navigation && matches!(f.active, Scene::Disc | Scene::Roku)
+        let wireless = self.bluetooth.owns(f.active);
+        if wireless {
+            let allowed = if changing || self.expired || self.stale || self.receiver.is_none() {
+                0
+            } else if f.active == Scene::Phone {
+                // An audio-only scene does not need an awake TV.
+                routing::PLAYBACK
+            } else if self.source.app {
+                0
+            } else {
+                n.commands
+            };
+            n.commands = self.bluetooth.commands(allowed);
+        } else if f.active == Scene::Shield && !self.shield_buttons {
+            // A read-only Remote session can still identify the app for
+            // Cast. This capability applies only to Android TV IP keys.
+            n.commands = 0;
+        }
+        f.controls.navigation = if wireless {
+            n.commands & routing::ARROWS != 0
+        } else {
+            n.commands != 0 && f.active.navigation(true, true).is_some()
+        };
+        f.player_filter = if wireless
+            || (f.controls.navigation && matches!(f.active, Scene::Disc | Scene::Roku))
         {
             PlayerFilter::from_allowed(n.commands)
         } else {

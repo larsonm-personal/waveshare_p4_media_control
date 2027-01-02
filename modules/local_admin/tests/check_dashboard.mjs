@@ -24,7 +24,7 @@ const current = {
     pairing: false,
 };
 const calls = [];
-const source = ["readings", "live", "scene_preview"]
+const source = ["readings", "live", "setup", "scene_preview"]
     .map((name) => readFileSync(new URL("../room/" + name + ".js", import.meta.url), "utf8"))
     .join("\n;\n");
 const { presentReadings, showDial, preview } = runInNewContext(
@@ -76,7 +76,44 @@ assert.match(el("clockWarning").textContent, /Retrying/);
 presentReadings({ ...current, clock: "set", checked: { shield: 1798675200 } });
 assert.equal(el("clockWarning").hidden, true);
 assert.match(el("shieldTime").textContent, /^Read /);
-current.readings.shield = { on: true, app_id: "org.app" };
+// A saved link on a cold start cannot establish what is on screen.
+const paired = { ...current, connected: { tv: true, shield: true } };
+const tv = { on: true, input_id: "HDMI_2", input_label: "HDMI 2" };
+presentReadings({ ...paired, watch: { active: false } });
+for (const name of ["tv", "shield"]) {
+    assert.equal(el(name + "State").textContent, "Paired");
+    assert.equal(el(name + "Detail").textContent, "Updates paused.");
+}
+presentReadings({
+    ...paired,
+    readings: { tv: { ...tv, app_id: "shared.app", input_unresolved: true } },
+});
+assert.equal(el("tvDetail").textContent, "shared.app | Input unconfirmed");
+presentReadings({ ...paired, readings: { tv } });
+assert.match(el("tvDetail").textContent, /HDMI_2/);
+assert.equal(el("shieldDetail").textContent, "Waiting for a reading.");
+presentReadings({ ...paired, readings: { tv, shield: { on: true, app_id: "org.new" } } });
+assert.equal(el("shieldDetail").textContent, "org.new");
+presentReadings({ ...paired, readings: { tv: { stale: true }, shield: { error: "Offline" } } });
+assert.equal(el("tvState").textContent, "Expired");
+assert.doesNotMatch(el("tvDetail").textContent, /HDMI/);
+assert.equal(el("shieldDetail").textContent, "Offline");
+presentReadings(current);
+assert.equal(el("tvDetail").textContent, "Waiting for pairing");
+assert.equal(el("shieldDetail").textContent, "Waiting for a reading.");
+
+current.readings.shield = { on: true, app_id: "org.app", buttons: false };
+frame({ ...paused, keys: [] });
+assert.equal(el("shieldRemote").hidden, true);
+assert.equal(el("shieldToggle").disabled, true);
+assert.equal(el("playState").textContent, "Cast paused");
+current.readings.shield = { on: true, buttons: true };
+frame({ ...paused, keys: [] });
+assert.equal(el("shieldRemote").hidden, false);
+assert.equal(el("shieldToggle").disabled, true);
+current.readings.shield.app_id = "org.app";
+frame(paused);
+assert.equal(el("shieldToggle").disabled, false);
 for (const [listed, selected, expected] of [
     [0, null, "no subtitle tracks"],
     [2, null, "Selection unknown"],
@@ -172,6 +209,23 @@ current.sceneResults = [
 preview.update(true);
 assert.match(el("sceneResultHeading").text, /Evening lights \| All steps skipped/);
 assert.match(el("sceneResultCards").text, /Lamp 8 and 2 more/);
+current.sceneResults[0] = {
+    label: "Shield",
+    state: "confirmed",
+    reason: "Confirmed",
+    shieldAtFinish: "off",
+};
+preview.update(true);
+assert.match(el("sceneResultCards").text, /Shield at completion \| asleep/);
+current.sceneResults.unshift({
+    label: "Shield",
+    state: "partial",
+    reason: "Finished with skips",
+    shieldAtFinish: "unknown",
+    next: "Check the sound settings.",
+});
+preview.update(true);
+assert.match(el("sceneResultCards").text, /no power report.*Check the sound settings.*asleep/s);
 current.sceneResults = [];
 preview.update(true);
 assert.ok(el("sceneResults").hidden);
@@ -184,8 +238,8 @@ current.pairing = false;
 current.connected = { denon: true, tv: true, shield: true };
 current.scenes.push({ id: "phone", slot: 2, label: "Music" });
 current.readings = {
-    denon: { on: true, input: "Blu-ray" },
-    tv: { on: true, input_id: "HDMI 1" },
+    denon: { on: true, input: "Blu-ray", db: -42.5, muted: true },
+    tv: { on: true, input_id: "HDMI 1", input_label: "AVR", model: "Test TV", sound_output: "external_arc" },
     shield: { on: true, app_id: "old.app", stale: true },
 };
 current.health = {
@@ -224,6 +278,35 @@ assert.match(
     wiringRows("wiringOutlets"),
     /Role 1 . Plug . Target none . Now off.*Role 2 . Plug . Target on after routing . Now on/,
 );
+assert.match(
+    wiringRows("wiringLive"),
+    /Main zone . On . Blu-ray . -42\.5 dB \(37\.5 on the 0-98 scale\) . Muted/,
+);
+assert.match(wiringRows("wiringLive"), /HDMI 1 .* AVR .* Sound out external_arc .* Test TV/);
+
+// An ambiguous port must not keep the last cable label beside the app.
+Object.assign(current.readings.tv, { input_unresolved: true, app_id: "shared.app" });
+Object.assign(current.readings.denon, { muted: false, db: 0 });
+preview.update(true);
+assert.match(wiringRows("wiringLive"), /Input unconfirmed .* App shared.app .* Sound out external_arc/);
+assert.doesNotMatch(wiringRows("wiringLive"), /HDMI 1|AVR/);
+assert.match(wiringRows("wiringLive"), /0 dB \(80 on the 0-98 scale\) .* Unmuted/);
+
+current.watch.active = false;
+preview.update(true);
+assert.match(wiringRows("wiringLive"), /Main zone . Updates paused .*TV . Updates paused/);
+assert.doesNotMatch(wiringRows("wiringLive"), /Blu-ray|dB|shared.app|external_arc|Test TV/);
+current.watch.active = true;
+current.readings.expired_inputs = { tv: true };
+current.readings.denon.on = false;
+preview.update(true);
+assert.match(wiringRows("wiringLive"), /Main zone . Standby .*TV . Expired/);
+assert.doesNotMatch(wiringRows("wiringLive"), /Blu-ray|dB|muted|shared.app|external_arc|Test TV/);
+delete current.readings.expired_inputs;
+current.readings.denon = { on: true, input: "Blu-ray" };
+preview.update(true);
+assert.match(wiringRows("wiringLive"), /Blu-ray .* Level unknown .* Mute unknown/);
+assert.doesNotMatch(wiringRows("wiringLive"), /dB|Unmuted/);
 el("wiringObservation").value = "Unclear";
 const staleRead = el("wiringRead").onclick();
 const staleRequest = calls.at(-1);
@@ -252,7 +335,7 @@ current.health.devices.denon = "unavailable";
 current.health.devices.home_assistant = "unavailable";
 current.health.switches[0].state = current.health.switches[1].state = "unavailable";
 preview.update(true);
-assert.match(wiringRows("wiringLive"), /unavailable.*App built.in/);
+assert.match(wiringRows("wiringLive"), /unavailable.*App built.in .* Sound output unknown/);
 assert.doesNotMatch(wiringRows("wiringLive"), /Blu-ray|HDMI 1/);
 assert.match(wiringRows("wiringOutlets"), /Now unavailable/);
 current.sceneRevision = "replacement";
@@ -304,6 +387,7 @@ console.log("Wiring stayed read-only across similar channels, stale readings and
         setTimeout: () => 0,
         location: { reload: () => ++reloads },
         bindGuide: stub,
+        bindIrLearning: stub,
         bindPreview: stub,
         setupRoutes: stub,
         setupRemoteEditor: stub,

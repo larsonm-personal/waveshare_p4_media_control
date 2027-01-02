@@ -13,6 +13,17 @@ use puck_webmin::{
 use std::ffi::CStr;
 
 pub const PORT: u16 = 18443;
+
+// The isolated emulator forwards TLS unchanged. It has exactly one browser
+// authority, separate from the guest address used by equipment clients.
+pub fn authority(station: &Station) -> String {
+    #[cfg(feature = "emulator")]
+    if station.interface == "virtual-room" {
+        return "127.0.0.1:18445".into();
+    }
+    format!("{}:{PORT}", station.host())
+}
+
 struct Asset {
     path: &'static str,
     mime: &'static CStr,
@@ -60,7 +71,7 @@ pub fn start(
     let (auth, identity) = devices.webmin(store)?;
     let fingerprint = super::certificate::fingerprint(&identity.certificate)?;
     let subnet = station.lan(&auth.ssid).ok_or("Network not approved")?;
-    let host = format!("{}:{PORT}", station.host());
+    let host = authority(station);
     let mut dashboard = Dashboard {
         host,
         subnet,
@@ -83,9 +94,17 @@ pub fn start(
 }
 
 impl Dashboard {
+    // This authority is selected by the validated emulator lease, never by
+    // an incoming header. The monitor and the guest use different schemes.
+    fn virtual_room(&self) -> bool {
+        cfg!(feature = "emulator") && self.host == "127.0.0.1:18445"
+    }
+
     fn serve(&mut self, req: &mut Request) -> Answer<bool> {
         req.set(c"X-Content-Type-Options", c"nosniff");
-        req.set(c"X-Frame-Options", c"DENY");
+        if !self.virtual_room() {
+            req.set(c"X-Frame-Options", c"DENY");
+        }
         req.set(c"Cross-Origin-Resource-Policy", c"same-origin");
         if !self.subnet.allows(req.peer) || !req.same_origin(&self.host) {
             return Err(Problem::new("Use the Webmin address on this Wi-Fi.", 403));
@@ -97,7 +116,12 @@ impl Dashboard {
                 .find(|f| f.path == path)
                 .ok_or_else(|| Problem::new("No such file.", 404))?;
             req.set(c"Content-Encoding", c"gzip");
-            req.set(c"Content-Security-Policy",c"default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'");
+            let policy = if self.virtual_room() {
+                c"default-src 'self'; img-src 'self' data:; frame-ancestors http://127.0.0.1:18444; object-src 'none'; base-uri 'none'; form-action 'none'"
+            } else {
+                c"default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+            };
+            req.set(c"Content-Security-Policy", policy);
             req.set(
                 c"Cache-Control",
                 if path == "/" {
@@ -139,6 +163,13 @@ impl Dashboard {
         if let Some(span) = &mut pages {
             span.acquired();
         }
+        // Partition the virtual cookie by top-level site. The HTTPS relay
+        // never sees plaintext and the parent cannot read the HttpOnly cookie.
+        let attributes = if self.virtual_room() {
+            "Path=/; HttpOnly; Secure; SameSite=None; Partitioned"
+        } else {
+            "Path=/; HttpOnly; Secure; SameSite=Strict"
+        };
         let cookie = req.cookie(c"puck_session");
         match self
             .sessions
@@ -146,16 +177,13 @@ impl Dashboard {
         {
             Decision::Ready => Ok(req.json(200, &json!({ "build": VERSION }))),
             Decision::SignedIn(id) => {
-                req.value(
-                    c"Set-Cookie",
-                    format!("puck_session={id}; Path=/; HttpOnly; Secure; SameSite=Strict"),
-                );
+                req.value(c"Set-Cookie", format!("puck_session={id}; {attributes}"));
                 Ok(req.json(200, &Json::object()))
             }
             Decision::SignedOut => {
-                req.set(
+                req.value(
                     c"Set-Cookie",
-                    c"puck_session=; Max-Age=0; Path=/; HttpOnly; Secure; SameSite=Strict",
+                    format!("puck_session=; Max-Age=0; {attributes}"),
                 );
                 Ok(req.json(200, &Json::object()))
             }

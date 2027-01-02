@@ -73,6 +73,7 @@ fn only_a_cast_position_change_can_leave_controls_untouched() {
     assert_eq!(reports.for_dial().cast.unwrap().position, Some(3));
     assert_eq!(reports.shield_revision(), Some(7));
     assert!(reports.keys.shield.contains(&"select"));
+    assert!(reports.for_dial().shield.buttons);
     reports.clear_cast();
     assert!(reports.for_dial().cast.is_none());
     assert!(!reports.public().contains("cast"));
@@ -211,6 +212,40 @@ fn input_labels_do_not_replace_keys_but_a_different_port_does() {
 }
 
 #[test]
+fn unresolved_input_is_neither_a_port_nor_a_builtin_app() {
+    let mut reports = DeviceReports::default();
+    let q = Quality {
+        tv: true,
+        ..Default::default()
+    };
+    let mut tv = Sample::default();
+    let mut reading = webos::Reading {
+        on: Some(true),
+        app: "shared.app".into(),
+        input_unresolved: true,
+        ..Default::default()
+    };
+    tv.television(Some(&reading), 1, true, 10);
+    reports.update(&q, &[], |id| (id == Tv).then_some(&tv));
+    let source = reports.for_dial().tv.source();
+    assert!(!source.app && source.input.is_empty());
+    let view = reports.public();
+    assert_eq!(view["tv"]["app_id"], "shared.app");
+    assert_eq!(view["tv"]["input_unresolved"], true);
+    assert!(!view["tv"].contains("input_id"));
+    assert!(!view["tv"].contains("input_label"));
+
+    // Resolving to an internal app changes the source even if neither
+    // the app ID nor the empty input ID changed.
+    reading.input_unresolved = false;
+    tv.television(Some(&reading), 2, true, 20);
+    let change = reports.update(&q, &[], |id| (id == Tv).then_some(&tv));
+    assert!(change.source && change.values);
+    assert!(reports.for_dial().tv.source().app);
+    assert!(!reports.public()["tv"].contains("input_unresolved"));
+}
+
+#[test]
 fn changes_to_the_stream_or_transport_are_more_than_clock_ticks() {
     let q = Quality {
         cast: true,
@@ -270,7 +305,7 @@ fn a_stale_or_failed_shield_cannot_authorize_a_control() {
     assert!(reports.keys.shield.contains(&"select"));
     assert_eq!(
         reports.public()["shield"],
-        json!({"model":"Shield","app_id":"movies","on":true,"revision":0})
+        json!({"model":"Shield","app_id":"movies","on":true,"buttons":true,"revision":0})
     );
     s.shield(&r, true, 20);
     assert!(s.heartbeat);
@@ -282,6 +317,7 @@ fn a_stale_or_failed_shield_cannot_authorize_a_control() {
     assert_eq!(reports.shield_revision(), None);
     assert_eq!(reports.public()["shield"], json!({"stale":true}));
     assert!(reports.for_dial().shield.app.is_empty());
+    assert!(!reports.for_dial().shield.buttons);
     assert!(reports.keys.shield.is_empty());
     q.shield = true;
     r.revision = 1;

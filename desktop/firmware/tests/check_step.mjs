@@ -88,6 +88,18 @@ try {
     finish(0);
 
     restart();
+    start("guard");
+    arm();
+    board.turn(-1);
+    for (let i = 0; i < 20 && !board.serial.includes("holding final check"); ++i) wait(100);
+    assert.match(board.serial, /Denon simulator holding final check/);
+    board.turn(1);
+    expect(/No step sent\|-45\.0/);
+    sample("k -1", "k 1", "reversed");
+    assert.doesNotMatch(board.serial, /Sent Denon volume/);
+    finish(0);
+
+    restart();
     start("delayed");
     arm();
     board.pointer({ x: 233, y: 410 });
@@ -147,7 +159,7 @@ try {
     assert.equal(state().split("|").at(-1), elapsed);
     assert.match(board.serial, /Denon now reports -47\.0 dB. Controls locked/);
     finish(1);
-    console.log("One-step loopback passed all eight receiver responses.");
+    console.log("One-step loopback passed all nine receiver responses.");
 } catch (error) {
     console.error(board.serial.slice(-1700));
     throw error;

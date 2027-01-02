@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { password, openRoom } from "./board.mjs";
 import { television } from "./tv.mjs";
-import { receiver, captureActions } from "./receiver.mjs";
+import { receiver } from "./receiver.mjs";
+import { captureActions } from "./capture.mjs";
 import { assistant, token } from "./assistant.mjs";
 import { inspect } from "./outage.mjs";
+import { controls } from "../../desktop/firmware/host/controls.mjs";
 import { ownerWindow } from "../migration/probe.mjs";
 
 const [folder, image, cert, key] = process.argv.slice(2);
@@ -225,6 +227,16 @@ try {
         assert.ok(!JSON.stringify(snapshot).includes(token));
         await history("history", "historyRead");
     }
+    // While the scene waits for an outlet, operate the receiver's own
+    // remote. Its normal poll must see the change without a puck write.
+    const physical = controls({ denon, channels: ha.devices, music: {}, cast: { control: {} } });
+    assert.ok(physical.press("denon", "mute"));
+    const changed = await inspect(s, "receiver remote during pending scene", (v) => v.readings.denon?.muted);
+    assert.equal(changed.dial.scene.state, "pending");
+    assert.equal(denon.state.writes.length, 0);
+    physical.press("denon", "mute");
+    physical.close();
+    console.log("A receiver remote override reached the pending scene by ordinary polling.");
     const first = await page();
     assert.equal((await s.api("scene-preview/2")).replaces, true);
     assert.equal((await s.api("scene-preview/1")).title, "Already running");

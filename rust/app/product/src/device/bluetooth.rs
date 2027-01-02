@@ -1,7 +1,11 @@
 //! Convert reports from the selected, bonded input to one-shot dial actions
 //! or player edges. Only the room knows the current bindings and destination.
+#[cfg(any(test, feature = "board-ble"))]
+pub(crate) mod callbacks;
+pub mod keys;
 pub mod pairing;
 pub mod player;
+pub mod recovery;
 
 use hid_input::{
     host::{Event, Peer},
@@ -24,11 +28,14 @@ pub enum Edge {
 }
 
 /// The owner feeds fresh stack facts on each report. A raw SDK connection
-/// handle can be recycled, so a link token must identify one attachment.
+/// handle can be recycled. The adapter assigns strictly increasing nonzero
+/// tokens per role, without wrapping, for the lifetime of the room.
 #[derive(Default)]
 pub struct InputLink {
     input: Input,
-    media_held: bool,
+    peer: Option<Peer>,
+    last_token: u16,
+    held: bool,
     revoked: bool,
 }
 
@@ -41,10 +48,19 @@ impl InputLink {
         map: u8,
         descriptor: &[u8],
     ) -> Result<bool, String> {
-        if self.revoked {
+        if self.revoked || peer.token.get() <= self.last_token {
             return Ok(false);
         }
-        self.input.attach(devices, store, peer, map, descriptor)
+        let accepted = self.input.attach(devices, store, peer, map, descriptor)?;
+        if accepted {
+            self.peer = Some(peer);
+            self.last_token = peer.token.get();
+        }
+        Ok(accepted)
+    }
+
+    pub fn connected(&self) -> bool {
+        self.peer.is_some()
     }
 
     /// Consume immediately on the room task. Never queue a resolved action
@@ -58,32 +74,44 @@ impl InputLink {
         now: u64,
         enabled: bool,
     ) -> Option<Edge> {
+        let current = self.peer?;
+        if current.token != peer.token {
+            return None;
+        }
+        if !peer.trusted(current.identity) {
+            return self.stop();
+        }
         match self.input.report(peer, map, reference, bytes, now)? {
             Event::Release => self.release(),
             _ if !enabled => None,
-            Event::Plain(usage) => Some(Edge::Dial(Action::Usage(usage))),
+            Event::Plain(usage) => {
+                self.held = true;
+                Some(Edge::Dial(Action::Usage(usage)))
+            }
             Event::Shortcut(key) => {
                 let modifiers = Modifiers::from_keys(key.ctrl, key.shift);
                 let trigger = Trigger::new(key.usage, modifiers)?;
                 Some(Edge::Dial(Action::Shortcut(trigger)))
             }
             Event::Media(action) => {
-                self.media_held = true;
+                self.held = true;
                 Some(Edge::Media(action))
             }
             Event::Learned(_) => None,
         }
     }
 
-    /// Keyboard input is already a single tap. Only a media press requires
-    /// a release, including when the room has stopped accepting new keys.
+    /// Plain keys can start repeating navigation. Always forward the end
+    /// of the press, even after the screen stops accepting new input.
     fn release(&mut self) -> Option<Edge> {
-        std::mem::take(&mut self.media_held).then_some(Edge::Release)
+        std::mem::take(&mut self.held).then_some(Edge::Release)
     }
 
     pub fn disconnect(&mut self, token: LinkId) -> Option<Edge> {
-        self.input.disconnect(token)?;
-        self.release()
+        if self.peer?.token != token {
+            return None;
+        }
+        self.stop()
     }
 
     pub fn revoked(&self) -> bool {
@@ -107,10 +135,11 @@ impl InputLink {
     }
 
     pub fn stop(&mut self) -> Option<Edge> {
+        self.peer = None;
         self.input.stop();
         self.release()
     }
 }
 
 #[cfg(all(test, feature = "hid-trial"))]
-mod tests;
+pub(crate) mod tests;

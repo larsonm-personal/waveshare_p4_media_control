@@ -12,6 +12,20 @@ For the [receiver identity trial](../../docs/network-recovery.md#a-different-rec
 
 Run `denon_set.exe HOST SETTING VALUE`. Use only on a trusted LAN.
 
+The [console setter](../../rust/clients/denon/src/bin/denon_set.rs)
+uses the same final checks as the puck. It allows four seconds from
+the first read to begin the command. If a remote changes volume, mute,
+source or listening mode before the final check, expect **No command
+sent**. For processing changes the tool also rechecks the codec and
+audio controls. Review the current settings before deciding whether
+to make a new request.
+
+A missing acknowledgement triggers readback only. **Confirmed** means
+the receiver subsequently reported the requested setting. It cannot
+establish which remote made the change. A different codec, input or
+listening mode cannot confirm a processing change. The [loopback
+tests](tests/http_test.py) cover manual changes and lost replies.
+
 | Setting | Accepted values |
 | --- | --- |
 | `input` | `BD`, `MPLAY`, `SAT/CBL`, `BT`, `TV`, `NET`, `GAME`, `AUX1`, `AUX2`, `CD`, `PHONO`, `TUNER`. Factory labels such as `"Media Player"` also work. |
@@ -89,9 +103,25 @@ identifies the assigned connector. Standby operation and availability
 depend on model and network settings. The decoder also exposes
 `reply::assign` to consumers with another transport.
 
+### Incoming signal and listening mode
+
 The combined diagnostic request includes `GetInputSignal`. The parser follows this [example response](https://github.com/ol-iver/denonavr/issues/363) and keeps only `inputsig[a-e][1-4]` positions with `control="2"`. `Signal::channels` describes the incoming signal. The receiver may drive different speakers in the selected listening mode.
 
 `GetVideoInfo` reports HDMI input and output separately. The parser splits an explicit `SDR`, `HDR`, `HDR10`, `HDR10+`, `HLG` or `Dolby Vision` suffix from each description. A resolution by itself leaves `hdrIn` or `hdrOut` empty. The suffix examples in the tests are synthetic. The installed receiver's range reporting still needs a check during playback.
+
+The [diagnostic parser](../../rust/clients/denon/src/reply.rs) expects
+one reply per requested section and one value per requested field.
+A repeated section leaves that section unknown. A repeated field clears
+only that field. For example, two codec entries leave the input format
+unknown even if one matches the last reading. The sample rate, HDMI
+details and listening mode can still be available. A repeated input
+channel position invalidates the layout because a partial list could
+suggest a different channel count.
+
+If compression depends on an ambiguous codec, the puck cancels the
+request. Check the next reading before trying again. The [compression
+test](../../tests/standalone/check_compression.mjs) exercises this with
+a simulated receiver.
 
 Use `read_for(command)` to choose the smallest read that can confirm a
 setting. The [puck's driver](../../rust/app/equipment/src/drivers/denon.rs)
@@ -162,7 +192,8 @@ Only notes starting with `INFO ` are compared. Each marked reading must agree wi
 | Fields | Values to enter |
 | --- | --- |
 | `on`, `muted`, `loudness`, `dynamic_eq` | `on` or `off` |
-| `db`, `input`, `sound` | Numeric level in dB, source ID or recording alias, listening mode |
+| `db` or `level` | Use one volume scale per reading. For example, `db=-46.5` and `level=33.5` describe the same setting. Enter `level` in half steps from 0 to 98. The report uses the requested scale. |
+| `input`, `sound` | Source ID or recording alias, listening mode |
 | `codec`, `channels`, `rate` | Incoming audio format, channel names in any order, reported rate with units |
 | `hdmi_in`, `hdr_in`, `hdmi_out`, `hdr_out` | Resolution and dynamic range for each side separately |
 | `compression`, `dynamic_volume` | Reported setting names |

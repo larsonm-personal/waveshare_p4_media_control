@@ -28,7 +28,12 @@ try {
     await s.api("login", { password: "ABCDE-FGHJK-LMNPQ-RSTUW" }, 401);
     await s.api("login", { password }, 429);
     await s.advance(1050);
-    await s.api("login", { password: grouped.toLowerCase() });
+    const page = await s.http("/");
+    assert.equal(page.headers["x-frame-options"], "DENY");
+    assert.match(page.headers["content-security-policy"], /frame-ancestors 'none'/);
+    const session = await s.http("/api/login", { password: grouped.toLowerCase() });
+    assert.equal(session.status, 200);
+    assert.ok(session.headers["set-cookie"][0].endsWith("HttpOnly; Secure; SameSite=Strict"));
     const view = await s.api("state");
     assert.equal(view.dial.page, "network");
     const before = Buffer.from(s.board.pixels);

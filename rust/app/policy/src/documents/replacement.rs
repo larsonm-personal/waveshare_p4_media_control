@@ -156,6 +156,28 @@ pub struct Publication<'a> {
 }
 
 impl Writer<'_> {
+    /// A local timer or display toggle replaces only the display object
+    /// of an installed wheel. Validate the complete candidate as usual.
+    /// The unchanged pages and room need no second parse or comparison.
+    pub fn display_update<'a>(
+        &mut self,
+        previous_display: Value<'_>,
+        edit: Value<'a>,
+    ) -> ResultDoc<Publication<'a>> {
+        self.used = 0;
+        self.whole(edit)?;
+        let parts = slots(edit)?;
+        let display = file_slot("display", Location::Root)?;
+        let mut changed = [false; FILE_COUNT];
+        changed[display] = !unchanged(Some(previous_display), parts[display]);
+        Ok(Publication {
+            reload: false,
+            changed,
+            parts,
+            wheel: edit,
+        })
+    }
+
     pub fn publication<'a>(
         &mut self,
         base: Value<'_>,

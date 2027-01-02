@@ -4,6 +4,7 @@
 "use strict";
 
 let dial,
+    syncEditor,
     showPlayerKeys,
     shieldText,
     receipt,
@@ -337,6 +338,8 @@ function showDial(data) {
     if (data.textTarget && !shieldText) shieldText = bindShieldText();
     shieldText?.display(data);
     const frame = data.dial;
+    if (frame && !dial) syncEditor = bindEditor();
+    syncEditor?.(data.pairing ? data.setupRevision : undefined);
     showPlayback(frame?.nowPlaying);
     showCast(data);
     show("editButtons", Boolean(frame));
@@ -358,7 +361,6 @@ function showDial(data) {
         };
         el("editShortcuts").onclick = () => sendInput({ page: "shortcuts" });
         showPlayerKeys = bindPlayerKeys();
-        bindEditor();
         for (const button of el("transport").children)
             bindControl(button, { playback: button.dataset.playback });
         remote("tv");
@@ -439,9 +441,11 @@ function showDial(data) {
         instructions = scene.label + " | " + progress + status + ". " + instructions;
     }
     write("instructions", instructions);
-    for (const device of ["tv", "shield"])
-        show(device + "Remote", Boolean(data.watch.active) && Boolean(data.readings[device]?.on));
-    el("shieldToggle").disabled = !data.readings.shield?.app_id;
+    const shield = data.readings.shield;
+    const shieldKeys = Boolean(data.watch.active && shield?.on && shield.buttons && !shield.stale);
+    show("tvRemote", Boolean(data.watch.active && data.readings.tv?.on));
+    show("shieldRemote", shieldKeys);
+    el("shieldToggle").disabled = !shieldKeys || !shield.app_id;
     return dial.handset;
 }
 
@@ -483,8 +487,12 @@ function commandMessage(feedback) {
     if (state === "blocked") {
         const tip = {
             "API unavailable": "Check the device connection.",
+            "TV volume unavailable":
+                "LG volume and mute are unavailable. For Denon audio, assign receiver controls in Remote layouts.",
             "Requires API": "Connect this device in Room tools.",
             "No IR command": "Check the infrared assignment.",
+            "Disc keys need IR": "Choose an IR mode and assign a learned command in Remote layouts.",
+            "Tray IR not assigned": "Open / Close needs an explicit Learned IR key assignment.",
             "No app reported": "Open the app on the player first.",
             "Set volume limit": "Set Volume limit under Denon receiver.",
             "Room busy": "Wait for the current action.",

@@ -3,12 +3,16 @@
 //! Polling never holds the room or LVGL lock.
 mod discovery;
 mod links;
+#[cfg(feature = "network-trial")]
+use super::recovery::MeasuredAvr as Avr;
 use super::{Nvs, WAKE};
 use crate::{
     device::timing,
     platform::task::{self, Wake},
     prelude::*,
 };
+#[cfg(not(feature = "network-trial"))]
+use drivers::Avr;
 pub(super) use links::Links;
 pub(super) use puck_equipment::*;
 pub(super) use puck_profiles::{Endpoint, Pairing, Subscription};
@@ -34,11 +38,12 @@ pub struct Link {
     pub subscription: Subscription,
     pub live: bool,
 }
+
 impl Link {
     fn start(id: Endpoint) -> Result<Self> {
         use Endpoint::*;
         match id {
-            Denon => Self::spawn("Denon", || Box::<drivers::Avr>::default()),
+            Denon => Self::spawn("Denon", || Box::<Avr>::default()),
             Shield => Self::spawn("Shield", || Box::new(drivers::Shield::new(Nvs))),
             Tv => Self::spawn("LG", || Box::new(drivers::Television::new(Nvs))),
             Cast => Self::spawn("Cast", || Box::<drivers::Cast>::default()),

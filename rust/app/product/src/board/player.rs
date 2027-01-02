@@ -1,16 +1,19 @@
 //! Local player settings on the private card. The public dial never receives
 //! control IDs, credentials or a rendering of this layer.
+mod delivery;
 use super::*;
 use crate::device::bluetooth::{
+    keys::Keys,
     pairing::Method,
     player::{Page, Player, Status},
 };
-use hid_trial::player::{Adapter, MEDIA, NAV};
+use hid::player::{Adapter, MEDIA, NAV};
 use puck_profiles::devices::output::Target;
 
 pub(super) struct Panel {
     player: Player,
     radio: Adapter,
+    keys: Keys,
     seconds: u64,
 }
 
@@ -23,9 +26,13 @@ fn name(target: Target) -> &'static str {
 
 impl Panel {
     pub(super) fn load(settings: &Settings) -> Option<Self> {
+        if !cfg!(any(feature = "ble-output", feature = "hid-trial")) {
+            return None;
+        }
         Some(Self {
             player: Player::load(&settings.saved, &Nvs, MEDIA, NAV).ok()?,
             radio: Adapter::default(),
+            keys: Keys::default(),
             seconds: 0,
         })
     }
@@ -61,6 +68,16 @@ impl Panel {
 }
 
 impl Room {
+    #[cfg(feature = "board-ble")]
+    pub(super) fn restore_player(&mut self) {
+        if let Some(panel) = &mut self.player
+            && let Some(id) = panel.player.identity()
+        {
+            panel.radio.restore(id);
+        }
+    }
+
+    #[cfg(any(feature = "ble-output", feature = "hid-trial"))]
     pub(super) fn open_player(&mut self) {
         let Some(panel) = &mut self.player else {
             return;

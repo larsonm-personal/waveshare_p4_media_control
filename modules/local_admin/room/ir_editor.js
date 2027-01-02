@@ -3,7 +3,7 @@
 "use strict";
 
 // The editor owns only a draft IR route. Reading names never selects or sends a key.
-function setupIrEditor(changed) {
+function setupIrEditor(changed, reselect) {
     const destination = el("irDestination");
     const manual = el("manualEmitter");
     const group = el("irGroup");
@@ -14,6 +14,31 @@ function setupIrEditor(changed) {
     const load = el("readIrKeys");
     let route, button, targets, catalog, discovery, lookup;
 
+    let recorder, role;
+    const drafts = new WeakMap();
+    const recording = () => Boolean(recorder && route?.destination === recorder.destination);
+
+    function showRecordings() {
+        const saved = route.commands[button] ?? "";
+        const available = recorder.buttons.filter((b) => b.role === role);
+        keys.replaceChildren(new Option("No IR command", ""));
+        for (const b of available) keys.add(new Option(b.label, b.token));
+        if (saved && !available.some((b) => b.token === saved))
+            keys.add(new Option("Unavailable - clear this assignment", saved));
+        keys.value = saved;
+        keys.disabled = command.disabled && !saved;
+        if (command.disabled && saved) {
+            for (const option of keys.options)
+                if (option.value && option.value !== saved) option.disabled = true;
+        }
+        write(
+            "irKeyHint",
+            available.length
+                ? "Practice only. Use IR only, a learned IR key, or IP first for a matching Info action."
+                : "No worked Info tests for this appliance. Use IR practice first.",
+        );
+    }
+
     function showDestination() {
         const saved = route.destination;
         destination.replaceChildren(new Option("Choose a transmitter", ""));
@@ -21,8 +46,9 @@ function setupIrEditor(changed) {
             const suffix = row.unavailable ? " (offline)" : "";
             destination.add(new Option(row.label + " - " + id + suffix, id));
         }
+        if (recorder) destination.add(new Option("Practice recorder", recorder.destination));
         destination.add(new Option("Enter entity ID", "manual"));
-        const custom = Boolean(saved && !Object.hasOwn(targets ?? {}, saved));
+        const custom = Boolean(saved && !recording() && !Object.hasOwn(targets ?? {}, saved));
         destination.value = custom ? "manual" : saved;
         manual.value = custom ? saved : "";
         show("manualEmitter", custom);
@@ -38,6 +64,7 @@ function setupIrEditor(changed) {
             const found = await api("ir-destinations", {}, signal);
             if (signal.aborted) return;
             targets = found;
+            if (recording()) return;
             show("emitterHint", !catalog);
             if (route && document.activeElement !== manual) showDestination();
             write(
@@ -61,6 +88,10 @@ function setupIrEditor(changed) {
     }
 
     function showKeys() {
+        if (recording()) {
+            showRecordings();
+            return;
+        }
         if (!catalog) return;
         const listed = Object.hasOwn(catalog.devices, route.device);
         const names = listed ? catalog.devices[route.device] : [];
@@ -80,6 +111,13 @@ function setupIrEditor(changed) {
 
     function showNames(list) {
         catalog = list;
+        show("findEmitters", !recording());
+        if (recording()) {
+            for (const id of ["irGroupRow", "irDevicesRow", "irCommandRow", "emitterHint"]) show(id, false);
+            show("irKeysRow", true);
+            showRecordings();
+            return;
+        }
         show("emitterHint", !list);
         show("irGroupRow", !list);
         show("irDevicesRow", list);
@@ -126,13 +164,23 @@ function setupIrEditor(changed) {
     destination.onchange = () => {
         const custom = destination.value === "manual";
         show("manualEmitter", custom);
-        route.destination = custom ? manual.value.trim() : destination.value;
+        const next = custom ? manual.value.trim() : destination.value;
+        if (recorder && recording() !== (!custom && next === recorder.destination)) {
+            // Never transplant a recording token into an HA command, or a
+            // learned command into the recorder. Keep both drafts for undo.
+            const old = drafts.get(route);
+            drafts.set(route, { device: route.device, commands: route.commands });
+            Object.assign(route, old ?? { device: role, commands: {} });
+            group.value = route.device;
+        }
+        route.destination = custom && next === recorder?.destination ? "" : next;
         resetList();
         changed();
+        if (recorder) reselect();
         if (custom) manual.focus();
     };
     manual.oninput = () => {
-        route.destination = manual.value.trim();
+        route.destination = manual.value.trim() === recorder?.destination ? "" : manual.value.trim();
         resetList();
         changed();
     };
@@ -157,14 +205,16 @@ function setupIrEditor(changed) {
         assign(keys.value);
     };
 
-    function edit(next) {
+    function edit(next, practice, appliance) {
+        recorder = ["tv", "shield"].includes(appliance) ? practice : null;
+        role = appliance;
         route = next;
         resetList();
         show("remoteIr", route);
         if (!route) return;
         group.value = route.device;
         showDestination();
-        if (!targets && !find.disabled) void discover();
+        if (!recording() && !targets && !find.disabled) void discover();
     }
 
     function select(id, blocked, reason = "IR unavailable for this key") {
@@ -185,5 +235,5 @@ function setupIrEditor(changed) {
         write("emitterHint", "");
     }
 
-    return { edit, select, clear };
+    return { edit, select, clear, recording };
 }

@@ -196,6 +196,7 @@ impl Runner {
             self.observed = Sample::default();
             driver.reset(&config);
         }
+        let was_pending = self.observed.route_pending;
         self.observed.heartbeat = false;
         let check = Check {
             queue: &worker.queue,
@@ -213,6 +214,8 @@ impl Runner {
             driver.run(&job, &mut self.observed, &check)
         };
         let confirm = !changed
+            && !was_pending
+            && !self.observed.route_pending
             && matches!(job.op, Op::Poll)
             && self.observed.heartbeat
             && self.observed.sampled != 0
@@ -236,11 +239,17 @@ impl Runner {
             // refresh on the next pass. A later refresh has its own wake.
             manual_pending = queue.manual;
             if let Some(mut sample) = update {
-                if self.last_source != sample.source {
+                // The first fragment revokes pins held by other workers.
+                // While waiting, publish the old generation so a fresh
+                // press cannot capture the new one before a full report.
+                if self.last_source != sample.source || (sample.route_pending && !was_pending) {
                     self.last_source = sample.source;
                     worker.serial.fetch_add(1, AcqRel);
                 }
-                sample.generation = worker.generation();
+                if !sample.route_pending {
+                    sample.generation = worker.generation();
+                    self.observed.generation = sample.generation;
+                }
                 let source = u64::from(sample.generation);
                 if response.evidence.operation != 0 {
                     response.evidence.source = source;

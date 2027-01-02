@@ -17,7 +17,7 @@ except ImportError as exc:
 
 
 class ReviewLink:
-    """Observe the extra review frame. espp still drives the entire transfer."""
+    """Check each acknowledgement and the local review while espp drives the transfer."""
 
     def __init__(self, link, data, app, show):
         self.link, self.show = link, show
@@ -40,31 +40,57 @@ class ReviewLink:
             "sdk": app.sdk,
         }
         self.parser = frame.StreamParser()
+        self.sent = 0
         self.finishing = False
         self.reviewed = False
+        self.accepted = False
+        self.aborting = False
 
     def write(self, data, timeout_ms):
-        if data == protocol.make_finish():
+        # espp writes one complete request at a time. Count its payload,
+        # including the final short chunk, without assuming a packet size.
+        (request,) = frame.StreamParser().feed(data)
+        self.aborting = request.type == protocol.MessageType.ABORT
+        if request.type == protocol.MessageType.BEGIN:
+            self.parser.reset()
+            self.sent = 0
+        elif request.type == protocol.MessageType.DATA:
+            self.sent += len(request.payload)
+        elif request.type == protocol.MessageType.FINISH:
             self.finishing = True
         self.link.write(data, timeout_ms)
 
     def read(self, max_len, timeout_ms):
         data = self.link.read(max_len, timeout_ms)
-        if self.finishing:
-            # OtaClient ignores other modules. Observe the same stream so a
-            # complete review can be shown while it waits for the final OK.
-            for reply in self.parser.feed(data):
-                if not reply.is_reply:
-                    continue
-                if (reply.module, reply.type) == (1, 1):
-                    self.review(reply.payload)
-                elif reply.module == protocol.MODULE:
-                    if reply.type == protocol.MessageType.ERROR:
-                        self.finishing = False
-                    elif reply.type == protocol.MessageType.OK:
-                        if not self.reviewed or protocol.parse_u32(reply) != self.size:
-                            raise OtaError("Unexpected FINISH acknowledgement")
-                        self.finishing = False
+        if self.aborting:
+            # A best-effort ABORT reply says nothing about a lost FINISH.
+            return data
+        replies = self.parser.feed(data)
+        if self.parser.dropped_bytes:
+            raise OtaError("Damaged USB reply")
+        for index, reply in enumerate(replies):
+            if not reply.is_reply:
+                continue
+            if (reply.module, reply.type) == (1, 1):
+                if not self.finishing:
+                    raise OtaError("Unexpected USB comparison before FINISH")
+                self.review(reply.payload)
+            elif reply.module == protocol.MODULE and reply.type in (
+                protocol.MessageType.OK,
+                protocol.MessageType.ERROR,
+            ):
+                # espp queues surplus frames for the next request. No reply
+                # to that request can legitimately have arrived yet.
+                if index + 1 != len(replies) or self.parser.buffered():
+                    raise OtaError("Extra data after USB acknowledgement")
+                if reply.type == protocol.MessageType.ERROR:
+                    self.finishing = False
+                elif protocol.parse_u32(reply) != self.sent:
+                    raise OtaError("Unexpected USB byte count")
+                elif self.finishing:
+                    if not self.reviewed or self.sent != self.size:
+                        raise OtaError("Unexpected FINISH acknowledgement")
+                    self.accepted = True
         return data
 
     def review(self, payload):
@@ -112,6 +138,8 @@ def upload(link, data, app, show=show_review, progress=None):
     )
     try:
         client.flash(data)
+        if not monitor.accepted:
+            raise OtaError("Missing FINISH acknowledgement")
     except (OSError, RuntimeError) as exc:
         if monitor.finishing:
             raise OtaError(f"{exc}. Check the dial for build {app.build} before retrying.") from exc

@@ -4,8 +4,8 @@ import { once } from "node:events";
 import { readBody } from "./body.mjs";
 
 export const token = "fixture-HA-token";
-export async function assistant(tls) {
-    const devices = {
+export async function assistant(tls, { observe, channels, credential = token } = {}) {
+    const devices = channels ?? {
         "switch.first": "off",
         "switch.second": "on",
         "light.lamp": "off",
@@ -15,7 +15,7 @@ export async function assistant(tls) {
         "infrared.sensor": "on",
         "remote.hall": "unavailable",
     };
-    const control = { attempts: 0, incompleteBodies: 0, expected: token };
+    const control = { attempts: 0, incompleteBodies: 0, expected: credential };
     const traffic = [];
     const writes = [],
         reads = [];
@@ -23,6 +23,7 @@ export async function assistant(tls) {
         // Count rejected and unauthorized attempts too, without logging headers.
         ++control.attempts;
         if (req.headers.authorization !== "Bearer " + control.expected) {
+            observe?.("unauthorized");
             res.writeHead(401);
             return res.end();
         }
@@ -45,7 +46,8 @@ export async function assistant(tls) {
         const json = (data) => res.end(JSON.stringify(data));
         const path = req.url;
         if (req.method === "GET") {
-            reads.push(path);
+            observe?.(path === "/api/states" ? "inventory" : "read");
+            if (!observe) reads.push(path);
             if (path === "/api/states") {
                 if (control.discoveryStatus) {
                     res.writeHead(control.discoveryStatus);
@@ -63,7 +65,7 @@ export async function assistant(tls) {
             const id = path.slice("/api/states/".length);
             if (path.startsWith("/api/states/") && id in devices) {
                 if (id === "light.lamp") control.trace?.("read");
-                traffic.push("read " + id);
+                if (!observe) traffic.push("read " + id);
                 const failure = control.failedRead;
                 if (id === failure?.id || failure?.id === "*") {
                     ++failure.count;
@@ -85,8 +87,20 @@ export async function assistant(tls) {
             }
         } else if (req.method === "POST" && path.startsWith("/api/services/")) {
             control.trace?.("body");
-            const data = JSON.parse(body);
-            if (path.includes("/list_commands?"))
+            let data;
+            try {
+                data = JSON.parse(body);
+            } catch {
+                return res.writeHead(400).end();
+            }
+            if (
+                channels &&
+                (!Object.hasOwn(devices, data?.entity_id) ||
+                    !/^\/api\/services\/switch\/turn_(on|off)$/.test(path))
+            )
+                return res.writeHead(404).end();
+            if (path.includes("/list_commands?")) {
+                if (control.catalogStatus) return res.writeHead(control.catalogStatus).end();
                 return json({
                     changed_states: [state("sensor.private")],
                     service_response: {
@@ -94,10 +108,14 @@ export async function assistant(tls) {
                         ha_version: "2026.12",
                         unavailable: false,
                         devices: { LG: ["Up", "Down"] },
+                        ...control.irCatalog,
                     },
                 });
-            traffic.push("write " + data.entity_id);
-            writes.push({ path, data });
+            }
+            if (!observe) {
+                traffic.push("write " + data.entity_id);
+                writes.push({ path, data });
+            }
             if (control.refuseWrite) {
                 const { status } = control.refuseWrite;
                 control.refuseWrite.attempts = control.attempts;
@@ -109,8 +127,9 @@ export async function assistant(tls) {
                     control.release = resolve;
                     control.trace?.("held");
                 });
-            if (path.endsWith("/turn_on")) devices[data.entity_id] = "on";
-            if (path.endsWith("/turn_off")) devices[data.entity_id] = "off";
+            const goal = path.endsWith("/turn_on") ? "on" : path.endsWith("/turn_off") ? "off" : undefined;
+            if (goal && data.entity_id !== control.stuck) devices[data.entity_id] = goal;
+            if (observe?.("control", "puck", data.entity_id + " " + goal) === true) return res.destroy();
             if (data.entity_id === control.loseReply) {
                 delete control.loseReply;
                 control.trace?.("drop");

@@ -81,6 +81,7 @@ impl Identity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivery {
     Unavailable,
+    Refused,
     Submitted,
     Uncertain,
     Unchanged,

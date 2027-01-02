@@ -30,6 +30,8 @@ pub struct Media {
     pub files: Files,
     #[cfg(feature = "emulator")]
     stale: BTreeMap<String, String>,
+    #[cfg(feature = "emulator")]
+    pub ir_index: std::sync::Arc<Option<Vec<u8>>>,
     #[cfg(feature = "board")]
     pub radio: puck_policy::network::Association,
     #[cfg(feature = "board")]
@@ -78,10 +80,15 @@ impl Media {
         let bytes = cable::boot_window()?;
         let boot = emulator::Boot::parse(&bytes)?;
         cable::start(&boot)?;
+        let mut files = boot.files;
+        // The emulator remounts the virtual USB volume at each boot.
+        // Give the worker a weak mount handle and avoid a second pack copy.
+        let ir_index = std::sync::Arc::new(files.remove("ir/index.bin"));
         let mut result = Self {
             station: boot.station,
             bars: boot.bars,
-            files: boot.files,
+            files,
+            ir_index,
             login_seed: Some(boot.random),
             stale: BTreeMap::new(),
         };

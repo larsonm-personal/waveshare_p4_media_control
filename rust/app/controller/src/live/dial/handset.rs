@@ -155,6 +155,25 @@ impl Dial {
                 Ok(CommandRequest::Send(Order::Infrared(ir)))
             }
             Delivery::Api => api_command(verb, role, value, self.players.receiver.as_deref()),
+            // A working webOS connection still has no TV level control.
+            // Explicit Denon assignments use their own verbs and guards.
+            Delivery::NoApi | Delivery::RequiresApi
+                if role == "tv" && verb == Verb::Key && bindings::is_volume_key(value) =>
+            {
+                Err("TV volume unavailable".into())
+            }
+            Delivery::RequiresApi
+                if key.action == bindings::Action::Key
+                    && bindings::catalog::explicit_ir_only(profile.device, &key.id) =>
+            {
+                Err("Tray IR not assigned".into())
+            }
+            Delivery::NoApi
+                if profile.device == Device::Disc
+                    && matches!(verb, Verb::Key | Verb::Player | Verb::Infrared) =>
+            {
+                Err("Disc keys need IR".into())
+            }
             other => Err(reason(other).into()),
         }
     }

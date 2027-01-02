@@ -113,7 +113,24 @@ try {
     await open("display", 403);
     await open("backup", 403);
     await unlock();
-    const { data: original } = await open("backup");
+    const { data: original, revision: firstWindow } = await open("backup");
+    assert.equal((await room.api("state")).setupRevision, firstWindow);
+    const pendingBackup = structuredClone(original);
+    pendingBackup.wheel.display.dark_after_seconds = 180;
+    const prior = change("restore", firstWindow, pendingBackup);
+    assert.match((await prior.preview()).changes, /display/);
+    await prior.review();
+    const locked = await room.api("allow-pairing", { allow: false });
+    assert.equal(locked.setupRevision, undefined);
+    await prior.status(403);
+    await unlock();
+    const current = await open("backup");
+    assert.notEqual(current.revision, firstWindow);
+    assert.equal((await room.api("state")).setupRevision, current.revision);
+    await prior.status(409);
+    await prior.review(409);
+    assert.deepEqual(current.data, original);
+    console.log("Locking setup retired a pending restore without changing the saved settings.");
     assert.equal(original.format, "media-puck-settings-v1");
     assert.equal(original.wheel.volume_ceiling_db, null);
     assert.ok(!JSON.stringify(original).includes(password));
@@ -121,6 +138,7 @@ try {
     const second = room.browser();
     await room.advance(1100);
     await second("login", { password });
+    assert.equal((await second("state")).setupRevision, undefined);
     const { data, revision } = await open("display");
     assert.equal(data.dark_after_seconds, 60);
     const stale = change("display", revision, { ...data, dark_after_seconds: 120 });
@@ -147,6 +165,7 @@ try {
 
     const edit = change("display", revision, { ...data, dark_after_seconds: 120 });
     await edit.accept();
+    assert.notEqual((await room.api("state")).setupRevision, revision);
     await stale.review(409);
     assert.equal((await open("display")).data.dark_after_seconds, 120);
     assert.match(drive.get("display.jsonc").toString(), /"dark_after_seconds": 120\b/);

@@ -8,6 +8,18 @@ const ha = await assistant();
 const origin = "http://192.0.2.12:8123";
 const route = (host, port) => (host === "192.0.2.12" && port === 8123 ? ha.target : null);
 const drive = new Map();
+const protectedKeys = [
+    "power",
+    "sleep",
+    "zone2",
+    "quick_1",
+    "quick_2",
+    "quick_3",
+    "quick_4",
+    "volume_up",
+    "volume_down",
+    "mute",
+];
 function edit(name, update) {
     const doc = JSON.parse(readFileSync(new URL("../../src/defaults/" + name + ".json", import.meta.url)));
     update(doc);
@@ -16,6 +28,15 @@ function edit(name, update) {
 edit("room", (room) => {
     room.switches.lamp = { label: "Lamp", via: "home_assistant", feedback: "state" };
     room.lighting_scenes = { movie: { label: "Movie" } };
+    // A saved USB edit can contain IR assignments the editor never offers.
+    const denon = room.remotes.receiver;
+    denon.mode = "ir_only";
+    denon.ir = { destination: "infrared.wardrobe", device: "Denon", commands: {} };
+    denon.overrides = {};
+    for (const id of protectedKeys) {
+        denon.ir.commands[id] = id;
+        denon.overrides[id] = { action: { action: "remote.ir" } };
+    }
     room.remotes.tv.mode = "ip_first";
     room.remotes.tv.ir = { destination: "infrared.wardrobe", device: "LG", commands: { up: "Up" } };
 });
@@ -72,8 +93,19 @@ try {
     await s.operation("switches", { ...form, allow_http: false }, 400);
     await s.operation("switches", { ...form, origin: "http://192.0.3.1" }, 400);
     assert.equal(ha.reads.length, 0);
-    await s.operation("switches", { ...form, attempt: "earlier" });
+    // A server or token edit while finding channels retires the old ticket.
+    const original = Buffer.from(drive.get("home_assistant.jsonc"));
+    ha.control.holdDiscovery = true;
+    const earlier = await s.api("switches", { ...form, attempt: "earlier" });
+    await s.until(() => Boolean(ha.control.resumeDiscovery), "held channel list");
     await s.api("cancel-pairing", { device: "home_assistant", attempt: "earlier" });
+    ha.control.resumeDiscovery();
+    await s.advance(500);
+    await s.api("operation", { ticket: earlier.operation }, 409);
+    assert.equal((await s.api("state")).connected.home_assistant, false);
+    assert.deepEqual(drive.get("home_assistant.jsonc"), original);
+    assert.deepEqual(ha.writes, []);
+    console.log("A cancelled channel search left no ticket, assignment, USB change or service call.");
     const list = await s.operation("switches", form);
     assert.ok(list.choices["switch.first"]);
     assert.ok(!list.choices["sensor.private"]);
@@ -128,15 +160,120 @@ try {
     for (const buf of [...drive.values(), s.flash.nvs]) assert.ok(!buf.includes(token));
     assert.ok(!JSON.stringify(saved).includes(token));
     console.log("HA enrollment and read-only preview passed. Token stays off the drive.");
+    if (!process.argv.includes("--timing")) {
+        // Both states stay the same. The second reply arrives much later,
+        // so a dashboard-wide timestamp cannot describe both channels.
+        ha.control.holdRead = "switch.second";
+        await s.api("refresh", {});
+        await s.until(() => ha.control.resume, "hold the second channel");
+        await s.advance(350);
+        ha.control.resume();
+        delete ha.control.resume;
+        let timing;
+        for (let i = 0; i < 10; i++) {
+            await s.advance(80);
+            timing = (await s.api("state")).profile.ha.timing;
+            if (timing?.sub_b?.read_ms >= 350) break;
+        }
+        assert.ok(timing?.sub_b?.read_ms >= 350, "Missing delayed B read");
+        assert.ok(timing.sub_a.age_ms >= timing.sub_b.age_ms + 350, "B refreshed A's age");
+        const failure = { id: "switch.first", status: 404, count: 0 };
+        ha.control.failedRead = failure;
+        await s.api("refresh", {});
+        const missing = await sample("sub_a", "unavailable");
+        assert.ok(failure.count > 0);
+        assert.equal(missing.profile.ha.timing.sub_a, undefined);
+        assert.ok(missing.profile.ha.timing.sub_b);
+        delete ha.control.failedRead;
+        await s.api("refresh", {});
+        assert.ok((await sample("sub_a", "off")).profile.ha.timing.sub_a);
+        assert.equal(ha.writes.length, 0);
+        console.log("Separate channel times survived delayed B, unavailable A and recovery without a write.");
+    }
     const targets = await s.operation("ir-destinations", {});
     assert.deepEqual(Object.keys(targets).sort(), ["infrared.wardrobe", "remote.hall"]);
     assert.equal(targets["remote.hall"].unavailable, true);
     await s.api("ir-commands", { entity_id: "remote.hall" }, 400);
-    const catalog = await s.operation("ir-commands", { entity_id: "infrared.wardrobe" });
-    assert.deepEqual(catalog.devices, { LG: ["Up", "Down"] });
-    assert.ok(!JSON.stringify(catalog).includes("private-state"));
+    const emitter = { entity_id: "infrared.wardrobe" };
+    for (const [reply, reason] of [
+        [{ error: "denied" }, /cannot control/],
+        [{ error: "not_emitter" }, /does not list/],
+        [{ error: "no_pack" }, /No IR keys/],
+        [{ entity_id: "infrared.other" }, /emitter/],
+        [{ devices: { LG: ["Up", "bad/key"] } }, /key names/],
+    ]) {
+        ha.control.irCatalog = reply;
+        const refused = await s.operation("ir-commands", emitter, 400);
+        assert.match(refused.error, reason);
+        assert.equal(refused.devices, undefined);
+        assert.ok(!JSON.stringify(refused).includes("private-state"));
+    }
+    delete ha.control.irCatalog;
+    if (!process.argv.includes("--timing")) {
+        // Only the catalog request fails. The same account could still
+        // read switches or turn on the lamp if the worker ignored it.
+        for (const status of [401, 403, 429]) {
+            const inventory = status === 401;
+            const key = inventory ? "discoveryStatus" : "catalogStatus";
+            ha.control[key] = status;
+            const result = inventory
+                ? await s.operation("ir-destinations", {}, 400)
+                : await s.operation("ir-commands", emitter, 400);
+            delete ha.control[key];
+            assert.ok(!JSON.stringify(result).includes(token));
+            const before = ha.control.attempts;
+            await s.advance(3200);
+            assert.equal(ha.control.attempts, before, "Automatic reads continued after catalog refusal");
+            const { readings } = await s.api("state");
+            if (status === 429) {
+                assert.match(readings.home_assistant_notice, /rate limit/i);
+                await s.api("refresh", {});
+            } else {
+                assert.match(readings.home_assistant.error, /access.*Refresh/i);
+            }
+            await s.operation("ir-commands", emitter, 400);
+            await press(401, 233);
+            await s.advance(600);
+            assert.equal(ha.control.attempts, before, "Catalog refusal left the account active");
+            if (status !== 429) await s.api("refresh", {});
+            await s.until(() => ha.control.attempts > before, "fresh reads after catalog refusal", 7000);
+            await sample("sub_a", "off");
+            await sample("lamp", "off");
+            assert.equal(ha.writes.length, 0);
+        }
+        console.log("Catalog access refusals and rate limits stopped the shared account without replay.");
+    }
+    const catalog = await s.operation("ir-commands", emitter);
+    assert.deepEqual(catalog, {
+        ...emitter,
+        ha_version: "2026.12",
+        unavailable: false,
+        devices: { LG: ["Up", "Down"] },
+    });
     assert.equal(ha.writes.length, 0);
-    console.log("IR discovery excluded receivers. Listing learned buttons transmitted no key.");
+    console.log("IR lookup distinguished access, emitter, pack and name errors. Recovery sent no key.");
+    const menu = await s.api("remote-settings", {});
+    const rc = menu.profiles.find((p) => p.id === "denon-rc1262");
+    assert.ok(!rc.buttons.find((key) => key.id === "info").ir_protected);
+    for (const id of protectedKeys) {
+        const key = rc.buttons.find((item) => item.id === id);
+        assert.equal(key.ir_protected, true, id);
+        const center = (axis) =>
+            Math.round(key.polygon.reduce((sum, p) => sum + p[axis], 0) / key.polygon.length);
+        const { dial } = await s.api("state");
+        const reply = await s.api("input", {
+            version: dial.version,
+            revision: dial.handsets.revision,
+            handset: "receiver",
+            x: center(0),
+            y: center(1),
+        });
+        assert.equal(reply.dial.feedback.state, "blocked", id);
+        assert.equal(reply.dial.feedback.text, "Requires API", id);
+    }
+    await s.advance(300);
+    assert.equal(ha.writes.length, 0);
+    console.log("RC-1262 protected keys blocked saved IR assignments without sending a command.");
     await lampTrial("ha-lamp");
     assert.deepEqual(ha.writes, [{ path: "/api/services/light/turn_on", data: { entity_id: "light.lamp" } }]);
     const lamp = ha.traffic.indexOf("write light.lamp");

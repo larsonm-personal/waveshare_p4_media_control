@@ -48,6 +48,11 @@ def check_parts(parts):
     if parts[FILES[0x1D000]] != b"\xff" * 8192:
         raise ValueError("Expected fresh OTA selection data")
 
+    checked_layout(table)
+
+
+def checked_layout(table):
+    """Validate the layout shared by recovery packages and physical flash captures."""
     partitions = checked_partitions(table, 0x8000)
     layout = [(p.name, p.type, p.subtype, p.offset, p.size) for p in partitions]
     if layout != [
@@ -60,6 +65,7 @@ def check_parts(parts):
         ("remotes", 1, 0x40, REMOTES, 256 * 1024),
     ]:
         raise ValueError("Partition table does not match layout 3")
+    return partitions
 
 
 def checksums(files):

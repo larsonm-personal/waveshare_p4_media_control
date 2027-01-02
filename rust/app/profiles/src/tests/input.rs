@@ -313,3 +313,67 @@ fn a_damaged_or_misplaced_record_never_authorizes_a_peer_and_reset_removes_it() 
             .unwrap()
     );
 }
+
+#[test]
+fn split_keyboard_waits_for_all_keys_up_at_setup_and_each_attachment() {
+    const MODS: u16 = 1;
+    const KEYS: u16 = 2;
+    const ENTER: u8 = 0x28;
+    const RIGHT: u8 = 0x4f;
+
+    let db = Memory::default();
+    let mut devices = Devices::open(&db).unwrap();
+    let mut input = Input::default();
+    let setup = peer(1);
+    let prompt = input
+        .begin(ID, Kind::Keyboard, setup, MAP, sample::SPLIT_KEYBOARD, 0)
+        .unwrap();
+    // The modifier report is idle, but the pairing key is still down.
+    assert_eq!(input.report(setup, MAP, MODS, &[0], 1), None);
+    assert_eq!(input.report(setup, MAP, KEYS, &[ENTER], 2), None);
+    assert!(!input.keyboard_tested());
+    assert_eq!(input.report(setup, MAP, KEYS, &[0], 3), None);
+    assert_eq!(input.report(setup, MAP, KEYS, &[RIGHT], 4), None);
+    assert!(input.keyboard_tested());
+    input
+        .confirm(prompt, &mut devices, &db, setup, None, 5)
+        .unwrap();
+
+    let devices = Devices::open(&db).unwrap();
+    let mut input = Input::default();
+    let first = peer(2);
+    assert!(
+        input
+            .attach(&devices, &db, first, MAP, sample::SPLIT_KEYBOARD)
+            .unwrap()
+    );
+    // Reports from setup, another collection or a truncated notification
+    // cannot fill in the missing modifiers on this connection.
+    assert_eq!(input.report(first, MAP, KEYS, &[0], 6), None);
+    assert_eq!(input.report(setup, MAP, MODS, &[0], 7), None);
+    assert_eq!(input.report(first, MAP, 3, &[0], 8), None);
+    assert_eq!(input.report(first, MAP, MODS, &[], 9), None);
+    assert_eq!(input.report(first, MAP, KEYS, &[RIGHT], 10), None);
+    assert_eq!(input.report(first, MAP, MODS, &[0], 11), None);
+    assert_eq!(input.report(first, MAP, KEYS, &[0], 12), None);
+    assert_eq!(
+        input.report(first, MAP, KEYS, &[RIGHT], 13),
+        Some(Event::Plain(RIGHT))
+    );
+    assert_eq!(input.disconnect(first.token), Some(Event::Release));
+    assert_eq!(input.disconnect(first.token), None);
+
+    let next = peer(3);
+    assert!(
+        input
+            .attach(&devices, &db, next, MAP, sample::SPLIT_KEYBOARD)
+            .unwrap()
+    );
+    assert_eq!(input.report(next, MAP, MODS, &[0], 14), None);
+    assert_eq!(input.report(next, MAP, KEYS, &[RIGHT], 15), None);
+    assert_eq!(input.report(next, MAP, KEYS, &[0], 16), None);
+    assert_eq!(input.report(next, MAP, MODS, &[1], 17), None);
+    assert!(matches!(input.report(next, MAP, KEYS, &[4], 18),
+        Some(Event::Shortcut(k)) if k.ctrl && k.usage == 4));
+    assert_eq!(input.report(next, MAP, KEYS, &[4], 19), None);
+}

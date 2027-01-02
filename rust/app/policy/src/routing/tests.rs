@@ -260,6 +260,53 @@ fn changed_authority_or_route_never_sends() {
 }
 
 #[test]
+fn only_the_confirmed_tv_change_can_advance_a_handset_receipt() {
+    let p = Press {
+        lane: Lane::Handset,
+        ..request()
+    };
+    let switched = Pins { tv: 4, ..p.pins };
+    let confirmed = Event::TvInputConfirmed(4);
+    for (event, pins, expected) in [
+        (confirmed, switched, Result::Sent),
+        (Event::Sent, switched, Result::Uncertain),
+        (
+            confirmed,
+            Pins {
+                owner: 7,
+                ..switched
+            },
+            Result::Uncertain,
+        ),
+        (
+            confirmed,
+            Pins {
+                config: 2,
+                ..switched
+            },
+            Result::Uncertain,
+        ),
+        (confirmed, Pins { tv: 5, ..switched }, Result::Uncertain),
+        (
+            Event::TvInputConfirmed(5),
+            Pins { tv: 5, ..switched },
+            Result::Uncertain,
+        ),
+    ] {
+        let mut queue = Presses::default();
+        let job = Press {
+            operation: queue.apply(p).operation,
+            event: Event::Dispatch,
+            ..p
+        };
+        assert_eq!(queue.apply(job).result, Result::Allowed);
+        let receipt = Press { event, pins, ..job };
+        assert_eq!(queue.apply(receipt).result, expected);
+        assert_eq!(queue.apply(receipt).result, Result::Ignored);
+    }
+}
+
+#[test]
 fn one_shot_preserves_the_receipt_and_never_replays() {
     let mut queue = Presses::default();
     let p = request();

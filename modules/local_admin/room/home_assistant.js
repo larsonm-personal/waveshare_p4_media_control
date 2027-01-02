@@ -10,34 +10,46 @@ function showSavedLinks(data) {
     const saved = data.pairing && data.profile?.ha?.switches;
     const health = data.health?.devices.home_assistant;
     const readings = data.readings?.home_assistant;
+    const timing = data.profile?.ha?.timing;
     const channels = Object.entries(saved || {}).map(([role, id]) => {
         const state = readings?.[role]?.state;
         let status = "Unavailable";
         if (!data.watch.active || health === "paused") status = "Paused";
         else if (health === "stale" || readings?.stale) status = "Expired";
         else if (health === "waiting") status = "Waiting";
-        else if (health === "reporting" && (state === "on" || state === "off")) status = state;
+        else if (health === "reporting" && (state === "on" || state === "off"))
+            status = timing?.[role] ? state : "Expired";
         return { role, label: data.roles[role], id, status };
     });
-    const when = channels.length && health === "reporting" && data.checked.home_assistant;
-    write("channelTime", when ? "Read " + new Date(when * 1000).toLocaleTimeString() : "");
-    // Preserve a phone's text selection while polling unchanged assignments.
+    // Updating a timer must not interrupt selection of a long channel ID.
     const key = JSON.stringify(channels);
-    if (lastChannels === key) return;
-    lastChannels = key;
     const list = el("savedChannels");
-    list.replaceChildren();
-    for (const { role, label, id, status } of channels) {
-        const row = document.createElement("li");
-        const badge = document.createElement("strong");
-        badge.textContent = status;
-        badge.classList.toggle("warning", status !== "on" && status !== "off");
-        const entity = document.createElement("code");
-        entity.textContent = id;
-        row.append(badge, label && label !== role ? label + " | " + role : role, entity);
-        list.append(row);
+    if (lastChannels !== key) {
+        lastChannels = key;
+        list.replaceChildren();
+        for (const { role, label, id, status } of channels) {
+            const row = document.createElement("li");
+            const badge = document.createElement("strong");
+            badge.textContent = status;
+            badge.classList.toggle("warning", status !== "on" && status !== "off");
+            const entity = document.createElement("code");
+            entity.textContent = id;
+            row.append(badge, label && label !== role ? label + " | " + role : role, entity);
+            if (status === "on" || status === "off") {
+                const time = document.createElement("small");
+                time.className = "checked";
+                row.append(time);
+            }
+            list.append(row);
+        }
+        show("savedLinks", channels.length > 0);
     }
-    show("savedLinks", channels.length > 0);
+    channels.forEach(({ role }, index) => {
+        const time = list.children[index].querySelector("small");
+        if (!time) return;
+        const { age_ms, read_ms } = timing[role];
+        time.textContent = "Reply age " + (age_ms / 1000).toFixed(1) + " s | Read took " + read_ms + " ms";
+    });
 }
 
 // The shared pairing flow owns cancellation, address confirmation and timeouts.

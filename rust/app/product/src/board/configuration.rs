@@ -213,14 +213,19 @@ impl Room {
         if !self.card.visible() {
             return false;
         }
-        controls::steps();
         let pressed = self.card.take(&DisplayLock::take());
-        #[cfg(feature = "hid-trial")]
+        #[cfg(feature = "emulator")]
+        if self.infrared.active() {
+            self.ir_input(pressed, controls::steps());
+            return true;
+        }
+        controls::steps();
+        #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
         if self.player.as_ref().is_some_and(player::Panel::active) {
             self.player_input(pressed);
             return true;
         }
-        #[cfg(feature = "hid-trial")]
+        #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
         if self.bluetooth.active() {
             self.bluetooth_input(pressed);
             return true;

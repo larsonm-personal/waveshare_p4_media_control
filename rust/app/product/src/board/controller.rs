@@ -16,6 +16,10 @@ struct Presentation {
     retired: policy::Operations,
     picture: u64,
     browser_owner: Option<u32>,
+    #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+    player_owner: u32,
+    #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+    hold: bool,
 }
 
 impl Room {
@@ -64,9 +68,9 @@ impl Room {
         self.settings
             .revision()
             .clone_into(&mut self.displayed_assets);
-        #[cfg(feature = "hid-trial")]
+        #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
         if view.controls_changed || view.assets_changed {
-            hid_trial::invalidate();
+            hid::invalidate();
         }
         self.frame = frame;
         self.cursor
@@ -124,19 +128,24 @@ impl Room {
             self.dial.local_activity();
         }
         let input = update.input;
-        #[cfg(feature = "hid-trial")]
-        let input =
-            if browser.is_none() && matches!(input, Some(Action::Usage(_) | Action::Shortcut(_))) {
-                // Touch may have arrived between decoding and collecting the panel.
-                if self.dial.local_contact() || controls::pending() {
-                    None
-                } else {
-                    controls::takeover();
-                    input
-                }
+        #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+        let input = if browser.is_none()
+            && matches!(
+                input,
+                Some(Action::Usage(_) | Action::Shortcut(_) | Action::Playback(_))
+            ) {
+            // Touch may have arrived between decoding and collecting the panel.
+            if self.dial.local_contact() || controls::pending() {
+                None
             } else {
+                controls::takeover();
                 input
-            };
+            }
+        } else {
+            input
+        };
+        #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+        let player_owner = controls::epoch().load(Acquire);
         let facts = live::Facts {
             now: t,
             received: update.receipts,
@@ -205,6 +214,10 @@ impl Room {
             retired,
             picture,
             browser_owner,
+            #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+            player_owner,
+            #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+            hold: browser.is_none() && matches!(input, Some(Action::Usage(_))),
         })
     }
 
@@ -290,7 +303,15 @@ impl Room {
             retired,
             picture,
             browser_owner,
+            #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+            player_owner,
+            #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+            hold,
         } = self.present(update, steps, browser, t)?;
+        #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+        if browser.is_some() || reload {
+            self.release_player();
+        }
         if reload {
             let remotes = &self.settings.installed.wheel["remotes"];
             self.settings.positions.install(remotes, |role| {
@@ -317,6 +338,10 @@ impl Room {
         {
             return Ok(None);
         }
+        #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+        if effects.bluetooth.is_some() {
+            self.deliver_player(mem::take(&mut effects.origin), player_owner, hold);
+        }
         if let Some(order) = effects.action.take() {
             self.send(
                 order,
@@ -328,6 +353,10 @@ impl Room {
         }
         if effects.stop_turns {
             self.message = "Check the volume limit and receiver state.".into();
+        }
+        #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+        if frame.dark != self.frame.dark {
+            self.bluetooth_power(frame.dark);
         }
         let event = self.commit_frame(frame, &effects, t, picture);
         if event.stop_cast && self.casting {
@@ -394,6 +423,16 @@ impl Room {
         };
         self.cursor.schedule(t, clocks, consume)
     }
+    fn next_tick(&mut self) -> u32 {
+        let t = now();
+        let delay = self.schedule(t, false).delay;
+        #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+        if self.repeat_player(t) {
+            return delay.min(20);
+        }
+        delay
+    }
+
     pub(super) fn tick(&mut self, web: &mut inbox::Listener) -> u32 {
         // Retire edges during a modal review. They cannot approve it or
         // open maintenance after the user returns to the room.
@@ -409,20 +448,35 @@ impl Room {
                 return 20;
             }
         }
-        #[cfg(feature = "hid-trial")]
-        if let Some(player) = &mut self.player {
-            player.poll_background();
+        #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+        if !self.frame.dark {
+            self.poll_player();
         }
         if self.card_input(web) {
-            #[cfg(feature = "hid-trial")]
+            #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+            self.release_player();
+            #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
             if !self.bluetooth.active() {
-                hid_trial::suspend(&mut self.hid);
+                self.links.input_saved = None;
+                hid::suspend(&mut self.hid);
             }
             return 20;
         }
         let woke = power && !self.in_setup() && self.dial.wake_panel();
+        // The isolated trial has no maintenance menu. Provide the same
+        // local access screen when the Webmin login row is unavailable.
+        #[cfg(feature = "network-trial")]
+        if power && !woke && self.network.ip.is_empty() {
+            self.open_access();
+            return 20;
+        }
         #[cfg(feature = "board")]
         if self.maintenance_input(power && !woke) {
+            #[cfg(feature = "board-ble")]
+            {
+                self.release_player();
+                hid::suspend(&mut self.hid);
+            }
             return 20;
         }
         let before = self.schedule(now(), false).due;
@@ -463,11 +517,14 @@ impl Room {
         if steps != 0 {
             timing::mark("turn", steps as u32);
         }
-        #[cfg(feature = "hid-trial")]
-        hid_trial::poll(self, steps == 0 && !power && !due.display);
+        #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+        if !self.frame.dark {
+            hid::poll(self, steps == 0 && !power && !due.display);
+            self.reconnect_bluetooth(t);
+        }
         if steps == 0 && self.pending.empty() && !due.level && !due.display && !woke {
             if !controls::DISPLAY_PENDING.load(Acquire) && !due.password {
-                return self.schedule(now(), false).delay;
+                return self.next_tick();
             }
             let display_lock = DisplayLock::take();
             // Let present() count a private tap before consuming it. Hiding
@@ -477,13 +534,14 @@ impl Room {
                 && !self.dial.has_input()
             {
                 controls::DISPLAY_PENDING.store(false, Release);
-                return self.schedule(now(), false).delay;
+                drop(display_lock);
+                return self.next_tick();
             }
         }
         let update = mem::take(&mut self.pending);
         if let Err(e) = self.advance(update, steps, None) {
             self.record(e.message);
         }
-        self.schedule(now(), false).delay
+        self.next_tick()
     }
 }

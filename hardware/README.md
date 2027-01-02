@@ -64,6 +64,10 @@ Follow the [release instructions](release/README.md) for an independently verifi
 
 The release build has its own defaults and configuration under `build-release`. The tool signs the application after IDF finishes. Ignore the generic flashing suggestion from IDF. Its intermediate `media_puck.bin` is unsigned. The [serial package](release/README.md#inspect-the-serial-package) uses the final signed file.
 
+## Bluetooth board trials
+
+The ordinary release leaves Bluetooth off. To build the [single-role trials](../modules/hid_remote/README.md#bluedroid-board-trials), add `--ble input` or `--ble output` to the [release command](release/README.md#bluetooth-variants). The board and its external controller own all radio traffic. No UART fixture is present. Leave `--ble dual-experimental` for the combined hardware check after both roles pass independently.
+
 ## What to check on arrival
 
 Start with the [vendor diagnostic builds and recovery worksheet](bring-up.md). Keep the factory image and completed record private.
@@ -72,7 +76,7 @@ Start with the [vendor diagnostic builds and recovery worksheet](bring-up.md). K
 - Check that the display starts at 40% brightness. Test taps near the edge and center, dragging Settings, canceling Restore defaults and switching scenes. The adapter owns touch and display refresh. The demo reads the P4 timer on each input and polls the room every 125 ms.
 - Let the idle timeout blank the display. Check that the first tap only wakes it and that a turn on Home waits for a volume reading. The current firmware draws a black frame and keeps the panel running. The [live P4 check](../tests/standalone/check_idle.mjs) uses the HTTPS editor to set two seconds, watches RGB565 pixels and exercises touch, GPIO 2 and the knob. The [signed simulation](../desktop/firmware/README.md#wake-the-display) covers the separate demo. Verify the physical PWR key and a working wake source before enabling CPU sleep. Measure power and choose sleep modes in [BOARD-04](../docs/backlog.md#physical-puck).
 - Turn the knob slowly in each direction, then rapidly. Use the [panel trial input counts](../docs/p4-graphics.md#measuring-knob-and-power-inputs) to check GPIO 20 and 21 against the pulse count, measure bounce and confirm one half-decibel step per detent. The LVGL task drains the signed count every 16 ms. Verify Settings scrolls without a volume change.
-- The vendor's `knob_wireless` uses `esp-extconn` over SDIO. Check startup with the router off and repeat using the vendor Wi-Fi example. Bluetooth is disabled in this build. Verify the radio and its firmware separately before the HID trials.
+- The vendor's `knob_wireless` uses `esp-extconn` over SDIO. Check startup with the router off and repeat using the vendor Wi-Fi example. Bluetooth is disabled in the ordinary release. Verify the radio and its firmware separately before the HID trials.
 
 ## Flash layout
 

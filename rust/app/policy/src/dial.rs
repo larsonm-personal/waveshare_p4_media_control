@@ -269,9 +269,10 @@ impl Controls {
             return Err(Stop::Busy);
         }
         if busy {
-            // A handset key has an origin label and a particular contact.
-            // It cannot be replayed later as an anonymous wheel movement.
-            if !ctx.screen.ring() || handset {
+            // Only wheel movements can wait. Replaying a mute tap after
+            // confirmation could invert the state the user just requested.
+            // Handset keys also need their original contact and label.
+            if !ctx.screen.ring() || handset || input == Input::ToggleMute {
                 return Err(Stop::Busy);
             }
             self.waiting = Some(Deferred {

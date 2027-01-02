@@ -71,6 +71,7 @@ pub struct Player {
     output: Output,
     active: Option<(Candidate, Connection)>,
     disconnected: bool,
+    last_token: u16,
     invitation: u32,
     until: u64,
     page: Page,
@@ -87,10 +88,28 @@ impl Player {
             output: Output::open(devices, store, media, Some(nav))?,
             active: None,
             disconnected: false,
+            last_token: 0,
             invitation: 0,
             until: 0,
             page: Page::Closed,
         })
+    }
+
+    // The SDK can supply an identity address only after authentication.
+    // Tie this replacement to the locally approved connection and handle.
+    #[cfg(any(test, feature = "board-ble"))]
+    pub(crate) fn resolve(&mut self, original: Candidate, stable: Identity) -> bool {
+        if let Page::Waiting(_, _, peer, _) = &mut self.page
+            && *peer == original
+        {
+            peer.identity = stable;
+            return true;
+        }
+        false
+    }
+
+    pub fn identity(&self) -> Option<Identity> {
+        self.output.selected().map(|(_, identity)| identity)
     }
 
     pub fn target(&self) -> Option<Target> {
@@ -274,7 +293,8 @@ impl Player {
         let Some((target, selected)) = self.output.selected() else {
             return false;
         };
-        if selected != peer.identity || self.active.is_some() {
+        if selected != peer.identity || self.active.is_some() || peer.token.get() <= self.last_token
+        {
             return false;
         }
         let Some(connection) = self
@@ -284,8 +304,21 @@ impl Player {
         else {
             return false;
         };
+        self.last_token = peer.token.get();
         self.active = Some((peer, connection));
         true
+    }
+
+    pub fn connected(&self) -> bool {
+        self.active.is_some()
+    }
+
+    /// Release any held report before this call. Retain the selection and
+    /// token history, but no live subscription or invitation.
+    pub fn suspend(&mut self, radio: &mut impl Radio) {
+        self.disconnect();
+        self.close(radio);
+        radio.cancel();
     }
 
     fn disconnect(&mut self) {
@@ -331,7 +364,10 @@ impl Player {
         }
         match event {
             Event::Challenge(epoch, peer, method) => {
-                if self.invitation != epoch || !self.output.advertising(now) {
+                if self.invitation != epoch
+                    || !self.output.advertising(now)
+                    || peer.token.get() <= self.last_token
+                {
                     return false;
                 }
                 if !matches!(self.page, Page::Advertising(..))

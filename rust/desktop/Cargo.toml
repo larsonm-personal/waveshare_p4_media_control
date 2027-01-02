@@ -6,7 +6,7 @@ publish = false
 
 [features]
 graphics = ["puck-panel/graphics"]
-beamhound = ["dep:ir-picker","ir-picker/beamhound"]
+beamhound = ["dep:ir-picker","dep:ir-records","ir-picker/beamhound"]
 
 [dependencies]
 puck-dial = { path = "../app/dial" }
@@ -23,6 +23,7 @@ denon-client = { path = "../clients/denon", features = ["fixtures"] }
 json-values = { path = "../libs/json-values" }
 media-transport = { path = "../clients/transport", features = ["http"] }
 hid-input = { path = "../hid", features = ["fixtures"] }
+ir-records = { path = "../libs/ir-records", optional = true }
 ir-picker = { path = "../libs/ir-picker", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -1,15 +1,19 @@
 // Optional detailed ESP-EMU artwork comparison. Never connects to a live room.
-// node tests/migration/artwork.mjs EMULATOR MERGED_BIN [profile-id] [--short]
+// node tests/migration/artwork.mjs EMULATOR MERGED_BIN [profile-id] [--short] [--inspect=folder]
 import assert from "node:assert/strict";
 import { openRoom, password } from "../standalone/board.mjs";
 import { sample } from "./probe.mjs";
 
 const [folder, image, ...options] = process.argv.slice(2);
 const quick = options.includes("--short");
+const inspect = options.find((arg) => arg.startsWith("--inspect="))?.slice("--inspect=".length);
+const pixels = inspect ? await import("./artwork_pixels.mjs") : undefined;
 const only = options.find((arg) => !arg.startsWith("--"));
 const room = await openRoom(folder, image);
 const { board } = room;
-const modes = ["normal", "ahead", "extra", "wide", "pressure", "partial"];
+const modes = inspect
+    ? ["normal", "no-labels", "wide", "pressure"]
+    : ["normal", "ahead", "extra", "wide", "pressure", "partial"];
 const targets = { receiver: [133, 133], tv: [333, 133], disc: [133, 333], shield: [333, 333] };
 const picture = (frame) => frame.commands.find((row) => row[0] === "handset");
 async function tap(x, y) {
@@ -31,9 +35,20 @@ const pixelDiff = (left, right) => {
     }
     return { changed, maxRow };
 };
+// Sampled free bytes and largest blocks. The firmware minimum is cumulative
+// across modes, so do not use it to attribute a low point to one drawing.
+function pools({ internal, psram }) {
+    return {
+        internal: internal.free,
+        internalBlock: internal.largest,
+        psram: psram.free,
+        psramBlock: psram.largest,
+    };
+}
 const max = (a, b) => Math.max(a ?? 0, b);
 function paths(width, height) {
     // Positions are image-space fractions. Use the same path for every mode.
+    if (inspect) return pixels.inspectionPath(width, height);
     const moves = [];
     for (const [i, s] of (quick ? [1.5] : [1, 1.5, 2]).entries()) {
         const add = (kind, x, y) => moves.push([kind, { x: 0.5 + x / width, y: 0.5 + y / height, scale: s }]);
@@ -51,12 +66,17 @@ async function compare(profile, filter, revision) {
     const layout = profiles[role];
     const { width, height } = layout.image;
     const gold = [];
+    const checks = [];
     const position = (view) => room.api("remote-position", { role, revision, view });
     const moves = paths(width, height);
+    // The Shield and LG centers can show only icons. Include their lettering.
+    if (inspect && (role === "shield" || role === "tv"))
+        moves.push(["footer", { x: 0.5, y: 0.98, scale: 1 }]);
     // The stock map sets the min button size. All variants face the same
     // fitted image, labels, zoom, clip and initial saved position.
     for (const mode of modes) {
         const rows = {};
+        const memory = {};
         const fallback = mode === "pressure" || mode === "partial";
         // The web receipt precedes LVGL, and the last DSI scan can itself
         // trail the last flush. Include the slow uncached redraw. Measure
@@ -64,7 +84,14 @@ async function compare(profile, filter, revision) {
         const positionDelay = fallback ? 560 : 365;
         let previous;
         const intake = async (name) => {
-            const { state, events } = await sample(room);
+            const { state, events, heap } = await sample(room);
+            if (name === "close") memory.closed = pools(heap);
+            else {
+                const current = pools(heap);
+                memory.low ??= current;
+                for (const key of Object.keys(current))
+                    memory.low[key] = Math.min(memory.low[key], current[key]);
+            }
             const row = (rows[name] ??= { count: 0 });
             ++row.count;
             for (const e of events) {
@@ -93,7 +120,7 @@ async function compare(profile, filter, revision) {
         };
         await position(moves[0][1]);
         await tap(307, 75);
-        await sample(room, false, mode);
+        memory.before = pools((await sample(room, false, mode)).heap);
         await tap(...targets[role]);
         const first = await intake("open");
         assert.equal(first.panel_role, role, JSON.stringify(first.commands.slice(-2)));
@@ -103,7 +130,8 @@ async function compare(profile, filter, revision) {
             fallback ? 0 : (mode === "extra" ? 6 : 5) * 128 * 2 * (mode === "wide" ? 560 : 466),
         );
         if (fallback) assert.ok(rows.open.uncached);
-        const total = fallback ? Math.min(moves.length, 4) : moves.length;
+        const origin = picture(first)[2];
+        const total = fallback && !inspect ? Math.min(moves.length, 4) : moves.length;
         for (let i = 0; i < total; i++) {
             const [name, view] = moves[i];
             await position(view);
@@ -114,6 +142,17 @@ async function compare(profile, filter, revision) {
             if (mode === "normal") gold.push({ visible, pixels: board.pixels.slice() });
             else {
                 assert.deepEqual(visible, gold[i].visible);
+                if (inspect) {
+                    if (mode === "no-labels") gold[i].bare = board.pixels.slice();
+                    else {
+                        const seam = visible[2] - origin;
+                        const stats = pixels.measure(gold[i].pixels, gold[i].bare, board.pixels, seam);
+                        checks.push({ mode, i, name, ...stats });
+                        if (mode === "wide") gold[i].wide = board.pixels.slice();
+                        else gold[i].direct = board.pixels.slice();
+                    }
+                    continue;
+                }
                 const { changed, maxRow } = pixelDiff(board.pixels, gold[i].pixels);
                 rows[name].pixels = max(rows[name].pixels, changed);
                 rows[name].maxRow = max(rows[name].maxRow, maxRow);
@@ -150,8 +189,9 @@ async function compare(profile, filter, revision) {
         const sum = (key) => Object.values(rows).reduce((total, row) => total + (row[key] ?? 0), 0);
         assert.equal(sum("readmap"), 0, "Reparsed key map");
         assert.equal(sum("ahead"), sum("used") + sum("waste"), "Unaccounted preparation");
-        console.log("art", JSON.stringify({ name: profile.id, filter, width, height, mode, rows }));
+        console.log("art", JSON.stringify({ name: profile.id, filter, width, height, mode, memory, rows }));
     }
+    if (inspect) pixels.report(inspect, profile.id, filter, checks, gold);
 }
 try {
     await room.until(() => board.ready && board.serial.includes("Webmin ready"), "ready");

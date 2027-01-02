@@ -826,8 +826,8 @@ with their default and custom filters. It tests 1x, 1.5x and 2x, forward
 motion, reversals, sideways and diagonal pans, a physical pointer event
 in the emulator, release and close. Pressure and failure of the third
 canvas use a shorter path of four positions before the button check.
-The trial modes (`tests/migration/cache_trial.h`) run synchronously
-under the display lock only in a timing build. The production path
+The [trial modes](../rust/app/product/src/device/timing.rs) run only
+in a timing build. The production path
 retains its five 466 x 128 strips and direct fallback.
 
 Each row aggregates 12 runs of one mode. Work includes demand and
@@ -865,6 +865,70 @@ timings.
   key-map reparse. The trial tracks disposal of canvases and unused
   fills. Free-heap recovery, DMA contention and actual light remain
   physical checks.
+
+### Inspecting cache pixels
+
+PERF-04. Keep five 466 x 128 strips and the direct fallback. Width 560
+preserved the sampled lettering and saved fills, but used 120,320 more
+cache bytes and increased the worst delays in the longer trial above.
+
+Run the timing image in ESP-EMU with
+`node tests/migration/artwork.mjs EMULATOR MERGED_BIN --inspect=folder`.
+Add a profile ID after the image to narrow the run. Add `--short` for
+only the default filter. The [pixel comparison](../tests/migration/artwork_pixels.mjs)
+writes JSON for every position and PNG sheets for selected extremes.
+Read each sheet left to right as stock, wide, direct, wide differences
+and direct differences. Red marks changes of any size. Yellow marks
+changes where omitting handset text from the stock render changed the
+pixel, including antialiased edges. This mask excludes the app header.
+
+Six profiles with both filters gave 150 matched views. Each included
+center, vertical, lateral and diagonal positions at 1x, 1.5x and 2x.
+The LG and Shield runs added the footer at 1x to cover lettering on
+icon-heavy layouts. All 48 opens matched the projected button polygon
+on press, then released and closed without a key-map reparse.
+
+| Compared with stock | Views with visible changes | Most changed pixels in one round view | Changed label pixels out of 121,379 | Largest channel change | Longest run at a strip edge |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Width 560 | 40/150 | 893 | 0 | 74 | 2 |
+| Direct under forced pressure | 129/150 | 243 | 1 | 17 | 48 |
+
+Count pixel centers within radius 233, expand RGB565 channels to 0-255
+and check both rows bordering each moving 128-row strip boundary for
+contiguous horizontal differences. Counts include repeated views of
+the same labels. They measure disagreement with stock, not correctness.
+
+* LG AI MR26GA custom, 2x forward (frame 9) had 1,017 wide differences
+  in the square buffer. The 893 inside the circle followed vertical
+  shading edges and changed by at most 8 per channel. This shorter path
+  samples different positions from the earlier 1,055-pixel result.
+* LG MR23GN custom, 2x forward had the only wide change above 9, at
+  the left rim (0, 246). Inspect clipping there on hardware. With the
+  default filter at 1x forward, direct and stock differed along 48
+  adjacent pixels at row 384 on the center button, by at most 9.
+* The one direct label difference was on Panasonic N2QAYB001206
+  default, 1x forward, by 9. Check the button and label on the panel
+  before judging whether either difference is noticeable.
+
+The runner logs free memory and largest blocks in bytes in each
+`art` record. Sample before opening from the chooser, take the lowest
+sample per counter through release, then sample again on Home.
+Default-filter replays on Denon RC1262 and both Panasonics showed
+207,543 free internal bytes and a largest internal block of 155,648
+throughout the open samples. Free internal bytes matched before and
+after. The table gives sampled free PSRAM in bytes.
+
+| Profile | Stock low | Wide low | Direct low | Stock before | Stock closed |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Denon RC1262 | 30,879,040 | 30,764,280 | 31,485,892 | 31,563,580 | 31,551,540 |
+| Panasonic N2QAYA000217 | 30,883,824 | 30,768,968 | 31,490,596 | 31,552,608 | 31,540,236 |
+| Panasonic N2QAYB001206 | 30,857,028 | 30,742,164 | 31,463,764 | 31,550,188 | 31,538,124 |
+
+Most PSRAM returned on close. The chooser and Home are different
+screens, so the remaining gap alone cannot establish a leak. Samples
+can miss transient raster allocations. Repeat on hardware with Wi-Fi
+and touch active, compare successive closes on the same screen and
+measure time to visible feedback before changing the cache.
 
 ## Setup and credentials
 
@@ -1477,6 +1541,35 @@ All four emulator runs passed simultaneous touch, second viewer,
 preview, stale apply and logout checks. The save still runs synchronously
 outside the LVGL lock. No physical panel or flash latency is inferred.
 
+#### Preparing a display-only save
+
+A second matched comparison used the same 60 to 120 second timeout
+change with `tests/migration/timing.mjs --load`. Each image ran twice
+on ESP-EMU. The table shows guest milliseconds in the local save window.
+
+| Measurement | Before, two runs | After, two runs |
+| --- | ---: | ---: |
+| Prepare the settings edit (`encodeWheel`) | 9.886, 9.875 | 6.048, 6.045 |
+| Verified commit (`editCommit`) | 28.852, 28.879 | 28.616, 28.633 |
+| Whole local save | 41.024, 41.023 | 37.025, 37.025 |
+| Longest controller tick, 32 passes per run | 41.336, 41.336 | 37.337, 37.337 |
+| Longest display lock hold | 0.545, 0.545 | 0.546, 0.546 |
+
+The [local editor](../rust/app/config/src/files.rs) compares the other
+sections in memory. For an isolated display change it passes just the old
+display object and the complete proposed wheel to the
+[publication planner](../rust/app/policy/src/documents/replacement.rs).
+This avoids serializing and parsing the old room, scenes and pages. The
+candidate still has to fit the combined limit and contain every required
+file. Edits involving pages still use the full comparison.
+
+The controller regained about 4 ms per save. Display lock holds were
+effectively unchanged. All four trials passed the concurrent preview,
+second viewer, stale apply and logout checks with no missed contacts
+in the scripted gestures. The storage commit still includes the final
+artwork check and readback. Measure that cost on the board before
+changing the save sequence or attributing a touch delay to the lock.
+
 ### Overlap and remaining limits
 
 * With nothing pending, four checks over 900 ms took at most 15 us
@@ -2075,6 +2168,31 @@ used the wrong sign for clockwise motion. The original and current dial
 both move toward the top. The native press test also has to retain an
 independent pixel snapshot across several redraws. The final check makes
 this explicit so the comparison cannot alias the updated frame.
+
+### Local control after restart
+
+RUST-20 and CORE-19. The [cutover case](../tests/standalone/check_cutover.mjs)
+ran on ESP-EMU 1.5.0 with ordinary merged image `51971cfa01f7d148`
+(SHA-256 prefix). Run [the standalone command](benchmarks.md#equipment-and-contention)
+with `--case cutover`. The fixture supplies a simulated station and
+loopback peers. It starts with empty storage and the stock scene and
+audio settings.
+
+* Setup paired LG, Denon and Home Assistant, assigned both outlets,
+  saved a -30 dB limit and centered the LG Up button. Webmin logged
+  out and closed its sockets before the firmware restarted.
+* The second boot restored the saved links without another TV approval.
+  New equipment reads established readiness without a browser. Local
+  touches started Blu-ray and reopened Scenes to cancel during Plug A's
+  guarded turn-on. That one request finished. The receiver got no write.
+* With Home Assistant stopped, the fixture waited for a failed
+  connection attempt. The saved handset position let a center tap send
+  exactly one LG Up. Webmin first connected again after the handset closed.
+* The puck required login and presented the same certificate. The
+  scene result showed cancellation with Plug A unconfirmed. The limit
+  stayed private until setup was approved again. Restoring Home Assistant
+  gave a fresh read of Plug A on. No duplicate switch or TV command
+  appeared through the following 4.1 guest seconds.
 
 **Remaining physical checks.** No serial puck was available. CORE-19
 and RUST-20 still need the real boot, Wi-Fi, pairing, PC-off operation,

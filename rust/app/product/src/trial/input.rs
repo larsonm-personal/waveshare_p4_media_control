@@ -86,12 +86,17 @@ pub fn check(test: &str) -> Result<()> {
                     Kind::Keyboard,
                     keyboard,
                     MAP,
-                    sample::KEYBOARD,
+                    sample::SPLIT_KEYBOARD,
                     30,
                 )
                 .unwrap();
-            input.report(keyboard, MAP, 0, &[0; 8], 40);
-            input.report(keyboard, MAP, 0, &[0, 0, 4, 0, 0, 0, 0, 0], 41);
+            // Modifiers are up, but Enter from pairing is still held.
+            assert_eq!(input.report(keyboard, MAP, 1, &[0], 40), None);
+            assert_eq!(input.report(keyboard, MAP, 2, &[0x28], 41), None);
+            assert!(!input.keyboard_tested());
+            assert_eq!(input.report(keyboard, MAP, 2, &[0], 42), None);
+            assert_eq!(input.report(keyboard, MAP, 2, &[4], 43), None);
+            assert!(input.keyboard_tested());
             input.confirm(prompt, &mut devices, &Nvs, keyboard, None, 50)?;
             devices.confirm_unbond(&Nvs, clicker.identity)?;
         }
@@ -99,13 +104,14 @@ pub fn check(test: &str) -> Result<()> {
             assert!(!input.attach(&devices, &Nvs, clicker, MAP, sample::CLICKER)?);
             assert!(!input.attach(&devices, &Nvs, clicker, MAP, sample::KEYBOARD)?);
             let next = peer(88, 4);
-            assert!(input.attach(&devices, &Nvs, next, MAP, sample::KEYBOARD)?);
+            assert!(input.attach(&devices, &Nvs, next, MAP, sample::SPLIT_KEYBOARD)?);
             let shield = player.connect(Shield);
-            let right = [0, 0, 0x4f, 0, 0, 0, 0, 0];
-            assert_eq!(input.report(next, MAP, 0, &right, 1), None);
-            assert_eq!(input.report(next, MAP, 0, &[0; 8], 2), None);
+            // Reboot must discard knowledge of both report IDs.
+            assert_eq!(input.report(next, MAP, 1, &[0], 1), None);
+            assert_eq!(input.report(next, MAP, 2, &[0x4f], 2), None);
+            assert_eq!(input.report(next, MAP, 2, &[0], 3), None);
             assert_eq!(
-                input.report(next, MAP, 0, &right, 3),
+                input.report(next, MAP, 2, &[0x4f], 4),
                 Some(Event::Plain(0x4f))
             );
             player.send(Shield, shield, u16::from(RIGHT));

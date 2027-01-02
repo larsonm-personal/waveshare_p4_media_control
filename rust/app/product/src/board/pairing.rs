@@ -70,6 +70,8 @@ impl Room {
         self.complete_setup(a, Err("Pairing timed out.".into()));
     }
     pub(super) fn end_setup(&mut self) {
+        #[cfg(feature = "emulator")]
+        self.close_ir();
         let Some(window) = self.pairings.review.window() else {
             return;
         };

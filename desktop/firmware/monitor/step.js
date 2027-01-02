@@ -10,6 +10,7 @@ function bindStep(writeLine) {
     const descriptions = {
         normal: "The receiver reports the new level immediately.",
         remote: "Another remote changes the level during the final check.",
+        guard: "Turn down, then immediately turn up during the 1.2-second check to cancel.",
         delayed: "One old reading, then the new level on retry.",
         late: "Two old readings, then the new level after the deadline.",
         lost: "The receiver applies the change, then drops the reply.",
@@ -39,7 +40,8 @@ function bindStep(writeLine) {
                     ? "Turn down or tap -0.5 dB on the dial. Turning up or tapping Cancel disarms it."
                     : "Choose a receiver response, then tap Arm one step at the top of the dial.";
             } else if (status === "Checking") {
-                guide = "Checking the receiver. The puck can retry a read, never the volume command.";
+                guide =
+                    "Turn up now to cancel if the command is still pending. A sent step cannot be undone.";
             } else if (elapsed) {
                 const current = level === "--" ? "Waiting for a reading." : "Current level " + level + " dB.";
                 guide =

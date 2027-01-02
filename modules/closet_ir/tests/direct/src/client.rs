@@ -1,15 +1,9 @@
 //! Only the in-process test node can be addressed. No discovery, plaintext
 //! path, subscription, external command file or configurable destination.
-use esphome_client::{API_VERSION, EspHomeClient, types::*};
+use esphome_client::{EspHomeClient, types::*};
 use tokio::time::{Instant, timeout_at};
 
-pub const ADDRESS: &str = "127.0.0.1:6053";
-pub const NAME: &str = "ir-test-only";
-pub const MAC: &str = "02:00:00:00:00:01";
 pub const FRAME: &[i32] = &[510, -70000, 510, -520, 510];
-// Public fixture only. Both endpoints use the same 32 zero bytes.
-const KEY: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery {
     Unavailable,
@@ -26,45 +20,10 @@ struct Selected {
 }
 
 async fn prepare() -> Result<Selected, Delivery> {
-    let mut client = EspHomeClient::builder()
-        .address(ADDRESS)
-        .key(KEY)
-        .without_connection_setup()
-        .connect()
-        .await
-        .map_err(|_| Delivery::Unavailable)?;
-    client
-        .try_write(HelloRequest {
-            client_info: "P4 loopback".into(),
-            api_version_major: API_VERSION.0,
-            api_version_minor: API_VERSION.1,
-        })
-        .await
-        .map_err(|_| Delivery::Unavailable)?;
-    let EspHomeMessage::HelloResponse(hello) =
-        client.try_read().await.map_err(|_| Delivery::Unavailable)?
-    else {
-        return Err(Delivery::Rejected);
-    };
-    if hello.name != NAME || (hello.api_version_major, hello.api_version_minor) != API_VERSION {
-        return Err(Delivery::Rejected);
-    }
-    client
-        .try_write(DeviceInfoRequest {})
-        .await
-        .map_err(|_| Delivery::Unavailable)?;
-    let EspHomeMessage::DeviceInfoResponse(device) =
-        client.try_read().await.map_err(|_| Delivery::Unavailable)?
-    else {
-        return Err(Delivery::Rejected);
-    };
-    if device.name != NAME || device.mac_address != MAC {
-        return Err(Delivery::Rejected);
-    }
-    client
-        .try_write(ListEntitiesRequest {})
-        .await
-        .map_err(|_| Delivery::Unavailable)?;
+    let mut client = crate::link::enumerate().await.map_err(|err| match err {
+        crate::link::LinkError::Rejected => Delivery::Rejected,
+        crate::link::LinkError::Unavailable => Delivery::Unavailable,
+    })?;
     let mut output = None;
     for _ in 0..64 {
         match client.try_read().await.map_err(|_| Delivery::Unavailable)? {

@@ -124,7 +124,10 @@ impl Room {
         };
         self.recovery.listener(t, Web::Ready);
         self.network.hint.clear();
-        self.network.webmin = format!("https://{}:{}", self.network.ip, crate::admin::web::PORT);
+        self.network.webmin = format!(
+            "https://{}",
+            crate::admin::web::authority(&self.settings.media.station)
+        );
         if first {
             self.pending.input = Some(Action::Page(Tab::Network));
         }
@@ -149,7 +152,7 @@ impl Room {
         Ok(())
     }
 
-    #[cfg(any(feature = "board", feature = "network-trial"))]
+    #[cfg(any(feature = "board", feature = "network-trial", feature = "hid-trial"))]
     pub(super) fn apply_lease(
         &mut self,
         web: &mut inbox::Listener,
@@ -170,6 +173,8 @@ impl Room {
             return Ok(());
         }
         let t = now();
+        #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+        self.bluetooth_network_change();
         if station.ssid.is_empty() {
             self.recovery.lease(t, false);
         }
@@ -180,7 +185,13 @@ impl Room {
         self.control_browser = None;
         *LEASE.lock().unwrap() = None;
         self.devices.disconnect();
+        // The listener can restart between paints with the login button
+        // in the same place. Retire its private reveal and queued taps now.
+        self.password
+            .update(&DisplayLock::take(), None, &self.settings.saved, t);
         self.capture.discard();
+        #[cfg(feature = "emulator")]
+        self.close_ir();
         self.routes.clear();
         self.watch_cast(false).map_err(|p| p.message)?;
         self.end_setup();

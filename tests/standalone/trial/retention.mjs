@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 // The first dashboard read pays any one-time cache cost. Compare only
 // identical visits after that. PSRAM also holds transient TCP state.
-export function checkRetention(visits) {
+export function checkRetention(visits, step = "lease") {
     assert.equal(visits.length, 4);
     for (const sample of visits) {
         for (const field of [
@@ -25,7 +25,9 @@ export function checkRetention(visits) {
     const last = visits.at(-1);
     assert.ok(
         !repeated,
-        "Internal allocations grew on every lease: +" +
+        "Internal allocations grew on every " +
+            step +
+            ": +" +
             (last.internalBlocks - first.internalBlocks) +
             " blocks, " +
             (first.internalFree - last.internalFree) +

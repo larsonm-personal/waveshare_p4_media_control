@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 
 // Distinct opaque handles keep an uncommitted seal from changing a prior selection.
 #[derive(Default)]
-pub(super) struct Memory {
+pub(crate) struct Memory {
     record: RefCell<Option<Vec<u8>>>,
     choices: RefCell<Vec<(String, String)>>,
     fail_write: Cell<bool>,
@@ -141,7 +141,10 @@ fn only_the_selected_keyboard_can_send_fresh_edges() {
         Some(Edge::Dial(Action::Usage(0x4f)))
     );
     assert_eq!(link.report(p, MAP, 0, &right, 9, true), None);
-    assert_eq!(link.report(p, MAP, 0, &[0; 8], 10, true), None);
+    assert_eq!(
+        link.report(p, MAP, 0, &[0; 8], 10, true),
+        Some(Edge::Release)
+    );
     assert_eq!(link.report(p, MAP, 0, &chord, 11, false), None);
     assert_eq!(link.report(p, MAP, 0, &chord, 12, true), None);
     assert_eq!(link.report(p, MAP, 0, &ambiguous, 13, true), None);
@@ -246,5 +249,36 @@ fn clicker_release_belongs_to_the_original_link() {
                 sample::CLICKER
             )
             .unwrap()
+    );
+}
+
+#[test]
+fn sleep_while_held_requires_a_new_attachment_and_its_own_neutral() {
+    let db = selected(Kind::Keyboard);
+    let saved = Devices::open(&db).unwrap();
+    let mut link = InputLink::default();
+    let attach = |link: &mut InputLink, id| {
+        link.attach(&saved, &db, peer(id), MAP, sample::KEYBOARD)
+            .unwrap()
+    };
+    let right = [0, 0, 79, 0, 0, 0, 0, 0];
+    let neutral = [0; 8];
+    assert!(attach(&mut link, 1));
+    link.report(peer(1), MAP, 0, &neutral, 1, true);
+    assert_eq!(
+        link.report(peer(1), MAP, 0, &right, 2, true),
+        Some(Edge::Dial(Action::Usage(79)))
+    );
+    assert_eq!(link.stop(), Some(Edge::Release));
+    assert_eq!(link.stop(), None);
+    assert!(!attach(&mut link, 1));
+    assert!(attach(&mut link, 2));
+    assert_eq!(link.disconnect(peer(1).token), None);
+    assert_eq!(link.report(peer(1), MAP, 0, &neutral, 90000, true), None);
+    assert_eq!(link.report(peer(2), MAP, 0, &right, 90001, true), None);
+    assert_eq!(link.report(peer(2), MAP, 0, &neutral, 90002, true), None);
+    assert_eq!(
+        link.report(peer(2), MAP, 0, &right, 90003, true),
+        Some(Edge::Dial(Action::Usage(79)))
     );
 }

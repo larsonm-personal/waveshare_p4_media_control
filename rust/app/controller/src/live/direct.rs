@@ -186,7 +186,10 @@ impl EquipmentControl {
         if !self.busy() && self.status.light == 0 && self.status.notice == 0 && selected.is_none() {
             return false;
         }
-        let mut request = self.request(replies, !reserved && out.action.is_none());
+        let mut request = self.request(
+            replies,
+            !reserved && out.action.is_none() && out.bluetooth.is_none(),
+        );
         let mut blocked = "";
         if let Some(active) = &self.active
             && self.busy()

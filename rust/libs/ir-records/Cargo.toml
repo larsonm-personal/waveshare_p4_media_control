@@ -1,0 +1,8 @@
+[package]
+name = "ir-records"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+description = "Borrowed infrared pulse trains, press evidence and button sources"
+include = ["Cargo.toml", "README.md", "src/**", "examples/**", "tests/**"]

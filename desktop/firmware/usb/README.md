@@ -18,7 +18,9 @@ python -B -m desktop.firmware.tests.check_usb $env:ESP_EMU_DIR .\hardware\build-
 
 [../tests/check_usb.py](../tests/check_usb.py) drives the actual `OtaClient` through a virtual bulk link. [Node](../tests/usb_board.mjs) passes the raw requests to ESP-EMU. The [test firmware](../../../rust/app/product/src/trial/usb.rs) uses the UART FIFO for binary input and hex-encodes replies on the serial log. This replaces the USB cable and driver for the test. The P4 parses the frames, stages bytes and decides whether to boot. The test operates the touch model independently of the uploader.
 
-The test substitutes incorrect comparison fields and a duplicate reply before checking the printed versions, build IDs and SHA-256. The test refuses a host boot confirmation, interrupts the second DATA frame one byte before completion after a confirmed flash write, retries from the beginning, approves one upload, cancels another, lets a prompt expire and loses a final reply. It reads back the running build after reboot. No USB driver, physical device or network connection is used during the test.
+Before starting ESP-EMU, the check compares the initial app in the merged image with `trial-1.0.0.bin`. If they differ, rebuild the OTA test set together. Each build generates a new signing key. Fast tests then feed the client missing and stale counts, damaged packets, duplicate acknowledgements and an early comparison. They also check valid replies split across reads and a comparison arriving together with the final acknowledgement.
+
+The emulator test substitutes incorrect comparison fields and a duplicate comparison before checking the printed versions, build IDs and SHA-256. The test refuses a host boot confirmation, interrupts the second DATA frame one byte before completion after a confirmed flash write, retries from the beginning, approves one upload, cancels another, lets a prompt expire and loses a final reply. It reads back the running build after reboot. No USB driver, physical device or network connection is used during the test.
 
 ## Physical interface
 
@@ -47,5 +49,6 @@ python -B -m desktop.firmware.usb.upload .\update.bin --vid $vid --pid $pid --se
 
 - The optional public key adds a local signature check. The device always verifies the image before selecting a new slot. The physical command rejects simulator files.
 - Before showing the prompt, the PC checks the product, board, profile, channel, source and pending verification state. It compares the byte count, SHA-256 and proposed build fields with the selected file. It validates the installed metadata and recomputes Update, Rebuild or Downgrade from the numeric versions. If a comparison is absent, duplicated or inconsistent, check the puck and cancel any pending review. A completed transfer leaves verification pending. The final USB reply can take up to 150 seconds, allowing for the two-minute local review and signature check.
-- **Install accepted** means the next boot slot was selected. Check the running build on the dial after restart. If the last reply is lost, check the build before retrying. The host never marks a boot valid.
+- Progress counts bytes received. Even 100% still requires approval on the dial. The tool stops on an incorrect count or extra data after an acknowledgement. If it stops during FINISH, check the running build before retrying.
+- **Install accepted** means the next boot slot was selected. Check the running build on the dial after restart. The host never marks a boot valid.
 - If neither app starts, use the [separate serial package](../../../hardware/release/README.md#inspect-the-serial-package). The USB uploader needs a running application.

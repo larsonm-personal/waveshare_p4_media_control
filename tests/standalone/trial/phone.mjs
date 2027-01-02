@@ -12,8 +12,17 @@ export function phoneSetup(room) {
         await room.advance(420);
         await touch(233, 289);
         await touch(233, 359);
+        await start();
+    }
+    async function openOffline() {
+        // In the network trial PWR substitutes for the board's setup menu.
+        room.board.powerKey();
+        await room.advance(420);
+        await start();
+    }
+    async function start() {
         await touch(315, 357);
         await touch(316, 350, 850);
     }
-    return { open, touch };
+    return { open, openOffline, touch };
 }

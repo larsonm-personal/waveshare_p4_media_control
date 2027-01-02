@@ -128,16 +128,23 @@ function presentReadings(data) {
         [d?.model, d?.input, level, !data.connected.denon ? "Waiting for pairing" : ""],
         d?.on,
     );
+    // A saved pairing can be present before either device reports.
+    function pairingHint(key) {
+        if (!data.connected[key]) return "Waiting for pairing";
+        if (data.readings[key]) return "";
+        return data.watch.active ? "Waiting for a reading." : "Updates paused.";
+    }
+
     row(
         "tv",
         "tv",
         t ? power(t) : data.connected.tv ? "Paired" : "-",
         [
             t?.model,
-            t?.input_label || t?.app_title || t?.app_id,
-            t?.input_id,
+            t?.input_unresolved ? t.app_id : t?.input_label || t?.app_title || t?.app_id,
+            t?.input_unresolved ? "Input unconfirmed" : t?.input_id,
             t?.sound_output,
-            !data.connected.tv ? "Waiting for pairing" : "",
+            pairingHint("tv"),
         ],
         t?.on,
     );
@@ -145,7 +152,7 @@ function presentReadings(data) {
         "shield",
         "shield",
         a ? power(a) : data.connected.shield ? "Paired" : "-",
-        [a?.model, a?.app_id, !data.connected.shield ? "Waiting for pairing" : ""],
+        [a?.model, a?.app_id, pairingHint("shield")],
         a?.on,
     );
     const outlets = h && !h.error && !h.stale ? Object.entries(h) : [];

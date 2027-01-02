@@ -12,6 +12,7 @@ const tv = await television({ cert: readFileSync(cert), key: readFileSync(key) }
 const denon = await receiver();
 const ha = await assistant();
 const { state } = denon;
+state.zone2 = true;
 const endpoints = {
     "192.0.2.10:8080": denon.target,
     "192.0.2.20:3001": tv.target,
@@ -27,21 +28,32 @@ const elapsed = () => Math.trunc(chip.emulated_us() / 1000);
 const events = [];
 const standby = "/goform/formiPhoneAppPower.xml?1+PowerStandby";
 const wake = "/goform/formiPhoneAppPower.xml?1+PowerOn";
-let loseStandby = false;
-let dropped = false;
+const disc = "/goform/formiPhoneAppDirect.xml?SIBD";
+const drops = [];
+let loseNext;
+const startup = [];
 let override = false;
 let changed = false;
 let holdStandby = false;
 const bothOff = () => ha.devices["switch.first"] === "off" && ha.devices["switch.second"] === "off";
 state.trace = (phase, path) => {
     if (phase === "drop") {
-        dropped = true;
+        drops.push(path);
         state.dropReply = false;
+        if (path === wake) {
+            // Advance on reads so a slower poll cannot skip the empty source.
+            startup.push([false, ""], [true, ""], [true, "MPLAY"]);
+            loseNext = disc;
+        }
     }
     if (phase !== "body") return;
-    if (loseStandby && path === standby) {
-        loseStandby = false;
+    if (path === loseNext) {
+        loseNext = undefined;
         state.dropReply = true;
+    }
+    if (startup.length && path === "/goform/AppCommand.xml") {
+        [state.on, state.input] = startup.shift();
+        events.push([elapsed(), "startup", state.on, state.input]);
     }
     if (path === "/goform/Deviceinfo.xml" && override && bothOff()) {
         // The direct client starts a fresh session for the final check.
@@ -206,7 +218,7 @@ try {
     await interruptStandby("second", true);
     console.log("A changed outlet during the last handshake stopped the standby GET.");
     console.log("Both protected outlets can revoke standby, even during an unfinished HA poll.");
-    loseStandby = true;
+    loseNext = standby;
     holdStandby = true;
     await select(233, 233);
     await until(() => Boolean(state.resume), "unchanged guard");
@@ -217,7 +229,7 @@ try {
     releaseReceiver();
     const off = await confirmed("off");
     assert.equal(off.readings.denon.on, false);
-    assert.ok(dropped);
+    assert.deepEqual(drops, [standby]);
     assert.deepEqual(state.writes, [standby]);
     const sleepEvent = events.find((e) => e[1] === standby);
     assert.ok(sleepEvent[2] && sleepEvent[0] - events[1][0] >= 3000);
@@ -245,10 +257,65 @@ try {
     await select(127, 127);
     await confirmed("disc");
     assert.equal(ha.writes.length, 4);
-    assert.equal(state.writes.length, 3);
-    assert.ok(state.writes.at(-1).endsWith("SIBD"));
+    assert.deepEqual(state.writes, [standby, wake, disc]);
     assert.equal(state.input, "BD");
-    console.log("Disc only changed the input.", events);
+    console.log("Disc only changed the input.");
+
+    // Now wake to a different main-zone source. Zone 2 reports ON and BD
+    // throughout. Neither that nor a bare main-zone ON authorizes SIBD.
+    tv.reportPower(false);
+    await observe("TV standby", (v) => v.readings.tv?.on === false);
+    await select(233, 233);
+    const asleep = await confirmed("off");
+    assert.equal(asleep.readings.denon.on, false);
+    assert.ok(bothOff());
+    tv.reportPower(true);
+    await observe("TV on", (v) => v.readings.tv?.on === true);
+    const offset = events.length;
+    loseNext = wake;
+    await select(127, 127);
+    const restored = await confirmed("disc");
+    const zone = restored.readings.denon;
+    assert.equal(zone.on, true);
+    assert.equal(zone.input, "BD");
+    assert.equal(zone.db, -45);
+    assert.equal(zone.muted, false);
+    assert.equal(ha.writes.length, 8);
+    assert.deepEqual(drops, [standby, wake, disc]);
+    const log = events.slice(offset);
+    assert.deepEqual(
+        log.map((e) => e[1]),
+        [
+            wake,
+            "startup",
+            "startup",
+            "startup",
+            disc,
+            "/api/services/switch/turn_on",
+            "/api/services/switch/turn_on",
+        ],
+    );
+    const [power, , , ready, source, firstPlug] = log;
+    assert.ok(power[2] && source[2]);
+    assert.equal(ready[3], "MPLAY");
+    assert.ok(firstPlug[0] - power[0] >= 3000);
+    // The board must also have seen the loss, even if readback succeeded.
+    const report = await api("recovery");
+    const worker = report.workers.find((w) => w.worker === "denon");
+    assert.equal(worker.uncertain, drops.length);
+    await select(127, 127);
+    await advance(1400);
+    await confirmed("disc");
+    assert.deepEqual(state.writes, [standby, wake, disc, standby, wake, disc]);
+    assert.equal(ha.writes.length, 8);
+    console.log(
+        "Lost wake and input replies. Main source ready after",
+        ready[0] - power[0],
+        "ms, selected after",
+        source[0] - power[0],
+        "ms. Repeating Disc sent nothing.",
+        events,
+    );
     process.exit(0);
 } catch (error) {
     console.error(error.message, events, state.writes, board.serial.slice(-560));

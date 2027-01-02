@@ -1,0 +1,18 @@
+[package]
+name = "ir-history"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Encrypted ESPHome IR history sessions and optional loopback peer"
+
+[features]
+fixture = ["dep:snow"]
+wire-check = ["fixture"]
+
+[dependencies]
+ir-match = { path = "../../libs/ir-match" }
+ir-records = { path = "../../libs/ir-records" }
+bounded-json = { path = "../../libs/bounded-json" }
+esphome-client = { version = "=0.2.1", default-features = false, features = ["api-1-16"] }
+tokio = { version = "1.55", features = ["rt"] }
+snow = { version = "0.10", optional = true }

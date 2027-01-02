@@ -15,7 +15,9 @@ for (let i = 0; i < 200 && !board.serial.includes(finished); ++i) {
     if (/Guru Meditation|panic'ed|abort\(\) was called|panicked at/.test(board.serial)) break;
 }
 console.log(board.serial.slice(-1200));
-if (stack === "bluedroid")
+if (stack === "bluedroid") {
+    assert.ok(board.serial.includes("Board Bluetooth callbacks passed"));
     assert.ok(board.serial.includes("Bluedroid subscription and congestion checks passed"));
+}
 assert.ok(board.serial.includes(expected[stack]), "No successful HID result.");
 assert.ok(board.serial.includes(finished), "The probe did not return cleanly.");

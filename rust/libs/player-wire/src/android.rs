@@ -114,12 +114,8 @@ impl Status<'_> {
         // A ping can arrive in the same message as a change of focus.
         if let Some(f) = msg.find(20)? {
             let field = Message(f.data);
-            let app = field.nested(1)?.bytes(12)?;
+            next.app = field.nested(1)?.bytes(12)?;
             next.focus = Focus::from_app(field)?;
-            if app != self.app {
-                next.app = app;
-                next.revision = next.revision.wrapping_add(1);
-            }
         }
         if let Some(f) = msg.find(22)? {
             next.focus.show(Message(f.data))?;
@@ -135,10 +131,14 @@ impl Status<'_> {
                 next.on = Some(on);
                 next.revision = next.revision.wrapping_add(1);
             }
-            if !on {
-                next.app = &[];
-                next.focus = Focus::default();
-            }
+        }
+        // Discard late reports throughout sleep, but accept an app or
+        // field arriving in the same message as the wake notification.
+        if next.on == Some(false) {
+            next.app = &[];
+            next.focus = Focus::default();
+        } else if next.app != self.app {
+            next.revision = next.revision.wrapping_add(1);
         }
         if next.revision != self.revision || next.focus != self.focus {
             next.text_revision = self.text_revision.wrapping_add(1);

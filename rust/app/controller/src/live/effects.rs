@@ -89,6 +89,7 @@ impl Position {
 
 #[derive(Default)]
 pub struct Effects {
+    pub bluetooth: Option<puck_dial::model::Scene>,
     pub action: Option<Order>,
     pub scene_action: Option<Order>,
     pub check: Option<u64>,
@@ -111,6 +112,7 @@ impl Effects {
     }
     pub fn empty(&self) -> bool {
         self.pair.effect == pairing::Effect::None
+            && self.bluetooth.is_none()
             && self.action.is_none()
             && self.scene_action.is_none()
             && !self.restore

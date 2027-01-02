@@ -11,13 +11,16 @@ doctest = false
 [features]
 default = []
 live = []
-emulator = []
+emulator = ["dep:ir-history", "dep:ir-match", "dep:ir-records", "puck-config/ir-practice"]
 timing = ["emulator"]
 bluetooth = ["puck-profiles/hid", "dep:hid-input"]
 hid-trial = ["live", "emulator", "bluetooth", "hid-input/fixtures"]
 network-trial = ["live", "emulator"]
 update-trial = ["live", "emulator"]
 board = []
+board-ble = ["board", "bluetooth"]
+ble-input = ["board-ble"]
+ble-output = ["board-ble"]
 panel-stats = ["board", "graphics"]
 ota = ["dep:puck-sim", "puck-controller/layout-check", "puck-profiles/hid", "hid-input/fixtures"]
 graphics = ["puck-panel/graphics", "puck-controller/graphics"]
@@ -30,6 +33,9 @@ loopback = ["denon-client/fixtures", "dep:puck-monitor"]
 step = ["denon-client/fixtures", "puck-monitor/step"]
 
 [dependencies]
+ir-history = { path = "../../clients/ir-history", optional = true, features = ["fixture"] }
+ir-match = { path = "../../libs/ir-match", features = ["picker"], optional = true }
+ir-records = { path = "../../libs/ir-records", optional = true }
 hid-input = { path = "../../hid", optional = true }
 puck-dial = { path = "../dial" }
 puck-webmin = { path = "../webmin" }

@@ -1,7 +1,7 @@
 //! A role has one immutable table per installation. Only the meaning of
 //! a key and its possible transport live here. The private emitter command,
 //! button labels and drawing stay with the owner of that table.
-use super::{Action, Device, api_only_id, api_only_key, volume};
+use super::{Action, Device, api_only_id, api_only_key, is_volume_key};
 use crate::routing::{self, Delivery, Mode};
 use puck_dial::regions::MAX_REGIONS;
 
@@ -47,14 +47,21 @@ struct Binding {
     ir: Ir,
 }
 
+/// A name saved for the tray must never double as an automatic backup
+/// for a different action assigned to that position.
+pub fn explicit_ir_only(family: Device, id: &str) -> bool {
+    family == Device::Disc && id == "eject"
+}
+
 /// Both the authoring preview and the installed key use this rule.
-pub fn permits_ir(action: Action, id: &str, value: &str) -> bool {
+pub fn permits_ir(family: Device, action: Action, id: &str, value: &str) -> bool {
     !matches!(
         action,
         Action::Unavailable | Action::TvInput | Action::ReceiverInput | Action::ReceiverCompression
-    ) && !volume(value)
+    ) && !is_volume_key(value)
         && !api_only_key(value)
-        && !api_only_id(id)
+        && !api_only_id(family, id)
+        && (!explicit_ir_only(family, id) || action == Action::Infrared)
 }
 
 impl Binding {
@@ -91,7 +98,7 @@ impl Binding {
             Action::ReceiverInput => Verb::ReceiverInput,
             Action::ReceiverCompression => Verb::Compression,
         };
-        let ir = if !permits_ir(action, id, value) {
+        let ir = if !permits_ir(family, action, id, value) {
             Ir::Forbidden
         } else if assigned {
             Ir::Assigned

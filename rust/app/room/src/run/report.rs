@@ -181,6 +181,9 @@ impl Host {
                 step.remaining,
                 action()
             )?,
+            Ready if self.target.playback == Scene::Shield => {
+                return write!(out, "{} route confirmed", self.target.label);
+            }
             Ready => return write!(out, "{} ready", self.target.label),
             Confirming => write!(out, "Waiting for {name} confirmation")?,
         }

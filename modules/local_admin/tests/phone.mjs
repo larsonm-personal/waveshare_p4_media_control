@@ -110,12 +110,12 @@ async function journey(page, room) {
     await tap("#recordingReview details summary", true);
     await fits();
     const entry = await target("#recordingRows input", true);
-    const note = "INFO codec=PCM | channels=FR,FL | hdr_in=SDR | hdr_out=HDR10";
+    const note = "INFO level=35 | codec=PCM | channels=FR,FL | hdr_in=SDR | hdr_out=HDR10";
     await entry.fill(note);
     await find("#infoResult1")
         .filter({
             hasText:
-                "codec matches / channels matches / hdr_in differs (receiver HDR10) / hdr_out unavailable",
+                "level matches / codec matches / channels matches / hdr_in differs (receiver HDR10) / hdr_out unavailable",
         })
         .waitFor();
     await fits();
@@ -136,7 +136,11 @@ async function journey(page, room) {
     // links without starting discovery, opening a draft or sending a command.
     const plug = "switch.listening_room_dual_channel_power_outlet_";
     const links = { sub_a: plug + "1", sub_b: plug + "2" };
-    room.savedChannels(links, "reporting");
+    const times = {
+        sub_a: { age_ms: 1250, read_ms: 24 },
+        sub_b: { age_ms: 100, read_ms: 1104 },
+    };
+    room.savedChannels(links, "reporting", times);
     await find("#savedChannels code").first().waitFor({ state: "attached" });
     await tap("#haSetup > summary", true);
     await visible("#savedLinks");
@@ -144,13 +148,24 @@ async function journey(page, room) {
     assert.deepEqual(await channels.locator("code").allTextContents(), Object.values(links));
     assert.match(await channels.first().textContent(), /Front sub \| sub_a/);
     assert.deepEqual(await channels.locator("strong").allTextContents(), ["on", "off"]);
-    await visible("#channelTime");
+    const timing = channels.locator("small");
+    assert.deepEqual(await timing.allTextContents(), [
+        "Reply age 1.3 s | Read took 24 ms",
+        "Reply age 0.1 s | Read took 1104 ms",
+    ]);
     await fits();
-    room.savedChannels(links, "stale");
+    const firstID = await channels.first().locator("code").elementHandle();
+    room.savedChannels(links, "reporting", { ...times, sub_b: { age_ms: 500, read_ms: 37 } });
+    await timing.last().filter({ hasText: "Read took 37 ms" }).waitFor();
+    assert.ok(await firstID.evaluate((node) => node.isConnected), "Updating age replaced the selected ID");
+    room.savedChannels(links, "reporting", { sub_b: times.sub_b });
     await channels.first().filter({ hasText: "Expired" }).waitFor();
+    assert.deepEqual(await timing.allTextContents(), ["Reply age 0.1 s | Read took 1104 ms"]);
+    room.savedChannels(links, "stale", times);
+    await channels.last().filter({ hasText: "Expired" }).waitFor();
     assert.deepEqual(await channels.locator("strong").allTextContents(), ["Expired", "Expired"]);
-    await gone("#channelTime");
-    room.savedChannels({ sub_a: links.sub_b, sub_b: links.sub_a }, "reporting");
+    assert.equal(await timing.count(), 0);
+    room.savedChannels({ sub_a: links.sub_b, sub_b: links.sub_a }, "reporting", times);
     await channels.first().filter({ hasText: links.sub_b }).waitFor();
     assert.deepEqual(await channels.locator("strong").allTextContents(), ["on", "off"]);
     await tap("#haSetup > summary", true);
@@ -272,7 +287,28 @@ async function journey(page, room) {
     assert.equal(report.latest.tv.on, true);
     await tap("#routeReset", true);
     await gone("#routeMarks");
+    await find("#routePlan").selectOption("shield-wake");
+    await visible("#routeShield");
+    await find("#routeNetwork").selectOption("wifi");
+    await find("#routeMethod").selectOption("cli");
+    await find("#routeButtons").selectOption("on");
+    await fits();
+    await tap("#routeMark", true);
+    await visible("#routeMarks");
+    assert.ok(await find("#routeMethod").isDisabled());
+    const [wake] = await Promise.all([page.waitForEvent("download"), tap("#routeSave", true)]);
+    let trial = "";
+    for await (const part of await wake.createReadStream()) trial += part;
+    assert.deepEqual(JSON.parse(trial).shieldTrial, {
+        network: "wifi",
+        method: "cli",
+        simplifiedWakeButtons: "on",
+    });
+    await tap("#routeReset", true);
+    await gone("#routeMarks");
+    assert.equal(await find("#routeNetwork").inputValue(), "unknown");
     await find("#routePlan").selectOption("captions");
+    await gone("#routeShield");
     await tap("#routeMark", true);
     await visible("#routeVisible");
     await fits();

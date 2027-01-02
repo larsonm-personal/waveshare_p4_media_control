@@ -44,6 +44,26 @@ struct Use {
     guard: bool,
 }
 
+/// Setup diagnostics use the individual reply, even if its state has not
+/// changed. A targeted read of a different role must not renew this age.
+pub fn channel_timing(sample: &crate::Sample, source: u32, slot: usize, at: u64) -> Option<Json> {
+    let crate::Snapshot::Assistant(ha) = &sample.snapshot else {
+        return None;
+    };
+    let index = ha
+        .switches
+        .binary_search_by_key(&slot, |o| o.slot as usize)
+        .ok()?;
+    let reading = ha.switches[index];
+    if ha.paused || reading.current(u64::from(source), at) == Power::Unknown {
+        return None;
+    }
+    Some(json!({
+        "age_ms": at - reading.received,
+        "read_ms": reading.received - reading.started
+    }))
+}
+
 /// A single unavailable switch does not invalidate other current readings.
 /// Only report a switch value when its subscription and role still match.
 pub fn switch_states(
@@ -198,6 +218,37 @@ mod tests {
             ),
             "blocked"
         );
+    }
+
+    #[test]
+    fn saved_channel_times_follow_the_active_slot_and_its_own_read_deadline() {
+        use puck_policy::{assistant::Observation, scene::MAX_AGE};
+
+        let mut sample = crate::Sample::default();
+        for (slot, started, received) in [(0, 100, 130), (2, 200, 650)] {
+            sample.assistant_mut().record(Observation {
+                source: 7,
+                slot,
+                started,
+                received,
+                power: Power::Off,
+            });
+        }
+        assert_eq!(
+            channel_timing(&sample, 7, 0, 700),
+            Some(json!({"age_ms":570,"read_ms":30}))
+        );
+        assert_eq!(
+            channel_timing(&sample, 7, 2, 700),
+            Some(json!({"age_ms":50,"read_ms":450}))
+        );
+        assert!(channel_timing(&sample, 7, 1, 700).is_none());
+        assert!(channel_timing(&sample, 7, 2, 649).is_none());
+        assert!(channel_timing(&sample, 8, 2, 700).is_none());
+        assert!(channel_timing(&sample, 7, 0, 100 + MAX_AGE).is_none());
+        assert!(channel_timing(&sample, 7, 2, 100 + MAX_AGE).is_some());
+        sample.assistant_mut().paused = true;
+        assert!(channel_timing(&sample, 7, 2, 700).is_none());
     }
 
     #[test]

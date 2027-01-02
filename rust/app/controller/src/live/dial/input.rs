@@ -135,6 +135,9 @@ impl Dial {
     }
     // The phone and the physical dial share route, page and overlay guards.
     pub(super) fn transport_keys(&self) -> u32 {
+        if self.controlling_phone() {
+            return self.players.bluetooth.commands(routing::PLAYBACK);
+        }
         if self.players.playing.is_none()
             || self.face.overlay.is_some()
             || self.face.restore == Restore::Confirm
@@ -147,6 +150,9 @@ impl Dial {
 
     pub fn press(&mut self, key: Key) {
         self.controls_current = false;
+        if self.phone_press(key) {
+            return;
+        }
         if self.preview.press(&mut self.face, key) {
             self.controls.cancel_level();
             return;
@@ -185,6 +191,11 @@ impl Dial {
             check_tv: nav.check_tv,
         };
         let active = self.face.active;
+        if self.players.bluetooth.owns(active) {
+            self.player_key = key;
+            self.pending.bluetooth = Some(active);
+            return;
+        }
         let order = if active == Scene::Shield {
             Order::ShieldPlayer(cmd)
         } else if let Some(pad) = self.emitter(active)
@@ -273,7 +284,11 @@ impl Dial {
                 self.pending.action = Some(Order::TvKey(command.into()))
             }
             Some(Action::ShieldKey(command)) => {
-                self.pending.action = Some(Order::ShieldKey(command.into()))
+                if facts.api.is_some_and(|keys| keys.shield.contains(&command)) {
+                    self.pending.action = Some(Order::ShieldKey(command.into()));
+                } else {
+                    self.feedback.blocked("Shield key unavailable");
+                }
             }
             Some(Action::Gesture(Gesture::Turn(steps))) => self.turn(steps),
             Some(Action::Gesture(Gesture::Tap([x, y, u, v]))) if !self.touching => {
@@ -287,7 +302,10 @@ impl Dial {
                     if !m.accepted {
                         self.inactive_tap(start, end);
                     }
-                    self.motion(m);
+                    // Only the local center button can choose a direct phone.
+                    if m.key != Key::UseRemote {
+                        self.motion(m);
+                    }
                 }
             }
             _ => {}

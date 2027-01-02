@@ -32,7 +32,7 @@ export async function checkpoint(room, label, measurements = {}, baseline = true
     return state;
 }
 
-export async function exercise(room, tv, ha, receiver, press, commands) {
+export async function exercise(room, tv, ha, receiver, press, commands, player) {
     const { chip, board, until, advance, operation, api } = room;
     const clock = () => chip.emulated_us();
     const settle = async (label, ready) => {
@@ -61,24 +61,6 @@ export async function exercise(room, tv, ha, receiver, press, commands) {
     await operation("assign", { ...auth, switches: { sub_a: "switch.first", sub_b: "switch.second" } });
     await advance(600);
     await checkpoint(room, "assistant");
-    const second = room.browser();
-    await advance(1100);
-    await second("login", { password });
-    const read = process.argv.includes("--dial") ? "dial" : "state";
-    const { dial } = await api(read);
-    await api("input", { version: dial.version, page: "settings" });
-    await advance(500);
-    await checkpoint(room, "viewer");
-    const inspect = async () => {
-        let bytes = 0;
-        for (let i = 0; i < 4; ++i) {
-            const view = (await second(read)).dial;
-            assert.ok(view.commands.length);
-            bytes += Buffer.byteLength(JSON.stringify(view.commands));
-            await advance(145);
-        }
-        return bytes;
-    };
     const up = async () => {
         const count = tv.log.keys.length;
         const { dial } = await api("state");
@@ -93,13 +75,54 @@ export async function exercise(room, tv, ha, receiver, press, commands) {
         let arrived;
         tv.log.trace = () => (arrived = clock());
         const response = api("input", input);
-        await until(() => tv.log.keys.length > count, "LG Up during held HA read", 2500);
+        await until(() => tv.log.keys.length > count, "one LG Up at the peer", 2500);
         await response;
         const receipt = clock() - start;
         tv.log.trace = null;
         assert.equal(tv.log.keys.at(-1), "type:button\nname:UP\n\n");
         assert.equal(tv.log.keys.length, count + 1);
         return { sent: arrived - start, receipt };
+    };
+    const read = process.argv.includes("--dial") ? "dial" : "state";
+    const viewerOption = process.argv.indexOf("--viewer-sockets");
+    if (viewerOption !== -1) {
+        const sockets = Number(process.argv[viewerOption + 1]);
+        assert.ok(sockets === 1 || sockets === 6);
+        const { viewerCycles } = await import("./viewer_cycles.mjs");
+        const assistantReads = ha.reads.length;
+        const receiverReads = receiver.state.reads;
+        const cycles = await viewerCycles(room, { endpoint: read, sockets, timing, up, player });
+        assert.ok(ha.reads.length > assistantReads, "HA polling stopped");
+        assert.ok(receiver.state.reads > receiverReads, "Denon polling stopped");
+        assert.equal(tv.log.keys.length, cycles);
+        assert.deepEqual(commands, []);
+        assert.deepEqual(ha.writes, []);
+        assert.deepEqual(receiver.state.writes, []);
+        await press("after-viewers");
+        assert.equal(commands.length, 1);
+        console.log("Viewer cycles passed", {
+            cycles,
+            assistantReads: ha.reads.length - assistantReads,
+            receiverReads: receiver.state.reads - receiverReads,
+        });
+        return;
+    }
+    const second = room.browser();
+    await advance(1100);
+    await second("login", { password });
+    const { dial } = await api(read);
+    await api("input", { version: dial.version, page: "settings" });
+    await advance(500);
+    await checkpoint(room, "viewer");
+    const inspect = async () => {
+        let bytes = 0;
+        for (let i = 0; i < 4; ++i) {
+            const view = (await second(read)).dial;
+            assert.ok(view.commands.length);
+            bytes += Buffer.byteLength(JSON.stringify(view.commands));
+            await advance(145);
+        }
+        return bytes;
     };
     // A blocked GET must not stop a key, local scrolling or another viewer.
     ha.control.holdRead = "switch.first";

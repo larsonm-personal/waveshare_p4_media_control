@@ -59,6 +59,7 @@ impl<S: Store> Television<S> {
         Response::status(match result {
             Delivery::Submitted => Outcome::Sent,
             Delivery::Confirmed => Outcome::Confirmed,
+            Delivery::Refused => Outcome::Refused,
             Delivery::Unchanged => Outcome::Unchanged,
             Delivery::Uncertain => Outcome::Uncertain,
             Delivery::Unavailable => return Response::failed("TV input socket unavailable."),
@@ -120,10 +121,15 @@ impl<S: Store> Driver for Television<S> {
         if ready && self.tv.receiving() {
             // A pong can arrive between fragments of an app change.
             // Keep polling without extending the old route's lifetime.
+            sample.route_pending = true;
             return response;
         }
         let t = now();
-        if ready && t < self.next && matches!(job.op, Op::Poll) && sample.source == self.tv.revision
+        if ready
+            && !sample.route_pending
+            && t < self.next
+            && matches!(job.op, Op::Poll)
+            && sample.source == self.tv.revision
         {
             sample.heartbeat = true;
         } else {
@@ -248,6 +254,7 @@ impl<S: Store> Driver for Shield<S> {
             android::Poll::Receiving => {
                 // Keep the previous observation's age. No heartbeat or
                 // partial app state while the next packet is arriving.
+                sample.route_pending = true;
                 self.delay = 45;
             }
             android::Poll::Ready(reading) => {

@@ -10,7 +10,8 @@ const [folder, image] = process.argv.slice(2);
 const drive = new Map();
 const room = await openRoom(folder, image, { drive });
 const value = { ssid: "Second fixture", password: "plain:phone test", time_server: "192.0.2.3" };
-const { touch, open } = phoneSetup(room);
+const { touch, open, openOffline } = phoneSetup(room);
+const corrected = { ...value, password: "second phone test" };
 let joins = 0;
 const login = async () => {
     const count = ++joins;
@@ -28,7 +29,9 @@ const post = async (body, expected = 200, extra = {}) => {
     const { status, content } = await room.http("/api/wifi", body, { "X-Puck-Request": own, ...extra });
     assert.equal(status, expected, content.error ?? String(status));
     const reply = JSON.stringify(content);
-    assert.ok(!reply.includes(value.password) && !reply.includes(value.ssid));
+    assert.ok(
+        !reply.includes(value.password) && !reply.includes(corrected.password) && !reply.includes(value.ssid),
+    );
     return content;
 };
 // Use the setup script served by the guest. Only the first submission
@@ -149,14 +152,14 @@ async function enter(storageEnabled) {
 }
 // A lease describes what the radio sees. Only a local save may change
 // the allowed Wi-Fi, even when the address and subnet stay the same.
-async function changeLease(network) {
+async function changeLease(network, host = 2) {
     const count = () => room.board.serial.split("Trial lease ").length - 1;
     const before = count();
-    room.trial([0, 2, 0, 3, 0, network]);
+    room.trial([0, host, 0, 3, 0, network]);
     await room.until(() => count() > before, "station observation");
 }
+const attempts = () => room.board.serial.split("Trial listener attempt").length - 1;
 async function rejectOtherNetwork(approved) {
-    const attempts = () => room.board.serial.split("Trial listener attempt").length - 1;
     const before = attempts();
     await changeLease(1 - approved);
     await room.advance(2100);
@@ -164,6 +167,43 @@ async function rejectOtherNetwork(approved) {
     await changeLease(approved);
     const dial = await login();
     assert.ok(JSON.stringify(dial).includes(approved ? value.ssid : "Puck fixture"));
+}
+// A stored passphrase no longer works. The virtual cable still carries
+// HTTPS for the setup network, but the station has no address.
+async function recoverOffline() {
+    const before = attempts();
+    await changeLease(1, 0);
+    console.log("Station lease removed. Opening the local setup panel.");
+    let previous;
+    for (const save of [false, true]) {
+        const start = room.board.serial.length;
+        await openOffline();
+        await room.until(
+            () => room.board.serial.slice(start).includes("Server listening on port 18443"),
+            "offline setup listener",
+            3000,
+        );
+        // Compare only the temporary password line in memory. Never print
+        // pixels or include them in an assertion diff.
+        const line = Buffer.from(room.board.pixels.subarray(932 * 207, 932 * 231));
+        assert.ok(!previous?.equals(line), "Repeated setup displayed the same password");
+        previous = line;
+        await room.api("state", undefined, 404);
+        // Even the last setup cookie cannot submit to a new invitation.
+        await post(corrected, 403);
+        const page = await room.http("/");
+        assert.equal(page.status, 200);
+        assert.match(page.content.toString(), /Connect to Wi-Fi/);
+        const prior = room.flash.nvs;
+        const challenge = await post(corrected);
+        assert.match(challenge.code, /^\d{6}$/);
+        await room.advance(420);
+        await touch(save ? 316 : 150, 350, 2500);
+        assert.equal(!prior.equals(room.flash.nvs), save, "Only local Save should change storage");
+        assert.equal(attempts(), before, "Closing setup started Webmin without a station lease");
+    }
+    await rejectOtherNetwork(1);
+    console.log("Offline phone setup cancelled and reopened. Webmin waited for an approved station lease.");
 }
 try {
     const original = await login();
@@ -178,10 +218,13 @@ try {
     assert.ok(JSON.stringify(await login()).includes(value.ssid));
     await rejectOtherNetwork(1);
     await room.api("wifi", value, 403);
-    for (const bytes of [...drive.values(), room.flash.nvs]) {
-        assert.equal(bytes.includes(value.password), false, "A plaintext credential escaped");
+    await recoverOffline();
+    for (const entry of [value, corrected]) {
+        for (const bytes of [...drive.values(), room.flash.nvs]) {
+            assert.equal(bytes.includes(entry.password), false, "A plaintext credential escaped");
+        }
+        assert.ok(!room.board.serial.includes(entry.password));
     }
-    assert.ok(!room.board.serial.includes(value.password));
     const saved = room.flash;
     await room.stop();
     const again = await openRoom(folder, image, { drive, saved, lease: { ssid: value.ssid } });

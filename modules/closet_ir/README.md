@@ -8,6 +8,34 @@ Run the Python commands from the repository root. The [device CLI](cli.py) still
 
 Place the `closet_ir` package on the application's import path. In this repository, use `from modules.closet_ir ...` from the root. The examples below assume the application is beside `closet_ir`.
 
+### Portable Rust records
+
+Use [ir-records](../../rust/libs/ir-records/README.md) for the data shared
+by a receiver, a future matcher and private button storage. It borrows a
+bounded buffer. The [example](../../rust/libs/ir-records/examples/capture.rs)
+needs no emitter, catalog or desktop service. No raw household capture
+belongs in the repository.
+
+| Existing component | What carries over |
+| --- | --- |
+| [Receiver ring](esphome/iotorero_history/history.h) and [command library](ir_library.py) | The ring has 7,168 timing words in total. Check the advertised length before dropping idle. Scope boot and capture numbers to one receiver. Preserve a missing repeat flag as unknown. |
+| [Waveform validator](waveform.py) and [Home shortcuts](../../rust/app/config/src/buttons.rs) | Validate signed microseconds, the one-second limit and the 20 to 60 kHz carrier range. An operator-supplied frequency for a demodulated recording is an assumption. |
+| [Matcher](ir_match.py) and [guided picker](../../rust/desktop/src/infrared/guided.rs) | Split only at a caller-selected gap. A later burst shares the press ID. The picker converts validated signed timings to magnitudes at its boundary and filters duplicate IDs and flagged repeats. Anonymous recordings cannot establish four distinct IDs. |
+| [Trial journal](ir_trial.py) and [manual pack](ir_pack.rs.in) | The journal binds a snapshot of a named frame and its origin to a trial. The pack selects observed trials. Keep names, aliases, license notes, effect reports, selection and approval outside the raw record. |
+| [Catalog](ir_catalog.py) | A catalog button keeps its declared frequency, exact revision, profile, key and timing slice. Keep tied keys as separate candidates. Matching a learned signal never supplies trial evidence. |
+
+For an offline reference check, use the pinned OpenInfrared archive with
+the existing [catalog reader](catalog_cli.py). The Denon DNK-04-01 entries
+have 91 timings, including the leader and final mark. Panasonic PAN-B0-00
+has 99. Preserve both lengths. For each decoded key compare the signed
+slice, duration and boundaries with `checked_signal` and `segments` for
+the original, a copy with -65000 us idle, and two copies separated by
+-40000 us with the same idle and a 40000 us split threshold. Compare
+the groups of identical timings and carrier without merging the labels.
+The crate's [tests](../../rust/libs/ir-records/tests/records.rs) use
+fictional timings only. These checks do not identify a household handset
+or confirm a physical effect.
+
 ### Learned buttons
 
 The [waveform checks](waveform.py) and [command file](ir_library.py) need only the standard library. A preview strips the trailing idle gap just as the transmitter does. Install the pinned [ESPHome dependency](requirements.txt) only for hardware access. The [node](ir.py) takes an explicit expected name and key. The CLI supplies the household default and handles its own key prompt.
@@ -366,7 +394,11 @@ The [separate encrypted test](tests/direct/README.md) connects only to a
 synthetic blaster on loopback. It verifies the same message type, carrier,
 destination and timing bytes as the pinned desktop client. It includes the
 build commands, memory measurements and limits on what the test proves.
-The installed room still uses explicitly selected Home Assistant keys.
+The [receive trial](tests/direct/README.md#receive-private-captures)
+separately exercises the closet history actions. It stages four numbered
+captures in P4 RAM and drops incomplete attempts. It uses a synthetic
+peer and never calls replay or sends an IR frame. The installed room
+still uses explicitly selected Home Assistant keys.
 
 ### Rules for future automatic fallback
 

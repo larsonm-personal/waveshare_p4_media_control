@@ -34,6 +34,7 @@
         <script defer src="/remote_face.js"></script>
         <script defer src="/remote_button_edits.js"></script>
         <script defer src="/ir_editor.js"></script>
+        <script defer src="/ir_learning.js"></script>
         <script defer src="/roku_editor.js"></script>
         <script defer src="/remote_editor.js"></script>
         <script defer src="/remote_viewport.js"></script>
@@ -91,9 +92,33 @@
                     <button type="button" id="beginPairing">Pair equipment</button>
                     <button type="button" id="scan">Scan for devices</button>
                     <button type="button" id="editRemotes">Remote layouts</button>
+                    <button type="button" id="openIrLearning" hidden>IR practice</button>
                     <button type="button" id="editShortcuts" hidden>Shortcuts</button>
                     <button type="button" id="editButtons" hidden>Edit buttons</button>
                 </div>
+                <dialog id="irLearning" class="preferences" aria-labelledby="irStep">
+                    <div class="row">
+                        <span class="tag">Fictional IR receiver</span>
+                        <button id="hideIrLearning" type="button" class="plain">Hide</button>
+                    </div>
+                    <h3 id="irStep" tabindex="-1">IR practice</h3>
+                    <p id="irDetail"></p>
+                    <p id="irHint"></p>
+                    <div id="irNames" hidden>
+                        <label>
+                            Remote
+                            <input id="irRemote" type="text" maxlength="14" autocomplete="off" />
+                        </label>
+                        <label>
+                            Button
+                            <input id="irButton" type="text" maxlength="14" autocomplete="off" />
+                        </label>
+                        <small>Use 1-14 letters, digits, spaces, dots, hyphens or underscores.</small>
+                    </div>
+                    <div id="irChoices"></div>
+                    <p id="irNotice" role="status"></p>
+                    <small>Hide to continue on the dial. End discards unfinished steps. No IR is sent.</small>
+                </dialog>
                 <p id="guideWelcome" hidden></p>
                 <dialog id="roomGuide" class="preferences" aria-labelledby="guideTitle">
                     <div class="row">
@@ -367,9 +392,7 @@
                         <small id="remoteInputHint" class="handsetOnly" hidden>
                             To assign a TV input, connect the LG while it is on and reopen Remote layouts.
                         </small>
-                        <small class="handsetOnly">
-                            IR uses named commands only. A lost IP reply never triggers an IR backup.
-                        </small>
+                        <small class="handsetOnly">A lost IP reply never triggers an IR backup.</small>
                         <div class="controls">
                             <button type="submit" class="primary">Save layouts</button>
                             <button type="button" id="resetRemotes">Use defaults</button>
@@ -706,8 +729,12 @@
                                         <summary>INFO field names</summary>
                                         <p>Use only values you see. Separate fields with a vertical bar.</p>
                                         <p>
-                                            Use on or off for on, muted, dynamic_eq and loudness. Enter db as
-                                            a number, for example -42.5.
+                                            Use on or off for on, muted, dynamic_eq and loudness. Choose one
+                                            volume scale per reading. Use
+                                            <code>db=-42.5</code>
+                                            for dB or
+                                            <code>level=37.5</code>
+                                            for the 0-98 display.
                                         </p>
                                         <p>
                                             For audio, use codec, channels, rate, sound (listening mode),
@@ -865,7 +892,7 @@
                                 <summary>Compare TV and receiver inputs</summary>
                                 <p id="routeHint"></p>
                                 <label>
-                                    Planned action with the original remote
+                                    Planned action
                                     <select id="routePlan">
                                         <option value="input">Switch input or app</option>
                                         <option value="tv-on">Turn TV on</option>
@@ -877,9 +904,39 @@
                                         <option value="captions">Check subtitles during dialogue</option>
                                     </select>
                                 </label>
+                                <div id="routeShield" hidden>
+                                    <p>
+                                        Check these on the Shield. Your choices go in the saved report only.
+                                    </p>
+                                    <label>
+                                        Shield connection
+                                        <select id="routeNetwork">
+                                            <option value="unknown">Unknown</option>
+                                            <option value="ethernet">Ethernet</option>
+                                            <option value="wifi">Wi-Fi</option>
+                                        </select>
+                                    </label>
+                                    <label id="routeMethodLabel">
+                                        Wake method
+                                        <select id="routeMethod">
+                                            <option value="unknown">Unknown</option>
+                                            <option value="remote">Original remote</option>
+                                            <option value="cli">Manual Android TV wake test</option>
+                                            <option value="other">Other</option>
+                                        </select>
+                                    </label>
+                                    <label id="routeButtonsLabel">
+                                        Simplified wake buttons
+                                        <select id="routeButtons">
+                                            <option value="unknown">Unknown</option>
+                                            <option value="on">On</option>
+                                            <option value="off">Off</option>
+                                        </select>
+                                    </label>
+                                </div>
                                 <p>
-                                    These buttons only record observations. Mark the start before using the
-                                    remote.
+                                    These buttons only record observations. Mark the start before trying the
+                                    action.
                                 </p>
                                 <div class="controls">
                                     <button type="button" class="primary" id="routeMark">Mark start</button>
@@ -1141,11 +1198,10 @@
                                 <section id="savedLinks" class="step" hidden>
                                     <h4>Saved channels</h4>
                                     <p>
-                                        Compare these IDs with Home Assistant. Edits below only apply after
-                                        saving.
+                                        Compare these IDs with Home Assistant. Times are for each channel at
+                                        the last page update. Edits below apply after saving.
                                     </p>
                                     <ul id="savedChannels"></ul>
-                                    <span class="checked" id="channelTime"></span>
                                 </section>
                                 <section class="step">
                                     <h4>1. Choose your server</h4>

@@ -1,0 +1,17 @@
+[package]
+name = "ir-match"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Read-only four-press search over a streamed raw infrared catalog"
+
+[features]
+picker = ["dep:ir-picker"]
+
+[dependencies]
+ir-records = { path = "../ir-records" }
+ir-picker = { path = "../ir-picker", optional = true }
+crc32fast = { version = "1", default-features = false }
+
+[dev-dependencies]
+serde_json = "1"

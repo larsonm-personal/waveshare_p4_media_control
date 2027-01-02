@@ -3,22 +3,14 @@
 use super::*;
 use denon_client::{Power, Reading, SendResult, Zone};
 use puck_monitor::step::{Reply, Step, Write};
-use std::sync::{
-    Arc,
-    atomic::{
-        AtomicBool,
-        Ordering::{Acquire, Release},
-    },
-};
 
 enum Target {
     Demo(Zone),
-    Live(Worker<(Option<Write>, Arc<AtomicBool>), Reply>),
+    Live(Worker<Option<Write>, Reply>),
 }
 pub struct Trial {
     pub dial: Step,
     target: Target,
-    cancelled: Arc<AtomicBool>,
 }
 impl Trial {
     pub fn demo() -> Self {
@@ -32,7 +24,6 @@ impl Trial {
         Self {
             dial: Step::rehearsal(-45., puck_config::files::factory_pages()).unwrap(),
             target: Target::Demo(zone),
-            cancelled: Default::default(),
         }
     }
     pub fn live(doc: &Json, db: f64) -> Result<Self> {
@@ -42,23 +33,20 @@ impl Trial {
         }
         let dial = Step::live(db, puck_config::files::factory_pages())
             .ok_or("Enter the current negative dB level from -79.5 to -0.5 in half steps.")?;
+        let cancelled = dial.cancellation();
         let worker = Worker::new(move || {
             let mut receiver = c.open();
-            move |(job, stop): (Option<Write>, Arc<AtomicBool>)| {
-                receiver.volume_step(job, || stop.load(Acquire))
-            }
+            move |job| receiver.volume_step(job, &cancelled)
         })?;
         Ok(Self {
             dial,
             target: Target::Live(worker),
-            cancelled: Default::default(),
         })
     }
     pub fn rehearsal(&self) -> bool {
         matches!(self.target, Target::Demo(_))
     }
     pub fn cancel(&mut self, now: u64) {
-        self.cancelled.store(true, Release);
         self.dial.cancel(now);
         self.dial.refresh(now);
     }
@@ -100,10 +88,7 @@ impl Trial {
                     now,
                 );
             }
-            Target::Live(worker) => {
-                self.cancelled = Arc::default();
-                worker.launch((job, self.cancelled.clone()), now);
-            }
+            Target::Live(worker) => worker.launch(job, now),
         }
         dial.refresh(now);
     }
@@ -125,10 +110,5 @@ impl Trial {
         d.note.clone_from(&s.note);
         d.can_arm = s.can_arm;
         d
-    }
-}
-impl Drop for Trial {
-    fn drop(&mut self) {
-        self.cancelled.store(true, Release);
     }
 }

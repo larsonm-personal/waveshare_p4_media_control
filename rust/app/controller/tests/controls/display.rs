@@ -217,6 +217,34 @@ fn changing_source_standby_timeout_and_navigation_drop_the_wake_turn() {
 }
 
 #[test]
+fn a_mute_tap_cannot_claim_an_earlier_taps_confirmation() {
+    let mut d = dial();
+    let mut on = Arc::new(receiver());
+    room(&mut d, 0, &on, Outcome::None);
+    d.press(Key::Mute);
+    let (pending, sent) = tick(&mut d, 10);
+    assert!(matches!(sent.action, Some(Order::Mute { muted: true, .. })));
+
+    Arc::make_mut(&mut on).zone.muted = Some(true);
+    d.press(Key::Mute);
+    let completed = room(&mut d, 100, &on, Outcome::Sent);
+    assert!(completed.action.is_none());
+    assert_eq!(d.volume.session.operation(), 0);
+    let (frame, out) = tick(&mut d, 110);
+    assert!(out.action.is_none());
+    let notice = frame.feedback.unwrap();
+    assert_ne!(notice.id, pending.feedback.unwrap().id);
+    assert_eq!(notice.text, "Wait for receiver");
+
+    d.press(Key::Mute);
+    let (_, fresh) = tick(&mut d, 200);
+    assert!(matches!(
+        fresh.action,
+        Some(Order::Mute { muted: false, .. })
+    ));
+}
+
+#[test]
 fn busy_worker_keeps_the_original_wake_deadline_and_combines_turns() {
     let mut d = dial();
     let on = Arc::new(receiver());
@@ -244,6 +272,44 @@ fn busy_worker_keeps_the_original_wake_deadline_and_combines_turns() {
     ));
     assert_eq!(d.volume.session.deadline(), Some(2300));
     assert_eq!(d.level_wake(), 0);
+}
+
+#[test]
+fn only_the_matching_wake_read_can_start_in_the_same_millisecond() {
+    let mut d = dial();
+    wake(&mut d);
+    let mut current = receiver();
+    current.zone.db = Some(-47.);
+    let current = Arc::new(current);
+    let evidence = volume::Evidence {
+        operation: d.volume.session.operation(),
+        receipt: 1100,
+        started: 1100,
+        received: 1813,
+        sample: volume::sample(&current.zone),
+        source: 1,
+    };
+    // A coincident timestamp alone does not identify the requested read.
+    let unrelated = volume::Evidence {
+        operation: evidence.operation + 1,
+        received: 1111,
+        ..evidence
+    };
+    d.level_input(1100, 1111, Some(unrelated), 1, 0);
+    assert!(room(&mut d, 1111, &current, Outcome::Read).action.is_none());
+    assert_eq!(d.volume.session.operation(), evidence.operation);
+
+    d.level_input(1100, 1813, Some(evidence), 1, 0);
+    let out = room(&mut d, 1813, &current, Outcome::Read);
+    assert!(matches!(out.action, Some(Order::Volume { db: -47.5, .. })));
+    assert_eq!(d.volume.session.ticket().unwrap().deadline, 2300);
+
+    d.turn(-1);
+    assert!(tick(&mut d, 2299).1.action.is_none());
+    assert!(tick(&mut d, 2300).1.stop_turns);
+    assert_eq!(d.volume.session.operation(), 0);
+    assert_eq!(d.level_wake(), 0);
+    assert!(tick(&mut d, 2301).1.action.is_none());
 }
 
 #[test]

@@ -110,6 +110,8 @@ impl Room {
             "message":self.message,
             "remoteError":self.settings.warning
         });
+        #[cfg(feature = "emulator")]
+        result.set("irPractice", true);
         result["scenes"] = self.dial.scene.catalog();
         result["sceneResults"] = self.dial.scene.results(t);
         result.set("sceneRevision", self.draft_version());
@@ -142,12 +144,16 @@ impl Room {
                 json!({"origin":origin,"enrolled":self.blocked_http || !origin.is_empty()});
             result["savedAddresses"] = addresses;
             result["pairingSeconds"] = json!({"tv":120,"shield":90,"home_assistant":300});
+            // Editors need the setup window even before a receiver is paired.
+            result.set("setupRevision", self.setup_revision(window.id));
             result["volumeLimit"] = self.volume_limit(window.id);
             // Like saved addresses, entity IDs belong only to the unlocked
             // browser. Use the worker's active bindings, never a draft or
             // the editable USB copy, and keep holes in the role order.
             let mut roles = Json::object();
             let mut switches = Json::object();
+            let mut timing = Json::object();
+            let reporting = result["health"]["devices"]["home_assistant"] == "reporting";
             let assistant = self.devices.get(Endpoint::Assistant);
             for (slot, role) in self.settings.installed.model.switches().iter().enumerate() {
                 roles.set(&role.id, role.label.as_str());
@@ -157,9 +163,20 @@ impl Room {
                     && bound.role == role.id
                 {
                     switches.set(&role.id, bound.entity.as_str());
+                    if reporting
+                        && let Some(times) = equipment::guide::channel_timing(
+                            &link.sample,
+                            link.worker.generation(),
+                            slot,
+                            t,
+                        )
+                    {
+                        timing.set(&role.id, times);
+                    }
                 }
             }
             result["profile"]["ha"]["switches"] = switches;
+            result["profile"]["ha"]["timing"] = timing;
             result["roles"] = roles;
         }
         result

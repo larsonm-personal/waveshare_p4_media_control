@@ -9,7 +9,10 @@ use avr_control::{
 use puck_dial::model::{Bindings, Face, Key, View, db_text};
 use puck_policy::trial::{self, Event, Outcome, Phase, Report, Trial};
 use puck_room::Log;
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 pub struct Step {
     pub face: Face,
@@ -18,6 +21,7 @@ pub struct Step {
     pub status: String,
     pub note: String,
     pub can_arm: bool,
+    cancelled: Arc<AtomicBool>,
     owner: Trial,
     report: Report,
     latest: Option<Zone>,
@@ -26,6 +30,12 @@ pub struct Step {
     message: String,
     rehearsal: bool,
 }
+impl Drop for Step {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+}
+
 fn half(db: f64) -> Option<i32> {
     (db.is_finite() && (-80.0..=18.0).contains(&db) && (db * 2.).fract() == 0.)
         .then_some((db * 2.) as i32)
@@ -55,6 +65,7 @@ impl Step {
             status: String::new(),
             note: String::new(),
             can_arm: false,
+            cancelled: Arc::default(),
             owner,
             report,
             latest: None,
@@ -73,7 +84,18 @@ impl Step {
     pub fn arm(&mut self, now: u64) {
         self.send(Event::Arm, now, "");
     }
+    /// The worker checks this before sending the volume request. After
+    /// dispatch only the worker knows whether a write actually went out.
+    pub fn cancellation(&self) -> impl Fn() -> bool + Send + 'static {
+        let cancelled = self.cancelled.clone();
+        move || cancelled.load(Ordering::Acquire)
+    }
     pub fn cancel(&mut self, now: u64) {
+        if self.report.phase == Phase::Checking {
+            // A trial dispatches at most once. Cancelling before dispatch
+            // only disarms the dial and must leave a later arm usable.
+            self.cancelled.store(true, Ordering::Release);
+        }
         self.send(Event::Cancel, now, "");
     }
     pub fn press(&mut self, key: Key, now: u64) {
@@ -88,7 +110,11 @@ impl Step {
         self.refresh(now);
     }
     pub fn turn(&mut self, steps: i32, now: u64) -> bool {
-        self.send(Event::Turn(steps), now, "");
+        if steps > 0 {
+            self.cancel(now);
+        } else {
+            self.send(Event::Turn(steps), now, "");
+        }
         self.refresh(now)
     }
     pub fn due(&self, now: u64) -> bool {

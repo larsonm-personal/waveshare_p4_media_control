@@ -1,16 +1,15 @@
 import { setTimeout as delay } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { request } from "node:https";
-import { once } from "node:events";
 import { gunzipSync } from "node:zlib";
-import { openPuck } from "../../desktop/firmware/emulator/open.mjs";
+import { openGuest } from "../../desktop/firmware/emulator/guest.mjs";
 import { storage } from "../../desktop/firmware/emulator/storage.mjs";
-import { link, advanceNetwork } from "../../desktop/firmware/emulator/network.mjs";
+import { advanceNetwork } from "../../desktop/firmware/emulator/network.mjs";
 
 // The virtual source supplies fixed random bytes only in this test.
 // The firmware generates and persists the login exactly as on a new dial.
 export const password = "ABCDEFGHJKLMNPQRSTUV";
-const entropy = Buffer.from(Array.from({ length: 20 }, (_, i) => i));
+export const entropy = Buffer.from(Array.from({ length: 20 }, (_, i) => i));
 const defaultStation = { ip: "192.0.2.2", gateway: "192.0.2.1", prefix: 24, ssid: "Puck fixture", bars: 4 };
 
 // All sockets end at loopback fixtures. ESP-IDF terminates incoming TLS
@@ -37,30 +36,15 @@ export async function openRoom(
             flash = s;
         },
     });
-    const adapter = await link({
-        guest: station.ip,
-        gateway: station.gateway,
-        prefix: station.prefix,
+    const { chip, board, server, cable, adapter } = await openGuest(folder, image, station, media, {
         route,
         datagram,
-        storage: media,
     });
-    let cable;
-    const { chip, board } = await openPuck(folder, image, {
-        peer(chip) {
-            cable = adapter.attach(chip);
-            return cable;
-        },
-        prepare: media.prepare,
-    });
-    const server = adapter.forward(18443, (ip) => ip === "127.0.0.1");
     let connections = 0;
     server.on("connection", (socket) => {
         ++connections;
         socket.once("close", () => --connections);
     });
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
     let fingerprint;
     const main = { cookie: "" };
     const loopControl = new AbortController();

@@ -142,10 +142,11 @@ still requires its own matching network and subnet.
 
 The [room](../rust/app/product/src/board/network.rs) compares the interface,
 SSID, address and mask. A signal change updates the bars. A material change
-revokes browser control, closes setup, interrupts the scene, discards
-recording and Cast state and replaces the equipment subscriptions. It drops
-the old inbox before waiting for HTTPS shutdown. A queued edit cannot cross
-into a new session. An in-flight command may still have reached its peer.
+revokes browser control, closes setup, hides the local password, interrupts
+the scene, discards recording and Cast state and replaces the equipment
+subscriptions. It drops the old inbox before waiting for HTTPS shutdown.
+A queued edit cannot cross into a new session. An in-flight command may
+still have reached its peer.
 
 A [listener](../rust/app/webmin/src/inbox.rs) retries independently of the
 station. There is one active server or one scheduled start. Lease loss
@@ -358,6 +359,31 @@ reduces the time a key could be sent to an already stalled TV. There is
 always a race if the network fails after the last check or the TV buffers
 a delivered key. A later reconnection cannot recall it.
 
+### Shield playback during a TV change
+
+The selected player's Play/Pause goes through a fresh receiver check.
+While it waits, the [TV and Shield workers](../rust/app/equipment/src/drivers/players.rs)
+can receive new reports independently. A message that is still arriving
+may describe a different input or app. The [equipment queue](../rust/app/equipment/src/queue.rs)
+retires the previous route as soon as the worker reports the incomplete
+message. It keeps the last complete display reading with its original
+timestamp. A pending press cannot use it, and a new tap during the gap
+cannot borrow the next report. Wait for the new reading and tap again.
+This also applies when the completed message shows the same app.
+
+Run the [three-device check](../tests/standalone/check_shield_route.mjs)
+on a live emulator build with disposable flash and local test peers.
+
+```powershell
+python -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR hardware/build-live/board-merged.bin --case shield_route
+```
+
+The test holds the Denon reply and splits the LG foreground report
+across two WebSocket frames. Check for a blocked result on the dial
+and zero Shield keys. The test also drops the Shield connection during
+a receiver check. Only a new tap after reconnect may send Play/Pause.
+A change the puck has not observed yet cannot stop a key already sent.
+
 ### Saved TV and Shield identities
 
 The [TV test](../tests/standalone/check_identity.mjs) and
@@ -406,8 +432,15 @@ or 403 parks automatic reads and explains how to resume. Changing the
 account retires old work. No failed read schedules a write.
 
 The [service client](../rust/app/equipment/src/drivers/assistant.rs)
-also respects a 429, certificate failure or access refusal on commands.
-It holds off on further requests, including the immediate switch check.
+also respects a 429, certificate failure or access refusal on commands
+and on both IR setup requests using the saved account. An HTTP 401 or
+403 while listing emitters or keys stops polling and control until you
+restore access and tap **Refresh** or replace the account. A 429 or
+certificate failure starts the same eight-second delay as a switch read.
+An individual emitter's error inside a successful response, or a missing
+`puck_ir` service, leaves switch polling available.
+
+When the account is paused, the puck skips even the immediate switch check.
 A lost reply is different. The switch may already have changed, so the
 puck can read the actual state. It never resends the command to find out.
 
@@ -482,8 +515,10 @@ python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR hardware/build-l
   background tab, stalls response headers and bodies, interrupts sign-in
   and setup, retires late replies and loses an input receipt. The
   [service check](../tests/standalone/check_assistant.mjs)
-  compares a lost reply, a 429 and a 403. Count requests before and after
-  recovery to catch a burst of reads or a repeated command. The
+  compares a lost reply, a 429 and a 403. It also refuses only the emitter
+  list (401) or key list (403 and 429) while the server still accepts
+  switch requests. Check for silence during the pause, fresh readings
+  after recovery and no deferred lamp command. The
   [scene check](../tests/standalone/check_scenes.mjs) includes a failed
   outlet guard before dispatch.
 
@@ -541,6 +576,88 @@ while the test changes station observations. These checks cannot exercise
 the external radio, a DHCP exchange with an access point or TV standby.
 The [release checks](../hardware/release/tests/test_board_inputs.py)
 reject test adapters and the test CA before signing a board image.
+
+### Webmin login after a network change
+
+Run the [access case](../tests/standalone/trial/webmin-access.mjs) with
+the recovery image built above.
+
+~~~powershell
+$image = "hardware/build-recovery/board-merged.bin"
+python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $image --recovery hardware/build-recovery/fixtures --case webmin-access
+~~~
+
+The test opens setup and reveals the password by local touch. Changing
+only signal strength preserves both. A new IP address hides the password
+even when HTTPS restarts between screen updates. The test then opens
+setup and reveals the password again, drops Wi-Fi and returns at the same
+address. Both changes reject the previous session on a new socket. A
+fresh login shows setup locked and the certificate fingerprint unchanged.
+Private pixels are compared in memory and never written to the report.
+
+One ESP-EMU run took 14 seconds on the host. Times below are guest
+milliseconds. Connection time starts at the HTTPS request and includes
+TCP and TLS through the client's secure connection event. Login time
+covers the remainder of that request. The first dial read uses the same
+socket. Each sign-in starts with a new connection and TLS session.
+
+| Sign-in | Connect | Finish login | Read dial |
+| --- | ---: | ---: | ---: |
+| First boot | 904.1 | 15.0 | 15.1 |
+| Changed address | 883.3 | 15.1 | 15.4 |
+| Same address after Wi-Fi loss | 848.3 | 15.1 | 15.4 |
+
+After rejoining, a Home command took 15.1 ms to receive a reply over
+the open connection. A separate dial read confirmed the page change.
+Repeat on the physical radio and compare the browser certificate with
+the four rows under [Identity and access](live-room.md#identity-and-access).
+
+### Receiver poll memory and latency
+
+Run the [receiver case](../tests/standalone/trial/receiver-heap.mjs)
+with the recovery image built above. It needs only the local simulated
+receiver. It sends no receiver commands.
+
+~~~powershell
+$image = "hardware/build-recovery/board-merged.bin"
+python -B -m desktop.firmware.tests.standalone $env:ESP_EMU_DIR $image --recovery hardware/build-recovery/fixtures --case receiver-heap
+~~~
+
+The [trial driver](../rust/app/product/src/board/recovery.rs) arms one
+scheduled Denon poll at a time. It reads the guest clock around the live
+driver and starts a fresh ESP-IDF heap monitor for each poll. The log
+reports free bytes and largest blocks in both pools before and after,
+the minimum free bytes during the poll, and the drop from the initial
+free space to that minimum. Other tasks share these heaps. The timeout
+row includes a local page change and a Webmin read to verify it.
+
+One ESP-EMU run took 24 seconds on the host. Times below use the guest
+clock. Memory columns are bytes. The largest free internal block was
+155,648 bytes before and after every poll.
+
+| Poll | Guest ms | Internal free before | Internal minimum | Internal free after | Peak drop in free PSRAM |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Ordinary diagnostics | 38.0 | 207,327 | 207,327 | 207,327 | 6,892 |
+| 32 KiB diagnostics | 226.0 | 207,327 | 207,327 | 207,327 | 86,752 |
+| 32 KiB repeat | 225.6 | 207,327 | 207,327 | 207,327 | 86,784 |
+| Silent main zone | 4,024.9 | 207,327 | 207,151 | 207,439 | 28,204 |
+| Reconnect | 58.5 | 207,551 | 207,439 | 207,439 | 9,512 |
+
+The large replies use the same [240 extra XML parameters](../rust/app/product/src/receiver/fixture.rs)
+as BOARD-03c. The [earlier display test](../tests/denon_display/README.md#memory-and-hardware)
+recorded a 328,736-byte minimum over 34 steps and a 425,984-byte largest
+block at the end. That smaller application measured from boot. The live
+room starts these polls with less internal memory, and the extra demand
+during parsing shows up in PSRAM. Repeat on Wi-Fi with the physical
+panel buffers before budgeting for another reader.
+
+When the reused socket went silent, the driver verified the model and
+tried the zone read once more. The center scanline changed 156 ms after
+touch injection. Webmin confirmed the switch from Home to Scenes before
+the poll finished. On the next scheduled poll the puck verified the
+model again and displayed the new -48 dB reading. The fixture recorded
+zero writes. These timings include emulator scheduling and simulated
+network traffic. They do not predict physical touch latency.
 
 ## On the board
 

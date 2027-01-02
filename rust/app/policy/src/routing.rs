@@ -117,6 +117,8 @@ pub enum Event {
     Request,
     Dispatch,
     Sent,
+    /// The worker observed the requested port in this complete TV sample.
+    TvInputConfirmed(u32),
     Blocked,
     Uncertain,
     Cancel,
@@ -204,6 +206,15 @@ impl Presses {
                 Result::Allowed
             }
             (Result::Reserved, Event::Dispatch) => Result::Blocked,
+            // Switching ports advances the TV worker once. Accept just
+            // that generation, with every other source still pinned.
+            (Result::Allowed, Event::TvInputConfirmed(tv)) => {
+                if tv == pins.tv.wrapping_add(1) && p.pins == (Pins { tv, ..pins }) {
+                    Result::Sent
+                } else {
+                    Result::Uncertain
+                }
+            }
             (Result::Allowed, Event::Sent) if same => Result::Sent,
             (Result::Allowed, Event::Sent | Event::Uncertain) => Result::Uncertain,
             (_, Event::Blocked | Event::Cancel) => Result::Blocked,

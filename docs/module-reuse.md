@@ -30,7 +30,7 @@ lifetimes, credentials, clocks and the network interface.
 
 | Unit | Dependencies and boundary | Check |
 | --- | --- | --- |
-| [Nine leaf libraries](../rust/libs/) | Safe Rust, no std, no SDK, no product include or build script | `python -B rust/check.py` |
+| [Ten leaf libraries](../rust/libs/) | Safe Rust, no std, no SDK, no product include or build script | `python -B rust/check.py` |
 | [Network clients](../rust/clients/) and [HID](../rust/hid/) | Explicit local crates and registry dependencies. Host and P4 transports are selected by target. | `python -B tests/module_reuse/export.py` |
 | [Independent applications](#independent-applications) | A zone display, a HEOS indicator and a round photo booth timer. Each has its own Cargo root. | `python -B tests/module_reuse/export.py --app booth` and the two checks below |
 | [Dial](../rust/app/dial/) and [panel](../rust/app/panel/) | Dial, touch regions, panel and `itoa`. The optional graphics feature uses external LVGL. | `python -B tests/module_reuse/export.py --face` |
@@ -38,6 +38,7 @@ lifetimes, credentials, clocks and the network interface.
 | [Desktop views](../rust/desktop/) | Panel, configuration, simulator, receiver monitor, public defaults and host adapters. No live controller, product or SDK build. | `python -B tests/module_reuse/export.py --desktop` |
 | [Device services](rust-modules.md#saved-settings-and-firmware) | Host flash, directory and client fixtures plus factory inputs. No controller, panel, simulator, firmware, Webmin bundle or SDK. | `python -B tests/module_reuse/export.py --services` |
 | [P4 kiosk](../tests/module_reuse/device/) | IDF, Rust std, client graph, two C adapters | Build and optional boot above |
+| [Raw IR search](../rust/libs/ir-match/README.md) | Safe Rust with an allocator, ir-records, crc32fast and an optional picker filter | [Pinned replay](../rust/libs/ir-match/README.md#replay) and [P4 measurements](../modules/closet_ir/tests/direct/README.md#measure-raw-matching) |
 | [IR picker](../rust/libs/ir-picker/) | Separate host crate, optional CXX bindings and external Beamhound | `python -B rust/check.py --beamhound` and `ir_picker` in the desktop suite |
 
 The packaging test builds each leaf as a copied directory, runs examples,
@@ -52,7 +53,7 @@ Use one crate directory as the extraction unit. Copy its manifest,
 README, source, examples and tests if present. Keep the IR picker's
 build script and bridge headers with its source. No other local crate,
 workspace manifest, product layout, network credentials or hardware
-configuration is required for these ten. The eight core libraries do
+configuration is required for these eleven. The nine core libraries do
 not need an allocator in their default configurations. The optional
 `avr-control/alloc` feature adds owned receiver readings and volume
 receipts. The room and protocol client pass those types directly.
@@ -66,6 +67,7 @@ The IR filter and handset artwork use `alloc`. The P4 product uses `std`.
 | [guarded-sequence](../rust/libs/guarded-sequence/examples/pump.rs) | Samples, gate duration and retry budget | Decide when another action is allowed |
 | [handset-artwork](../rust/libs/handset-artwork/examples/compact.rs) | A local SVG, button spans and visibility | Remove hidden keys, fit rows and return matching polygon shifts |
 | [home-observer](../rust/libs/home-observer/examples/poll.rs) | Per-entity poll results and time | Schedule the next observation independently |
+| [ir-records](../rust/libs/ir-records/examples/capture.rs) | Borrowed signed pulses, length and source evidence | Validate a press, separate explicit gaps and keep exact button references |
 | [media-keys](../rust/libs/media-keys/examples/clicker.rs) | HID events and device identity | Match presses, releases and navigation keys |
 | [player-wire](../rust/libs/player-wire/examples/player.rs) | Packet data and caller-owned buffers | Frame or read player messages |
 | [touch-regions](../rust/libs/touch-regions/examples/machine.rs) | Polygons, view geometry and a point | Project the point and identify a hit |

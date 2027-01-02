@@ -55,3 +55,35 @@ fn app_and_power_control_which_keys_can_be_sent() {
     assert_eq!(&out[..n], &[4, 74, 2, 8, 42]);
     assert_eq!(off.receive(&[26, 0], &mut out), Err(Error::Invalid));
 }
+
+#[test]
+fn reports_during_sleep_cannot_restore_an_app_or_text_target_on_wake() {
+    let mut out = [0; 64];
+    let initial = Status {
+        features: 39,
+        ..Status::default()
+    };
+    let app = &[162, 1, 11, 10, 5, 8, 37, 98, 1, 65, 18, 2, 8, 7];
+    let power_on = &[194, 2, 2, 8, 1];
+    let combined = [&app[..], power_on].concat();
+    let (active, _) = initial.receive(&combined, &mut out).unwrap();
+    assert!(active.typing());
+    let (off, _) = active.receive(&[194, 2, 2, 8, 0], &mut out).unwrap();
+    let delayed = [&app[..], &[66, 2, 8, 42]].concat();
+    let (late, n) = off.receive(&delayed, &mut out).unwrap();
+    assert_eq!(&out[..n], &[4, 74, 2, 8, 42]);
+    let (wake, _) = late.receive(power_on, &mut out).unwrap();
+    assert!(!wake.typing());
+    assert_eq!(wake.keys().count(), 8);
+    assert_eq!(wake.press("next", wake.revision, &mut out), Ok(None));
+    assert_eq!(late, off);
+
+    let (fresh, _) = wake.receive(app, &mut out).unwrap();
+    assert!(fresh.typing());
+    assert_eq!(fresh.keys().count(), 17);
+    assert_eq!(fresh.press("next", active.revision, &mut out), Ok(None));
+    let (together, _) = off.receive(&combined, &mut out).unwrap();
+    assert_eq!(together.app, fresh.app);
+    assert_eq!(together.focus, fresh.focus);
+    assert!(together.typing());
+}

@@ -1,0 +1,123 @@
+/* Keep the normal monitor's two-column layout intact. */
+.virtual .shell { width: min(1550px, 96vw); }
+.virtual header { padding: 13px 0; }
+.virtual footer { padding: 9px 0; }
+.virtual main {
+    display: grid;
+    grid-template-columns: minmax(270px, 1fr) minmax(370px, 1.32fr) clamp(338px, 30vw, 406px);
+    grid-template-rows: auto 1fr;
+    gap: 20px clamp(14px, 1.8vw, 32px);
+    align-items: start;
+    padding: 14px 0;
+}
+.virtual .bench { grid-area: 1 / 1; padding: 5px; }
+.virtual #dial { width: min(100%, 42svh); }
+.virtual aside { grid-area: 2 / 1; max-height: calc(58svh - 159px); overflow-y: auto; padding: 0 8px 8px 2px; }
+.virtual aside > .tag:first-child { display: none; }
+.virtual h2 { font-size: 22px; margin: 0; letter-spacing: -.6px; }
+.virtual #guide, .virtual #network, .virtual #room p, .virtual #workspace { font-size: 13px; min-height: unset; margin: 8px 0; }
+.virtual #room { padding-left: 9px; margin: 10px 0; }
+.virtual #web:not([hidden]) + #network { display: none; }
+.virtual #web { margin-bottom: 10px; padding: 10px; border-radius: 10px; font-size: 14px; }
+.virtual aside button { padding: 0 9px; font-size: 14px; }
+.virtual summary { font-size: 14px; color: var(--accent); cursor: pointer; }
+.virtual hr { margin: 12px 0; }
+.virtual #equipment, .virtual #phone {
+    grid-row: 1 / 3;
+    min-width: 0;
+    height: calc(100svh - 125px);
+    min-height: 480px;
+}
+.virtual #equipment { grid-column: 2; margin: 0; overflow-y: auto; padding-right: 6px; scrollbar-width: thin; }
+.virtual #phone { grid-column: 3; }
+.rackTitle, .frontLine { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rackTitle { min-height: 42px; }
+#freshness, #phone p, #equipment #rackHelp { color: var(--dim); font-size: 13px; line-height: 1.35; }
+#equipment #rackHelp { margin: 3px 0 7px; }
+#tour { margin: 10px 0; padding: 12px 14px; border-radius: 12px; background: #132d33; border: 1px solid #356064; }
+#tour summary { font-weight: 600; }
+#tourCount { float: right; color: #b1cccf; font-variant-numeric: tabular-nums; }
+#tour h3 { margin: 12px 0 6px; font-size: 17px; }
+#equipment #tour p { margin: 6px 0 12px; font-size: 14px; line-height: 1.45; }
+#equipment #tourCheck { color: #b7ddd6; padding-left: 10px; border-left: 2px solid var(--accent); }
+#tour .keys #tourNext { background: var(--accent); color: #10242b; font-weight: 600; }
+#devices { margin: 0 0 10px; }
+#observations { font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; }
+#fronts { display: grid; gap: 8px; }
+.front { background: #15232d; border: 1px solid #31434e; border-radius: 12px; padding: 10px 12px; }
+.front h3 { margin: 0; font-size: 15px; font-weight: 600; flex-shrink: 0; }
+.frontLine { flex-wrap: wrap; }
+.actual { color: var(--accent); font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+#equipment .reported { margin: 4px 0 8px; font-size: 13px; color: #b4c6d3; overflow-wrap: anywhere; }
+#equipment .expired { color: #ffca8a; }
+.keys { display: flex; flex-wrap: wrap; gap: 6px; }
+.keys button, #reloadPhone {
+    min-height: 41px; padding: 0 11px; color: #edf5f7; font-size: 14px; border-radius: 9px;
+    background: #233743; border: 1px solid #405562; touch-action: manipulation;
+}
+.front:first-child .keys { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.front:first-child .keys button { padding: 0 4px; }
+.keys button:hover, #reloadPhone:hover { border-color: var(--accent); }
+.keys button:active, .keys button[aria-pressed="true"] { background: #264e4d; color: #b1ffea; }
+#phone:not([hidden]) { display: flex; flex-direction: column; gap: 9px; }
+#handset { width: 100%; min-height: 350px; flex: 1; border: 1px solid #455963; border-radius: 18px; background: #0d141b; }
+@media (max-width: 345px) {
+    .front:first-child .keys { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 1090px) {
+    .virtual main { grid-template-columns: minmax(270px, 1fr) minmax(350px, 1.22fr); }
+    .virtual #phone { grid-row: 3; grid-column: 1 / -1; width: min(100%,390px); justify-self: center; }
+}
+@media (max-width: 720px) {
+    .virtual main { display: flex; gap: 20px; flex-direction: column; }
+    .virtual main > * { width: 100%; }
+    .virtual aside, .virtual #equipment { overflow: visible; max-height: none; height: auto; min-height: auto; }
+    .virtual #phone { align-self: center; }
+    .virtual h1 { font-size: 17px; }
+    .virtual .state { font-size: 10px; }
+}
+
+#wiring { background: #101b24; border: 1px solid #354953; padding: 11px 12px; border-radius: 12px; margin: 9px 0; }
+#wiring h3 { font-size: 15px; margin: 0; }
+#wiring h4 { margin: 10px 0 3px; font-weight: 600; }
+#picture { color: var(--accent); font-size: 13px; }
+#picture.warning { color: #ffca8a; }
+.path { display: flex; gap: 9px; align-items: baseline; margin: 8px 0; font-size: 13px; }
+.path > span { color: var(--dim); width: 36px; flex-shrink: 0; }
+.path ol, #signalChanges { margin: 0; padding: 0; list-style: none; }
+.path ol { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 16px; }
+.path li { position: relative; background: #233845; border-radius: 5px; padding: 3px 6px; }
+.path li + li::before { content: ""; position: absolute; left: -13px; top: calc(50% - 3px); width: 6px; height: 6px; border: solid var(--accent); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+.path li.empty { color: var(--dim); background: none; padding-left: 0; }
+#wireOptions { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 9px; font-size: 14px; }
+#wireFields, #trialFields { margin: 8px 0 0; border: none; min-width: 0; padding: 0; }
+#wireFields legend, #trialFields legend { padding: 0; font-weight: 600; }
+#wireFields label, #trialFields label { cursor: pointer; display: flex; align-items: center; gap: 9px; min-height: 40px; }
+#wireFields select, #trialFields select { min-width: 0; max-width: 61%; margin-left: auto; font: inherit; padding: 6px 3px; background: #223543; color: var(--fg); border: 1px solid #435765; border-radius: 6px; }
+#wireFields input { width: 19px; height: 19px; margin: 0; accent-color: var(--accent); }
+#wireOptions p { color: var(--dim); font-size: 13px; }
+#signalChanges { max-height: 166px; overflow-y: auto; font: 12px/1.6 Consolas, monospace; }
+#signalChanges li { display: grid; gap: 6px; grid-template-columns: 11ch 6ch 1fr; overflow-wrap: anywhere; }
+#signalChanges li.empty { display: block; color: var(--dim); }
+#signalChanges .hdmi { color: var(--accent); }
+#signalChanges .puck { color: #a8ceff; }
+
+#interruptions { padding: 4px 0 12px; font-size: 14px; }
+#interruptions p { font-size: 13px; color: var(--dim); margin: 8px 0; }
+#interruptions h4 { margin: 12px 0 4px; }
+#trialTime { font-variant-numeric: tabular-nums; margin-bottom: 9px; }
+#trialFields select { max-width: 72%; }
+#trialHistory { max-height: 160px; overflow-y: auto; white-space: pre-wrap; margin: 0; font: 12px/1.6 Consolas, monospace; }
+#interruptions #faultHint { color: #ffca8a; }
+
+#sessions { margin: 0 0 10px; }
+#sessionFields { min-width: 0; margin: 12px 0 0; padding: 0; border: 0; }
+#sessionFields legend, #sessionFields h3 { padding: 0; font-size: 15px; font-weight: 600; margin: 0; }
+#sessionFields h3 { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+#sessionFields p, #sessions #sessionResult { color: var(--dim); font-size: 13px; line-height: 1.4; }
+#sessions #sessionResult { color: var(--accent); }
+#sessions #sessionResult.warning { color: #ffca8a; }
+.sessionRow { display: grid; grid-template-columns: 52px minmax(0, 1fr) 86px; align-items: center; gap: 6px; margin: 7px 0; font-size: 14px; }
+.sessionRow input, .sessionRow select { min-width: 0; background: #101c26; color: var(--fg); border: 1px solid #435765; font: inherit; border-radius: 8px; padding: 9px; }
+.sessionRow button { padding: 0; min-height: 40px; font-size: 14px; }
+#saveRoom { background: var(--accent); color: #09232b; }

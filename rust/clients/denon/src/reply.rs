@@ -51,33 +51,42 @@ fn value(n: Option<Node<'_>>) -> &str {
         s
     }
 }
-fn parameter(list: Node<'_>, key: &str) -> String {
-    for p in list.named("param") {
-        if p.attr("name") != Some(key) {
-            continue;
-        }
-        if p.attr("control") == Some("0") {
-            break;
-        }
-        let text = value(Some(p));
-        if !text.bytes().all(|c| c == b'-') {
-            return text.to_owned();
-        }
-        break;
-    }
-    String::new()
+fn unique<'a>(mut nodes: impl Iterator<Item = Node<'a>>) -> Option<Node<'a>> {
+    let first = nodes.next()?;
+    nodes.next().is_none().then_some(first)
 }
+
+fn parameter<'a>(list: Option<Node<'a>>, key: &str) -> &'a str {
+    let Some(list) = list else { return "" };
+    let Some(p) = unique(list.named("param").filter(|p| p.attr("name") == Some(key))) else {
+        return "";
+    };
+    let text = value(Some(p));
+    if p.attr("control") == Some("0") || text.bytes().all(|c| c == b'-') {
+        ""
+    } else {
+        text
+    }
+}
+
 fn channels(list: Node<'_>) -> Vec<String> {
     let mut labels = Vec::new();
+    let mut seen = [[false; 4]; 5];
     for p in list.named("param") {
-        if p.attr("control") != Some("2") {
-            continue;
-        }
         let Some(name) = p.attr("name") else { continue };
-        if !matches!(
-            name.as_bytes().strip_prefix(b"inputsig"),
-            Some([b'a'..=b'e', b'1'..=b'4'])
-        ) {
+        let Some(&[row @ b'a'..=b'e', column @ b'1'..=b'4']) =
+            name.as_bytes().strip_prefix(b"inputsig")
+        else {
+            continue;
+        };
+        // A second entry can contradict even an inactive position. A
+        // partial set would look like a different speaker layout.
+        let slot = &mut seen[usize::from(row - b'a')][usize::from(column - b'1')];
+        if *slot {
+            return Vec::new();
+        }
+        *slot = true;
+        if p.attr("control") != Some("2") {
             continue;
         }
         let label = value(Some(p));
@@ -165,9 +174,7 @@ fn indexed<'a>(node: Node<'a>, tag: &str, id: &str) -> Option<Node<'a>> {
     if id.is_empty() {
         return None;
     }
-    let mut rows = node.named(tag).filter(|n| n.attr("index") == Some(id));
-    let row = rows.next()?;
-    rows.next().is_none().then_some(row)
+    unique(node.named(tag).filter(|n| n.attr("index") == Some(id)))
 }
 fn hdmi(choices: Node<'_>, row: Option<Node<'_>>) -> Option<u8> {
     let port = row?.child("HDMI")?;
@@ -222,41 +229,41 @@ pub fn zone(data: &[u8]) -> Option<Zone> {
 }
 pub fn signal(data: &[u8]) -> Option<Signal> {
     let doc = parse(data)?;
-    let mut result = Signal::default();
-    let mut known = false;
-    for command in doc.root("rx")?.named("cmd") {
-        let Some(list) = command.child("list") else {
-            continue;
-        };
-        let get = |name| parameter(list, name);
-        let setting = |name, limit| avr_control::parameter(&get(name), limit);
-        match value(command.child("name")) {
-            "GetAudioInfo" => {
-                result.codec = get("signal");
-                result.sample_rate = get("fs");
-            }
-            "GetVideoInfo" => {
-                let split = |name| {
-                    let input = get(name);
-                    let (v, range) = avr_control::split_range(&input);
-                    (v.to_owned(), range.to_owned())
-                };
-                (result.hdmi_in, result.hdr_in) = split("hdmisigin");
-                (result.hdmi_out, result.hdr_out) = split("hdmisigout");
-            }
-            "GetInputSignal" => result.channels = channels(list),
-            "GetSurroundParameter" => {
-                result.compression = setting("dyncomp", 4).and_then(Compression::from_index);
-                result.loudness = setting("loudness", 1).map(|v| v != 0);
-            }
-            "GetAudyssey" => {
-                result.dynamic_volume =
-                    setting("dynamicvol", 3).and_then(DynamicVolume::from_index);
-                result.dynamic_eq = setting("dynamiceq", 1).map(|v| v != 0);
-            }
-            _ => continue,
-        }
-        known = true;
+    let root = doc.root("rx")?;
+    // Each section was requested once. A repeated section cannot be
+    // resolved by reply order, even if one copy lacks its list.
+    let sections = [
+        "GetAudioInfo",
+        "GetVideoInfo",
+        "GetInputSignal",
+        "GetSurroundParameter",
+        "GetAudyssey",
+    ]
+    .map(|name| {
+        unique(
+            root.named("cmd")
+                .filter(|cmd| value(cmd.child("name")) == name),
+        )?
+        .child("list")
+    });
+    if sections.iter().all(Option::is_none) {
+        return None;
     }
-    known.then_some(result)
+    let [audio, video, inputs, surround, audyssey] = sections;
+    let (hdmi_in, hdr_in) = avr_control::split_range(parameter(video, "hdmisigin"));
+    let (hdmi_out, hdr_out) = avr_control::split_range(parameter(video, "hdmisigout"));
+    let setting = |list, name, limit| avr_control::parameter(parameter(list, name), limit);
+    Some(Signal {
+        codec: parameter(audio, "signal").into(),
+        sample_rate: parameter(audio, "fs").into(),
+        hdmi_in: hdmi_in.into(),
+        hdr_in: hdr_in.into(),
+        hdmi_out: hdmi_out.into(),
+        hdr_out: hdr_out.into(),
+        channels: inputs.map(channels).unwrap_or_default(),
+        compression: setting(surround, "dyncomp", 4).and_then(Compression::from_index),
+        loudness: setting(surround, "loudness", 1).map(|v| v != 0),
+        dynamic_volume: setting(audyssey, "dynamicvol", 3).and_then(DynamicVolume::from_index),
+        dynamic_eq: setting(audyssey, "dynamiceq", 1).map(|v| v != 0),
+    })
 }

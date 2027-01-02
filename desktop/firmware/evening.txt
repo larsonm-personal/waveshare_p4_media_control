@@ -1,0 +1,26 @@
+Media Puck | Virtual room for Windows x64
+
+Extract the entire ZIP to a new local folder. Choose one launcher at a time.
+Keep the console open. Windows PowerShell and a current Edge or Chrome are
+sufficient. No developer tools, accounts, Wi-Fi or physical equipment are needed.
+
+Start Virtual Room.cmd
+  Open http://127.0.0.1:18444/ if your browser does not open automatically.
+  Follow Guided evening under Equipment. Back and Next step just move the
+  instructions. Perform the steps yourself on the dial, phone and remotes.
+  If Webmin is blocked, open https://127.0.0.1:18445/ in a separate tab.
+  Verify the certificate fingerprint against Network info on this virtual
+  dial before accepting it. Return to the monitor and load the phone.
+  Only use this simulated room's password, code and disposable token.
+  Quit media puck closes the room. Closing the browser alone leaves it running.
+  Only explicitly named saves persist between launches on this Windows account.
+
+Check Evening.cmd
+  Close the room first. Runs the same sequence with a disposable guest and
+  test-only login, no browser or saved room. Look for Evening passed.
+  For automation use "Check Evening.cmd" --batch and check the exit code.
+
+This is real firmware talking to simulated equipment on loopback. A passing
+check cannot establish real wiring, a safe volume, hardware performance or
+reliable power sequencing in your home. Never copy the example volume limit
+or allow HTTP based on this rehearsal.

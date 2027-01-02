@@ -48,7 +48,7 @@ try {
     assert.equal(await page(), "home");
     console.log("One installed shortcut and one Escape. No held key crossed attachments.");
 
-    await report(2, neutral);
+    await report(2, neutral, "release");
     room.board.pointer({ x: 233, y: 70 });
     await room.advance(150);
     await report(2, ctrlH);

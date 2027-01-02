@@ -3,12 +3,14 @@ import { createServer, createConnection } from "node:net";
 import { once } from "node:events";
 import { subnet } from "./lan.mjs";
 import { exchange } from "./usb.mjs";
+import { loopback, webPort } from "./isolated.mjs";
 
 // The TCP listener belongs to the lifetime of the emulated device. A reboot
 // ends connections but leaves the address and firewall helper in place.
 export async function machine(options, report, port = 18443) {
-    const { station } = options;
-    const { allowed } = subnet(station);
+    const { station, room } = options;
+    const address = room ? loopback : station.ip;
+    const allowed = room ? (ip) => ip === loopback : subnet(station).allowed;
     let board,
         target,
         stopping,
@@ -16,7 +18,12 @@ export async function machine(options, report, port = 18443) {
         sharing = false;
     const clients = new Set();
     const listener = createServer((socket) => {
-        if (!target || !allowed(socket.remoteAddress) || (!sharing && socket.remoteAddress !== station.ip)) {
+        if (
+            (room && !Atomics.load(room.wifi, 0)) ||
+            !target ||
+            !allowed(socket.remoteAddress) ||
+            (!sharing && socket.remoteAddress !== address)
+        ) {
             socket.destroy();
             return;
         }
@@ -34,7 +41,7 @@ export async function machine(options, report, port = 18443) {
         }
         socket.pipe(peer).pipe(socket);
     });
-    listener.listen(port, station.ip);
+    listener.listen(room ? webPort : port, address);
     await once(listener, "listening");
 
     async function stop() {
@@ -52,8 +59,11 @@ export async function machine(options, report, port = 18443) {
         get address() {
             return listener.address();
         },
+        disconnect() {
+            for (const client of clients) client.destroy();
+        },
         enable() {
-            sharing = true;
+            if (!room) sharing = true;
         },
         input(event) {
             board?.postMessage(event);
@@ -61,10 +71,11 @@ export async function machine(options, report, port = 18443) {
         usb(event) {
             return exchange(board, event);
         },
-        async boot(restore) {
+        async boot(restore, afterStop) {
             const request = ++generation;
             await stop();
             if (request !== generation) return;
+            afterStop?.();
             const worker = new Worker(new URL("./board.mjs", import.meta.url), {
                 workerData: { ...options, restore },
             });

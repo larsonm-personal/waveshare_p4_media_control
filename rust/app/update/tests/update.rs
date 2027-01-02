@@ -11,6 +11,9 @@ impl ImageDigest for Digest {
         self.0.update(bytes);
         Ok(())
     }
+    fn snapshot(&self) -> Result<[u8; 32]> {
+        Ok(self.0.clone().finalize().into())
+    }
     fn finish(self) -> Result<[u8; 32]> {
         Ok(self.0.finalize().into())
     }
@@ -307,10 +310,19 @@ fn matching_bytes_from_another_source_do_not_reuse_a_review() {
 fn drive_image() -> Vec<u8> {
     let mut bytes = binary("1.1.0", 2);
     bytes.resize(3 * 4096, 0);
-    bytes.extend_from_slice(&[0xe7, 2]);
-    bytes.resize(3 * 4096 + 1216, 0x55);
     bytes.resize(4 * 4096, 0xff);
+    update_trailer(&mut bytes);
     bytes
+}
+
+fn update_trailer(image: &mut [u8]) {
+    let (payload, sector) = image.split_at_mut(3 * 4096);
+    sector[..4].copy_from_slice(&[0xe7, 2, 0, 0]);
+    sector[4..36].copy_from_slice(&sha2::Sha256::digest(payload));
+    sector[36..1196].fill(0x55);
+    let crc = crc32fast::hash(&sector[..1196]);
+    sector[1196..1200].copy_from_slice(&crc.to_le_bytes());
+    sector[1200..1216].fill(0);
 }
 
 #[test]
@@ -330,7 +342,19 @@ fn a_release_header_alone_cannot_offer_an_interrupted_copy() {
             "size {size}"
         );
     }
-    for offset in [image.len() - 4096, image.len() - 4095, image.len() - 1] {
+    // A failed overwrite may leave valid file length, old payload sectors
+    // or a complete previous trailer. Also exercise both padding regions.
+    let trailer = image.len() - 4096;
+    for offset in [
+        PREFIX + 1,
+        8192,
+        trailer,
+        trailer + 1,
+        trailer + 36,
+        trailer + 1196,
+        trailer + 1200,
+        image.len() - 1,
+    ] {
         let mut damaged = image.clone();
         damaged[offset] ^= 1;
         fs::write(&path, damaged).unwrap();
@@ -421,6 +445,7 @@ fn stick_preview_expires_even_when_the_mount_path_is_reused() {
     assert_eq!(old.describe().unwrap_err(), "Stick removed");
 
     image[PREFIX + 1] ^= 1;
+    update_trailer(&mut image);
     fs::write(&path, &image).unwrap();
     let second = StickMount::new(&dir);
     let new = second.preview::<Digest>(running, 3, progress).unwrap();
@@ -514,12 +539,22 @@ fn drive_approval_requires_the_original_uninterrupted_file() {
     assert_eq!(writer.target().aborted, 0);
     let mut changed = image.clone();
     changed[PREFIX + 9] ^= 1;
-    fs::write(&path, changed).unwrap();
+    fs::write(&path, &changed).unwrap();
     assert_eq!(
         writer.stage_drive(&dir, &approved, progress).unwrap_err(),
         "File changed"
     );
     assert_eq!(writer.target().aborted, 1);
+    assert!(!writer.target().selected);
+    // Even a consistent replacement with the same build metadata cannot
+    // inherit approval for the original bytes.
+    update_trailer(&mut changed);
+    fs::write(&path, &changed).unwrap();
+    assert_eq!(
+        writer.stage_drive(&dir, &approved, progress).unwrap_err(),
+        "File changed"
+    );
+    assert_eq!(writer.target().aborted, 2);
     assert!(!writer.target().selected);
     fs::write(&path, &image).unwrap();
     assert_eq!(
@@ -528,7 +563,7 @@ fn drive_approval_requires_the_original_uninterrupted_file() {
             .unwrap_err(),
         "Cancelled"
     );
-    assert_eq!(writer.target().aborted, 2);
+    assert_eq!(writer.target().aborted, 3);
     assert!(!writer.target().selected);
     writer.stage_drive(&dir, &approved, progress).unwrap();
     assert!(!writer.target().selected);

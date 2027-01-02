@@ -209,6 +209,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "crc32fast"
+version = "1.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
+dependencies = [
+ "cfg-if",
+]
+
+[[package]]
 name = "crypto-bigint"
 version = "0.7.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -467,10 +476,36 @@ version = "0.1.0"
 dependencies = [
  "avr-control",
  "esphome-client",
+ "ir-history",
+ "ir-match",
+ "ir-records",
  "puck-policy",
+ "tokio",
+]
+
+[[package]]
+name = "ir-history"
+version = "0.1.0"
+dependencies = [
+ "bounded-json",
+ "esphome-client",
+ "ir-match",
+ "ir-records",
  "snow",
  "tokio",
 ]
+
+[[package]]
+name = "ir-match"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "ir-records",
+]
+
+[[package]]
+name = "ir-records"
+version = "0.1.0"
 
 [[package]]
 name = "itertools"

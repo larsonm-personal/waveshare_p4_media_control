@@ -8,6 +8,7 @@ mod handset;
 pub use feedback::{Notice, Stage};
 mod inactive;
 mod input;
+mod phone;
 mod publication;
 mod review;
 use handset::Selection;
@@ -74,6 +75,7 @@ pub struct Dial {
     pub panel: Remotes,
     roku: Emitter,
     player_key: Key,
+    phone: Option<(Bluetooth, u32)>,
     pub buttons: Buttons,
     pub volume: Volume,
     pub direct: EquipmentControl,
@@ -115,6 +117,7 @@ impl Dial {
             panel: Remotes::new(load),
             roku: Default::default(),
             player_key: Key::None,
+            phone: None,
             buttons: Default::default(),
             volume: Default::default(),
             direct: Default::default(),
@@ -285,7 +288,9 @@ impl Dial {
         self.adopt(install.model.clone());
         self.display = Default::default();
         self.panel.configure(&install.wheel["remotes"]);
+        let bluetooth = self.players.bluetooth;
         self.players = Players::default();
+        self.players.bluetooth = bluetooth;
         self.roku = Emitter::new(&install.wheel["roku_ir"]);
         self.handset_key.clear();
         self.direct.configure(&self.model, now);
@@ -297,6 +302,7 @@ impl Dial {
         self.pairing = Default::default();
         self.preview = Default::default();
         self.player_key = Key::None;
+        self.phone = None;
         *self.face = Face::default();
         self.install_pages();
         self.face.edit(&mut self.menu, Request::Reset);
@@ -365,10 +371,18 @@ impl Dial {
         if let Some((id, status)) = facts.received.key {
             self.feedback.reply(id, status);
         }
-        let compression = self.apply_input(facts, reuse)?;
+        // A press collected on the remote must not become an automatic
+        // player command if this very sample restored the receiver.
+        let revoked = self.sync_phone();
+        let compression = if revoked {
+            None
+        } else {
+            self.apply_input(facts, reuse)?
+        };
         self.update_display(facts)?;
-        let scene = self.equipment(compression, defer, facts);
+        let scene = self.equipment(compression, defer, facts, revoked);
         self.preview.render(&mut self.face, &self.scene, facts.now);
+        self.sync_phone();
         self.verify_origin();
         self.show_feedback(facts.now);
         self.panel.update_view(&mut self.face, facts.positions);

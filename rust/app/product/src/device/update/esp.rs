@@ -24,6 +24,16 @@ impl ImageDigest for Digest {
             Err("Hash failed".into())
         }
     }
+    fn snapshot(&self) -> Result<[u8; 32]> {
+        let mut out = [0; 32];
+        // SAFETY: PSA reads this live context and finalizes a private copy
+        // into the 32-byte output buffer before returning.
+        if unsafe { media_sha_snapshot(self.0.as_ptr(), out.as_mut_ptr()) } {
+            Ok(out)
+        } else {
+            Err("Hash failed".into())
+        }
+    }
     fn finish(self) -> Result<[u8; 32]> {
         let mut out = [0; 32];
         // SAFETY: this consumes the sole active operation. PSA writes at most one

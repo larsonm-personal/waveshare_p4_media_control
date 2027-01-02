@@ -1,5 +1,6 @@
 //! Test cable in the dedicated ESP-EMU build only. Synthetic callbacks
 //! cannot supply a dial action or approve a private pairing prompt.
+mod links;
 pub(super) mod player;
 pub(super) mod radio;
 #[cfg(any(feature = "board", feature = "network-trial", feature = "update-trial"))]
@@ -13,9 +14,9 @@ use puck_profiles::devices::input::Kind;
 const MAP: u8 = 2;
 
 enum Callback {
-    Pairing(u32, crate::device::bluetooth::pairing::Event<'static>),
+    Pairing(u32, crate::device::bluetooth::pairing::Event),
     Attach(Peer, Kind),
-    Report(Peer, u8, u16, Vec<u8>),
+    Report(Peer, u8, u16, Vec<u8>, bool),
     Disconnect(LinkId),
     Overflow,
 }
@@ -25,7 +26,7 @@ enum Callback {
 static NEXT: Mutex<Option<Callback>> = Mutex::new(None);
 
 pub(super) fn accept(packet: &[u8]) -> bool {
-    if player::accept(packet) {
+    if links::accept(packet) || player::accept(packet) {
         return true;
     }
     let [0, b'B', opcode, token, rest @ ..] = packet else {
@@ -56,6 +57,7 @@ pub(super) fn accept(packet: &[u8]) -> bool {
             *map,
             u16::from_le_bytes([*lo, *hi]),
             data.to_vec(),
+            true,
         ),
         (4, []) => {
             radio::lost(token);
@@ -86,8 +88,10 @@ pub(super) fn accept(packet: &[u8]) -> bool {
 
 pub(super) fn invalidate() {
     let mut next = NEXT.lock().unwrap();
-    if matches!(*next, Some(Callback::Report(..))) {
-        *next = Some(Callback::Overflow);
+    // Still consume the physical state (especially a release) without
+    // letting a queued key cross a change of route or page.
+    if let Some(Callback::Report(_, _, _, _, fresh)) = next.as_mut() {
+        *fresh = false;
     }
 }
 
@@ -98,7 +102,7 @@ pub(super) fn suspend(link: &mut InputLink) {
     }
 }
 
-// This is the output boundary until player routing is connected.
+// Keep the input trace separate from delivery receipts.
 pub(super) fn release() {
     println!("HID trial release");
 }
@@ -127,41 +131,20 @@ pub(super) fn poll(room: &mut Room, idle: bool) {
         }
         Callback::Disconnect(token) => {
             if room.hid.disconnect(token) == Some(Edge::Release) {
+                room.release_player();
                 release();
             }
             "disconnected"
         }
         Callback::Overflow => {
             if room.hid.stop() == Some(Edge::Release) {
+                room.release_player();
                 release();
             }
             "reset"
         }
-        Callback::Report(peer, map, reference, bytes) => {
-            let enabled = idle
-                && !room.frame.dark
-                && !matches!(room.frame.page, "pairing" | "network")
-                && room.pairings.review.window().is_none()
-                && room.pending.input.is_none()
-                && !room.pending.reload
-                && !room.pending.network_changed
-                && !room.dial.local_contact();
-            match room
-                .hid
-                .report(peer, map, reference, &bytes, now(), enabled)
-            {
-                Some(Edge::Dial(action)) => {
-                    room.pending.input = Some(action);
-                    "edge"
-                }
-                Some(Edge::Media(action)) => match action {
-                    hid_input::media_keys::NEXT => "next",
-                    hid_input::media_keys::PREVIOUS => "previous",
-                    _ => "play",
-                },
-                Some(Edge::Release) => "release",
-                None => "idle",
-            }
+        Callback::Report(peer, map, reference, bytes, fresh) => {
+            bluetooth::report::deliver(room, idle, peer, map, reference, &bytes, fresh)
         }
     };
     println!("HID trial {status}");

@@ -91,6 +91,59 @@ fn page_display_and_ceiling_changes_match_a_full_export_without_reload() {
 }
 
 #[test]
+fn local_display_updates_match_reviewed_files_and_check_the_whole_candidate() {
+    let base = factory();
+    let mut settings = base.model.policy;
+    settings.dark_after = 120_000;
+    settings.show_video = !settings.show_video;
+    let edit = |source: &Installed, display| {
+        Edit::local(
+            source,
+            &LocalEdit {
+                display: Some(display),
+                ..Default::default()
+            },
+        )
+    };
+    let changed = edit(base, settings).unwrap();
+    let reviewed = Edit::new(base, &changed.next.wheel).unwrap();
+    assert_eq!(changed.writes, reviewed.writes);
+    assert!(!changed.reload);
+    assert_eq!(
+        changed.next.wheel["display"]["theme"],
+        base.wheel["display"]["theme"]
+    );
+    let repeated = edit(&changed.next, settings).unwrap();
+    assert!(repeated.writes.is_empty() && !repeated.reload);
+    assert_eq!(repeated.next.wheel, changed.next.wheel);
+
+    settings.dark_after = 0;
+    assert!(edit(base, settings).is_err());
+    settings.dark_after = 120_000;
+    let mut incomplete = base.clone();
+    std::sync::Arc::make_mut(&mut incomplete.wheel)["pages"]
+        .as_object_mut()
+        .unwrap()
+        .remove("home");
+    assert!(edit(&incomplete, settings).is_err());
+
+    // One extra timeout digit takes the combined record over the limit
+    // even though the display file alone fits easily.
+    let mut full = base.clone();
+    let wheel = std::sync::Arc::make_mut(&mut full.wheel);
+    wheel["display"]["dark_after_seconds"] = json!(60);
+    wheel["scenes"][0]["label"] = json!("");
+    let room = MAX_RECORD - wheel.to_string().len();
+    wheel["scenes"][0]["label"] = json!("x".repeat(room));
+    assert_eq!(wheel.to_string().len(), MAX_RECORD);
+    settings.show_video = base.model.policy.show_video;
+    assert_eq!(
+        edit(&full, settings).err().as_deref(),
+        Some("Settings file too large.")
+    );
+}
+
+#[test]
 fn combined_edits_keep_the_original_model_and_only_dirty_the_changed_files() {
     let original = factory();
     let mut input = (*original.wheel).clone();

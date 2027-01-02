@@ -10,7 +10,9 @@
 
 #if CONFIG_BT_BLUEDROID_ENABLED
 #include "media_sdk.h"
+void check_board_callbacks(void);
 void media_blue_link_check(void) {
+    check_board_callbacks();
 #else
 void app_main(void) {
 #endif

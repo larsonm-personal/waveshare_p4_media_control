@@ -40,7 +40,7 @@ impl<'a> Recorded<'a> {
         let shield = &devices["shield"];
         let cast = &devices["cast"];
         let media = &cast["playback"];
-        let current = !tv["stale"].enabled();
+        let current = !tv["stale"].enabled() && !tv["input_unresolved"].enabled();
         let values = Readings {
             receiver_stale: devices["denon"]["stale"].enabled(),
             receiver_expired: expired.contains("denon"),
@@ -52,6 +52,7 @@ impl<'a> Recorded<'a> {
             },
             shield: ShieldReading {
                 on: shield["on"].as_bool(),
+                buttons: shield["buttons"].enabled(),
                 app: shield["app_id"].text(),
             },
             cast: if media.is_object()
@@ -101,6 +102,15 @@ mod tests {
     use crate::live::Players;
     use puck_config::files::factory;
     use puck_dial::model::Face;
+    #[test]
+    fn replay_preserves_an_unresolved_tv_route() {
+        let mut view = json!({"tv":{"on":true,"app_id":"shared","input_unresolved":true}});
+        let source = Recorded::new(&view).readings().tv.source();
+        assert!(!source.app && source.input.is_empty());
+        view["tv"]["input_unresolved"] = json!(false);
+        assert!(Recorded::new(&view).readings().tv.source().app);
+    }
+
     #[test]
     fn reuse_keeps_a_pending_sample_immutable_and_drops_missing_fields() {
         let mut players = Players::default();

@@ -1,3 +1,4 @@
+import { replyPacket } from "../../desktop/firmware/host/mdns.mjs";
 import assert from "node:assert/strict";
 import { password, openRoom } from "./board.mjs";
 import { receiver } from "./receiver.mjs";
@@ -7,29 +8,6 @@ const [folder, image] = process.argv.slice(2);
 const denon = await receiver();
 const traffic = [];
 const route = (ip, port) => (ip === "192.0.2.10" && port === 8080 ? denon.target : null);
-function label(name) {
-    return Buffer.concat([Buffer.of(name.length), Buffer.from(name)]);
-}
-function dns(name) {
-    return Buffer.concat([...name.split(".").map(label), Buffer.of(0)]);
-}
-function record(name, type, data) {
-    return Buffer.concat([dns(name), Buffer.of(0, type, 0, 1, 0, 0, 0, 120, 0, data.length), data]);
-}
-// Synthetic DNS-SD service with an address supplied by the LAN. An
-// advertised URL must never redirect the picker to a different machine.
-function replyPacket(service, title, port, ip) {
-    const kind = service + "._tcp.local";
-    const instance = title + "." + kind;
-    const host = title + ".local";
-    return Buffer.concat([
-        Buffer.from("000084000000000100000003", "hex"),
-        record(kind, 12, dns(instance)),
-        record(instance, 33, Buffer.concat([Buffer.of(0, 0, 0, 0, port >>> 8, port & 255), dns(host)])),
-        record(instance, 16, label("internal_url=https://example.invalid")),
-        record(host, 1, Buffer.from(ip.split(".").map(Number))),
-    ]);
-}
 function datagram({ host, port, data }, reply) {
     if (port === 1900 && host === "239.255.255.250") {
         traffic.push("SSDP");
@@ -53,7 +31,7 @@ function datagram({ host, port, data }, reply) {
         ])
             if (data.includes(service)) {
                 traffic.push(service);
-                reply(ip, port, replyPacket(service, title, endpoint, ip));
+                reply(ip, port, replyPacket(service, title, endpoint, ip, "https://example.invalid"));
             }
     }
 }

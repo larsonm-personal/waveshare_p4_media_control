@@ -95,9 +95,14 @@ impl Card {
     }
 
     /// Only replace the text, so the countdown cannot swallow a tap.
-    #[cfg(feature = "hid-trial")]
-    pub fn countdown(&mut self, _guard: &DisplayLock, seconds: u64) {
-        let line = super::text(&format!("{seconds} seconds left"));
+    #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+    pub fn countdown(&mut self, guard: &DisplayLock, seconds: u64) {
+        self.status_line(guard, &format!("{seconds} seconds left"));
+    }
+
+    #[cfg(any(feature = "hid-trial", feature = "board-ble", feature = "emulator"))]
+    pub fn status_line(&mut self, _guard: &DisplayLock, message: &str) {
+        let line = super::text(message);
         // SAFETY: the card owns the label until hide clears the handle.
         unsafe {
             if self.progress.is_null() {

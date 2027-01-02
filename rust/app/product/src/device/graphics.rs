@@ -12,6 +12,17 @@ mod sdk;
 pub(crate) use sdk::{DisplaySpan, contact, publish};
 mod latency;
 
+// Wall and idle microseconds come from the same core at each boundary.
+// A missed sample invalidates both adjacent windows. Never bridge a gap.
+fn cpu_time(before: Option<[u64; 2]>, after: Option<[u64; 2]>) -> Option<(u64, u64)> {
+    let [start, idle_start] = before?;
+    let [end, idle_end] = after?;
+    let elapsed = end.checked_sub(start)?;
+    let idle = idle_end.checked_sub(idle_start)?;
+    let busy = elapsed.checked_sub(idle)?;
+    (elapsed > 0).then_some((busy, elapsed))
+}
+
 #[derive(Default)]
 struct Lane {
     calls: AtomicU32,
@@ -47,8 +58,24 @@ impl Lane {
     }
 }
 
+// Worker completions can straddle the refresh and reporting boundaries.
+// A counter per core keeps the dispatcher independent of the frame lock.
+#[derive(Default)]
+struct Draws([AtomicU32; 2]);
+
+impl Draws {
+    fn record(&self, core: u32) {
+        self.0[core as usize].fetch_add(1, Relaxed);
+    }
+
+    fn take(&self) -> [u32; 2] {
+        self.0.each_ref().map(|count| count.swap(0, Relaxed))
+    }
+}
+
 #[derive(Default)]
 struct Refreshes {
+    manager: [u32; 2],
     frames: u32,
     bands: u32,
     pixels: u64,
@@ -109,7 +136,15 @@ impl std::fmt::Display for Distribution {
 struct DisplayStats(Mutex<Window>);
 
 impl DisplayStats {
-    fn record(&self, bands: u32, pixels: u32, elapsed: u32, flush: u32, wait: u32) {
+    fn record(
+        &self,
+        bands: u32,
+        pixels: u32,
+        elapsed: u32,
+        flush: u32,
+        wait: u32,
+        manager_core: u32,
+    ) {
         if bands == 0 {
             return;
         }
@@ -119,6 +154,10 @@ impl DisplayStats {
         }
         let total = &mut window.total;
         total.frames += 1;
+        // Refreshes outside the adapter task count towards frames only.
+        if let Some(count) = total.manager.get_mut(manager_core as usize) {
+            *count += 1;
+        }
         total.bands += bands;
         total.pixels += u64::from(pixels);
         total.elapsed += u64::from(elapsed);
@@ -141,12 +180,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cpu_time_uses_each_cores_own_window_and_rejects_incomplete_intervals() {
+        let start = u64::from(u32::MAX) - 1;
+        let before = Some([start, start - 5]);
+        let after = Some([start + 10, start + 2]);
+        assert_eq!(cpu_time(before, after), Some((3, 10)));
+        assert_eq!(
+            cpu_time(before, Some([start + 10, start + 5])),
+            Some((0, 10))
+        );
+        assert_eq!(
+            cpu_time(before, Some([start + 10, start - 5])),
+            Some((10, 10))
+        );
+        assert_eq!(cpu_time(None, after), None);
+        assert_eq!(cpu_time(before, None), None);
+        assert_eq!(cpu_time(before, before), None);
+        assert_eq!(cpu_time(after, before), None);
+        assert_eq!(cpu_time(before, Some([start + 10, start + 6])), None);
+        assert_eq!(cpu_time(before, Some([start + 10, start - 6])), None);
+    }
+
+    #[test]
     fn frame_budget_counts_nonempty_refreshes_without_splitting_bands() {
         let stats = DisplayStats(Mutex::new(Window::new().unwrap()));
         let mut window = Window::new().unwrap();
-        stats.record(0, 0, 50_000, 10, 20);
+        stats.record(0, 0, 50_000, 10, 20, 0);
         for us in [16_666, 16_667, 33_333, 33_334] {
-            stats.record(2, 100, us, 10, 20);
+            stats.record(2, 100, us, 10, 20, 0);
         }
         stats.take(&mut window);
         let r = &window.total;
@@ -166,10 +227,10 @@ mod tests {
         let mut window = Window::new().unwrap();
         let spare = window.times.as_ptr();
         for us in (1..=20).rev() {
-            stats.record(2, 100, us, 0, 0);
+            stats.record(2, 100, us, 0, 0, 0);
         }
         stats.take(&mut window);
-        stats.record(1, 10, u32::MAX, 0, 0);
+        stats.record(1, 10, u32::MAX, 0, 0, 0);
         assert_eq!(window.distribution().0, Some((10, 19)));
         stats.take(&mut window);
         assert_eq!(window.times.as_ptr(), spare);
@@ -182,7 +243,7 @@ mod tests {
         let mut window = Window::new().unwrap();
         for count in [CAPACITY, CAPACITY + 1, 1] {
             for us in 1..=count {
-                stats.record(1, 1, us as u32, 0, 0);
+                stats.record(1, 1, us as u32, 0, 0, 0);
             }
             stats.take(&mut window);
             assert_eq!(window.total.frames as usize, count);
@@ -190,6 +251,27 @@ mod tests {
             assert_eq!(window.times.len(), count.min(CAPACITY));
             assert_eq!(window.distribution().0.is_some(), count <= CAPACITY);
         }
+    }
+
+    #[test]
+    fn separates_manager_refreshes_from_worker_completions_on_both_cores() {
+        let stats = DisplayStats(Mutex::new(Window::new().unwrap()));
+        let mut window = Window::new().unwrap();
+        let draws = Draws::default();
+        for core in [1, 0, 1, u32::MAX] {
+            stats.record(1, 1, 100, 0, 0, core);
+        }
+        stats.record(0, 0, 100, 0, 0, 0);
+        for core in [0, 1, 0, 0, 0] {
+            draws.record(core);
+        }
+        stats.take(&mut window);
+        assert_eq!(window.total.frames, 4);
+        assert_eq!(window.total.manager, [1, 2]);
+        assert_eq!(draws.take(), [4, 1]);
+        stats.take(&mut window);
+        assert_eq!(window.total.manager, [0, 0]);
+        assert_eq!(draws.take(), [0, 0]);
     }
 
     #[test]

@@ -49,23 +49,25 @@ fn tv() -> TvReading<'static> {
 }
 
 fn observe(s: &mut Scenes, input: &str, at: u64, source: u32) -> ScenePoll {
-    observe_with_switches(s, input, at, source, &State::default())
+    observe_room(s, input, at, source, &State::default(), None)
 }
 
-fn observe_with_switches(
+fn observe_room(
     s: &mut Scenes,
     input: &str,
     at: u64,
     source: u32,
     switches: &State,
+    shield: Option<bool>,
 ) -> ScenePoll {
     let count = s.host.cfg.switches().len();
     let r = denon(input);
-    let readings = Readings {
+    let mut readings = Readings {
         receiver: Some(&r),
         tv: tv(),
         ..Default::default()
     };
+    readings.shield.on = shield;
     let sample = || {
         let mut p = ScenePoll {
             denon: at,
@@ -112,6 +114,33 @@ fn poll(s: &mut Scenes, input: &str, at: u64) -> Effects {
         s.host.progress().run,
         SceneUpdate::Poll(sample),
     )
+}
+
+#[test]
+fn shield_reports_belong_to_the_completed_route_and_never_request_a_wake() {
+    let mut s = controller(false);
+    for (at, on, power) in [
+        (10, Some(true), "on"),
+        (30, Some(false), "off"),
+        (50, None, "unknown"),
+    ] {
+        s.select(Key::Scene2, at);
+        let sample = observe_room(&mut s, "MPLAY", at + 2, 1, &State::default(), on);
+        let run = s.host.progress().run;
+        let out = event(&mut s, "MPLAY", at + 2, run, SceneUpdate::Poll(sample));
+        assert!(out.scene_action.is_none());
+        let result = s.results(at + 2);
+        assert_eq!(result[0]["state"], "confirmed");
+        assert_eq!(result[0]["shieldAtFinish"], power);
+    }
+    observe(&mut s, "BD", 60, 1);
+    let cards = s.results(60);
+    assert_eq!(cards[0]["shieldAtFinish"], "unknown");
+    assert_eq!(cards[1]["shieldAtFinish"], "off");
+    s.select(Key::Scene1, 70);
+    poll(&mut s, "BD", 80);
+    assert_eq!(s.results(80)[0]["label"], "Blu-ray");
+    assert!(s.results(80)[0].get("shieldAtFinish").is_none());
 }
 
 #[test]
@@ -216,7 +245,7 @@ fn switch_poll(s: &mut Scenes, at: u64, first: Option<Power>) {
         state.switches.resize(1, Default::default());
         state.switches[0].record(value, at, at);
     }
-    let sample = observe_with_switches(s, "BD", at, 1, &state);
+    let sample = observe_room(s, "BD", at, 1, &state, None);
     let mut effects = Effects::default();
     s.update(
         &SceneEvent {

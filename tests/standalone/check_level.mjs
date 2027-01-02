@@ -120,6 +120,25 @@ try {
     assert.equal(state.db, -40.5);
     await pending?.finish(0);
     console.log("Changing the limit cancelled the pending turn without a write.");
+    // The connected AVR must not make RC-1262 zone selection, power,
+    // the sleep timer or Quick Select available as direct commands.
+    for (const [x, y] of [
+        [183, 129],
+        [378, 129],
+        [370, 1531],
+        [82, 1696],
+    ]) {
+        const view = (await room.api("state")).dial;
+        const tap = await room.api("input", {
+            version: view.version,
+            handset: "receiver",
+            revision: view.handsets.revision,
+            x,
+            y,
+        });
+        assert.equal(tap.dial.feedback.text, "Key disabled");
+    }
+    assert.equal(state.writes.length, 9);
     // The receiver artwork uses the same volume and mute policy as the physical ring.
     for (const [x, result] of [
         [370, "confirmed -41.0 dB, mute off"],
@@ -146,6 +165,11 @@ try {
     }
     assert.equal(state.db, -41);
     assert.equal(state.mute, true);
+    assert.deepEqual(state.writes.slice(9), [
+        "/goform/formiPhoneAppVolume.xml?1+-41.0",
+        "/goform/formiPhoneAppMute.xml?1+MuteOn",
+    ]);
+    console.log("RC-1262 sent only a main-zone half-step down and mute.");
     // A successful quick zone poll must not keep stale diagnostics actionable.
     await room.advance(2300);
     assert.ok((await room.api("state")).readings.denon.signal);
@@ -161,6 +185,41 @@ try {
     await room.advance(2500);
     assert.ok((await room.api("state")).readings.denon.signal);
     assert.equal(state.writes.length, 11);
+    // Both taps see the same unmuted reading. Hold the main-zone
+    // check until the second physical touch has reached the puck.
+    const tapMute = () => {
+        board.pointer({ x: 233, y: 55 });
+        board.pointer(null);
+    };
+    state.mute = false;
+    await room.api("refresh", {});
+    await room.advance(450);
+    assert.equal((await room.api("state")).readings.denon.muted, false);
+    const first = state.writes.length;
+    state.hold = true;
+    state.resume = null;
+    tapMute();
+    await room.until(() => state.resume, "mute guard");
+    await room.advance(140);
+    const pendingMute = (await room.api("dial")).dial.feedback;
+    assert.equal(pendingMute.state, "pending");
+    tapMute();
+    await room.advance(180);
+    const second = (await room.api("dial")).dial.feedback;
+    state.hold = false;
+    state.resume();
+    await room.advance(1500);
+    assert.deepEqual(state.writes.slice(first), ["/goform/formiPhoneAppMute.xml?1+MuteOn"]);
+    assert.equal(state.mute, true);
+    assert.notEqual(second.id, pendingMute.id);
+    assert.equal(second.state, "blocked");
+    assert.equal(second.text, "Wait for receiver");
+    assert.equal((await room.api("state")).readings.denon.muted, true);
+    tapMute();
+    await room.until(() => !state.mute, "fresh unmute");
+    await room.advance(250);
+    assert.deepEqual(state.writes.slice(first + 1), ["/goform/formiPhoneAppMute.xml?1+MuteOff"]);
+    console.log("A second tap during mute could not unmute. A fresh tap after confirmation worked.");
     const metrics = {};
     for (const key of ["guard", "headers", "body", "gapMs", "readback", "result", "pixels"]) {
         const values = results

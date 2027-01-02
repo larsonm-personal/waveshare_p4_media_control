@@ -20,11 +20,14 @@
 
 ## Run the Waveshare firmware on Windows
 
+**Offline Windows x64 ZIP.** Extract the entire virtual room package. Open **Start Virtual Room.cmd** for the [guided evening](desktop/firmware/README.md#guided-evening) or **Check Evening.cmd** to run it headlessly. Close one before starting the other.
+
 **Building from source.** Install the [pinned Rust tools](rust/README.md) before building the app, the core or planning tests, or any P4 firmware, including the demos. The controller runs on the puck. Using Webmin on a phone or PC needs no Rust installation. See the [architecture diagrams](docs/rust-cutover.md), [measured migration results](docs/rust-cutover.md#measurements) and [quick benchmarks](docs/benchmarks.md).
 
 | Command | What opens |
 | --- | --- |
 | `.\run.ps1` | [Live puck](docs/live-room.md) with persistent flash, real Wi-Fi access and HTTPS Webmin |
+| `.\run.ps1 -VirtualRoom` | [Virtual room](desktop/firmware/README.md#isolated-virtual-room) with the live firmware, temporary flash, loopback Webmin and six simulated services |
 | `.\run.ps1 -Firmware` | [Offline room](desktop/firmware/README.md#offline-room) with simulated equipment |
 | `.\run.ps1 -Firmware -Ota` | [Update tests](docs/firmware-updates.md) on disposable flash |
 | `.\run.ps1 -NativeDemo` | Native Windows preview for UI development |
@@ -383,6 +386,12 @@ Before requesting the step, tap **Cancel** or turn up to disarm it. In the Windo
 **Only `puck.exe --denon-step START_DB` can send the step to the configured receiver.** Use the private Denon settings described above. First compare `--denon` with the physical front panel while the main zone is already on, unmuted and quiet. Use the current negative dB reading for `START_DB`, in half steps from -79.5 to -0.5. This is the ceiling for this attempt. Skip the trial if the receiver uses a different scale or if the readings disagree.
 
 The app starts locked. A fresh matching reading enables **Arm one step** on the Windows side panel. Turning down or tapping the lower sector requests a single absolute level 0.5 dB lower. The worker checks the model and main zone again. A second remote can still act between that check and the command. Leave other controls alone until the result appears.
+
+To cancel, turn clockwise or press Escape. Losing window focus also
+cancels a pending step. If **Checking** is already visible, wait for the
+result. The worker can stop a pending request during its final check.
+A command already sent can still take effect, and the trial never
+sends a compensating volume increase.
 
 - **Step confirmed** means the same input reported the target while still unmuted. Compare it with the front panel. If another remote then changes the level, the large number follows the receiver and the confirmed level appears separately.
 - **No step sent** means the last check blocked the command.

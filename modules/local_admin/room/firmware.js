@@ -68,7 +68,6 @@ function bindFirmware() {
     }
 
     function compare(review) {
-        show("uploadProgress", false);
         write("updateKind", review.kind + "  /  " + review.bytes + " bytes");
         write(
             "updateVersions",
@@ -107,6 +106,14 @@ function bindFirmware() {
                 if (error instanceof RejectedRequest) throw error;
                 notice("Checking the last block...");
                 receipt = await issue("status", request);
+                // The puck can accept Install while the last reply is missing.
+                // Follow that decision without reopening review or withdrawing it.
+                if (
+                    end === file.size &&
+                    receipt.request === request &&
+                    (receipt.state === "verifying" || receipt.state === "restarting")
+                )
+                    return receipt;
             }
             if (
                 receipt.request !== request ||
@@ -154,6 +161,7 @@ function bindFirmware() {
 
     async function finish(receipt, signal) {
         const { request } = receipt;
+        show("uploadProgress", false);
         if (receipt.state === "review") compare(receipt.review);
         let withdrawn = false;
         while (["review", "verifying"].includes(receipt.state)) {

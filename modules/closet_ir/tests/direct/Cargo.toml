@@ -13,15 +13,20 @@ doctest = false
 
 [features]
 baseline = []
-client = ["dep:esphome-client", "dep:tokio"]
-loopback = ["client", "dep:snow", "dep:puck-policy", "dep:avr-control"]
+matching = ["dep:ir-match", "dep:ir-records"]
+connection = ["dep:ir-history", "dep:esphome-client", "dep:tokio"]
+client = ["connection"]
+receive = ["connection", "ir-history/fixture", "dep:ir-match", "dep:ir-records"]
+loopback = ["client", "ir-history/wire-check", "dep:puck-policy", "dep:avr-control"]
 
 [dependencies]
+ir-match = { path = "../../../../rust/libs/ir-match", optional = true }
+ir-history = { path = "../../../../rust/clients/ir-history", optional = true }
+ir-records = { path = "../../../../rust/libs/ir-records", optional = true }
 puck-policy = { path = "../../../../rust/app/policy", optional = true }
 avr-control = { path = "../../../../rust/libs/avr-control", optional = true }
 esphome-client = { version = "=0.2.1", default-features = false, features = ["api-1-16"], optional = true }
 tokio = { version = "1.55", features = ["rt"], optional = true }
-snow = { version = "0.10", optional = true }
 
 [profile.release]
 panic = "abort"

@@ -86,6 +86,41 @@ def check_layout(args, config, images):
         raise ValueError("Diagnostic app does not match the factory partition")
 
 
+def check_commands(out, args, config):
+    """Check the full esptool commands printed by the pinned IDF build."""
+    settings = {
+        "flash_mode": config["ESPTOOLPY_FLASHMODE"],
+        "flash_freq": config["ESPTOOLPY_FLASHFREQ"],
+        "flash_size": config["ESPTOOLPY_FLASHSIZE"],
+    }
+    if settings["flash_size"] != "32MB" or args["flash_settings"] != settings:
+        raise ValueError("Unexpected diagnostic flash settings")
+
+    # JSON and the response files order the same three options differently.
+    # Require exactly one of each option and no extra writes.
+    options = {"--" + key.replace("_", "-"): value for key, value in settings.items()}
+    count = 2 * len(options)
+
+    def matches(tokens):
+        if (
+            not isinstance(tokens, list)
+            or len(tokens) != count
+            or not all(isinstance(t, str) for t in tokens)
+        ):
+            return False
+        return dict(zip(tokens[::2], tokens[1::2], strict=True)) == options
+
+    if not matches(args["write_flash_args"]):
+        raise ValueError("Unexpected write_flash_args in diagnostic recipe")
+    files = [
+        args[kind][field] for kind in ("bootloader", "partition-table", "app") for field in ("offset", "file")
+    ]
+    for name in ("flash_args", "flash_project_args"):
+        tokens = (out / name).read_text(encoding="ascii").split()
+        if not matches(tokens[:count]) or tokens[count:] != files:
+            raise ValueError(f"{name} disagrees with the checked diagnostic recipe")
+
+
 def read_build(project):
     out = project / "build"
     info = json.loads((out / "project_description.json").read_bytes())
@@ -96,8 +131,6 @@ def read_build(project):
         raise ValueError("Expected the pinned ESP-IDF and ESP32-P4 target")
     if config["ESP_BOARD_NAME"] != BOARD:
         raise ValueError("Unexpected Waveshare board")
-    if config["ESPTOOLPY_FLASHSIZE"] != "32MB" or args["flash_settings"]["flash_size"] != "32MB":
-        raise ValueError("Unexpected diagnostic flash size")
     components = yaml.safe_load((project / "dependencies.lock").read_bytes())["dependencies"]
     if int(info["min_rev"]) != 301 or int(info["max_rev"]) != 399:
         raise ValueError("Expected a P4 v3.1 through v3.99 diagnostic")
@@ -122,6 +155,7 @@ def read_build(project):
         if kind != "partition-table":
             check_image(kind, images[name], project.name, info)
     check_layout(args, config, images)
+    check_commands(out, args, config)
     record = {
         "example": project.name,
         "board": BOARD,

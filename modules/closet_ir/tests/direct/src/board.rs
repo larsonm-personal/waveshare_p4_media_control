@@ -37,7 +37,9 @@ pub extern "C" fn app_main() {
         assert_eq!(esp_vfs_eventfd_register(&EventConfig { max_fds: 2 }), 0);
     }
     memory("start");
-    #[cfg(feature = "client")]
+    #[cfg(feature = "matching")]
+    crate::matching::run();
+    #[cfg(feature = "connection")]
     {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -46,7 +48,12 @@ pub extern "C" fn app_main() {
         memory("runtime");
         #[cfg(feature = "loopback")]
         crate::check(&runtime);
-        #[cfg(not(feature = "loopback"))]
+        #[cfg(feature = "receive")]
+        if !crate::rehearsal::run(&runtime) {
+            println!("IR check cancelled");
+            return;
+        }
+        #[cfg(all(feature = "client", not(feature = "loopback")))]
         {
             let result = runtime.block_on(crate::client::trial());
             println!("IR local result {result:?}");

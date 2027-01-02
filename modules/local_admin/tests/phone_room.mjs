@@ -250,12 +250,11 @@ export async function phoneRoom(page, packed) {
     return {
         inputs,
         edits,
-        savedChannels(switches, health) {
+        savedChannels(switches, health, timing) {
             devices.home_assistant = health;
             state.connected.home_assistant = true;
             state.roles = { sub_a: "Front sub", sub_b: "Rear sub" };
-            state.profile = { ha: { switches } };
-            state.checked.home_assistant = 1770000000;
+            state.profile = { ha: { switches, timing } };
             state.readings.home_assistant = { sub_a: { state: "on" }, sub_b: { state: "off" } };
         },
         replaceRecording() {

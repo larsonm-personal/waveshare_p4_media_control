@@ -1,7 +1,6 @@
 //! Home Assistant REST observations and explicit, single-attempt service calls.
 #![forbid(unsafe_code)]
-use home_observer::Failure;
-pub use home_observer::{MAX_AGE_MS, MAX_ATTEMPTS, Outcome, Schedule};
+pub use home_observer::{Failure, MAX_AGE_MS, MAX_ATTEMPTS, Outcome, Schedule};
 use json_values::{Json, JsonExt, json};
 use media_transport::http::{self, Client, Request, Response, Server};
 mod discovery;
@@ -68,9 +67,13 @@ pub fn service_outcome(reply: ServiceResult) -> Outcome {
 }
 
 fn service_result(response: http::Result<Response>) -> ServiceResult {
+    checked_response(response).map(|_| ())
+}
+
+fn checked_response(response: http::Result<Response>) -> Result<Response, RequestError> {
     let reply = response.map_err(RequestError::Transport)?;
     match reply.status {
-        200 => Ok(()),
+        200 => Ok(reply),
         status => Err(RequestError::Response(Failure::Http(status))),
     }
 }
@@ -174,12 +177,12 @@ impl Session {
             reply => service_result(reply),
         }
     }
-    pub fn commands(&mut self, token: &str, id: &str) -> http::Result<Response> {
+    pub fn commands(&mut self, token: &str, id: &str) -> Result<Vec<u8>, RequestError> {
         if !valid_id(id, "infrared.") {
-            return Err(http::Error::Invalid);
+            return Err(RequestError::Entity("Invalid emitter"));
         }
         let body = json!({ "entity_id": id }).to_string();
-        self.0.request(
+        let response = self.0.request(
             Request {
                 path: "/api/services/puck_ir/list_commands?return_response",
                 token: Some(token),
@@ -187,7 +190,8 @@ impl Session {
                 limit: 32768,
             },
             || {},
-        )
+        );
+        Ok(checked_response(response)?.body)
     }
 }
 

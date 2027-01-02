@@ -1,4 +1,11 @@
 [hidden]{display:none!important}
+#irLearning{width:min(390px,92vw)}
+#irLearning h3{margin:20px 0 10px}
+#irLearning small{display:block;color:var(--dim);line-height:1.5;margin-top:16px}
+#irDetail{font-size:16px;color:var(--ink);overflow-wrap:anywhere}
+#irNames label{margin-top:10px}
+#irChoices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr));gap:10px;margin-top:18px}
+#irChoices button{min-height:48px;overflow-wrap:anywhere}
 .shell{width:min(1100px,92vw)}
 header{padding:16px 0}
 .intro{margin:18px 0 8px;gap:12px;flex-wrap:wrap}

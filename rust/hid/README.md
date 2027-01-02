@@ -22,9 +22,16 @@ Close on loss of trust, disconnection, entering setup, changing a binding
 or Forget. Forward a returned release to the original output. A new
 attachment needs its own token even when a handle is reused.
 
-The first valid neutral report arms the input. A held pairing or setup
-key cannot start a command. Some clickers may need one press and release
-before they send a neutral report. Use `Mode::Learn` to consume one
+Wait for neutral on every attachment. A held pairing or setup key cannot
+start a command. For a keyboard with separate report IDs, each keyboard
+report must arrive at its declared length and the combined state must
+show all keys and modifiers up. A consumer control report does not count.
+If an ID stays silent, input stays disabled. The adapter can supply
+current input reports read from the device or wait for notifications.
+Never fill missing reports with zeroes or reuse reports from a prior link.
+
+Some clickers may need one press and release before they send a neutral
+report. Use `Mode::Learn` to consume one
 media press. This returns `Event::Learned` and closes the input. After
 local confirmation the owner can save the physical usage and chosen
 action with the identity, then open `Mode::Clicker` with that binding.

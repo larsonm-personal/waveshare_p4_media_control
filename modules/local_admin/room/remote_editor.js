@@ -16,7 +16,7 @@ function setupRemoteEditor() {
     const viewport = el("remoteScroll");
     const mode = el("remoteMode");
     const undo = el("undoRemoteButton");
-    const infrared = setupIrEditor(irChanged);
+    const infrared = setupIrEditor(irChanged, () => selectButton(button.selectedIndex, false));
     const roku = setupRokuEditor(infrared);
     let library, draft, regions, visible, receiver, edits;
 
@@ -31,7 +31,7 @@ function setupRemoteEditor() {
             infrared.edit(null);
         } else {
             choice.ir ??= { destination: "", device: role.value, commands: {} };
-            infrared.edit(choice.ir);
+            infrared.edit(choice.ir, library.recorder, role.value);
         }
     }
 
@@ -121,7 +121,7 @@ function setupRemoteEditor() {
         return key.action?.key?.replaceAll("_", " ") ?? key.action?.value ?? key.unavailable;
     }
 
-    function describe(key) {
+    function describe(key, buttonInfo = key) {
         let reason = key?.unavailable;
         const action = key?.action;
         if (action?.action === "tv.input") {
@@ -138,7 +138,9 @@ function setupRemoteEditor() {
         if (role.value === "tv" && action?.key === "input" && mode.value !== "ir_only")
             reason = "Original Input needs IR. For IP, choose TV Home Hub or a listed input.";
         if (role.value === "tv" && Object.hasOwn(extraKeys.tv, action?.key)) {
-            if (action.key === "tv_cc")
+            if (action.key === "home_hub" && mode.value !== "ir_only")
+                reason = "One tap requests Home Hub. To switch inputs, assign a listed TV input instead.";
+            else if (action.key === "tv_cc")
                 reason = "Sends CC once to the TV. It may open a menu or toggle captions. No IR backup.";
             else if (action.key === "wheel_up" || action.key === "wheel_down")
                 reason =
@@ -164,6 +166,21 @@ function setupRemoteEditor() {
         }
         if (mode.value === "ir_only" && requiresIp(action))
             reason = "This key needs IP. Choose IP only or IP first to use it.";
+        if (role.value === "tv" && action?.action === "remote.key" && Object.hasOwn(volumeLabels, action.key))
+            reason =
+                "The puck cannot change LG volume or mute. For Denon audio, choose an IP mode and assign a Denon volume or mute key.";
+        if (role.value === "disc" && action?.action === "remote.key") {
+            reason =
+                mode.value === "ip_only"
+                    ? "The puck uses learned IR for Blu-ray keys. Choose an IR mode to use this key."
+                    : "Assign a verified command for this player and its remote mode.";
+            if (action.key === "cc") reason += " CC is for caption setup. Check disc subtitles separately.";
+        }
+        if (buttonInfo?.ir_explicit_only && action?.action === "remote.key")
+            reason =
+                "Open / Close has no automatic IR backup. For manual use, select an IR mode and choose Learned IR key.";
+        if (buttonInfo?.ir_protected && action?.action === "remote.ir")
+            reason = "IR is blocked on this button. Choose another assignment or restore the original.";
         show(
             "remoteInputHint",
             key &&
@@ -172,7 +189,7 @@ function setupRemoteEditor() {
                 mode.value !== "ir_only" &&
                 !Object.keys(library.tv_inputs).length,
         );
-        const sources = key ? RemoteFace.sources(currentProfile(), key) : [];
+        const sources = key && !infrared.recording() ? RemoteFace.sources(currentProfile(), key) : [];
         reason = [reason, ...sources].filter(Boolean).join(" ");
         show("remoteReason", Boolean(reason));
         write("remoteReason", reason ?? "");
@@ -201,7 +218,11 @@ function setupRemoteEditor() {
             new Option(key.action ? "Original - " + label(key) : "Original - unassigned", ""),
             new Option("Disable this key", "off"),
         );
-        if (mode.value !== "ip_only" && key.unavailable && !protectedKey)
+        if (
+            mode.value !== "ip_only" &&
+            (key.unavailable || key.ir_explicit_only || infrared.recording()) &&
+            !protectedKey
+        )
             binding.add(new Option("Learned IR key", JSON.stringify({ action: "remote.ir" })));
 
         // Both LG layouts share a key vocabulary. Keep a key in the first group that offers it.
@@ -270,7 +291,8 @@ function setupRemoteEditor() {
             : before
               ? "the disabled state"
               : "the original setting";
-        let text = "Undo restores " + action + (command ? ' and IR "' + command + '"' : "") + ".";
+        const name = library.recorder?.buttons.find((b) => b.token === command)?.label ?? command;
+        let text = "Undo restores " + action + (command ? ' and IR "' + name + '"' : "") + ".";
         if (requiredRoute) {
             const route = requiredRoute.device + " on " + requiredRoute.destination;
             text = "Choose " + route + " to restore this key.";
@@ -291,12 +313,20 @@ function setupRemoteEditor() {
         button.selectedIndex = index;
         const selected = draft[role.value].overrides?.[key.id];
         const effective = selected ?? key;
-        describe(effective);
-        const protectedKey =
-            /^(power|tv_power|volume_up|volume_down|mute|tv_louder|tv_quieter|quick_[1-4])$/.test(key.id);
+        const protectedKey = key.ir_protected === true;
+        describe(effective, key);
         infrared.select(
             key.id,
-            Boolean(protectedKey || effective.unavailable || requiresIp(effective.action)),
+            Boolean(
+                protectedKey ||
+                (key.ir_explicit_only && effective.action?.action !== "remote.ir") ||
+                effective.unavailable ||
+                requiresIp(effective.action) ||
+                (infrared.recording() &&
+                    mode.value === "ip_first" &&
+                    effective.action?.action !== "remote.ir" &&
+                    effective.action?.key !== "info"),
+            ),
         );
         showAssignments(profile, key, selected, protectedKey);
         showEdit();

@@ -42,6 +42,7 @@ struct Peer {
     writes: usize,
     explicit_reads: usize,
     heartbeat: bool,
+    receiving: bool,
     resets: Vec<String>,
 }
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -68,6 +69,10 @@ impl Driver for Peer {
         if check.manual {
             assert!(matches!(job.op, Op::Poll));
             self.explicit_reads += 1;
+        }
+        sample.route_pending = self.receiving;
+        if self.receiving {
+            return Response::default();
         }
         sample.sampled = self.now;
         sample.source = self.source;
@@ -326,6 +331,43 @@ fn a_return_to_the_same_input_does_not_restore_authority() {
     assert_eq!(reply.response.delivery, Outcome::Blocked);
     assert!(matches!(reply.response.result, Err(ref reason) if reason.contains("expired")));
     assert_eq!(task.driver.writes, 0);
+}
+
+#[test]
+fn a_partial_report_revokes_the_old_route_until_a_complete_sample_even_if_unchanged() {
+    let (worker, mut task, mut sample) = ready();
+    let pins = |s: &Sample| Sources {
+        tv: worker.pin(s),
+        ..Sources::default()
+    };
+    let original = pins(&sample);
+    assert!(original.current());
+
+    task.driver.receiving = true;
+    task.step(&worker, 20);
+    assert!(
+        !original.current(),
+        "revoke before the room collects the fragment"
+    );
+    let serial = worker.generation();
+    assert!(worker.read(&mut sample).0);
+    let during = pins(&sample);
+    assert!(!during.current());
+    assert_eq!(sample.sampled, 10);
+    task.step(&worker, 30);
+    assert_eq!(worker.generation(), serial);
+    assert!(worker.read(&mut sample).0);
+    assert!(!pins(&sample).current());
+
+    // Same source, ordinarily just a heartbeat. The room needs a new pin.
+    task.driver.receiving = false;
+    task.driver.heartbeat = true;
+    task.step(&worker, 40);
+    assert!(worker.read(&mut sample).0);
+    assert_eq!(sample.sampled, 40);
+    assert!(!sample.heartbeat && !sample.route_pending);
+    assert!(pins(&sample).current());
+    assert!(!original.current() && !during.current());
 }
 
 #[test]

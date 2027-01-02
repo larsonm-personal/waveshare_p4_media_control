@@ -40,11 +40,35 @@ The room adapter checks the [LG subscription](../rust/app/equipment/src/drivers/
 
 If the receiver changed inputs between polls, the dial updates to the new source and discards the key. Standby, a failed read or an app change also cancels the press. Returning to the previous source requires a new press. **Equipment log** shows which keys were submitted or skipped. A successful send confirms submission to the Android TV client or acceptance by Home Assistant. Check the screen to see the effect.
 
-The Shield reports its foreground app without a playback state. The Home toggle shows **Play / Pause** using both configured captions. Explicit `play` and `pause` bindings send separate keys. Without an app report, the keypad still allows navigation but media keys are unavailable. The direct Shield and TV cards ignore the receiver route.
+Android TV Remote reports the foreground app. Cast can separately report playback. The Home toggle shows **Play / Pause** using both configured captions. Explicit `play` and `pause` bindings send separate keys. The direct Shield and TV cards ignore the receiver route.
+
+### Check Shield controls in each app
+
+An awake Shield can report its app even when its Android TV Remote session does not accept keys. In that case Webmin hides the direct Shield buttons and the dial disables routed IP keys. **Watch Cast** can still report playback on the selected route. A paired Bluetooth output uses its own available keys. When Android TV accepts keys but the app is unknown, navigation remains available and playback keys stay disabled.
+
+The [P4 route check](../tests/standalone/check_shield_route.mjs) exercises both kinds of session. It verifies the Android TV packets. Use the visible Shield to check what each app does with those packets.
+
+1. Note the foreground package, Denon input and connection method. Check directions and Back first. At a low listening level, try each playback action separately on content where the effect is visible. Use separate Play and Pause assignments for the two individual tests.
+2. Record the visible effect, including an ignored key or a different action such as a seek. Leave untested actions unknown. Repeat with the next app. Record Cast state and progress independently of key delivery.
+3. Check that volume and mute change the Denon. Switch the receiver away and back during a press. Verify that neither player gets a delayed action. Record the time to the next successful fresh press.
+
+| App package | Method (IP or Bluetooth) | Play | Pause | Play/Pause | Previous | Next | Cast state and progress |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| | | | | | | | |
+
+Keep the results as a baseline for the [Bluetooth trial](#bluetooth-in-the-isolated-live-guest).
 
 ## Choose one transport per player
 
-**Shield.** The [room adapter](../rust/app/equipment/src/drivers/players.rs) passes the displayed app revision to the [Android TV client](../modules/android_tv/remote_keys.py). A pending key expires on power changes, reconnection or an app switch, even if the previous app comes back. The [emulator test](../tests/standalone/check_shield.mjs) changes the input on a loopback Denon between polls and decodes the Android TV messages with an in-memory peer.
+**Shield.** The [room adapter](../rust/app/equipment/src/drivers/players.rs) passes the displayed app revision to the [Android TV client](../rust/clients/players/src/android.rs). A pending key expires on power changes, reconnection or an app switch, even if the previous app comes back. The [emulator test](../tests/standalone/check_shield.mjs) changes the input on a loopback Denon between polls and decodes the Android TV messages with an in-memory peer.
+
+### Bluetooth in the isolated live guest
+
+The [HID trial](../modules/hid_remote/README.md#send-keys-in-the-live-guest)
+can select a saved Shield for routed keys or a Phone for audio controls.
+A saved Shield needs its own navigation subscription. An unavailable
+Bluetooth channel blocks the corresponding routed keys. The ordinary live
+build keeps the Android TV path.
 
 ### Direct Bluetooth in the P4 demo
 

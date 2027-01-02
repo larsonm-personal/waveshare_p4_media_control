@@ -157,9 +157,10 @@ A completed local Install press survives a browser disconnect.
 
 Webmin computes the selected file's SHA-256 in the HTTPS page before
 requesting permission. The puck checks the completed bytes against that
-length and digest before offering Install. The phone checks the review
-against the same file. If the file changed, select it again and start a
-fresh request. File matching cannot establish who signed the application.
+length and digest before offering Install. If the phone receives a review,
+it checks both values against the same file. If the file changed, select it
+again and start a fresh request. File matching cannot establish who signed
+the application.
 
 The phone sends [bounded requests](../modules/local_admin/README.md#live-firmware-requests).
 No endpoint lets the phone approve an install or confirm a first boot.
@@ -169,6 +170,15 @@ normal ESP-IDF signature check runs. Only a verified image can become the
 next boot slot. Local startup checks are independent of network availability.
 
 ### Signed live test
+
+Run `node modules/local_admin/tests/check_firmware.mjs` for a quick
+[phone rehearsal](../modules/local_admin/tests/firmware.mjs) with simulated
+replies. The P4 `--case view` test repeats it with the scripts served over
+HTTPS. Both cover a lost final reply when someone taps Install on the puck
+before the phone can read status. Only the original request can advance.
+The phone hides the upload controls and shows the verification result.
+If the puck announces a restart, sign in again after it boots and check
+the installed version.
 
 With the [P4 build environment](../hardware/README.md) active and the
 emulator's JavaScript dependencies installed, run from the repository root.
@@ -237,11 +247,19 @@ The physical board should appear as a removable drive in Explorer. This uses USB
 
 **Interrupted or retained copies.** The [drive reader](../rust/app/update/src/drive.rs)
 checks for whole 4 KiB sectors and the final signature sector expected by
-the [release checker](../hardware/release/verify.py). It checks the marker
-and unused padding while reading the file for review. A partial copy can
-have a valid build ID and still fail with **Incomplete file**. Replace it
-with the full signed application and eject again. These checks catch common
-copy failures. ESP-IDF still verifies the signature before boot selection.
+the [release checker](../hardware/release/verify.py). A failed overwrite
+can leave the new build ID and a complete signature sector from the old
+file. The reader checks the sector marker, padding and signature block
+CRC32. It compares the SHA-256 of all preceding sectors with the digest
+in the block. A snapshot of the running hash allows this check without
+another read. The digest shown for approval still covers the entire file,
+including the last sector. ESP-IDF verifies the signature before boot
+selection.
+
+If the dial reports **Incomplete file**, replace the file with the full
+signed application and eject again, even if the size looks right. If it
+reports **File changed** after approval, the running slot stays selected.
+Start a fresh review with a known good copy.
 
 For a physical Explorer check, use a test puck with serial recovery ready.
 Cancel a complete offer and restart with the file still present. Check that
@@ -308,6 +326,41 @@ The command above represents one request against a mounted directory. It does no
 1. Record the exact PCB, adapter and battery configuration. Obtain a matching schematic or vendor confirmation of host-role selection, independent puck power and protected 5 V output with a current rating suitable for the test stick. If absent or undocumented, leave host mode disabled. Record the limitation separately from Explorer support.
 2. Only with confirmed hardware support, try an isolated host build with the normal USB device driver stopped. Use the native orientation and a disposable FAT stick. Record enumeration, mount and removal events. Mount without formatting or writing settings or templates to the stick.
 3. Require a local request to preview. Bind the reader to that mount session and cancel it on removal. A replacement stick needs a new preview. Compare the offer to the offline result, then confirm both slot hashes and the selected boot slot are unchanged after insertion, removal during reading, cancellation and reboot. Keep installation out of this experiment.
+
+**Check the app slots after a stick trial.** Start from a confirmed boot.
+Record the running slot and build from the boot log. Use the readback
+procedure established for this unit in [BOARD-01](../hardware/bring-up.md)
+to save two independent, complete 32 MiB raw flash captures starting at
+address zero. Keep them private and outside the repository. They can
+contain credentials. Use the same board and capture method throughout.
+A build image or a padded recovery package cannot substitute for a readback.
+
+First run a control with just the capture and restart sequence. Then
+repeat with one event per pair of captures, covering insertion and removal
+without a request, removal during preview, local cancellation and a normal
+preview followed by removal. Confirm the running slot and build again after
+each restart. Keep host mode disabled until the hardware decision above.
+
+From the repository root with ESP-IDF active, set `$before` and `$after` to
+the capture paths and run the [read-only comparison](../hardware/release/compare_slots.py).
+
+```powershell
+python -B -m hardware.release.compare_slots $before $after
+```
+
+Both partition tables must match layout 3. Record the three SHA-256
+values for the full 6 MiB slots and both boot selection sectors together.
+Any difference or invalid input returns a nonzero exit code. Stop and
+investigate even if the same build still boots. Matching bytes establish
+the final contents of these regions only. They cannot show transient
+writes or identify the running slot independently of the boot log.
+
+Run `python -B -m unittest hardware.release.tests.test_compare_slots` for
+the [offline tests](../hardware/release/tests/test_compare_slots.py).
+In ESP-EMU a reboot and a cancelled drive update left all three hashes
+unchanged. An approved drive update changed `ota_1` and `otadata` and
+booted slot 1. These are controls for the comparison tool. The physical
+stick and host controller remain untested.
 
 ## Order of work
 

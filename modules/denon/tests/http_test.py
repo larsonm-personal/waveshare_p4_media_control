@@ -1,4 +1,4 @@
-"""Exercise the compiled WinHTTP tools against a loopback AVR."""
+"""Exercise the compiled Denon tools against a loopback AVR."""
 
 import subprocess
 import sys
@@ -26,7 +26,11 @@ class AVR(BaseHTTPRequestHandler):
             change = changes.get(self.path.split("?")[1])
             if not change:
                 return self.send_error(400)
-            setattr(self.server, *change)
+            if self.server.case != "lost_unchanged":
+                setattr(self.server, *change)
+            if self.server.case in ("lost_applied", "lost_unchanged"):
+                self.close_connection = True
+                return None
             if self.server.case == "switch_after":
                 self.server.source = "MPLAY"  # The replacement source also reports the requested value.
             if self.server.case == "codec_after":
@@ -41,9 +45,20 @@ class AVR(BaseHTTPRequestHandler):
             return self.reply(
                 f"<Device_Info><ModelName>{model}</ModelName><MacAddress>{field}</MacAddress></Device_Info>"
             )
-        # Change the source after the diagnostic readback but before the write guard.
-        if self.server.case == "switch_before" and self.server.requests.count(ZONE) == 2:
-            self.server.source = "MPLAY"
+        # The first diagnostic sample has finished. A remote changes just
+        # one field before the sender gets a chance to recheck the receiver.
+        if self.server.requests.count(ZONE) == 2:
+            change = {
+                "switch_before": ("source", "MPLAY"),
+                "codec_before": ("codec", "DTS-HD MA"),
+                "compression_before": ("dyncomp", "1"),
+                "loudness_before": ("loudness", "0"),
+                "eq_before": ("dynamiceq", "1"),
+                "volume_before": ("dynamicvol", "1"),
+                "matched_before": ("dyncomp", "2"),
+            }.get(self.server.case)
+            if change:
+                setattr(self.server, *change)
         self.reply("<Device_Info><ModelName>AVR-X3900H</ModelName></Device_Info>")
         return None
 
@@ -95,10 +110,13 @@ class AVR(BaseHTTPRequestHandler):
         if case == "oversize":
             return self.reply("x" * 262145)
         power = "OFF" if case == "off" else "ON"
+        guarded = self.server.requests.count(ZONE) > 1
+        level = "-31.5" if case == "level_before" and guarded else "-32.5"
+        mute = "on" if case == "mute_before" and guarded else "off"
         self.reply(
             f"<rx><cmd><zone1>{power}</zone1></cmd><cmd><zone1><source>{self.server.source}</source>"
-            "</zone1></cmd><cmd><zone1><volume>-32.5</volume></zone1></cmd>"
-            f"<cmd><zone1>off</zone1></cmd><cmd><surround>{self.server.mode}</surround></cmd></rx>"
+            f"</zone1></cmd><cmd><zone1><volume>{level}</volume></zone1></cmd>"
+            f"<cmd><zone1>{mute}</zone1></cmd><cmd><surround>{self.server.mode}</surround></cmd></rx>"
         )
         return None
 
@@ -207,6 +225,17 @@ with ThreadingHTTPServer(("127.0.0.1", 0), AVR) as server:
             ("off", "input", "BD", None),
             ("no_diagnostics", "compression", "low", None),
             ("switch_before", "compression", "medium", None),
+            ("compression_before", "compression", "medium", None),
+            ("matched_before", "compression", "medium", None),
+            ("codec_before", "compression", "medium", None),
+            ("eq_before", "dynamic-volume", "heavy", None),
+            ("volume_before", "dynamic-eq", "on", None),
+            ("loudness_before", "loudness", "off", None),
+            ("level_before", "input", "Media Player", None),
+            ("mute_before", "mode", "direct", None),
+            ("lost_applied", "compression", "medium", "PSDRC%20MID"),
+            ("lost_unchanged", "compression", "medium", "PSDRC%20MID"),
+            ("codec_after", "dynamic-eq", "on", "PSDYNEQ%20ON"),
             ("switch_after", "compression", "medium", "PSDRC%20MID"),
             ("mode_after", "compression", "medium", "PSDRC%20MID"),
             ("codec_after", "compression", "medium", "PSDRC%20MID"),
@@ -215,6 +244,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), AVR) as server:
             server.case, server.requests = case, []
             server.source = "BD"
             server.mode, server.dyncomp = "Stereo", "0"
+            server.dynamicvol, server.dynamiceq = "0", "0"
             server.codec = {"pcm": "PCM", "dts": "DTS:X"}.get(case, "Dolby TrueHD")
             server.loudness = "0" if case == "lm_off" else "1"
             run = subprocess.run(
@@ -225,8 +255,16 @@ with ThreadingHTTPServer(("127.0.0.1", 0), AVR) as server:
                 text=True,
             )
             writes = [p.split("?")[1] for p in server.requests if "?" in p]
-            if writes != ([expected] if expected else []) or (run.returncode == 0) != (case == "on"):
-                raise AssertionError((key, value, writes, run.stderr))
+            success = case in ("on", "lost_applied")
+            if writes != ([expected] if expected else []) or (run.returncode == 0) != success:
+                raise AssertionError((case, key, value, writes, run.stdout, run.stderr))
+            if case.endswith("_before") and "No command sent" not in run.stderr:
+                raise AssertionError((case, run.stderr))
+            if case.startswith("lost_"):
+                if "acknowledge" not in run.stderr or server.requests[-1] != ZONE:
+                    raise AssertionError((case, run.stderr, server.requests))
+                if server.requests.count(DETAILS) != (3 if success else 6):
+                    raise AssertionError((case, server.requests))
             # WinHTTP gives us no connection identity. Every operation, including
             # a write or its readback, must have its own model check.
             if (
@@ -236,7 +274,7 @@ with ThreadingHTTPServer(("127.0.0.1", 0), AVR) as server:
                 raise AssertionError((key, server.requests))
             if key in ("input", "mode") and DETAILS in server.requests:
                 raise AssertionError((key, server.requests))
-            if expected and ("Confirmed" in run.stdout) != (case == "on"):
-                raise AssertionError(run.stdout)
+            if expected and ("Confirmed" in run.stdout) != success:
+                raise AssertionError((case, run.stdout))
     finally:
         server.shutdown()

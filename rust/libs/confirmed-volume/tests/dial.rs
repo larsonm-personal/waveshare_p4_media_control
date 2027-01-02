@@ -129,6 +129,23 @@ fn outside_control_wins() {
 }
 
 #[test]
+fn only_the_requested_wake_read_can_share_the_wake_timestamp() {
+    let mut d = dial();
+    assert!(d.wake_turn(-1, 100));
+    d.observe(value(-82), 100, 130);
+    d.observe_wake_reply(value(-84), 99, 150);
+    d.observe_wake_reply(value(-86), 201, 200);
+    assert_eq!(d.confirmed(), None);
+    d.observe_wake_reply(value(-94), 100, 813);
+    assert_eq!(d.next(813, Complete), Some(Volume(-95)));
+    d.observe_wake_reply(value(-95), 814, 815);
+    assert!(d.waiting());
+    d.reset(820);
+    d.observe_wake_reply(value(-95), 821, 822);
+    assert_eq!(d.confirmed(), None);
+}
+
+#[test]
 fn wake_needs_fresh_source() {
     let mut d = Dial::new(LIMITS).unwrap();
     assert!(!d.wake_turn(1, 0));

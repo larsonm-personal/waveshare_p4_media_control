@@ -1,5 +1,5 @@
 /* global action, api, bindHomeAssistant, devicePicker, current, display, el, report, show, value, withSetup, write */
-/* exported pairingPending, chooseServer, clearPairing, openDeviceForm, saveConnection, forgetConnection, setupEnrollment, showSetup */
+/* exported denonDisplayLevel, denonLevel, pairingPending, chooseServer, clearPairing, openDeviceForm, saveConnection, forgetConnection, setupEnrollment, showSetup */
 
 "use strict";
 
@@ -32,10 +32,13 @@ function clearPairing(device) {
     }
 }
 
-async function cancelPrompt(device) {
+async function cancelPrompt(device, { edited = false } = {}) {
     const prompt = pending.get(device);
     if (!prompt) return;
     const output = prompt.id + "Result";
+    // An edit invalidates the old target immediately. Its reply can beat
+    // the cancellation request, or the cancellation may never arrive.
+    if (edited) clearPairing(device);
     try {
         await api("cancel-pairing", { device, attempt: prompt.attempt });
         if (pending.get(device) !== prompt) return;
@@ -184,8 +187,12 @@ function connectionSaved(data, form, kind) {
 
 let savedLimit;
 
+function denonDisplayLevel(db) {
+    return Number.isFinite(db) ? db + 80 : undefined;
+}
+
 function denonLevel(db) {
-    return db + " dB (" + (db + 80) + " on the 0-98 scale)";
+    return db + " dB (" + denonDisplayLevel(db) + " on the 0-98 scale)";
 }
 
 function showLimitHelp() {
@@ -287,8 +294,8 @@ function setupEnrollment() {
     ]) {
         el(id + "Cancel").onclick = () => cancelPrompt(device);
     }
-    el("tvHost").oninput = () => cancelPrompt("tv");
-    el("shieldHost").oninput = () => cancelPrompt("shield");
+    el("tvHost").oninput = () => cancelPrompt("tv", { edited: true });
+    el("shieldHost").oninput = () => cancelPrompt("shield", { edited: true });
     action("tv", "tvResult", "Approve the pairing request on the LG TV.", async () => {
         if (await pairingRequest("tv", "tv", { host: value("tvHost") }))
             return "TV paired. Connection saved.";
@@ -312,7 +319,7 @@ function setupEnrollment() {
 
     chooseServer = bindHomeAssistant(
         (route, form) => pairingRequest("home_assistant", route, form),
-        () => cancelPrompt("home_assistant"),
+        () => cancelPrompt("home_assistant", { edited: true }),
     );
     el("haSetup").ontoggle = () => {
         if (

@@ -42,6 +42,7 @@ enum Observation {
     Power(Option<bool>),
     Tv {
         input: String,
+        input_unresolved: bool,
         app: String,
         sound: String,
     },
@@ -93,6 +94,7 @@ impl DeviceReports {
             if r.on == Some(true) {
                 Tv {
                     input: field(&r.input),
+                    input_unresolved: r.input_unresolved,
                     app: field(&r.app),
                     sound: field(&r.sound),
                 }
@@ -254,9 +256,18 @@ impl Entry {
         match &self.value {
             Issue(issue) => row.set("issue", *issue),
             Power(on) => row["on"] = json!(on),
-            Tv { input, app, sound } => {
+            Tv {
+                input,
+                input_unresolved,
+                app,
+                sound,
+            } => {
                 row.set("on", true);
-                indicator(&mut row, "input_id", input);
+                if *input_unresolved {
+                    row.set("input_unresolved", true);
+                } else {
+                    indicator(&mut row, "input_id", input);
+                }
                 indicator(&mut row, "app_id", app);
                 indicator(&mut row, "sound_output", sound);
             }

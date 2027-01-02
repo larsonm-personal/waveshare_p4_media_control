@@ -63,11 +63,25 @@ impl Room {
         let order = &submitted.order;
         let mut status = reply.delivery;
         if matches!(job.reservation, Reservation::Press(_)) {
-            let event = match status {
-                Outcome::Sent | Outcome::Confirmed | Outcome::Accepted | Outcome::Unchanged => {
-                    Event::Sent
+            let event = match (status, order) {
+                (Outcome::Confirmed, Order::TvInput(id)) => {
+                    match self.devices.get(Endpoint::Tv).map(|d| &d.sample) {
+                        Some(sample)
+                            if !sample.route_pending
+                                && sample
+                                    .tv()
+                                    .is_some_and(|tv| tv.on == Some(true) && tv.input == *id) =>
+                        {
+                            Event::TvInputConfirmed(sample.generation)
+                        }
+                        _ => Event::Uncertain,
+                    }
                 }
-                Outcome::Uncertain => Event::Uncertain,
+                (
+                    Outcome::Sent | Outcome::Confirmed | Outcome::Accepted | Outcome::Unchanged,
+                    _,
+                ) => Event::Sent,
+                (Outcome::Uncertain, _) => Event::Uncertain,
                 _ => Event::Blocked,
             };
             match self.authorize(&job, event).result {
@@ -429,6 +443,20 @@ impl Room {
         }
         timing::mark("dispatch", 0);
         let Some(s) = &job.submitted else { return };
+        #[cfg(feature = "emulator")]
+        if let Order::Infrared(ir) = &s.order
+            && &*ir.destination == puck_config::settings::RECORDER
+        {
+            let result = if job.handset
+                && matches!(job.reservation, Reservation::Press(_))
+                && self.record_button(&ir.group, &ir.command)
+            {
+                Response::status(Outcome::Sent)
+            } else {
+                Response::failed("Private IR button unavailable.")
+            };
+            return self.deliver(job, result);
+        }
         let Some(link) = self
             .devices
             .get(s.target.into())

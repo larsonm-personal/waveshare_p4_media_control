@@ -166,7 +166,7 @@ impl Scenes {
         }
         poll.devices(&mut h.seen, tv, outlets, h.cfg.switches().len(), now);
         let value = h.advance(&r, Command::default(), false, now, Some(poll.links()));
-        self.journal.polled(h, &r, poll.sources, now);
+        self.journal.polled(h, &r, poll.sources, self.shield, now);
         let mut trace = SceneSample::new(h, self.shield, now);
         match h.progress().reason {
             Reason::Unlinked => trace.phase = "unlinked",

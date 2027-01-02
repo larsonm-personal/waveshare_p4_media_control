@@ -12,6 +12,11 @@ The [USB controller](../../rust/app/product/src/device/usb/) is part of the boar
 2. Rebuild through the release tool. On a configured board with the screen awake, press **PWR** to open setup. The dial must finish its boot checks first. Choose **USB tool** for the [PC client](../../desktop/firmware/usb/README.md#physical-interface) or **USB drive** for the [shared settings and update volume](../../docs/firmware-updates.md#usb-drive-mode).
 3. Keep the cable connected during review. Confirm the identity on the dial. Firmware activation requires a local tap. Return to the dial to leave setup.
 
+A [graphics trial](../../docs/p4-graphics.md#comparing-builds) uses its own
+`sdkconfig.graphics` in the same build directory. Run `menuconfig` after
+selecting the intended variant. Confirm the USB IDs in that profile before
+using the cable. Returning to the ordinary build restores `sdkconfig.board`.
+
 The live board profile starts the station from approved Wi-Fi settings.
 The default release rehearsal leaves `CONFIG_NVS_ENCRYPTION` disabled.
 In that configuration the [key store](../../rust/app/product/src/platform/store.rs)
@@ -137,6 +142,12 @@ For a deliberate [display comparison](../../docs/p4-graphics.md), append
 `--graphics 50` for an instrumented reference. The optional `96-ppa`,
 `direct` and other trial profiles use separate output folders. Omitting
 the option resets the graphics profile and removes the counters.
+
+### Bluetooth variants
+
+Append `--ble input`, `--ble output` or `--ble dual-experimental` to the same command. Use a distinct version and note for each physical trial. The tool checks the linked source list, role features and CMake selection before signing. Keep the storage slot identical to the installed profile. These builds share `hardware/build-ble` or `hardware/build-ble-hmac-N`. Each signed pair goes under `bluetooth-ROLE`. Switching roles replaces the intermediate ELF and unsigned binary. Build one role at a time. ESP-IDF also updates the shared managed components when switching between emulator and board configurations.
+
+Omit the option to return to the ordinary release. Keep graphics instrumentation separate. See the [offline measurements and radio checks](../../modules/hid_remote/README.md#bluedroid-board-trials).
 
 ## Check a file independently
 

@@ -21,6 +21,8 @@ struct Lease {
     bars: Option<i32>,
     #[serde(default)]
     epoch: u64,
+    #[serde(default)]
+    virtual_room: bool,
 }
 
 pub struct Boot<'a> {
@@ -67,11 +69,25 @@ impl<'a> Boot<'a> {
             let data = take(&mut rest)?;
             files.entry(name.into()).or_insert_with(|| data.to_vec());
         }
+        // Only the dedicated local cable can select the loopback Webmin origin.
+        // Never infer the mode from an SSID or a browser-supplied header.
+        if lease.virtual_room
+            && (lease.ip.octets() != [192, 0, 2, 2]
+                || lease.gateway.octets() != [192, 0, 2, 1]
+                || lease.prefix != 24)
+        {
+            return Err("Invalid isolated room lease".into());
+        }
         let station = Station {
             address: lease.ip.octets(),
             mask: (u32::MAX << (32 - lease.prefix)).to_be_bytes(),
             ssid: lease.ssid,
-            interface: "wifi".into(),
+            interface: if lease.virtual_room {
+                "virtual-room"
+            } else {
+                "wifi"
+            }
+            .into(),
         };
         Ok(Self {
             station,
@@ -119,6 +135,19 @@ mod tests {
         bytes
     }
     const STATION:&[u8]=br#"{"ip":"192.0.2.2","gateway":"192.0.2.1","prefix":24,"ssid":"Lab","bars":null,"epoch":123}"#;
+
+    #[test]
+    fn virtual_room_requires_the_isolated_lease() {
+        let parse = |lease: &[u8]| {
+            let block = disk(&[lease, &[1; 48], &[2; 20]]);
+            Boot::parse(&block).map(|boot| boot.station.interface)
+        };
+        assert_eq!(parse(STATION).unwrap(), "wifi");
+        let lease = br#"{"ip":"192.0.2.2","gateway":"192.0.2.1","prefix":24,"ssid":"Lab","virtual_room":true}"#;
+        assert_eq!(parse(lease).unwrap(), "virtual-room");
+        let other = br#"{"ip":"192.168.1.2","gateway":"192.168.1.1","prefix":24,"ssid":"Lab","virtual_room":true}"#;
+        assert!(parse(other).is_err());
+    }
 
     #[test]
     fn virtual_files_use_the_same_format_in_both_directions() {

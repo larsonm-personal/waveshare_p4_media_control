@@ -101,14 +101,20 @@ async function checkPicture() {
         "LG picture report rejected a mixed preset, preserved partial results and accepted a fresh read.",
     );
 }
+// Independent targets on the factory MR26GA artwork. Do not derive
+// expected wire commands from the button bindings under test.
+const points = {
+    UP: [240, 518],
+    RIGHT: [372, 650],
+    DOWN: [240, 782],
+    LEFT: [108, 650],
+    QMENU: [372, 876],
+};
+const keys = Object.keys(points);
+const timing = process.argv.includes("--timing");
 function tvPress(view, key) {
-    return {
-        version: view.dial.version,
-        handset: "tv",
-        revision: view.dial.handsets.revision,
-        x: key === "UP" ? 240 : 372,
-        y: key === "UP" ? 518 : 876,
-    };
+    const [x, y] = points[key];
+    return { version: view.dial.version, handset: "tv", revision: view.dial.handsets.revision, x, y };
 }
 async function fragmentedReport() {
     const before = tv.log.keys.length;
@@ -126,55 +132,74 @@ async function fragmentedReport() {
     assert.equal(tv.log.keys.length, before + 1);
     console.log("A partial LG source report blocked the old Up. A fresh press worked.");
 }
-async function tvKey(view, key = "UP", prefix = "lg-") {
-    const trial = await begin(s, prefix + (key === "UP" ? "up" : "settings"), 3001);
-    tv.log.trace = trial?.seen;
-    const input = tvPress(view, key);
+// Stop both clocks in the TV's frame callback, before the test polls
+// the log or waits for feedback. No timing threshold depends on host load.
+async function expectKey(source, key, label, submit) {
+    const trial = await begin(s, label, 3001);
     const count = tv.log.keys.length;
-    const start = performance.now();
-    const request = s.api("input", input);
-    await s.until(() => tv.log.keys.length > count, "TV button", 2500);
-    console.log("LG", key, "received", Math.round(performance.now() - start), "ms after Webmin submission");
-    assert.equal(tv.log.keys.at(-1), "type:button\nname:" + key + "\n\n");
-    await request;
-    await s.api("input", input, 409);
-    await s.advance(150);
-    assert.equal(tv.log.keys.length, count + 1, "A duplicate handset submission sent two keys");
-    tv.log.trace = null;
+    const trace = trial?.seen;
+    const start = s.chip.emulated_us();
+    const wall = performance.now();
+    tv.log.trace = (phase) => {
+        trace?.(phase);
+        const guestMs = (s.chip.emulated_us() - start) / 1000;
+        const hostMs = performance.now() - wall;
+        console.log("LG", source, key, "to peer ms guest/host", guestMs.toFixed(1), hostMs.toFixed(1));
+    };
+    try {
+        await submit();
+        await s.until(() => tv.log.keys.length > count, source + " " + key, 2500);
+        assert.deepEqual(tv.log.keys.slice(count), ["type:button\nname:" + key + "\n\n"]);
+    } finally {
+        tv.log.trace = null;
+    }
     await trial?.finish(1);
+}
+async function tvKey(view, key = "UP", prefix = "lg-") {
+    const input = tvPress(view, key);
+    const label = prefix + (key === "QMENU" ? "settings" : key.toLowerCase());
+    await expectKey("Webmin", key, label, async () => {
+        await s.api("input", input);
+        await s.api("input", input, 409);
+        await s.advance(150);
+    });
 }
 async function tap(x, y) {
     s.board.pointer({ x, y });
     s.board.pointer(null);
     await s.advance(500);
 }
-async function fromTouchscreen() {
+async function fromTouchscreen(sequence) {
     const count = tv.log.keys.length;
     await tap(307, 75);
     assert.equal((await s.api("state")).dial.page, "handsets");
     await tap(340, 133);
     const dial = (await s.api("state")).dial;
     assert.equal(dial.panel_role, "tv");
-    // Sync the artwork to the LG Up button, then operate it with GT911 touch.
-    const height = (await s.api("remote-view", {})).profiles.tv.image.height;
-    const position = await ownerWindow(s, "lg-position");
-    await s.api("remote-position", {
-        role: "tv",
-        revision: dial.handsets.revision,
-        view: { x: 0.5, y: 518 / height, scale: 1 },
-    });
-    await position?.("positionSave");
-    const trial = await begin(s, "lg-panel", 3001);
-    tv.log.trace = trial?.seen;
-    await tap(233, 233);
-    await s.until(() => tv.log.keys.length > count, "Touchscreen Up", 3000);
-    assert.equal(tv.log.keys[count], "type:button\nname:UP\n\n");
-    tv.log.trace = null;
-    await trial?.finish(tv.log.keys.length - count);
+    // Center the tested row below the dial header before timing the tap.
+    // The P4 publishes its own placement and handles the CST9217 reports.
+    const { image } = (await s.api("remote-view", {})).profiles.tv;
+    for (const key of sequence) {
+        const [px, py] = points[key];
+        const position = await ownerWindow(s, "lg-position");
+        await s.api("remote-position", {
+            role: "tv",
+            revision: dial.handsets.revision,
+            view: { x: 0.5, y: py / image.height, scale: 1 },
+        });
+        await position?.("positionSave");
+        const panel = (await s.api("state")).dial;
+        const [, left, top, width, , role] = panel.commands.find((c) => c[0] === "handset");
+        assert.equal(role, "tv");
+        const scale = width / image.width;
+        const x = left + Math.round(px * scale);
+        const y = top + Math.round(py * scale);
+        assert.ok(y >= 108 && Math.hypot(x - 233, y - 233) < 233, key + " outside viewer at " + x + "," + y);
+        await expectKey("Touch", key, "lg-panel", () => tap(x, y));
+    }
     await tap(137, 77);
     assert.equal((await s.api("state")).dial.page, "home");
-    assert.equal(tv.log.keys.length, count + 1);
-    console.log("Touchscreen remote sent Up once on the same LG connection as Webmin.");
+    assert.equal(tv.log.keys.length, count + sequence.length);
 }
 async function reconnect() {
     const count = tv.log.keys.length;
@@ -285,9 +310,9 @@ try {
     assert.deepEqual(denon.state.writes, []);
     assert.equal(tv.log.approvals, approvals + 1);
     console.log("Receiver and TV readings live.");
-    if (!process.argv.includes("--timing")) await checkPicture();
-    await tvKey(await ready());
-    await tvKey(await ready(), "QMENU");
+    if (!timing) await checkPicture();
+    const inputs = tv.log.inputs;
+    for (const key of timing ? ["UP", "QMENU"] : keys) await tvKey(await ready(), key);
     const view = await s.api("state");
     assert.match(view.dial.output.at(-1), /API sent/);
     const panel = Buffer.from(s.board.pixels);
@@ -297,8 +322,9 @@ try {
     assert.ok(!panel.equals(s.board.pixels));
     await s.api("input", { page: "home", version: view.dial.version }, 409);
     await s.api("input", { page: "home", version: settings.dial.version });
-    await fromTouchscreen();
-    if (process.argv.includes("--timing")) {
+    await fromTouchscreen(timing ? ["UP"] : keys);
+    assert.equal(tv.log.inputs, inputs, "TV keys reopened the paired input socket");
+    if (timing) {
         const connections = tv.log.inputs;
         for (let i = 0; i < 8; ++i) {
             await tvKey(await ready(), "UP", "lg-warm-");
@@ -306,7 +332,7 @@ try {
         }
         assert.equal(tv.log.inputs, connections, "Warm keys reopened the LG input socket");
     }
-    if (!process.argv.includes("--timing")) await fragmentedReport();
+    if (!timing) await fragmentedReport();
     await reconnect();
     console.log("Webmin input moved the DSI panel. A stale input was refused.");
     s.board.turn(-1);
@@ -320,9 +346,17 @@ try {
     assert.deepEqual(denon.state.writes, ["/goform/formiPhoneAppVolume.xml?1+-45.5"]);
     console.log("Physical knob -> guarded Denon volume request -> readback.");
     const saved = s.flash;
+    const previousKeys = tv.log.keys.length;
+    const resumptions = tv.log.resumptions;
     await s.stop();
     await boot(saved);
-    await tvKey(await ready());
+    await ready();
+    assert.equal(tv.log.keys.length, previousKeys, "Boot replayed an LG key");
+    assert.equal(tv.log.resumptions, resumptions + 1);
+    const resumedInputs = tv.log.inputs;
+    for (const key of timing ? ["UP"] : keys) await tvKey(await ready(), key);
+    if (!timing) await fromTouchscreen(keys);
+    assert.equal(tv.log.inputs, resumedInputs, "TV keys reopened the resumed input socket");
     assert.equal(tv.log.approvals, approvals + 1);
     assert.ok(tv.log.resumptions >= 2);
     assert.equal(denon.state.writes.length, 1);

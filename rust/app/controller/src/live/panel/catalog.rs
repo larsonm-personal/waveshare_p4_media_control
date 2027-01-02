@@ -159,10 +159,13 @@ pub fn reason(via: Delivery) -> &'static str {
 }
 fn assignment(map: &InstalledMap, key: &Button, (verb, via): (Verb, Delivery)) -> String {
     let ir = via == Delivery::Infrared;
-    let cmd = map
-        .emitter
-        .lookup(&key.id)
-        .map_or("", |ir| ir.command.as_ref());
+    let cmd = map.emitter.lookup(&key.id).map_or("", |ir| {
+        if ir.destination.as_ref() == puck_config::settings::RECORDER {
+            "practice"
+        } else {
+            ir.command.as_ref()
+        }
+    });
     if verb == Verb::Infrared || map.mode == Mode::IrOnly {
         return if ir {
             format!("IR {cmd}")

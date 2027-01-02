@@ -17,11 +17,19 @@ mod handsets;
 #[cfg(feature = "hid-trial")]
 mod hid_trial;
 #[cfg(feature = "hid-trial")]
+use hid_trial as hid;
+#[cfg(feature = "board-ble")]
+mod bluedroid;
+#[cfg(feature = "board-ble")]
+use bluedroid as hid;
+#[cfg(any(feature = "board-ble", feature = "hid-trial"))]
+mod bluetooth_links;
+#[cfg(any(feature = "hid-trial", feature = "board-ble"))]
 mod player;
 
 mod access;
 mod assistant;
-#[cfg(feature = "hid-trial")]
+#[cfg(any(feature = "hid-trial", feature = "board-ble"))]
 mod bluetooth;
 mod capture;
 mod configuration;
@@ -31,6 +39,8 @@ mod editor;
 #[cfg(any(feature = "board", feature = "update-trial"))]
 mod firmware;
 mod inbox;
+#[cfg(feature = "emulator")]
+mod infrared;
 mod keyboard;
 mod network;
 mod observations;
@@ -116,11 +126,13 @@ struct Browser {
 }
 struct Room {
     settings: Settings,
-    #[cfg(feature = "hid-trial")]
+    #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
     hid: crate::device::bluetooth::InputLink,
-    #[cfg(feature = "hid-trial")]
+    #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+    links: bluetooth_links::Links,
+    #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
     bluetooth: bluetooth::Dialog,
-    #[cfg(feature = "hid-trial")]
+    #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
     player: Option<player::Panel>,
     dial: Box<Dial>,
     widget: Widget,
@@ -129,12 +141,17 @@ struct Room {
     card: Card,
     proposal: Option<configuration::Proposal>,
     access: Option<access::Prompt>,
+    #[cfg(feature = "emulator")]
+    infrared: crate::device::infrared::Guide,
     #[cfg(any(feature = "board", feature = "update-trial"))]
     firmware: Option<firmware::UpdateSession>,
     #[cfg(feature = "update-trial")]
     startup: crate::lvgl::admin::Startup,
     #[cfg(any(feature = "board", feature = "network-trial"))]
     phone: Option<phone::Visit>,
+    // The virtual wire stays up when the simulated station goes offline.
+    #[cfg(feature = "network-trial")]
+    trial_link: Station,
     devices: Links,
     level_evidence: live::volume::Evidence,
     cursor: policy::Room,
@@ -184,7 +201,7 @@ fn contact(edge: Edge) {
 }
 impl Room {
     fn new(display: BoardDisplay, settings: Settings) -> Result<Box<Self>> {
-        #[cfg(feature = "hid-trial")]
+        #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
         let player = player::Panel::load(&settings);
         let display_lock = DisplayLock::take();
         let password = PasswordCard::attach(&display, &display_lock);
@@ -233,12 +250,16 @@ impl Room {
         Ok(Box::new(Self {
             #[cfg(feature = "update-trial")]
             startup,
+            #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
+            links: Default::default(),
+            #[cfg(feature = "network-trial")]
+            trial_link: settings.media.station.clone(),
             settings,
-            #[cfg(feature = "hid-trial")]
+            #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
             hid: Default::default(),
-            #[cfg(feature = "hid-trial")]
+            #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
             bluetooth: Default::default(),
-            #[cfg(feature = "hid-trial")]
+            #[cfg(any(feature = "hid-trial", feature = "board-ble"))]
             player,
             dial,
             widget,
@@ -246,6 +267,8 @@ impl Room {
             card: Card::attach(&display, &display_lock),
             proposal: None,
             access: None,
+            #[cfg(feature = "emulator")]
+            infrared: Default::default(),
             #[cfg(any(feature = "board", feature = "update-trial"))]
             firmware: None,
             #[cfg(any(feature = "board", feature = "network-trial"))]
@@ -349,6 +372,10 @@ pub fn run() -> Result<()> {
     let settings = Settings::open()?;
     let first = !settings.saved.has_login();
     let mut room = Room::new(display, settings)?;
+    #[cfg(feature = "board-ble")]
+    if !bluedroid::start() {
+        room.record("Bluetooth unavailable. Check board transport.");
+    }
     room.setup()?;
     room.observe(now());
     room.configure().map_err(|p| p.message)?;
@@ -362,6 +389,8 @@ pub fn run() -> Result<()> {
         if room.phone.is_none() {
             recovery::poll(&mut room, &mut web)?;
         }
+        #[cfg(feature = "hid-trial")]
+        room.trial_network(&mut web)?;
         room.start_web(&mut web);
         let delay = room.tick(&mut web);
         if let inbox::Listener::Ready(server) = &web

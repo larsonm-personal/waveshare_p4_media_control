@@ -77,5 +77,42 @@ export function inputPanel(room) {
         await tap(233, 319);
         await confirm();
     }
-    return { tap, page, open, title, send, callback, attach, click, done, confirm, save, forget };
+    const player = async (...bytes) => {
+        room.trial([0, 80, ...bytes]);
+        await room.advance(210);
+    };
+    async function select(token, peer, phone) {
+        await page("network");
+        await tap(233, 289);
+        await tap(233, 359);
+        await tap(139, 287);
+        await tap(233, 261);
+        if (!phone) {
+            await tap(233, 300);
+            await confirm();
+        }
+        await tap(233, phone ? 227 : 297);
+        await player(1, token, peer, phone ? 1 : 2, 0, 0, 0, 2, 42, 0, 0);
+        await confirm();
+        await player(2, token, peer, 7);
+        await confirm();
+        await tap(233, 369);
+        await page("home");
+    }
+    return {
+        player,
+        select,
+        tap,
+        page,
+        open,
+        title,
+        send,
+        callback,
+        attach,
+        click,
+        done,
+        confirm,
+        save,
+        forget,
+    };
 }

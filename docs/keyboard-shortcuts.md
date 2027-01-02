@@ -13,7 +13,7 @@ The factory list is empty. Open **Scenes > Settings**, scroll to **Shortcuts**, 
 
 - **Offline P4.** Run `.\run.ps1 -Firmware -Ota`, choose **Open dial** and use **Virtual keyboard**. Click **Ctrl**, **1**, then **Release all**. Check the equipment log. **Hold keys** and **Repeat report** let you check that a held key sends one request. Try **Live Webmin** with dial control to edit the same list from the SVG view.
 - **Live room.** In [Webmin](live-room.md#edit-settings), choose **Listen**, then **Use PC keys**. Tab or click away to stop capturing keys. Browsers reserve some combinations such as Ctrl + 1. Try Ctrl + Comma instead. Outside the editor a shortcut can operate real equipment.
-- **Physical keyboard.** [Pairing on the board](backlog.md#keyboard-shortcuts) still needs hardware testing. The separate [Bluetooth demo](../desktop/firmware/README.md#virtual-keyboard) lets you inspect decoded reports without operating any equipment.
+- **Physical keyboard.** [Pairing on the board](backlog.md#keyboard-shortcuts) still needs hardware testing. Release all keys after pairing or reconnecting. The puck waits until all keyboard reports together show no keys held. If the keyboard sends only changes and reports modifiers separately, try pressing and releasing Shift by itself, then an arrow by itself during the local key test. Once both have reported, tap a fresh test key. The separate [Bluetooth demo](../desktop/firmware/README.md#virtual-keyboard) lets you inspect decoded reports without operating any equipment.
 
 ## Shortcut guide
 
